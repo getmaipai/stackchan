@@ -1,0 +1,19 @@
+# Intent: The healthy (green) connection dot is more noticeable (owner, 2026-11-25): its opacity is now its own constant, MHS_DOT_OK_OPA 148 (about 58 percent), no longer the idle-icon level (MHS_IDLE_OPA 72, about 28 percent). Orange and red stay at full opacity; the green hue is still the shared palette token.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_hearspeak_core.h (HS02, HS05)
+# Check after a flash: the small green dot at the far left is clearly brighter than the faint white top-row icons, and still softer than an orange or red dot.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -133,7 +133,8 @@ static inline int mhs_dot_step(mhs_dot_t* d, int raw, uint32_t now)
+     return d->shown;
+ }
+ static inline uint32_t mhs_dot_color(int s) { return s == MHS_DOT_RED ? 0xFF4D4Du : (s == MHS_DOT_ORANGE ? 0xFF7300u : 0x00FF1Au); } /* ring AMBER, red (the dot only), ring GREEN */
+-static inline int mhs_dot_opa(int s) { return s == MHS_DOT_GREEN ? MHS_IDLE_OPA : 255; }
++#define MHS_DOT_OK_OPA 148 /* patch HS06: the healthy green dot, about 58 percent: more noticeable than an idle icon (MHS_IDLE_OPA), still calm */
++static inline int mhs_dot_opa(int s) { return s == MHS_DOT_GREEN ? MHS_DOT_OK_OPA : 255; }
+ 
+ /* Patch HS02: what the upper-left corner shows. It is reserved for network state. Wi-Fi up: the connection dot above. Wi-Fi gone: a Wi-Fi icon with animated
+  * waves in orange (connecting) for MHS_NET_GIVEUP_MS after the link dropped, then the same icon crossed out in red (disconnected). Red is allowed here and

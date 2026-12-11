@@ -1,0 +1,4160 @@
+{
+ "name": "Twin Eyes",
+ "status": "design",
+ "note": "Design data for the Twin Eyes face. Parts and presets are definitions; no firmware reads this file yet.",
+ "channels": {
+  "o": "open, 0 shut to 1 open (both lids)",
+  "sx": "width, permille",
+  "sy": "height, permille",
+  "gx": "gaze x, -100 to 100",
+  "gy": "gaze y, -100 to 100",
+  "la": "upper lid angle, degrees (+ drops the inner corner)",
+  "lo": "lower lid lift, 0 to 1",
+  "gl": "inner effect kind (none, heart, star, swirl, x)",
+  "js": "inner effect size, permille",
+  "jx": "inner effect x, -1 to 1 of the half width",
+  "jy": "inner effect y, -1 to 1 of the half height",
+  "ek": "outer effect kind (none, question, z, bubble, tear, sweat, sparkle)",
+  "es": "outer effect size, permille",
+  "ea": "outer effect alpha, 0 to 1",
+  "c": "color token",
+  "bl": "brow lift, -1 to 1",
+  "bt": "brow tilt, degrees (+ drops the inner end)",
+  "ba": "brow arch, -1 flat-down to 1 high arch",
+  "ck": "blush strength, 0 to 1",
+  "mb": "mouth bend, -1 frown to 1 smile",
+  "mo": "mouth open, 0 to 1",
+  "mr": "mouth roundness, 0 wide to 1 round O",
+  "mw": "mouth width, permille"
+ },
+ "defaults": {
+  "o": 1,
+  "sx": 1000,
+  "sy": 1000,
+  "gx": 0,
+  "gy": 0,
+  "la": 0,
+  "lo": 0,
+  "c": "eye",
+  "gl": "none",
+  "js": 1000,
+  "jx": 0,
+  "jy": 0,
+  "ek": "none",
+  "es": 1000,
+  "ea": 1,
+  "bl": 0,
+  "bt": 0,
+  "ba": 0.3,
+  "ck": 0,
+  "mb": 0.25,
+  "mo": 0,
+  "mr": 0,
+  "mw": 1000
+ },
+ "easings": [
+  "glide",
+  "hush",
+  "snap",
+  "settle",
+  "tick"
+ ],
+ "parts": [
+  {
+   "id": "eye.pebble",
+   "shelf": "eyes",
+   "kind": "eye",
+   "title": "Pebble eye",
+   "shapes": 1,
+   "params": {
+    "w": 64,
+    "h": 84,
+    "n": 3.0,
+    "egg": 0.08,
+    "reach_px": 16,
+    "spacing": 124,
+    "rim_px": 1.5
+   },
+   "what": "A clean solid squircle (superellipse, exponent n), 8 percent narrower at the top than at the bottom, like a river pebble. No pupil, no iris, no glint: the eye is one flat color token plus a thin `rim` outline. Nothing is drawn inside it except by an inner effect part.",
+   "reuse": "Every card. A second face changes only the parameters (size, n, egg, spacing)."
+  },
+  {
+   "id": "lid.upper",
+   "shelf": "eyes (sub-layer)",
+   "kind": "lid",
+   "title": "Upper lid",
+   "shapes": 1,
+   "params": {
+    "travel": 0.7,
+    "angle_max": 30
+   },
+   "what": "A cut, not a drawn shape: a straight edge across the eye that rotates by `la` and covers 70 percent of the closing travel (`o`). Filled with `bg`, so it needs no color of its own.",
+   "reuse": "Blink, sleepy, sad, angry, grumpy, wake, wink, quiet, bored, low battery."
+  },
+  {
+   "id": "lid.lower",
+   "shelf": "eyes (sub-layer)",
+   "kind": "lid",
+   "title": "Lower lid",
+   "shapes": 1,
+   "params": {
+    "travel": 0.3,
+    "bow": 0.55
+   },
+   "what": "The second cut, from the bottom: covers 30 percent of a blink and, with `lo`, lifts in an upward bow to make the happy crescent (^ ^).",
+   "reuse": "Blink, happy, laugh, wink, proud, crying, yawn."
+  },
+  {
+   "id": "brow.arc",
+   "shelf": "brows",
+   "kind": "brow",
+   "title": "Arc brow",
+   "shapes": 1,
+   "params": {
+    "w": 42,
+    "stroke": 6,
+    "gap": 18,
+    "arch_px": 7,
+    "gaze_follow": 0.4
+   },
+   "what": "One soft arc per eye, round caps, stroke 6 px (the same weight and round ends as the mouth). `bl` lifts it, `bt` tilts it (the inner end drops when positive), `ba` sets the arch. It is anchored to the resting eye top, not to the blinking or breathing eye, so it never jitters. Symmetric unless a card sets `L` and `R` apart.",
+   "reuse": "Every card on a face that has brows. Off in the default Twin Eyes recipe."
+  },
+  {
+   "id": "cheek.blush",
+   "shelf": "cheeks",
+   "kind": "cheek",
+   "title": "Blush",
+   "shapes": 1,
+   "params": {
+    "rx": 16,
+    "ry": 8,
+    "max_alpha": 0.55
+   },
+   "what": "A soft ellipse under each eye at `ck` strength, in the `cheek` token.",
+   "reuse": "Happy, laugh, love, wink, proud, shy."
+  },
+  {
+   "id": "mouth.curve",
+   "shelf": "mouth",
+   "kind": "mouth",
+   "title": "Curve mouth",
+   "shapes": 1,
+   "params": {
+    "w": 54,
+    "stroke": 6,
+    "y": 190,
+    "open_h": 18
+   },
+   "what": "One stroke-and-fill shape with four channels: `mb` bend, `mo` open, `mr` roundness, `mw` width. It morphs between five named shapes: closed smile, flat, frown, wide open D (laugh), round O (surprise, yawn). Speaking runs through closed, small, mid, wide and round, all by interpolation, never by a jump.",
+   "reuse": "Every card on a face that has a mouth. Off in the default Twin Eyes recipe (`mouth.none`)."
+  },
+  {
+   "id": "fxin.heart",
+   "shelf": "eyes (sub-layer)",
+   "kind": "fxin",
+   "title": "Heart (inner effect)",
+   "shapes": 1,
+   "params": {
+    "r": 0.5
+   },
+   "what": "A rounded heart in `prop_alt` filling the eye. Special effect only.",
+   "reuse": "Love."
+  },
+  {
+   "id": "fxin.star",
+   "shelf": "eyes (sub-layer)",
+   "kind": "fxin",
+   "title": "Star (inner effect)",
+   "shapes": 1,
+   "params": {
+    "r": 0.55,
+    "points": 5
+   },
+   "what": "A five-point star with round joins in `glint`. Special effect only.",
+   "reuse": "Star-struck."
+  },
+  {
+   "id": "fxin.swirl",
+   "shelf": "eyes (sub-layer)",
+   "kind": "fxin",
+   "title": "Swirl (inner effect)",
+   "shapes": 1,
+   "params": {
+    "r": 0.55,
+    "turns": 1.5
+   },
+   "what": "A spiral stroke that turns by a procedural spin (left one way, right the other).",
+   "reuse": "Dizzy."
+  },
+  {
+   "id": "fxin.x",
+   "shelf": "eyes (sub-layer)",
+   "kind": "fxin",
+   "title": "X (inner effect)",
+   "shapes": 2,
+   "params": {
+    "r": 0.5,
+    "stroke": 7
+   },
+   "what": "Two thick strokes in `ink`.",
+   "reuse": "X eyes."
+  },
+  {
+   "id": "fxout.question",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Question mark (outer effect)",
+   "shapes": 2,
+   "params": {
+    "h": 34,
+    "bob_ms": 1400
+   },
+   "what": "A hooked stroke and a dot beside the right eye; bobs 3 px. Drawn from strokes, no font glyph.",
+   "reuse": "Thinking, confused."
+  },
+  {
+   "id": "fxout.z",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Z marks (outer effect)",
+   "shapes": 3,
+   "params": {
+    "count": 3,
+    "rise_ms": 2400
+   },
+   "what": "Z strokes that float up and fade, staggered; small and still when `es` is small.",
+   "reuse": "Sleepy, sleeping."
+  },
+  {
+   "id": "fxout.bubble",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Sleep bubble (outer effect)",
+   "shapes": 1,
+   "params": {
+    "grow_ms": 2000
+   },
+   "what": "A ring that grows then pops.",
+   "reuse": "Snooze."
+  },
+  {
+   "id": "fxout.tear",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Tear (outer effect)",
+   "shapes": 1,
+   "params": {
+    "fall_ms": 1600
+   },
+   "what": "A drop that forms under the eye, falls and fades, then repeats.",
+   "reuse": "Crying."
+  },
+  {
+   "id": "fxout.sweat",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Sweat drop (outer effect)",
+   "shapes": 1,
+   "params": {},
+   "what": "One drop at the side of the head with a slow slide.",
+   "reuse": "Scared, sick."
+  },
+  {
+   "id": "fxout.sparkle",
+   "shelf": "props",
+   "kind": "fxout",
+   "title": "Sparkles (outer effect)",
+   "shapes": 3,
+   "params": {
+    "count": 3,
+    "twinkle_ms": 900
+   },
+   "what": "Three four-point sparks that twinkle at the corners.",
+   "reuse": "Star-struck, excited."
+  }
+ ],
+ "overlays": [
+  {
+   "id": "drift",
+   "what": "Slow gaze noise, plus or minus 10 gaze units across and 6 up and down, changing over 4 to 7 s.",
+   "code": "exists (`drift_*`, `MKA_DRIFT_*` in the live path)"
+  },
+  {
+   "id": "breathe",
+   "what": "Eye height rises 1.2 percent and falls over 3.6 s.",
+   "code": "exists (breathing, 4000 ms and 1.4 px in the live path); the period and depth here are our numbers"
+  },
+  {
+   "id": "blink",
+   "what": "A scheduled blink every 2.6 to 5.2 s, shaped like the Blink card.",
+   "code": "exists (`blink_auto`, scheduler); curve is new data"
+  },
+  {
+   "id": "voice",
+   "what": "Adds the voice level to `sy` (up to 3 percent) and drives the mouth through its five shapes (`mo`, `mr`, `mw`).",
+   "code": "the level exists as `mkm_live_t.open`; the shapes and the eye pulse are new"
+  }
+ ],
+ "presets": {
+  "eye.idle": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gx",
+    "gy"
+   ],
+   "anim": "idle"
+  },
+  "eye.idle_tall": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx"
+   ],
+   "anim": "idle_tall"
+  },
+  "mouth.idle_tall": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "idle_tall"
+  },
+  "eye.idle_wide": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx"
+   ],
+   "anim": "idle_wide"
+  },
+  "brow.idle_wide": {
+   "part": "brow",
+   "channels": [
+    "ba"
+   ],
+   "anim": "idle_wide"
+  },
+  "mouth.idle_wide": {
+   "part": "mouth",
+   "channels": [
+    "mb"
+   ],
+   "anim": "idle_wide"
+  },
+  "eye.blink": {
+   "part": "eye",
+   "channels": [
+    "sx"
+   ],
+   "anim": "blink"
+  },
+  "lid.blink": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "blink"
+  },
+  "lid.blink_double": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "blink_double"
+  },
+  "eye.look_left": {
+   "part": "eye",
+   "channels": [
+    "gx"
+   ],
+   "anim": "look_left"
+  },
+  "eye.look_right": {
+   "part": "eye",
+   "channels": [
+    "gx"
+   ],
+   "anim": "look_right"
+  },
+  "eye.look_up": {
+   "part": "eye",
+   "channels": [
+    "gx",
+    "gy"
+   ],
+   "anim": "look_up"
+  },
+  "eye.look_down": {
+   "part": "eye",
+   "channels": [
+    "gx",
+    "gy"
+   ],
+   "anim": "look_down"
+  },
+  "eye.look_around": {
+   "part": "eye",
+   "channels": [
+    "gx",
+    "gy"
+   ],
+   "anim": "look_around"
+  },
+  "eye.side_look": {
+   "part": "eye",
+   "channels": [
+    "gx",
+    "gy"
+   ],
+   "anim": "side_look"
+  },
+  "lid.side_look": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "side_look"
+  },
+  "brow.side_look": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "side_look"
+  },
+  "mouth.side_look": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "side_look"
+  },
+  "eye.happy": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "happy"
+  },
+  "lid.happy": {
+   "part": "lid",
+   "channels": [
+    "lo"
+   ],
+   "anim": "happy"
+  },
+  "brow.happy": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "happy"
+  },
+  "cheek.happy": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "happy"
+  },
+  "mouth.happy": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "happy"
+  },
+  "eye.laugh": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "laugh"
+  },
+  "lid.laugh": {
+   "part": "lid",
+   "channels": [
+    "lo"
+   ],
+   "anim": "laugh"
+  },
+  "brow.laugh": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "laugh"
+  },
+  "cheek.laugh": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "laugh"
+  },
+  "mouth.laugh": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mw"
+   ],
+   "anim": "laugh"
+  },
+  "eye.love": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "c"
+   ],
+   "anim": "love"
+  },
+  "fxin.love": {
+   "part": "fxin",
+   "channels": [
+    "gl",
+    "js"
+   ],
+   "anim": "love"
+  },
+  "brow.love": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "love"
+  },
+  "cheek.love": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "love"
+  },
+  "mouth.love": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "love"
+  },
+  "eye.starstruck": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "c"
+   ],
+   "anim": "starstruck"
+  },
+  "fxin.starstruck": {
+   "part": "fxin",
+   "channels": [
+    "gl",
+    "js"
+   ],
+   "anim": "starstruck"
+  },
+  "fxout.starstruck": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es"
+   ],
+   "anim": "starstruck"
+  },
+  "brow.starstruck": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "starstruck"
+  },
+  "mouth.starstruck": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mw"
+   ],
+   "anim": "starstruck"
+  },
+  "eye.wink": {
+   "part": "eye",
+   "channels": [
+    "sy"
+   ],
+   "anim": "wink"
+  },
+  "lid.wink": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "lo"
+   ],
+   "anim": "wink"
+  },
+  "brow.wink": {
+   "part": "brow",
+   "channels": [
+    "bl"
+   ],
+   "anim": "wink"
+  },
+  "cheek.wink": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "wink"
+  },
+  "mouth.wink": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "wink"
+  },
+  "eye.proud": {
+   "part": "eye",
+   "channels": [
+    "gy",
+    "c"
+   ],
+   "anim": "proud"
+  },
+  "lid.proud": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "lo"
+   ],
+   "anim": "proud"
+  },
+  "brow.proud": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "proud"
+  },
+  "cheek.proud": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "proud"
+  },
+  "mouth.proud": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "proud"
+  },
+  "eye.shy": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx",
+    "gy",
+    "c"
+   ],
+   "anim": "shy"
+  },
+  "brow.shy": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt"
+   ],
+   "anim": "shy"
+  },
+  "cheek.shy": {
+   "part": "cheek",
+   "channels": [
+    "ck"
+   ],
+   "anim": "shy"
+  },
+  "mouth.shy": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "shy"
+  },
+  "eye.excited": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "excited"
+  },
+  "lid.excited": {
+   "part": "lid",
+   "channels": [
+    "lo"
+   ],
+   "anim": "excited"
+  },
+  "fxout.excited": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es"
+   ],
+   "anim": "excited"
+  },
+  "brow.excited": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "excited"
+  },
+  "mouth.excited": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mw"
+   ],
+   "anim": "excited"
+  },
+  "eye.thinking": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "gx",
+    "gy"
+   ],
+   "anim": "thinking"
+  },
+  "lid.thinking": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "thinking"
+  },
+  "fxout.thinking": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es",
+    "ea"
+   ],
+   "anim": "thinking"
+  },
+  "brow.thinking": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "thinking"
+  },
+  "mouth.thinking": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "thinking"
+  },
+  "eye.confused": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx",
+    "gy"
+   ],
+   "anim": "confused"
+  },
+  "lid.confused": {
+   "part": "lid",
+   "channels": [
+    "la"
+   ],
+   "anim": "confused"
+  },
+  "fxout.confused": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es",
+    "ea"
+   ],
+   "anim": "confused"
+  },
+  "brow.confused": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "confused"
+  },
+  "mouth.confused": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "confused"
+  },
+  "eye.surprised": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy"
+   ],
+   "anim": "surprised"
+  },
+  "brow.surprised": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "surprised"
+  },
+  "mouth.surprised": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "surprised"
+  },
+  "eye.scared": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx",
+    "gy",
+    "c"
+   ],
+   "anim": "scared"
+  },
+  "fxout.scared": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "ea"
+   ],
+   "anim": "scared"
+  },
+  "brow.scared": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "scared"
+  },
+  "mouth.scared": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "scared"
+  },
+  "eye.angry": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gx",
+    "gy",
+    "c"
+   ],
+   "anim": "angry"
+  },
+  "lid.angry": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "angry"
+  },
+  "brow.angry": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "angry"
+  },
+  "mouth.angry": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "angry"
+  },
+  "eye.grumpy": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gx",
+    "gy"
+   ],
+   "anim": "grumpy"
+  },
+  "lid.grumpy": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "grumpy"
+  },
+  "brow.grumpy": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "grumpy"
+  },
+  "mouth.grumpy": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "grumpy"
+  },
+  "eye.sad": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "sad"
+  },
+  "lid.sad": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "sad"
+  },
+  "brow.sad": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "sad"
+  },
+  "mouth.sad": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "sad"
+  },
+  "eye.crying": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "crying"
+  },
+  "lid.crying": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la",
+    "lo"
+   ],
+   "anim": "crying"
+  },
+  "fxout.crying": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "ea"
+   ],
+   "anim": "crying"
+  },
+  "brow.crying": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt",
+    "ba"
+   ],
+   "anim": "crying"
+  },
+  "mouth.crying": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mw"
+   ],
+   "anim": "crying"
+  },
+  "eye.sick": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gx",
+    "gy",
+    "c"
+   ],
+   "anim": "sick"
+  },
+  "lid.sick": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "la"
+   ],
+   "anim": "sick"
+  },
+  "fxout.sick": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "ea"
+   ],
+   "anim": "sick"
+  },
+  "brow.sick": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt"
+   ],
+   "anim": "sick"
+  },
+  "mouth.sick": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "sick"
+  },
+  "eye.low_battery": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "low_battery"
+  },
+  "lid.low_battery": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "low_battery"
+  },
+  "brow.low_battery": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt"
+   ],
+   "anim": "low_battery"
+  },
+  "mouth.low_battery": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "low_battery"
+  },
+  "eye.sleepy": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "sleepy"
+  },
+  "lid.sleepy": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "sleepy"
+  },
+  "fxout.sleepy": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es",
+    "ea"
+   ],
+   "anim": "sleepy"
+  },
+  "brow.sleepy": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "sleepy"
+  },
+  "mouth.sleepy": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "sleepy"
+  },
+  "eye.sleeping": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "sleeping"
+  },
+  "lid.sleeping": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "sleeping"
+  },
+  "fxout.sleeping": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es",
+    "ea"
+   ],
+   "anim": "sleeping"
+  },
+  "brow.sleeping": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "sleeping"
+  },
+  "mouth.sleeping": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "sleeping"
+  },
+  "eye.snooze": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "snooze"
+  },
+  "lid.snooze": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "snooze"
+  },
+  "fxout.snooze": {
+   "part": "fxout",
+   "channels": [
+    "ek",
+    "es",
+    "ea"
+   ],
+   "anim": "snooze"
+  },
+  "brow.snooze": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "snooze"
+  },
+  "mouth.snooze": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "snooze"
+  },
+  "eye.yawn": {
+   "part": "eye",
+   "channels": [
+    "sy"
+   ],
+   "anim": "yawn"
+  },
+  "lid.yawn": {
+   "part": "lid",
+   "channels": [
+    "o",
+    "lo"
+   ],
+   "anim": "yawn"
+  },
+  "brow.yawn": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "yawn"
+  },
+  "mouth.yawn": {
+   "part": "mouth",
+   "channels": [
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "yawn"
+  },
+  "eye.wake": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "wake"
+  },
+  "lid.wake": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "wake"
+  },
+  "brow.wake": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "wake"
+  },
+  "mouth.wake": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "wake"
+  },
+  "eye.listening": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "sy",
+    "gy"
+   ],
+   "anim": "listening"
+  },
+  "brow.listening": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "listening"
+  },
+  "mouth.listening": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "listening"
+  },
+  "eye.speaking": {
+   "part": "eye",
+   "channels": [
+    "gy"
+   ],
+   "anim": "speaking"
+  },
+  "brow.speaking": {
+   "part": "brow",
+   "channels": [
+    "bl"
+   ],
+   "anim": "speaking"
+  },
+  "eye.quiet": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gy",
+    "c"
+   ],
+   "anim": "quiet"
+  },
+  "lid.quiet": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "quiet"
+  },
+  "brow.quiet": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "quiet"
+  },
+  "mouth.quiet": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "quiet"
+  },
+  "eye.bored": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "gx",
+    "gy"
+   ],
+   "anim": "bored"
+  },
+  "lid.bored": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "bored"
+  },
+  "brow.bored": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "ba"
+   ],
+   "anim": "bored"
+  },
+  "mouth.bored": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mw"
+   ],
+   "anim": "bored"
+  },
+  "eye.groove": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gx"
+   ],
+   "anim": "groove"
+  },
+  "mouth.groove": {
+   "part": "mouth",
+   "channels": [
+    "mb"
+   ],
+   "anim": "groove"
+  },
+  "eye.silly": {
+   "part": "eye",
+   "channels": [
+    "sx",
+    "gx",
+    "gy"
+   ],
+   "anim": "silly"
+  },
+  "lid.silly": {
+   "part": "lid",
+   "channels": [
+    "o"
+   ],
+   "anim": "silly"
+  },
+  "mouth.silly": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mw"
+   ],
+   "anim": "silly"
+  },
+  "eye.dizzy": {
+   "part": "eye",
+   "channels": [
+    "sy",
+    "gx",
+    "gy",
+    "c"
+   ],
+   "anim": "dizzy"
+  },
+  "fxin.dizzy": {
+   "part": "fxin",
+   "channels": [
+    "gl",
+    "js"
+   ],
+   "anim": "dizzy"
+  },
+  "brow.dizzy": {
+   "part": "brow",
+   "channels": [
+    "bt"
+   ],
+   "anim": "dizzy"
+  },
+  "mouth.dizzy": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "dizzy"
+  },
+  "eye.x_eyes": {
+   "part": "eye",
+   "channels": [
+    "gx",
+    "c"
+   ],
+   "anim": "x_eyes"
+  },
+  "fxin.x_eyes": {
+   "part": "fxin",
+   "channels": [
+    "gl",
+    "js"
+   ],
+   "anim": "x_eyes"
+  },
+  "brow.x_eyes": {
+   "part": "brow",
+   "channels": [
+    "bl",
+    "bt"
+   ],
+   "anim": "x_eyes"
+  },
+  "mouth.x_eyes": {
+   "part": "mouth",
+   "channels": [
+    "mb",
+    "mo",
+    "mr",
+    "mw"
+   ],
+   "anim": "x_eyes"
+  }
+ },
+ "animations": [
+  {
+   "id": "idle",
+   "title": "Idle",
+   "kind": "loop",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink"
+   ],
+   "state": "neutral, nothing else set",
+   "purpose": "Alive but quiet. The face seen most of the day: round pebble eyes, a soft arch brow, a small smile.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 3200,
+     "e": "hush",
+     "gx": 22,
+     "gy": -6,
+     "sy": 1012
+    },
+    {
+     "t": 6400,
+     "e": "hush",
+     "gx": 0,
+     "gy": 0,
+     "sy": 1000
+    }
+   ],
+   "period": 6400,
+   "blend": "From any state the outgoing values ease to the first key over 280 ms (glide).",
+   "support": "existing",
+   "group": "Idle and blink",
+   "presets": [
+    "eye.idle"
+   ]
+  },
+  {
+   "id": "idle_tall",
+   "title": "Idle, tall bars",
+   "kind": "loop",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink"
+   ],
+   "state": "idle pose variant (poses rotate about every 30 s)",
+   "purpose": "The same eye part stretched into tall bars (width 82 percent, height 116 percent). Shows that a pose is only parameters.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide",
+     "sx": 820,
+     "sy": 1160,
+     "mb": 0.2,
+     "mw": 800
+    },
+    {
+     "t": 3500,
+     "e": "hush",
+     "sy": 1175,
+     "gx": 18
+    },
+    {
+     "t": 7000,
+     "e": "hush",
+     "sy": 1160,
+     "gx": 0
+    }
+   ],
+   "period": 7000,
+   "blend": "Eases in over 400 ms (hush).",
+   "support": "new",
+   "group": "Idle and blink",
+   "presets": [
+    "eye.idle_tall",
+    "mouth.idle_tall"
+   ]
+  },
+  {
+   "id": "idle_wide",
+   "title": "Idle, wide",
+   "kind": "loop",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink"
+   ],
+   "state": "idle pose variant",
+   "purpose": "Wide, low eyes (width 118 percent, height 84 percent): a calm, content look.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide",
+     "sx": 1180,
+     "sy": 840,
+     "mb": 0.4,
+     "ba": 0.2
+    },
+    {
+     "t": 3800,
+     "e": "hush",
+     "sx": 1190,
+     "gx": -16
+    },
+    {
+     "t": 7600,
+     "e": "hush",
+     "sx": 1180,
+     "gx": 0
+    }
+   ],
+   "period": 7600,
+   "blend": "Eases in over 400 ms (hush).",
+   "support": "new",
+   "group": "Idle and blink",
+   "presets": [
+    "eye.idle_wide",
+    "brow.idle_wide",
+    "mouth.idle_wide"
+   ]
+  },
+  {
+   "id": "blink",
+   "title": "Blink",
+   "kind": "once",
+   "overlays": [],
+   "state": "the blink scheduler; a one-shot on a pat",
+   "purpose": "A single asymmetric blink: quick close, short hold, slower settle open. The upper lid does 70 percent of the travel and the lower lid 30 percent.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 70,
+     "e": "snap",
+     "o": 0,
+     "sx": 1040
+    },
+    {
+     "t": 110,
+     "e": "hush"
+    },
+    {
+     "t": 240,
+     "e": "settle",
+     "o": 1,
+     "sx": 1000
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Layered on top of the running state (acts on `o` and `sx` only).",
+   "support": "existing",
+   "group": "Idle and blink",
+   "presets": [
+    "eye.blink",
+    "lid.blink"
+   ]
+  },
+  {
+   "id": "blink_double",
+   "title": "Double blink",
+   "kind": "once",
+   "overlays": [],
+   "state": "about 1 blink in 6; on wake-word accept",
+   "purpose": "Two quick blinks. Reads as \"yes?\" with no other movement.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 60,
+     "e": "snap",
+     "o": 0
+    },
+    {
+     "t": 100,
+     "e": "hush"
+    },
+    {
+     "t": 170,
+     "e": "glide",
+     "o": 0.9
+    },
+    {
+     "t": 230,
+     "e": "hush"
+    },
+    {
+     "t": 285,
+     "e": "snap",
+     "o": 0
+    },
+    {
+     "t": 320,
+     "e": "hush"
+    },
+    {
+     "t": 440,
+     "e": "settle",
+     "o": 1
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Same layering as Blink.",
+   "support": "new",
+   "group": "Idle and blink",
+   "presets": [
+    "lid.blink_double"
+   ]
+  },
+  {
+   "id": "look_left",
+   "title": "Look left",
+   "kind": "once",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "a sound or a person on the left; also the host gaze command",
+   "purpose": "A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 220,
+     "e": "snap",
+     "gx": -100
+    },
+    {
+     "t": 1220,
+     "e": "hush"
+    },
+    {
+     "t": 1580,
+     "e": "settle",
+     "gx": 0
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Starts from the current gaze, returns with a small overshoot (settle).",
+   "support": "partial",
+   "group": "Looking",
+   "presets": [
+    "eye.look_left"
+   ]
+  },
+  {
+   "id": "look_right",
+   "title": "Look right",
+   "kind": "once",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "a sound or a person on the right; also the host gaze command",
+   "purpose": "A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 220,
+     "e": "snap",
+     "gx": 100
+    },
+    {
+     "t": 1220,
+     "e": "hush"
+    },
+    {
+     "t": 1580,
+     "e": "settle",
+     "gx": 0
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Starts from the current gaze, returns with a small overshoot (settle).",
+   "support": "partial",
+   "group": "Looking",
+   "presets": [
+    "eye.look_right"
+   ]
+  },
+  {
+   "id": "look_up",
+   "title": "Look up",
+   "kind": "once",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "a tap on the head, or a person taller than the camera view; also the host gaze command",
+   "purpose": "A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 220,
+     "e": "snap",
+     "gx": 0,
+     "gy": -100
+    },
+    {
+     "t": 1220,
+     "e": "hush"
+    },
+    {
+     "t": 1580,
+     "e": "settle",
+     "gx": 0,
+     "gy": 0
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Starts from the current gaze, returns with a small overshoot (settle).",
+   "support": "partial",
+   "group": "Looking",
+   "presets": [
+    "eye.look_up"
+   ]
+  },
+  {
+   "id": "look_down",
+   "title": "Look down",
+   "kind": "once",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "an object on the desk, or a person seated low; also the host gaze command",
+   "purpose": "A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 220,
+     "e": "snap",
+     "gx": 0,
+     "gy": 100
+    },
+    {
+     "t": 1220,
+     "e": "hush"
+    },
+    {
+     "t": 1580,
+     "e": "settle",
+     "gx": 0,
+     "gy": 0
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Starts from the current gaze, returns with a small overshoot (settle).",
+   "support": "partial",
+   "group": "Looking",
+   "presets": [
+    "eye.look_down"
+   ]
+  },
+  {
+   "id": "look_around",
+   "title": "Look around",
+   "kind": "loop",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "idle for more than 20 s with nobody seen",
+   "purpose": "A slow scan: left, right, down, home.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 500,
+     "e": "snap",
+     "gx": -100,
+     "gy": -8
+    },
+    {
+     "t": 1500,
+     "e": "hush"
+    },
+    {
+     "t": 2100,
+     "e": "glide",
+     "gx": 100,
+     "gy": -20
+    },
+    {
+     "t": 3100,
+     "e": "hush"
+    },
+    {
+     "t": 3550,
+     "e": "glide",
+     "gx": 0,
+     "gy": 80
+    },
+    {
+     "t": 4300,
+     "e": "hush"
+    },
+    {
+     "t": 4900,
+     "e": "settle",
+     "gx": 0,
+     "gy": 0
+    },
+    {
+     "t": 6000,
+     "e": "hush"
+    }
+   ],
+   "period": 6000,
+   "blend": "Starts from the current gaze.",
+   "support": "partial",
+   "group": "Looking",
+   "presets": [
+    "eye.look_around"
+   ]
+  },
+  {
+   "id": "side_look",
+   "title": "Side look",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a question the brain doubts; a person who stands too long",
+   "purpose": "Suspicious side glance: gaze hard to one side, both upper lids half, one brow up, flat mouth.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 260,
+     "e": "settle",
+     "gx": 100,
+     "gy": -6,
+     "o": 0.72,
+     "la": 6,
+     "L": {
+      "bl": -0.3,
+      "bt": 8
+     },
+     "R": {
+      "bl": 0.7,
+      "ba": 0.6
+     },
+     "mb": -0.1,
+     "mw": 700
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1500,
+     "e": "hush",
+     "gx": 92
+    },
+    {
+     "t": 3000,
+     "e": "hush",
+     "gx": 100
+    }
+   ],
+   "period": 3000,
+   "blend": "In 260 ms (settle).",
+   "support": "new",
+   "group": "Looking",
+   "presets": [
+    "eye.side_look",
+    "lid.side_look",
+    "brow.side_look",
+    "mouth.side_look"
+   ]
+  },
+  {
+   "id": "happy",
+   "title": "Happy arcs",
+   "kind": "hold",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink"
+   ],
+   "state": "emotion happy (1), reaction happy",
+   "purpose": "The lower lid lifts into a crescent (the eyes smile: ^ ^), warm tint, blush fades in, brows lift with a soft arch, wide smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 240,
+     "e": "settle",
+     "lo": 0.88,
+     "sy": 1000,
+     "sx": 1030,
+     "c": "eye_warm",
+     "ck": 0.8,
+     "mb": 0.9,
+     "mw": 1100,
+     "bl": 0.35,
+     "ba": 0.6,
+     "gy": -4
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "sy": 1015,
+     "ck": 1
+    },
+    {
+     "t": 1800,
+     "e": "hush",
+     "sy": 1000,
+     "ck": 0.8
+    }
+   ],
+   "period": 1800,
+   "blend": "In 240 ms (settle).",
+   "support": "partial",
+   "group": "Happy and love",
+   "presets": [
+    "eye.happy",
+    "lid.happy",
+    "brow.happy",
+    "cheek.happy",
+    "mouth.happy"
+   ]
+  },
+  {
+   "id": "laugh",
+   "title": "Laugh",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "emotion laughing, reaction laughing",
+   "purpose": "Happy crescent plus a 2.5 Hz shake in height and a 2 px bounce; the mouth opens into a wide D.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 180,
+     "e": "snap",
+     "lo": 0.92,
+     "sy": 1000,
+     "sx": 1040,
+     "c": "eye_warm",
+     "ck": 1,
+     "mb": 1,
+     "mo": 0.8,
+     "mw": 1100,
+     "bl": 0.5,
+     "ba": 0.7
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 100,
+     "e": "hush",
+     "sy": 960,
+     "gy": -8,
+     "mo": 0.55
+    },
+    {
+     "t": 200,
+     "e": "hush",
+     "sy": 1010,
+     "gy": 2,
+     "mo": 0.85
+    },
+    {
+     "t": 300,
+     "e": "hush",
+     "sy": 960,
+     "gy": -8,
+     "mo": 0.55
+    },
+    {
+     "t": 400,
+     "e": "hush",
+     "sy": 1010,
+     "gy": 2,
+     "mo": 0.85
+    }
+   ],
+   "period": 400,
+   "blend": "In 180 ms (snap).",
+   "support": "partial",
+   "group": "Happy and love",
+   "presets": [
+    "eye.laugh",
+    "lid.laugh",
+    "brow.laugh",
+    "cheek.laugh",
+    "mouth.laugh"
+   ]
+  },
+  {
+   "id": "love",
+   "title": "Love (heart eyes)",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "emotion love, reaction love",
+   "purpose": "Special effect: each eye shows a heart that beats at 1.5 Hz; warm tint, blush on, a soft smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 300,
+     "e": "settle",
+     "gl": "heart",
+     "js": 1900,
+     "sy": 970,
+     "c": "eye",
+     "ck": 1,
+     "mb": 0.9,
+     "mw": 900,
+     "bl": 0.3,
+     "ba": 0.6
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 330,
+     "e": "hush",
+     "js": 2150
+    },
+    {
+     "t": 660,
+     "e": "hush",
+     "js": 1900
+    }
+   ],
+   "period": 660,
+   "blend": "In 300 ms (settle). The inner effect swaps at the midpoint of the blend.",
+   "support": "partial",
+   "group": "Happy and love",
+   "presets": [
+    "eye.love",
+    "fxin.love",
+    "brow.love",
+    "cheek.love",
+    "mouth.love"
+   ]
+  },
+  {
+   "id": "starstruck",
+   "title": "Star-struck",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a new person recognized, a gift, a game won",
+   "purpose": "Special effect: each eye holds a rounded star that pulses; outer sparkles twinkle; wide open smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 200,
+     "e": "snap",
+     "gl": "star",
+     "js": 1500,
+     "sx": 1100,
+     "sy": 1100,
+     "c": "eye_warm",
+     "ek": "sparkle",
+     "es": 900,
+     "mb": 0.9,
+     "mo": 0.5,
+     "mw": 1000,
+     "bl": 0.7,
+     "ba": 0.8
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 450,
+     "e": "hush",
+     "js": 1720
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "js": 1500
+    }
+   ],
+   "period": 900,
+   "blend": "In 200 ms (snap).",
+   "support": "new",
+   "group": "Happy and love",
+   "presets": [
+    "eye.starstruck",
+    "fxin.starstruck",
+    "fxout.starstruck",
+    "brow.starstruck",
+    "mouth.starstruck"
+   ]
+  },
+  {
+   "id": "wink",
+   "title": "Wink",
+   "kind": "once",
+   "overlays": [
+    "drift",
+    "breathe"
+   ],
+   "state": "reaction wink, dance wink flag, a long press",
+   "purpose": "The right eye closes into a crescent for 600 ms with a blush lift; the left eye widens slightly.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 130,
+     "e": "snap",
+     "R": {
+      "o": 0.04,
+      "lo": 0.9,
+      "ck": 1,
+      "bl": -0.3
+     },
+     "L": {
+      "sy": 1040,
+      "bl": 0.4
+     },
+     "mb": 0.8,
+     "mw": 1000
+    },
+    {
+     "t": 750,
+     "e": "hush"
+    },
+    {
+     "t": 950,
+     "e": "settle",
+     "R": {
+      "o": 1,
+      "lo": 0,
+      "ck": 0,
+      "bl": 0
+     },
+     "L": {
+      "sy": 1000,
+      "bl": 0
+     },
+     "mb": 0.25
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Layered over the current state for 950 ms, then it hands back.",
+   "support": "existing",
+   "group": "Happy and love",
+   "presets": [
+    "eye.wink",
+    "lid.wink",
+    "brow.wink",
+    "cheek.wink",
+    "mouth.wink"
+   ]
+  },
+  {
+   "id": "proud",
+   "title": "Proud",
+   "kind": "hold",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "a task finished, a game won against the robot",
+   "purpose": "Chin up: gaze lifts, upper lids half, lower lid up a little, brows lifted, a wide smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 320,
+     "e": "settle",
+     "gy": -30,
+     "o": 0.78,
+     "lo": 0.2,
+     "c": "eye_warm",
+     "ck": 0.6,
+     "bl": 0.5,
+     "ba": 0.7,
+     "R": {
+      "bl": 0.7
+     },
+     "mb": 0.65,
+     "mw": 950
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1500,
+     "e": "hush",
+     "gy": -26
+    },
+    {
+     "t": 3000,
+     "e": "hush",
+     "gy": -30
+    }
+   ],
+   "period": 3000,
+   "blend": "In 320 ms (settle).",
+   "support": "new",
+   "group": "Happy and love",
+   "presets": [
+    "eye.proud",
+    "lid.proud",
+    "brow.proud",
+    "cheek.proud",
+    "mouth.proud"
+   ]
+  },
+  {
+   "id": "shy",
+   "title": "Shy",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a compliment, a stranger looks long",
+   "purpose": "Gaze drops to one side, eyes a little smaller, strong blush, brows tilt up at the inner end, a small smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 360,
+     "e": "settle",
+     "gx": -60,
+     "gy": 50,
+     "sx": 930,
+     "sy": 940,
+     "c": "eye_warm",
+     "ck": 1,
+     "bl": 0.3,
+     "bt": -8,
+     "mb": 0.4,
+     "mw": 450
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "gx": -20,
+     "gy": 40
+    },
+    {
+     "t": 1800,
+     "e": "hush",
+     "gx": -60,
+     "gy": 50
+    }
+   ],
+   "period": 1800,
+   "blend": "In 360 ms (settle).",
+   "support": "new",
+   "group": "Happy and love",
+   "presets": [
+    "eye.shy",
+    "brow.shy",
+    "cheek.shy",
+    "mouth.shy"
+   ]
+  },
+  {
+   "id": "excited",
+   "title": "Excited (dance face)",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "dance word excited",
+   "purpose": "Wide eyes, a 3 Hz bounce, outer sparkles, a big open smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 120,
+     "e": "snap",
+     "sx": 1100,
+     "sy": 1120,
+     "c": "eye_warm",
+     "lo": 0.15,
+     "ek": "sparkle",
+     "es": 800,
+     "mb": 0.9,
+     "mo": 0.5,
+     "mw": 1050,
+     "bl": 0.6,
+     "ba": 0.7
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 160,
+     "e": "hush",
+     "gy": -10
+    },
+    {
+     "t": 330,
+     "e": "hush",
+     "gy": 2
+    }
+   ],
+   "period": 330,
+   "blend": "In 120 ms (snap).",
+   "support": "partial",
+   "group": "Happy and love",
+   "presets": [
+    "eye.excited",
+    "lid.excited",
+    "fxout.excited",
+    "brow.excited",
+    "mouth.excited"
+   ]
+  },
+  {
+   "id": "thinking",
+   "title": "Thinking (question mark)",
+   "kind": "hold",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "thinking (brain turn running)",
+   "purpose": "Gaze up and to the side, the right lid half, the right brow up; a question mark floats beside the eye.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 320,
+     "e": "settle",
+     "gx": -70,
+     "gy": -70,
+     "sx": 980,
+     "R": {
+      "la": -8,
+      "o": 0.9,
+      "bl": 0.8,
+      "ba": 0.6
+     },
+     "L": {
+      "bl": -0.1,
+      "bt": 4
+     },
+     "mb": 0.0,
+     "mw": 600,
+     "ek": "question",
+     "ea": 1,
+     "es": 1000
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "gx": -58,
+     "gy": -66
+    },
+    {
+     "t": 1800,
+     "e": "hush",
+     "gx": -70,
+     "gy": -70
+    }
+   ],
+   "period": 1800,
+   "blend": "In 320 ms (settle); the question mark fades in over the same time.",
+   "support": "partial",
+   "group": "Thinking and surprise",
+   "presets": [
+    "eye.thinking",
+    "lid.thinking",
+    "fxout.thinking",
+    "brow.thinking",
+    "mouth.thinking"
+   ]
+  },
+  {
+   "id": "confused",
+   "title": "Confused",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a request the brain could not parse",
+   "purpose": "Mismatched eyes (left small and low, right big), brows opposed, a flat off-center mouth, a small question mark.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 300,
+     "e": "settle",
+     "gx": -30,
+     "gy": -30,
+     "L": {
+      "sx": 940,
+      "sy": 880,
+      "la": 6,
+      "bl": -0.4,
+      "bt": 12
+     },
+     "R": {
+      "sx": 1080,
+      "sy": 1100,
+      "la": -6,
+      "bl": 0.8,
+      "bt": -6,
+      "ba": 0.6
+     },
+     "mb": -0.15,
+     "mw": 520,
+     "ek": "question",
+     "es": 800,
+     "ea": 1
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 800,
+     "e": "hush",
+     "gx": -36
+    },
+    {
+     "t": 1600,
+     "e": "hush",
+     "gx": -30
+    }
+   ],
+   "period": 1600,
+   "blend": "In 300 ms (settle).",
+   "support": "new",
+   "group": "Thinking and surprise",
+   "presets": [
+    "eye.confused",
+    "lid.confused",
+    "fxout.confused",
+    "brow.confused",
+    "mouth.confused"
+   ]
+  },
+  {
+   "id": "surprised",
+   "title": "Surprised",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "emotion surprised, shocked; a sudden touch or loud sound",
+   "purpose": "Eyes pop wide and tall in 90 ms and settle back 6 percent with overshoot; brows jump; mouth becomes a small round O.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 90,
+     "e": "snap",
+     "sx": 1160,
+     "sy": 1200,
+     "gy": -12,
+     "bl": 1,
+     "ba": 0.8,
+     "mb": 0,
+     "mo": 0.7,
+     "mr": 0.9,
+     "mw": 520
+    },
+    {
+     "t": 300,
+     "e": "settle",
+     "sx": 1110,
+     "sy": 1140
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1400,
+     "e": "hush",
+     "sy": 1150
+    },
+    {
+     "t": 2800,
+     "e": "hush",
+     "sy": 1140
+    }
+   ],
+   "period": 2800,
+   "blend": "A hard cut: 90 ms snap, the shortest blend in the set.",
+   "support": "partial",
+   "group": "Thinking and surprise",
+   "presets": [
+    "eye.surprised",
+    "brow.surprised",
+    "mouth.surprised"
+   ]
+  },
+  {
+   "id": "scared",
+   "title": "Scared",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a loud bang, being picked up fast, a fall",
+   "purpose": "Narrow tall eyes, cool tint, brows high with the inner ends up, a trembling gaze, a sweat drop, a small wavering mouth.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 110,
+     "e": "snap",
+     "sx": 900,
+     "sy": 1120,
+     "gy": -10,
+     "c": "eye_cool",
+     "bl": 0.9,
+     "bt": -12,
+     "ba": 0.3,
+     "mb": -0.4,
+     "mo": 0.3,
+     "mr": 0.2,
+     "mw": 800,
+     "ek": "sweat",
+     "ea": 1
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 60,
+     "e": "hush",
+     "gx": 7
+    },
+    {
+     "t": 120,
+     "e": "hush",
+     "gx": -7
+    },
+    {
+     "t": 180,
+     "e": "hush",
+     "gx": 7
+    },
+    {
+     "t": 240,
+     "e": "hush",
+     "gx": 0
+    }
+   ],
+   "period": 240,
+   "blend": "In 110 ms (snap).",
+   "support": "new",
+   "group": "Thinking and surprise",
+   "presets": [
+    "eye.scared",
+    "fxout.scared",
+    "brow.scared",
+    "mouth.scared"
+   ]
+  },
+  {
+   "id": "angry",
+   "title": "Angry",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "emotion angry (4)",
+   "purpose": "Inner lid corners drop hard, eyes narrow, warm red tint, brows slant down to the middle, a flat frown.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 150,
+     "e": "snap",
+     "la": 22,
+     "o": 0.7,
+     "sy": 900,
+     "sx": 1050,
+     "c": "eye_hot",
+     "gx": 0,
+     "gy": 6,
+     "bl": -0.5,
+     "bt": 16,
+     "ba": -0.1,
+     "mb": -0.5,
+     "mw": 850
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1500,
+     "e": "hush",
+     "sx": 1060
+    },
+    {
+     "t": 3000,
+     "e": "hush",
+     "sx": 1050
+    }
+   ],
+   "period": 3000,
+   "blend": "In 150 ms (snap).",
+   "support": "partial",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.angry",
+    "lid.angry",
+    "brow.angry",
+    "mouth.angry"
+   ]
+  },
+  {
+   "id": "grumpy",
+   "title": "Grumpy",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a repeated request, low mood setting",
+   "purpose": "A mild anger: both upper lids half down and slightly slanted, brows low and flat, gaze slightly down, a small frown.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 420,
+     "e": "glide",
+     "la": 10,
+     "o": 0.6,
+     "sy": 940,
+     "gy": 14,
+     "bl": -0.4,
+     "bt": 8,
+     "ba": 0,
+     "mb": -0.35,
+     "mw": 700
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 2200,
+     "e": "hush",
+     "gx": 14
+    },
+    {
+     "t": 4400,
+     "e": "hush",
+     "gx": 0
+    }
+   ],
+   "period": 4400,
+   "blend": "In 420 ms (glide).",
+   "support": "new",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.grumpy",
+    "lid.grumpy",
+    "brow.grumpy",
+    "mouth.grumpy"
+   ]
+  },
+  {
+   "id": "sad",
+   "title": "Sad",
+   "kind": "hold",
+   "overlays": [
+    "breathe",
+    "blink"
+   ],
+   "state": "emotion sad (3)",
+   "purpose": "Upper lids slant outward-down, eyes droop and shrink, gaze falls, tint cools, brows tilt up at the inner end, a downturned mouth.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 420,
+     "e": "glide",
+     "la": -14,
+     "o": 0.78,
+     "sy": 960,
+     "gy": 40,
+     "c": "eye_cool",
+     "bl": 0.5,
+     "bt": -14,
+     "ba": 0.1,
+     "mb": -0.7,
+     "mw": 800
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1600,
+     "e": "hush",
+     "gy": 44
+    },
+    {
+     "t": 3200,
+     "e": "hush",
+     "gy": 40
+    }
+   ],
+   "period": 3200,
+   "blend": "In 420 ms (glide), slower than the happy ones on purpose.",
+   "support": "partial",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.sad",
+    "lid.sad",
+    "brow.sad",
+    "mouth.sad"
+   ]
+  },
+  {
+   "id": "crying",
+   "title": "Crying (tear)",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "emotion sad held for more than 20 s; a dropped game",
+   "purpose": "Sad plus a tear that forms under the eye, falls and starts again; eyes squint a little; the mouth trembles.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 420,
+     "e": "glide",
+     "la": -14,
+     "o": 0.6,
+     "lo": 0.2,
+     "sy": 940,
+     "gy": 36,
+     "c": "eye_cool",
+     "bl": 0.5,
+     "bt": -14,
+     "ba": 0.1,
+     "mb": -0.8,
+     "mo": 0.3,
+     "mw": 800,
+     "ek": "tear",
+     "ea": 1
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 350,
+     "e": "hush",
+     "mo": 0.15,
+     "sy": 930
+    },
+    {
+     "t": 700,
+     "e": "hush",
+     "mo": 0.3,
+     "sy": 940
+    }
+   ],
+   "period": 700,
+   "blend": "In 420 ms (glide); the tear starts when the eyes have settled.",
+   "support": "new",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.crying",
+    "lid.crying",
+    "fxout.crying",
+    "brow.crying",
+    "mouth.crying"
+   ]
+  },
+  {
+   "id": "sick",
+   "title": "Sick",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "low-power fault state, overheating",
+   "purpose": "Cool tint, droopy eyes, brows tilt up at the inner end, a wavering mouth, one sweat drop, a slow sway.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 500,
+     "e": "glide",
+     "o": 0.65,
+     "la": -6,
+     "gy": 30,
+     "sy": 950,
+     "c": "eye_cool",
+     "bl": 0.3,
+     "bt": -10,
+     "mb": -0.5,
+     "mw": 650,
+     "ek": "sweat",
+     "ea": 0.85
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 700,
+     "e": "hush",
+     "gx": 12,
+     "mb": -0.2
+    },
+    {
+     "t": 1400,
+     "e": "hush",
+     "gx": 0,
+     "mb": -0.5
+    },
+    {
+     "t": 2100,
+     "e": "hush",
+     "gx": -12,
+     "mb": -0.2
+    },
+    {
+     "t": 2800,
+     "e": "hush",
+     "gx": 0,
+     "mb": -0.5
+    }
+   ],
+   "period": 2800,
+   "blend": "In 500 ms (glide).",
+   "support": "new",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.sick",
+    "lid.sick",
+    "fxout.sick",
+    "brow.sick",
+    "mouth.sick"
+   ]
+  },
+  {
+   "id": "low_battery",
+   "title": "Low battery",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "battery low (host or unit power report)",
+   "purpose": "Lids half down, tint dims, gaze to the floor, one slow blink every 8 s. Cheaper than idle because nothing else moves.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "o": 0.6,
+     "gy": 36,
+     "c": "eye_dim",
+     "sy": 980,
+     "mb": -0.3,
+     "mw": 800,
+     "bl": -0.2,
+     "bt": -8
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 4000,
+     "e": "hush",
+     "sy": 990
+    },
+    {
+     "t": 7200,
+     "e": "snap",
+     "o": 0.0
+    },
+    {
+     "t": 7350,
+     "e": "hush"
+    },
+    {
+     "t": 7700,
+     "e": "settle",
+     "o": 0.6
+    },
+    {
+     "t": 8000,
+     "e": "hush",
+     "sy": 980
+    }
+   ],
+   "period": 8000,
+   "blend": "In 900 ms (hush), slow on purpose.",
+   "support": "partial",
+   "group": "Anger and sadness",
+   "presets": [
+    "eye.low_battery",
+    "lid.low_battery",
+    "brow.low_battery",
+    "mouth.low_battery"
+   ]
+  },
+  {
+   "id": "sleepy",
+   "title": "Sleepy (zz marks)",
+   "kind": "loop",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "emotion sleepy (5), tired (7)",
+   "purpose": "The nod-off loop: lids sink, rise with a jerk, sink again; small z marks beside the face; the mouth is a tiny flat line and yawns once per loop.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide",
+     "o": 0.55,
+     "sy": 980,
+     "gy": 24,
+     "c": "eye_dim",
+     "bl": -0.3,
+     "ba": 0.1,
+     "mb": 0,
+     "mw": 500,
+     "ek": "z",
+     "es": 700,
+     "ea": 0.75
+    },
+    {
+     "t": 1500,
+     "e": "hush",
+     "o": 0.3,
+     "gy": 34
+    },
+    {
+     "t": 1900,
+     "e": "snap",
+     "o": 0.7,
+     "gy": 18
+    },
+    {
+     "t": 2300,
+     "e": "hush",
+     "o": 0.5,
+     "gy": 26
+    },
+    {
+     "t": 3300,
+     "e": "hush",
+     "o": 0.25,
+     "gy": 36
+    },
+    {
+     "t": 3700,
+     "e": "hush",
+     "o": 0.3,
+     "mo": 0.8,
+     "mr": 0.7,
+     "mw": 650
+    },
+    {
+     "t": 4300,
+     "e": "hush",
+     "o": 0.5,
+     "mo": 0,
+     "mr": 0,
+     "mw": 500
+    },
+    {
+     "t": 5000,
+     "e": "hush",
+     "o": 0.55,
+     "gy": 24
+    }
+   ],
+   "period": 5000,
+   "blend": "In from awake over 500 ms (hush).",
+   "support": "existing",
+   "group": "Sleep",
+   "presets": [
+    "eye.sleepy",
+    "lid.sleepy",
+    "fxout.sleepy",
+    "brow.sleepy",
+    "mouth.sleepy"
+   ]
+  },
+  {
+   "id": "sleeping",
+   "title": "Sleeping (floating z)",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "emotion sleeping (9), closing (8)",
+   "purpose": "Lids shut as two soft arcs, dim tint, slow breathing; a z floats up and fades, three at a time.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 700,
+     "e": "hush",
+     "o": 0,
+     "sy": 1000,
+     "c": "eye_dim",
+     "gy": 20,
+     "bl": 0,
+     "ba": 0.3,
+     "mb": 0.1,
+     "mw": 500,
+     "ek": "z",
+     "es": 1000,
+     "ea": 1
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 2200,
+     "e": "hush",
+     "sy": 1040
+    },
+    {
+     "t": 4400,
+     "e": "hush",
+     "sy": 1000
+    }
+   ],
+   "period": 4400,
+   "blend": "In 700 ms (hush).",
+   "support": "existing",
+   "group": "Sleep",
+   "presets": [
+    "eye.sleeping",
+    "lid.sleeping",
+    "fxout.sleeping",
+    "brow.sleeping",
+    "mouth.sleeping"
+   ]
+  },
+  {
+   "id": "snooze",
+   "title": "Snooze (bubble)",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "sleeping for more than 10 minutes",
+   "purpose": "Closed arcs with a sleep bubble that grows and pops, again and again.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "ea": 0
+    },
+    {
+     "t": 700,
+     "e": "hush",
+     "o": 0,
+     "c": "eye_dim",
+     "gy": 20,
+     "bl": 0,
+     "ba": 0.3,
+     "mb": 0.05,
+     "mw": 450,
+     "ek": "bubble",
+     "es": 1000,
+     "ea": 1
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 2500,
+     "e": "hush",
+     "sy": 1040
+    },
+    {
+     "t": 5000,
+     "e": "hush",
+     "sy": 1000
+    }
+   ],
+   "period": 5000,
+   "blend": "In 700 ms (hush).",
+   "support": "partial",
+   "group": "Sleep",
+   "presets": [
+    "eye.snooze",
+    "lid.snooze",
+    "fxout.snooze",
+    "brow.snooze",
+    "mouth.snooze"
+   ]
+  },
+  {
+   "id": "yawn",
+   "title": "Yawn",
+   "kind": "once",
+   "overlays": [],
+   "state": "tired state, every few minutes",
+   "purpose": "Lids squeeze into arcs while the mouth opens wide and round, then both release.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 500,
+     "e": "hush",
+     "o": 0.3,
+     "lo": 0.3,
+     "sy": 960,
+     "mo": 0.9,
+     "mr": 0.7,
+     "mw": 650,
+     "bl": 0.3,
+     "ba": 0.6
+    },
+    {
+     "t": 1500,
+     "e": "hush"
+    },
+    {
+     "t": 2100,
+     "e": "settle",
+     "o": 1,
+     "lo": 0,
+     "sy": 1000,
+     "mo": 0,
+     "mr": 0,
+     "mw": 1000,
+     "bl": 0,
+     "ba": 0.3
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Layered over tired or idle; returns to the state under it.",
+   "support": "partial",
+   "group": "Sleep",
+   "presets": [
+    "eye.yawn",
+    "lid.yawn",
+    "brow.yawn",
+    "mouth.yawn"
+   ]
+  },
+  {
+   "id": "wake",
+   "title": "Wake",
+   "kind": "once",
+   "overlays": [],
+   "state": "wake word while sleeping or sleepy; first screen after boot",
+   "purpose": "A waking stretch: one slow rise to half, a stretch (eyes widen, a small yawn), a blink, full open.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide",
+     "o": 0,
+     "c": "eye_dim",
+     "sy": 1000,
+     "mb": 0.1,
+     "mw": 500,
+     "bl": -0.5,
+     "ba": 0
+    },
+    {
+     "t": 500,
+     "e": "hush",
+     "o": 0.35,
+     "gy": 26,
+     "mo": 0.7,
+     "mr": 0.7,
+     "mw": 650
+    },
+    {
+     "t": 900,
+     "e": "hush",
+     "o": 0.3
+    },
+    {
+     "t": 1100,
+     "e": "glide",
+     "o": 1,
+     "sx": 1050,
+     "sy": 1090,
+     "gy": -8,
+     "c": "eye",
+     "mo": 0,
+     "mr": 0,
+     "mw": 1000,
+     "mb": 0.25,
+     "bl": 0.3,
+     "ba": 0.4
+    },
+    {
+     "t": 1350,
+     "e": "settle",
+     "sx": 1000,
+     "sy": 1000,
+     "gy": 0,
+     "bl": 0,
+     "ba": 0.3
+    },
+    {
+     "t": 1500,
+     "e": "hush"
+    },
+    {
+     "t": 1580,
+     "e": "snap",
+     "o": 0
+    },
+    {
+     "t": 1700,
+     "e": "settle",
+     "o": 1
+    }
+   ],
+   "loop": [],
+   "period": 0,
+   "blend": "Starts from the shut pose; ends on idle values, so idle takes over with no blend.",
+   "support": "existing",
+   "group": "Sleep",
+   "presets": [
+    "eye.wake",
+    "lid.wake",
+    "brow.wake",
+    "mouth.wake"
+   ]
+  },
+  {
+   "id": "listening",
+   "title": "Listening",
+   "kind": "hold",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink"
+   ],
+   "state": "listen detect (wake word heard), until the person stops",
+   "purpose": "Lean in: eyes grow 6 percent wide and 8 percent tall, gaze lifts a little, brows lift, the mouth stays a small smile.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 260,
+     "e": "settle",
+     "sx": 1060,
+     "sy": 1080,
+     "gy": -14,
+     "bl": 0.35,
+     "ba": 0.5,
+     "mb": 0.2,
+     "mw": 800
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1800,
+     "e": "hush",
+     "sy": 1092
+    },
+    {
+     "t": 3600,
+     "e": "hush",
+     "sy": 1080
+    }
+   ],
+   "period": 3600,
+   "blend": "In 260 ms (settle) from whatever was showing.",
+   "support": "new",
+   "group": "States",
+   "presets": [
+    "eye.listening",
+    "brow.listening",
+    "mouth.listening"
+   ]
+  },
+  {
+   "id": "speaking",
+   "title": "Speaking",
+   "kind": "loop",
+   "overlays": [
+    "drift",
+    "breathe",
+    "blink",
+    "voice"
+   ],
+   "state": "speaking (voice level from the host)",
+   "purpose": "The emotion stays. The mouth runs through five shapes (closed, small, mid, wide, round) with the voice level; the eyes pulse up to 3 percent in height; brows bob slightly.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 400,
+     "e": "hush",
+     "gy": -4,
+     "bl": 0.12
+    },
+    {
+     "t": 800,
+     "e": "hush",
+     "gy": 0,
+     "bl": 0
+    }
+   ],
+   "period": 800,
+   "blend": "A layer over the current emotion preset: the `voice` overlay adds to `sy`, `mo`, `mr` and `mw`.",
+   "support": "partial",
+   "group": "States",
+   "presets": [
+    "eye.speaking",
+    "brow.speaking"
+   ]
+  },
+  {
+   "id": "quiet",
+   "title": "Quiet (muted or camera off)",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "microphone muted, camera off, quiet hours",
+   "purpose": "Lowered lids and a sealed flat mouth: a calm \"not listening\" look that people can read from across the room.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 500,
+     "e": "hush",
+     "o": 0.3,
+     "gy": 30,
+     "c": "eye_dim",
+     "bl": -0.4,
+     "ba": 0,
+     "mb": 0,
+     "mw": 500
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 3000,
+     "e": "hush",
+     "sy": 1015
+    },
+    {
+     "t": 6000,
+     "e": "hush",
+     "sy": 1000
+    }
+   ],
+   "period": 6000,
+   "blend": "In 500 ms (hush).",
+   "support": "existing",
+   "group": "States",
+   "presets": [
+    "eye.quiet",
+    "lid.quiet",
+    "brow.quiet",
+    "mouth.quiet"
+   ]
+  },
+  {
+   "id": "bored",
+   "title": "Bored (flat lines)",
+   "kind": "hold",
+   "overlays": [
+    "breathe"
+   ],
+   "state": "nothing happened for 10 minutes while awake",
+   "purpose": "Eyes thin to flat lines, brows low, a flat mouth, the gaze rolls slowly side to side.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 500,
+     "e": "hush",
+     "o": 0.14,
+     "sx": 1100,
+     "gy": 6,
+     "bl": -0.3,
+     "ba": 0,
+     "mb": -0.05,
+     "mw": 500
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 2000,
+     "e": "hush",
+     "gx": 30
+    },
+    {
+     "t": 4000,
+     "e": "hush",
+     "gx": -30
+    },
+    {
+     "t": 6000,
+     "e": "hush",
+     "gx": 0
+    }
+   ],
+   "period": 6000,
+   "blend": "In 500 ms (hush).",
+   "support": "new",
+   "group": "States",
+   "presets": [
+    "eye.bored",
+    "lid.bored",
+    "brow.bored",
+    "mouth.bored"
+   ]
+  },
+  {
+   "id": "groove",
+   "title": "Dance groove",
+   "kind": "loop",
+   "overlays": [
+    "blink"
+   ],
+   "state": "a dance is playing (beat clock from the dance session)",
+   "purpose": "On each beat both eyes squash down 6 percent and the gaze steps to the other side; the smile widens on the beat.",
+   "intro": [],
+   "loop": [
+    {
+     "t": 0,
+     "e": "snap",
+     "sy": 940,
+     "gx": -60,
+     "mb": 0.7
+    },
+    {
+     "t": 250,
+     "e": "settle",
+     "sy": 1000,
+     "mb": 0.4
+    },
+    {
+     "t": 500,
+     "e": "snap",
+     "sy": 940,
+     "gx": 60,
+     "mb": 0.7
+    },
+    {
+     "t": 750,
+     "e": "settle",
+     "sy": 1000,
+     "mb": 0.4
+    },
+    {
+     "t": 1000,
+     "e": "snap",
+     "sy": 940,
+     "gx": -60,
+     "mb": 0.7
+    }
+   ],
+   "period": 1000,
+   "blend": "Beat-locked: the period scales to the beat (shown at 120 bpm).",
+   "support": "partial",
+   "group": "States",
+   "presets": [
+    "eye.groove",
+    "mouth.groove"
+   ]
+  },
+  {
+   "id": "silly",
+   "title": "Silly (dance face)",
+   "kind": "hold",
+   "overlays": [
+    "blink"
+   ],
+   "state": "dance word silly",
+   "purpose": "Eyes drift toward each other (cross-eyed) with a wobble, one lid half, a wide open mouth.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 240,
+     "e": "settle",
+     "L": {
+      "gx": 70
+     },
+     "R": {
+      "gx": -70,
+      "o": 0.7
+     },
+     "sx": 1040,
+     "mb": 0.6,
+     "mo": 0.5,
+     "mw": 900
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 300,
+     "e": "hush",
+     "gy": -6,
+     "L": {
+      "gx": 60
+     },
+     "R": {
+      "gx": -60
+     }
+    },
+    {
+     "t": 600,
+     "e": "hush",
+     "gy": 4,
+     "L": {
+      "gx": 70
+     },
+     "R": {
+      "gx": -70
+     }
+    }
+   ],
+   "period": 600,
+   "blend": "In 240 ms (settle).",
+   "support": "partial",
+   "group": "States",
+   "presets": [
+    "eye.silly",
+    "lid.silly",
+    "mouth.silly"
+   ]
+  },
+  {
+   "id": "dizzy",
+   "title": "Dizzy (spirals)",
+   "kind": "hold",
+   "overlays": [],
+   "state": "picked up and shaken, bumped in the accelerometer game",
+   "purpose": "Special effect: spirals turn in opposite directions inside the eyes; the eyes drift in small circles and wobble in height.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 260,
+     "e": "glide",
+     "gl": "swirl",
+     "js": 2400,
+     "c": "eye_cool",
+     "mb": -0.2,
+     "mo": 0.25,
+     "mr": 0.6,
+     "mw": 700,
+     "bt": -6
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 500,
+     "e": "hush",
+     "gx": 40,
+     "gy": -20,
+     "sy": 1050
+    },
+    {
+     "t": 1000,
+     "e": "hush",
+     "gx": 0,
+     "gy": -40,
+     "sy": 980
+    },
+    {
+     "t": 1500,
+     "e": "hush",
+     "gx": -40,
+     "gy": -20,
+     "sy": 1050
+    },
+    {
+     "t": 2000,
+     "e": "hush",
+     "gx": 0,
+     "gy": 0,
+     "sy": 980
+    }
+   ],
+   "period": 2000,
+   "blend": "In 260 ms (glide). The spin angle is a procedural overlay of the inner effect part, not a key.",
+   "support": "new",
+   "group": "Special effects",
+   "presets": [
+    "eye.dizzy",
+    "fxin.dizzy",
+    "brow.dizzy",
+    "mouth.dizzy"
+   ]
+  },
+  {
+   "id": "x_eyes",
+   "title": "X eyes",
+   "kind": "hold",
+   "overlays": [],
+   "state": "tipped over, hardware fault, a crash",
+   "purpose": "Special effect: a bold X in each eye, dim tint, brows slightly tilted, a small wavy mouth, a slow sway.",
+   "intro": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 160,
+     "e": "snap",
+     "gl": "x",
+     "js": 1300,
+     "c": "eye_dim",
+     "bl": -0.2,
+     "bt": -8,
+     "mb": -0.3,
+     "mo": 0.2,
+     "mr": 0.4,
+     "mw": 650
+    }
+   ],
+   "loop": [
+    {
+     "t": 0,
+     "e": "glide"
+    },
+    {
+     "t": 1000,
+     "e": "hush",
+     "gx": 10
+    },
+    {
+     "t": 2000,
+     "e": "hush",
+     "gx": 0
+    }
+   ],
+   "period": 2000,
+   "blend": "In 160 ms (snap).",
+   "support": "new",
+   "group": "Special effects",
+   "presets": [
+    "eye.x_eyes",
+    "fxin.x_eyes",
+    "brow.x_eyes",
+    "mouth.x_eyes"
+   ]
+  }
+ ],
+ "recipes": {
+  "twin-eyes": {
+   "name": "twin-eyes",
+   "title": "Twin Eyes",
+   "palette": "dusk",
+   "ids": {
+    "eyes": "eye.pebble",
+    "brows": "none",
+    "mouth": "none",
+    "nose": "none",
+    "top": "none",
+    "glasses": "none",
+    "cheeks": "none",
+    "hat": "none",
+    "facial": "none",
+    "ears": "none",
+    "neck": "none",
+    "phones": "none",
+    "head": "none (full-screen)",
+    "props": "none"
+   },
+   "eye_params": {
+    "w": 64,
+    "h": 84,
+    "n": 3.0,
+    "egg": 0.08,
+    "spacing": 124
+   },
+   "extras_default": {
+    "brows": false,
+    "cheeks": false,
+    "mouth": false
+   },
+   "sublayers": {
+    "lid_upper": "lid.upper",
+    "lid_lower": "lid.lower"
+   }
+  },
+  "bramble": {
+   "name": "bramble",
+   "title": "Bramble (second face from the same parts)",
+   "palette": "moss",
+   "ids": {
+    "eyes": "eye.pebble",
+    "brows": "brow.arc",
+    "mouth": "mouth.curve",
+    "nose": "none",
+    "top": "none",
+    "glasses": "none",
+    "cheeks": "cheek.blush",
+    "hat": "none",
+    "facial": "none",
+    "ears": "none",
+    "neck": "none",
+    "phones": "none",
+    "head": "none (full-screen)",
+    "props": "none"
+   },
+   "eye_params": {
+    "w": 58,
+    "h": 70,
+    "n": 2.4,
+    "egg": 0.02,
+    "spacing": 108
+   },
+   "extras_default": {
+    "brows": true,
+    "cheeks": true,
+    "mouth": true
+   },
+   "sublayers": {
+    "lid_upper": "lid.upper",
+    "lid_lower": "lid.lower"
+   }
+  }
+ },
+ "palettes": {
+  "dusk": {
+   "names": [
+    "bg",
+    "band",
+    "eye",
+    "eye_dim",
+    "eye_warm",
+    "eye_cool",
+    "eye_hot",
+    "rim",
+    "glint",
+    "glint_soft",
+    "brow",
+    "cheek",
+    "mouth",
+    "mouth_in",
+    "prop",
+    "prop_alt",
+    "ink"
+   ],
+   "hex": [
+    "14101f",
+    "1d1730",
+    "f2c14e",
+    "8a6b2a",
+    "ff9a5c",
+    "8fb7ff",
+    "ff6b4a",
+    "ffe9a8",
+    "fff7e0",
+    "ffe2a0",
+    "e9d9ff",
+    "ff7a90",
+    "ffcf8a",
+    "3a1f2e",
+    "8fb7ff",
+    "ff5d73",
+    "0a0812"
+   ],
+   "rgb565": [
+    4227,
+    6310,
+    62985,
+    35653,
+    64715,
+    36287,
+    64329,
+    65365,
+    65468,
+    65300,
+    61151,
+    64466,
+    65137,
+    14565,
+    36287,
+    64238,
+    2114
+   ]
+  },
+  "moss": {
+   "names": [
+    "bg",
+    "band",
+    "eye",
+    "eye_dim",
+    "eye_warm",
+    "eye_cool",
+    "eye_hot",
+    "rim",
+    "glint",
+    "glint_soft",
+    "brow",
+    "cheek",
+    "mouth",
+    "mouth_in",
+    "prop",
+    "prop_alt",
+    "ink"
+   ],
+   "hex": [
+    "0f1a14",
+    "15261c",
+    "b8e07a",
+    "5d7a3a",
+    "f0d86a",
+    "7fd1b9",
+    "ff8a5a",
+    "e6f5b8",
+    "f6ffe0",
+    "d9f0a8",
+    "cfe8c0",
+    "ff9a8a",
+    "f0c88a",
+    "2a1a1a",
+    "7fd1b9",
+    "ff8a5a",
+    "08100b"
+   ],
+   "rgb565": [
+    2242,
+    4387,
+    48911,
+    23495,
+    63181,
+    32407,
+    64587,
+    59319,
+    63484,
+    57237,
+    53080,
+    64721,
+    63057,
+    10435,
+    32407,
+    64587,
+    2177
+   ]
+  }
+ }
+}

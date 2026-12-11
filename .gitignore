@@ -1,0 +1,16 @@
+.runs/
+data-scratch/
+node_modules/
+__pycache__/
+*.pyc
+build/
+sdkconfig.old
+.DS_Store
+/site/
+*.actual.png
+
+# model beside the maker's pictures: third-party images, made locally by render_previews.py
+docs/dev/model-previews/compare-*.png
+
+# third-party files the host downloads on first use (flasher/esp-web-tools.PIN); never committed
+host/maipai_body/_download/

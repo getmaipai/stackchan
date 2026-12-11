@@ -1,0 +1,48 @@
+# Intent: A dev-image-only tool, self.bench.door_test, asks the motion door (MA02) whether one source tag may move the head, under the real gates or under a gate mask (listening, speaking, carried, battery, and the rest), and can issue one no-op head move through the real door. It answers the verdict, the plain reason and the refused counter, so the refusal path is exercised on the robot without a person. Compiled only with CONFIG_MAIPAI_DEV_CAPTURE (never in a shipped image).
+# Placement: unit (dev tool on the robot)
+# Upstream: none (patches MA01 and MA02 carry the code around it)
+# Check after a flash: python3 scripts/door-check.py prints one line per source and gate and ends with 'door check: PASS'.
+diff --git a/firmware/main/hal/maipai_motion_limit.cc b/firmware/main/hal/maipai_motion_limit.cc
+index 6ec74fe..338a68a 100644
+--- a/firmware/main/hal/maipai_motion_limit.cc
++++ b/firmware/main/hal/maipai_motion_limit.cc
+@@ -337,6 +337,39 @@ void maipai_motion_register_tools()
+                     snprintf(out, sizeof(out), "{\"ok\":true,\"level_ref_deg10\":%d}", ref);
+                     return std::string(out);
+                 });
++#if CONFIG_MAIPAI_DEV_CAPTURE
++    // Patch MA03, dev images only: try the motion door without a person. One probe (and optionally one real no-op move) as one source tag, under the
++    // real gates or under a gate mask (1 listening, 2 open turn, 4 speaking, 8 carried, 16 battery, 32 servo rest, 64 brownout, 128 full quiet, 256 night).
++    mcp.AddTool("self.bench.door_test", "Dev only: ask the motion door whether one source may move the head. source 0 safe, 1 user, 2 dance, 3 game, 4 seek, 5 pet, 6 gesture, 7 speak, 8 idle. gates -1 uses the real gates, 0 or more tests that mask. move 1 also issues a no-op head move as that source. Answers {ok, source, verdict, reason, refused, gates}.",
++                PropertyList({Property("source", kPropertyTypeInteger, 1, 0, 8), Property("gates", kPropertyTypeInteger, -1, -1, 511),
++                              Property("move", kPropertyTypeInteger, 0, 0, 1)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    ensure();
++                    const uint8_t src = static_cast<uint8_t>(properties["source"].value<int>());
++                    const int mask    = properties["gates"].value<int>();
++                    const marb_t saved = s_marb;
++                    s_marb.gates = mask >= 0 ? static_cast<uint32_t>(mask) : gates_now();
++                    const uint32_t used_gates = s_marb.gates;
++                    const marb_verdict_t v = marb_allow(&s_marb, src, 0, now_ms());
++                    char why[96] = "";
++                    if (v != MV_MOVED) say_why(why, sizeof(why), src, v);
++                    s_marb = saved;
++                    if (v != MV_MOVED) s_marb.refused[src]++;
++                    bool moved = false;
++                    if (properties["move"].value<int>() == 1 && mask < 0) {
++                        MotionSource scope(src);
++                        auto& yaw = GetStackChan().motion().yawServo();
++                        const bool held = maipai_motion_hold();  // the real door, as a servo command meets it
++                        if (!held) yaw.moveWithSpeed(yaw.getCurrentAngle(), 100);
++                        moved = !held;
++                    }
++                    char out[360];
++                    snprintf(out, sizeof(out), "{\"ok\":true,\"source\":\"%s\",\"verdict\":\"%s\",\"reason\":\"%s\",\"refused\":%u,\"gates\":%u,\"moved\":%s}",
++                             kSrcName[src], v == MV_MOVED ? "allowed" : (v == MV_BUSY ? "busy" : "gated"), why, static_cast<unsigned>(s_marb.refused[src]),
++                             static_cast<unsigned>(used_gates), moved ? "true" : "false");
++                    return std::string(out);
++                });
++#endif
+ #if CONFIG_MAIPAI_FACE_BENCH
+     // Bench builds only: force the readings (-1 releases): carried 0 or 1, usb 0 or 1, level 0 to 100.
+     mcp.AddTool("self.motion.force", "Bench only: force the carried flag, the cable, the charge and the orientation band (0 upright, 1 tilted, 2 side, 3 inverted, 4 unknown; -1 releases each). Answers {ok}.",

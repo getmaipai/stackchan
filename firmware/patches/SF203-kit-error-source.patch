@@ -1,0 +1,123 @@
+# Intent: Show the kit error frame for fatal unit errors and sustained network or Home link loss, then clear it on recovery.
+# Placement: unit (kit face, body half).
+# Upstream: firmware/main/hal/maipai_kitface_core.h and stackchan_display.cc of this tree.
+# Check after a flash: fatal errors show the kit error frame; network and Home loss show it after 10 seconds and recovery clears it.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -23,6 +23,16 @@
+ };
+ 
+ static inline int mkf_frame_by_name(const char* name) { return mem_frame_by_name(name); }
++
++/* DeviceState values come from xiaozhi-esp32/main/device_state.h. A fatal error
++ * is immediate; a sustained Wi-Fi or Home link loss is shown after 10 seconds. */
++#define MKF_DEVICE_STATE_FATAL_ERROR 11
++#define MKF_LINK_ERROR_DELAY_MS 60000
++static inline int mkf_error_from_state(int device_state, int net_lost_ms, int host_lost_ms)
++{
++    if (device_state == MKF_DEVICE_STATE_FATAL_ERROR) return 1;
++    return (net_lost_ms >= MKF_LINK_ERROR_DELAY_MS || host_lost_ms >= MKF_LINK_ERROR_DELAY_MS) ? 1 : 0;
++}
+ 
+ typedef struct {
+     int emotion;
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -35,6 +35,7 @@
+ #include <hal/maipai_timers.h>
+ #include <hal/maipai_face.h>
+ #include <hal/maipai_kitface.h>
++#include <hal/maipai_kitface_core.h>
+ #include <hal/maipai_react.h>
+ #include <hal/maipai_more.h>
+ #include <hal/maipai_mood.h>
+@@ -91,6 +92,41 @@
+ // The hub link look as the banner row last showed it (0 up, 1 connecting, 2 offline, 3 waiting for approval): the strip's Wi-Fi
+ // glyph reads it (patch N01).
+ static int s_banner_link = 0;
++#endif
++
++namespace {
++uint32_t s_kit_net_lost_since = 0;
++uint32_t s_kit_host_lost_since = 0;
++
++int kit_lost_for_ms(bool lost, uint32_t& since, uint32_t now)
++{
++    if (!lost) {
++        since = 0;
++        return 0;
++    }
++    if (since == 0) {
++        since = now;
++        return 0;
++    }
++    const uint32_t elapsed = now - since;
++    return elapsed > 0x7fffffffu ? 0x7fffffff : static_cast<int>(elapsed);
++}
++
++void update_kit_error_state(int host_link_look, bool activation_error_status = false)
++{
++    wifi_ap_record_t ap{};
++    const bool net_up = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
++    const uint32_t now = GetHAL().millis();
++    const int net_lost_ms = kit_lost_for_ms(!net_up, s_kit_net_lost_since, now);
++    const int host_lost_ms = kit_lost_for_ms(host_link_look == 2, s_kit_host_lost_since, now);
++    const int state = static_cast<int>(Application::GetInstance().GetDeviceState());
++    const bool activation_error = activation_error_status &&
++                                  (state == kDeviceStateStarting || state == kDeviceStateActivating);
++    maipai_kitface_set_error(mkf_error_from_state(state, net_lost_ms, host_lost_ms) || activation_error);
++}
++}  // namespace
++
++#if CONFIG_MAIPAI_BANNER_ROW
+ 
+ // Every 2 s, from the banner's LVGL timer: the gauges the strip needs. Battery and Wi-Fi glyphs show only when something is wrong.
+ void StackChanAvatarDisplay::BannerPoll(maipai_banner_status_t* st)
+@@ -111,6 +147,7 @@
+     }
+     st->hub_up   = s_banner_link != 2;
+     st->mic_live = Application::GetInstance().GetDeviceState() == kDeviceStateListening;
++    update_kit_error_state(s_banner_link);
+ }
+ #endif
+ LV_FONT_DECLARE(BUILTIN_ICON_FONT);
+@@ -638,9 +675,9 @@
+ {
+     const bool cover_cycles = cover_glyph_ != nullptr && cover_glyph_kind_ == 0;
+     const bool strip_cycles = strip_glyph_ != nullptr && link_look_ == 1;
+-    if ((cover_cycles || strip_cycles) && link_timer_ == nullptr) {
++    if ((cover_cycles || strip_cycles || link_look_ == 2) && link_timer_ == nullptr) {
+         link_timer_ = lv_timer_create(LinkTick, 350, this);
+-    } else if (!cover_cycles && !strip_cycles && link_timer_ != nullptr) {
++    } else if (!cover_cycles && !strip_cycles && link_look_ != 2 && link_timer_ != nullptr) {
+         lv_timer_delete(link_timer_);
+         link_timer_ = nullptr;
+     }
+@@ -652,6 +689,7 @@
+     if (self == nullptr) {
+         return;
+     }
++    update_kit_error_state(self->link_look_);
+     self->link_step_ = (self->link_step_ + 1) % 5;  // 0 to 4 bars lit, then around again
+     if (self->cover_glyph_ != nullptr && self->cover_glyph_kind_ == 0) {
+         link_glyph_bars(self->cover_glyph_, self->link_step_, false, true);
+@@ -741,6 +779,7 @@
+ void StackChanAvatarDisplay::SetLinkLook(int look)
+ {
+     LvglLock();
++    update_kit_error_state(look);
+     if (link_look_ != look) {
+         ESP_LOGI(TAG, "link look: %d -> %d (0 up, 1 connecting, 2 offline, 3 waiting for approval)", link_look_, look);
+         link_look_ = look;
+@@ -2433,6 +2472,7 @@
+ 
+     DisplayLockGuard lock(this);
+ 
++    update_kit_error_state(link_look_, strcmp(status, Lang::Strings::ERROR) == 0);
+     maipai_kitface_set_speaking(strcmp(status, Lang::Strings::SPEAKING) == 0);
+     maipai_kitface_set_listening(strcmp(status, Lang::Strings::LISTENING) == 0);
+     maipai_face_thinking(false);  // any status change (listening, speaking, standby) ends the thinking cue (patch F05)

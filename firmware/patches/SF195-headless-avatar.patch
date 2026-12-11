@@ -1,0 +1,713 @@
+# Intent: While the kit face owns the screen, destroy the stock eyes, mouth, extras, thinking dots and decorators and make the avatar update a no-op; rebuild them with the boot builders when the kit is cleared or a privacy cover shows.
+# Placement: unit (face provider)
+# Upstream: the files of SF191 in this tree (MIT)
+# Check after a flash: compose a kit character and read the heap report (internal largest block should rise); mute the unit and see the stock face return, unmute and see the kit face; clear the character and see the stock face.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -7,6 +7,7 @@
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
++#include "maipai_faceprov_core.h"
+ #include "maipai_rle16_core.h"
+ #include "maipai_face.h"
+ #include "maipai_privacy.h"
+@@ -65,6 +66,7 @@
+ lv_timer_t* s_timer = nullptr;
+ lv_image_dsc_t s_dsc = {};
+ mkf_blink_t s_blink = {};
++mfp_state_t s_mode = {MFP_STOCK, MFP_HOLD_TICKS, 0};  // LVGL task only
+ int s_shown = -1;
+ int s_display_index = -1;
+ bool s_hidden = true;
+@@ -78,10 +80,22 @@
+     return chan.hasAvatar() ? dynamic_cast<DefaultAvatar*>(&chan.avatar()) : nullptr;
+ }
+ 
+-void set_parts_suppressed(bool suppressed)
++// Both run on the LVGL task with the lock held (the kit timer). The kit owns the screen: the stock eyes, mouth, extras and
++// thinking dots are destroyed, and the avatar update is a no-op. The stock face is rebuilt by the avatar's own boot builders.
++void enter_kit()
+ {
+     auto* face = current_face();
+-    if (face != nullptr) face->setPartsSuppressed(suppressed);
++    if (face == nullptr) return;
++    face->setPartsSuppressed(true);
++    face->setHeadless(true);
++}
++
++void enter_stock()
++{
++    auto* face = current_face();
++    if (face == nullptr) return;
++    face->setHeadless(false);
++    face->setPartsSuppressed(false);
+ }
+ 
+ void free_frames()
+@@ -116,7 +130,8 @@
+     if (s_image != nullptr) lv_obj_set_pos(s_image, 0, 0);
+     if (s_timer != nullptr) lv_timer_set_period(s_timer, kTickMs);
+     free_display();
+-    set_parts_suppressed(false);
++    mfp_force_stock(&s_mode);
++    enter_stock();
+ }
+ 
+ void clear_on_lvgl_task()
+@@ -202,7 +217,8 @@
+         ESP_LOGI(TAG, "force ended: frame=%s hold_ms=%u", MK_ALL_FRAME_NAME[forced >= 0 ? forced : MKF_NEUTRAL], static_cast<unsigned>(s_force_ms.load()));
+     }
+ 
+-    const bool hide = maipai_privacy_bits() != 0 || maipai_timers_ringing() || maipai_face_clock_visible();
++    const bool covered = maipai_privacy_bits() != 0 || maipai_timers_ringing() || maipai_face_clock_visible();
++    const bool hide = mfp_step(&s_mode, mfp_decide(1, 0, covered)) != MFP_KIT;
+     if (hide != s_hidden) {
+         s_hidden = hide;
+         if (hide) {
+@@ -211,11 +227,11 @@
+             lv_obj_set_pos(s_image, 0, 0);
+             lv_timer_set_period(s_timer, kTickMs);
+             s_shown_frame.store(-1);
+-            set_parts_suppressed(false);
++            enter_stock();
+         } else {
+             lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
+             s_shown_frame.store(s_shown);
+-            set_parts_suppressed(true);
++            enter_kit();
+         }
+     }
+     if (hide) return;
+@@ -288,7 +304,7 @@
+         if (motion->motion != 0) { s_motion_frame = frame; lv_timer_set_period(s_timer, kMotionTickMs); }
+     }
+     if (frame == MKF_BLINK && !force_active) s_blinks.fetch_add(1);
+-    set_parts_suppressed(true);
++    enter_kit();
+ }
+ }  // namespace
+ 
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -163,7 +163,7 @@
+         lv_obj_delete(_extras);
+         _extras = nullptr;
+     }
+-    if (id == ML_X_NONE || !_zone) {
++    if (id == ML_X_NONE || !_zone || _headless) {
+         return;
+     }
+     _extras = lv_obj_create(_zone->get());
+@@ -195,6 +195,59 @@
+     ml_draw_shape_list(layer, sh, n, (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2, shownColor(), secondaryColor);
+ }
+ 
++// Patch SF195: the kit face owns the screen, so no stock face object stays alive (the RAM is the point), and the update below is a no-op.
++void DefaultAvatar::setHeadless(bool on)
++{
++    if (on == _headless) {
++        return;
++    }
++    if (on) {
++        _headless = true;
++        _decorator_pool.forEach([](Decorator* d, int) { d->requestDestroy(); });
++        _decorator_pool.cleanup();
++        for (auto*& d : _dots) {
++            if (d != nullptr) {
++                lv_obj_delete(d);
++                d = nullptr;
++            }
++        }
++        if (_extras != nullptr) {
++            lv_obj_delete(_extras);
++            _extras = nullptr;
++        }
++        if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.leftEye.get())) {
++            eye->setHeadless(true);
++        }
++        if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.rightEye.get())) {
++            eye->setHeadless(true);
++        }
++        if (auto* mouth = dynamic_cast<DefaultMouth*>(_key_elements.mouth.get())) {
++            mouth->setHeadless(true);
++        }
++        return;
++    }
++    _headless = false;
++    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.leftEye.get())) {
++        eye->setHeadless(false);
++    }
++    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.rightEye.get())) {
++        eye->setHeadless(false);
++    }
++    if (auto* mouth = dynamic_cast<DefaultMouth*>(_key_elements.mouth.get())) {
++        mouth->setHeadless(false);
++    }
++    rebuild_extras();
++    if (_thinking) {
++        build_dots();
++    }
++    if (auto* bubble = dynamic_cast<DefaultSpeechBubble*>(_key_elements.speechBubble.get())) {
++        bubble->moveToTop();
++    }
++    _last_us   = 0;
++    _drawn_rgb = -1;
++    apply_color();
++}
++
+ void DefaultAvatar::setPartsSuppressed(bool suppressed)
+ {
+     if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.leftEye.get())) {
+@@ -250,22 +303,7 @@
+     }
+     if (on) {
+         _think_start_us = esp_timer_get_time();
+-        if (_pannel) {
+-            const lv_color_t c = shownColor();
+-            for (int i = 0; i < ML_DOT_COUNT; i++) {
+-                if (_dots[i] == nullptr) {
+-                    _dots[i] = lv_obj_create(_zone->get());
+-                    lv_obj_remove_style_all(_dots[i]);
+-                    lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_CLICKABLE);  // a touch on a dot is a touch on the face
+-                    lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_SCROLLABLE);
+-                    lv_obj_set_style_radius(_dots[i], LV_RADIUS_CIRCLE, 0);
+-                    lv_obj_set_style_bg_opa(_dots[i], LV_OPA_COVER, 0);
+-                }
+-                lv_obj_set_style_bg_color(_dots[i], c, 0);
+-                lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_HIDDEN);
+-                _dot_key[i] = -1;
+-            }
+-        }
++        build_dots();
+     } else {
+         for (auto*& d : _dots) {
+             if (d != nullptr) {
+@@ -276,9 +314,34 @@
+     }
+ }
+ 
++// The three thinking dots (also the rebuild after a headless spell, when the cue is still on).
++void DefaultAvatar::build_dots()
++{
++    if (!_pannel || _headless) {
++        return;
++    }
++    const lv_color_t c = shownColor();
++    for (int i = 0; i < ML_DOT_COUNT; i++) {
++        if (_dots[i] == nullptr) {
++            _dots[i] = lv_obj_create(_zone->get());
++            lv_obj_remove_style_all(_dots[i]);
++            lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_CLICKABLE);  // a touch on a dot is a touch on the face
++            lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_SCROLLABLE);
++            lv_obj_set_style_radius(_dots[i], LV_RADIUS_CIRCLE, 0);
++            lv_obj_set_style_bg_opa(_dots[i], LV_OPA_COVER, 0);
++        }
++        lv_obj_set_style_bg_color(_dots[i], c, 0);
++        lv_obj_remove_flag(_dots[i], LV_OBJ_FLAG_HIDDEN);
++        _dot_key[i] = -1;
++    }
++}
++
+ // The frame: the elements, then the tint easing toward its target, then the dots.
+ void DefaultAvatar::update()
+ {
++    if (_headless) {  // patch SF195: the kit face draws; nothing here costs a cycle
++        return;
++    }
+     Avatar::update();
+     const int64_t now = esp_timer_get_time();
+     const float dt    = _last_us == 0 ? 0.0f : std::min(50.0f, static_cast<float>(now - _last_us) / 1000.0f);
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.h b/firmware/main/stackchan/avatar/skins/default/default.h
+--- a/firmware/main/stackchan/avatar/skins/default/default.h
++++ b/firmware/main/stackchan/avatar/skins/default/default.h
+@@ -45,6 +45,11 @@
+     void drawExtras(lv_event_t* e);
+     void setExtrasHidden(bool hidden);
+     void setPartsSuppressed(bool suppressed);
++    // Patch SF195: while the kit face owns the screen no stock face object exists. On destroys the eyes' and mouth's objects and
++    // pictures, the extras, the thinking dots and the decorators, and update() does nothing; off rebuilds them with the same builders
++    // the boot uses. Both run on the LVGL task with the lock held. The avatar keeps its state (emotion, gaze, weights, thinking).
++    void setHeadless(bool on);
++    bool headless() const { return _headless; }
+     // The low-battery look (patch X01): 0 none, 1 tired, 2 more droop. The emotion that shows it is Tired (the display picks it).
+     void setTiredLevel(int level);
+     // The gentle emotion tint (patch X01): on by default; off draws every emotion in the plain foreground colour.
+@@ -73,7 +78,9 @@
+     lv_obj_t* _dots[ML_DOT_COUNT] = {};
+     lv_obj_t* _extras = nullptr;   // patch UXF01
+     bool _extras_hidden = false;
++    bool _headless      = false;  // patch SF195
+     void rebuild_extras();
++    void build_dots();
+     int _dot_key[ML_DOT_COUNT]    = {-1, -1, -1};
+ };
+ 
+@@ -91,6 +98,8 @@
+     void setEmotion(const Emotion& emotion) override;
+     void setVisible(bool visible) override;
+     void setPictureHidden(bool hidden);
++    // Patch SF195: destroy (on) or rebuild (off) every LVGL object and picture buffer of this eye; the state stays.
++    void setHeadless(bool on);
+     void setSize(int size) override;
+     // Vision off (patch 105): the eye stays shut whatever the emotion or the blink says; the stored weight stays real.
+     void setLowered(bool lowered);
+@@ -116,6 +125,9 @@
+     float shownEyeDiameter() const { return _d_now; }
+ 
+ private:
++    void build_objects(lv_obj_t* parent);
++    void drop_objects();
++    void style_objects();
+     void layout();
+     void apply_lid();
+     void apply_shape();
+@@ -149,6 +161,8 @@
+     int _lid_cap      = 100;
+     bool _lowered     = false;
+     bool _picture_hidden = false;
++    bool _headless    = false;  // patch SF195
++    lv_obj_t* _parent = nullptr;
+     bool _is_left_eye = false;
+     int _box          = 0;
+     // Fluid motion (patch H02): what is drawn now (_s*) and when it was last stepped.
+@@ -208,6 +222,8 @@
+     // While the thinking dots show, the mouth is not drawn (the dots take its place).
+     void setSuppressed(bool suppressed);
+     void setPictureHidden(bool hidden);
++    // Patch SF195: destroy (on) or rebuild (off) the bar, the stroke and the stroke's buffers; the state stays.
++    void setHeadless(bool on);
+     // Fluid motion (patch H02): the mouth opens and closes toward its weight, or toward the loudness of the unit's voice
+     // while it speaks.
+     void _update() override;
+@@ -218,9 +234,13 @@
+     void drawCute(lv_event_t* e);
+ 
+ private:
++    void build_objects(lv_obj_t* parent);
++    void drop_objects();
+     void layout();
+     void apply_weight(int shown);
+     void apply_visibility();
++    bool _headless   = false;  // patch SF195
++    lv_obj_t* _parent = nullptr;
+     bool _started    = false;
+     int64_t _last_us = 0;
+     float _sw = 0, _sx = 0, _sy = 0, _vx = 0, _vy = 0;
+@@ -270,6 +290,8 @@
+     void setVisible(bool visible) override;
+     void setTextFont(void* font) override;
+     void setColors(lv_color_t primaryColor, lv_color_t secondaryColor);
++    // Patch SF195: after the stock eyes and mouth are rebuilt the words stay the top layer of the face zone.
++    void moveToTop() { if (_container) lv_obj_move_foreground(_container->get()); }
+ 
+ private:
+     void showPage(size_t index);
+diff --git a/firmware/main/stackchan/avatar/skins/default/eyes.cpp b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/eyes.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+@@ -267,7 +267,22 @@
+         s_lids_init = true;
+     }
+     _box = ml_eye_box((int)(ml_style(_style)->eye_d * 1.15f));
++    _parent = parent;
++    _fg     = primaryColor;
++    _bg     = secondaryColor;
++    build_objects(parent);
+ 
++    setStyle(_style);
++    _sw_eff = 100;
++    setWeight(100);
++    setRotation(0);
++}
++
++// The objects of the eye (patch SF195: the boot and the rebuild after a headless spell both come through here). _fg and _bg hold the colors.
++void DefaultEyes::build_objects(lv_obj_t* parent)
++{
++    const lv_color_t primaryColor   = _fg;
++    const lv_color_t secondaryColor = _bg;
+     _container = std::make_unique<Container>(parent);
+     _container->setRadius(0);
+     _container->setAlign(LV_ALIGN_CENTER);
+@@ -296,8 +311,6 @@
+ 
+     // The approved design (patch V10): the eye is drawn from a shape list in one object, its brow in another. The brow is made
+     // after the eye so it sits above the mask ring.
+-    _fg  = primaryColor;
+-    _bg  = secondaryColor;
+     _art = lv_obj_create(parent);
+     lv_obj_remove_style_all(_art);
+     lv_obj_remove_flag(_art, LV_OBJ_FLAG_SCROLLABLE);
+@@ -310,15 +323,16 @@
+     lv_obj_remove_flag(_brow, LV_OBJ_FLAG_CLICKABLE);
+     lv_obj_add_event_cb(
+         _brow, [](lv_event_t* e) { static_cast<DefaultEyes*>(lv_event_get_user_data(e))->drawBrow(e); }, LV_EVENT_DRAW_MAIN, this);
+-
+-    setStyle(_style);
+-    _sw_eff = 100;
+-    setWeight(100);
+-    setRotation(0);
+ }
+ 
+ DefaultEyes::~DefaultEyes()
+ {
++    drop_objects();
++}
++
++// Every LVGL object and picture buffer of the eye (patch SF195).
++void DefaultEyes::drop_objects()
++{
+     if (_art != nullptr) {
+         lv_obj_delete(_art);
+         _art = nullptr;
+@@ -331,11 +345,40 @@
+         free(_sdata);
+         _sdata = nullptr;
+     }
++    _scap         = 0;
++    _sprite_on    = false;
++    _sprite_stale = true;
+     _eyelid.reset();
+     _eye.reset();
+     _container.reset();
+ }
+ 
++// Patch SF195: off rebuilds the objects with build_objects and puts the eye back where the state says it is.
++void DefaultEyes::setHeadless(bool on)
++{
++    if (on == _headless) {
++        return;
++    }
++    if (on) {
++        _headless = true;
++        drop_objects();
++        return;
++    }
++    _headless = false;
++    build_objects(_parent);
++    _started  = false;
++    _sx       = static_cast<float>(_position.x);
++    _sy       = static_cast<float>(_position.y);
++    _vx = _vy = 0.0f;
++    _srot     = static_cast<float>(_rotation);
++    _scale    = _scale_target;
++    _sw_eff   = static_cast<float>(effective_weight());
++    style_objects();
++    _drawn_rot = _rotation;
++    _container->setRotation(_rotation);
++    setVisible(_visible);
++}
++
+ int DefaultEyes::effective_weight() const
+ {
+     int w = _weight < _lid_cap ? _weight : _lid_cap;
+@@ -351,7 +394,7 @@
+     const ml_style_t* st = ml_style(_style);
+     const int d          = (int)lroundf((float)st->eye_d * _scale);
+     _d_now               = (float)d;
+-    if (d == _drawn_d) {
++    if (d == _drawn_d || !_eye) {
+         return;
+     }
+     _drawn_d = d;
+@@ -364,6 +407,9 @@
+ // The lid edge: a straight edge across the circle, `open` percent of it showing. The lid square sits above the edge.
+ void DefaultEyes::apply_lid()
+ {
++    if (!_eyelid) {
++        return;
++    }
+     const float open  = _sw_eff < 0.0f ? 0.0f : (_sw_eff > 100.0f ? 100.0f : _sw_eff);
+     const float edge  = ml_lid_edge(_d_now, open);
+     const int side    = _box * 3;
+@@ -379,6 +425,9 @@
+ // Where the eye sits: the style's place, the eased gaze and the drift.
+ void DefaultEyes::layout()
+ {
++    if (!_container) {
++        return;
++    }
+     const ml_style_t* st = ml_style(_style);
+     int pos_x            = _is_left_eye ? -st->eye_x : st->eye_x;
+     const float fx = _eye_min_offset.x + (_sx + 100.0f) * (_eye_max_offset.x - _eye_min_offset.x) / 200.0f;
+@@ -422,6 +471,18 @@
+     _style    = (style >= 0 && style < ML_STYLE_COUNT) ? style : ML_STYLE_BIG_EYES;
+     _art_mode = !ml_style(_style)->stock_look;
+     s_spring_init = false;  // a new style starts from its own resting pose, no spring from the old size
++    if (_headless) {  // patch SF195: no objects now; the rebuild places them for this style
++        _box = ml_eye_box((int)(ml_style(_style)->eye_d * 1.15f));
++        setEmotion(static_cast<Emotion>(_emotion));
++        return;
++    }
++    style_objects();
++    setEmotion(static_cast<Emotion>(_emotion));  // the look of the emotion is the style's own
++}
++
++// The objects placed for the style (patch SF195: the part of setStyle that touches them, shared with the rebuild).
++void DefaultEyes::style_objects()
++{
+     _container->setHidden(_art_mode);
+     if (_art != nullptr) {
+         if (_art_mode) {
+@@ -443,7 +504,6 @@
+     _px = _py   = 0x7fffffff;
+     apply_shape();
+     layout();
+-    setEmotion(static_cast<Emotion>(_emotion));  // the look of the emotion is the style's own
+ }
+ 
+ void DefaultEyes::setPosition(const Vector2i& position)
+@@ -473,7 +533,9 @@
+     if (!_started) {
+         _srot      = (float)rotation;
+         _drawn_rot = rotation;
+-        _container->setRotation(rotation);
++        if (_container) {
++            _container->setRotation(rotation);
++        }
+     }
+ }
+ 
+@@ -519,7 +581,9 @@
+ {
+     if (_picture_hidden) visible = false;
+     Element::setVisible(visible);
+-    _container->setHidden(!visible || _art_mode);
++    if (_container) {
++        _container->setHidden(!visible || _art_mode);
++    }
+     if (_art != nullptr && _art_mode) {
+         lv_obj_invalidate(_art);
+         lv_obj_invalidate(_brow);
+@@ -575,8 +639,10 @@
+         box(_brow, _bsh, _nbsh, 0, 0, 60);
+     }
+     _sprite_stale = true;  // patch V23: the picture holds the colours
+-    _eye->setBgColor(primaryColor);
+-    _eyelid->setBgColor(secondaryColor);
++    if (_eye) {
++        _eye->setBgColor(primaryColor);
++        _eyelid->setBgColor(secondaryColor);
++    }
+ }
+ 
+ void DefaultEyes::setLidCap(int percent)
+@@ -591,6 +657,9 @@
+ // One eased step: the lids (blink, sleepy, closing, waking), the gaze, the tilt, the size and the drift.
+ void DefaultEyes::_update()
+ {
++    if (_headless) {  // patch SF195
++        return;
++    }
+     const int64_t now = esp_timer_get_time();
+     if (!_started) {
+         _started = true;
+diff --git a/firmware/main/stackchan/avatar/skins/default/mouth.cpp b/firmware/main/stackchan/avatar/skins/default/mouth.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/mouth.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/mouth.cpp
+@@ -40,7 +40,19 @@
+     _cur   = ML_LOOKS[ML_NEUTRAL].mouth;
+     (void)secondaryColor;
+     _t0_ms = now_ms();
++    _parent = parent;
++    build_objects(parent);
+ 
++    setStyle(_style);
++    setPosition(_position);
++    setWeight(0);
++    setRotation(0);
++}
++
++// The objects of the mouth (patch SF195: the boot and the rebuild after a headless spell both come through here). _color holds the color.
++void DefaultMouth::build_objects(lv_obj_t* parent)
++{
++    const lv_color_t primaryColor = _color;
+     _mouth = std::make_unique<Container>(parent);
+     _mouth->setAlign(LV_ALIGN_CENTER);
+     _mouth->setBorderWidth(0);
+@@ -57,22 +69,52 @@
+     lv_obj_add_event_cb(
+         _draw, [](lv_event_t* e) { static_cast<DefaultMouth*>(lv_event_get_user_data(e))->drawCute(e); }, LV_EVENT_DRAW_MAIN,
+         this);
+-
+-    setStyle(_style);
+-    setPosition(_position);
+-    setWeight(0);
+-    setRotation(0);
+ }
+ 
+ DefaultMouth::~DefaultMouth()
+ {
++    drop_objects();
++}
++
++// The bar, the stroke object and the stroke's buffers (patch SF195).
++void DefaultMouth::drop_objects()
++{
+     if (_draw != nullptr) {
+         lv_obj_delete(_draw);
+         _draw = nullptr;
+     }
+     free(_mdata);
+     free(_brush);
++    _mdata      = nullptr;
++    _brush      = nullptr;
++    _mcap       = 0;
++    _mask_on    = false;
++    _mask_stale = true;
+     _mouth.reset();
++}
++
++// Patch SF195: off rebuilds the objects with build_objects and puts the mouth back where the state says it is.
++void DefaultMouth::setHeadless(bool on)
++{
++    if (on == _headless) {
++        return;
++    }
++    if (on) {
++        _headless = true;
++        drop_objects();
++        return;
++    }
++    _headless = false;
++    build_objects(_parent);
++    _started = false;
++    _sx      = static_cast<float>(_position.x);
++    _sy      = static_cast<float>(_position.y);
++    _vx = _vy = 0.0f;
++    _sw      = _sealed ? 0.0f : static_cast<float>(_weight);
++    setStyle(_style);
++    apply_weight(static_cast<int>(_sw + 0.5f));
++    setRotation(_rotation);
++    setVisible(_visible);
+ }
+ 
+ void DefaultMouth::apply_visibility()
+@@ -80,6 +122,9 @@
+     const bool stock = ml_style(_style)->mouth == ML_MOUTH_BAR;
+     const bool cute  = ml_style(_style)->mouth == ML_MOUTH_CUTE || (ml_style(_style)->mouth == ML_MOUTH_NONE && _sealed);  // patch UX03a: a muted no-mouth face draws the shut line
+     const bool show  = _visible && !_suppressed;
++    if (!_mouth) {
++        return;
++    }
+     _mouth->setHidden(!(show && stock));
+     if (_draw != nullptr) {
+         if (show && cute) {
+@@ -137,7 +182,7 @@
+     const float fy = _mouth_min_offset.y + (_sy + 100.0f) * (_mouth_max_offset.y - _mouth_min_offset.y) / 200.0f;
+     const int x    = (stock ? _mouth_pos.x : 0) + (int)lroundf(fx) / (stock ? 1 : 2);
+     const int y    = (stock ? _mouth_pos.y : st->mouth_y) + (int)lroundf(fy) / (stock ? 1 : 2);
+-    if (x == _px && y == _py) {
++    if ((x == _px && y == _py) || !_mouth) {
+         return;
+     }
+     _px = x;
+@@ -164,6 +209,9 @@
+         return;
+     }
+     _drawn_w     = shown;
++    if (!_mouth) {
++        return;
++    }
+     auto size_x  = map_range(shown, 0, 100, _mouth_min_size.x, _mouth_max_size.x);
+     auto size_y  = map_range(shown, 0, 100, _mouth_min_size.y, _mouth_max_size.y);
+     auto radius  = map_range(shown, 0, 100, _mouth_min_radius, _mouth_max_radius);
+@@ -184,6 +232,9 @@
+ void DefaultMouth::setRotation(int rotation)
+ {
+     Element::setRotation(rotation);
++    if (!_mouth) {
++        return;
++    }
+     _mouth->setTransformPivot(_mouth->getWidth() / 2, _mouth->getHeight() / 2);
+     _mouth->setRotation(rotation);
+ }
+@@ -207,7 +258,9 @@
+ 
+ void DefaultMouth::setColors(lv_color_t primaryColor)
+ {
+-    _mouth->setBgColor(primaryColor);
++    if (_mouth) {
++        _mouth->setBgColor(primaryColor);
++    }
+     _color = primaryColor;
+     if (_draw != nullptr) {
+         lv_obj_invalidate(_draw);
+@@ -287,6 +340,9 @@
+ // the face was given. The stock bar grows as it always did; every other style eases its stroke.
+ void DefaultMouth::_update()
+ {
++    if (_headless) {  // patch SF195
++        return;
++    }
+     const int64_t now = esp_timer_get_time();
+     if (!_started) {
+         _started = true;
+diff --git a/firmware/main/hal/maipai_faceprov_core.h b/firmware/main/hal/maipai_faceprov_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_faceprov_core.h
+@@ -0,0 +1,59 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * Which face provider owns the screen: the stock face parts (eyes, brows, mouth, extras) or the kit face (one picture).
++ * Pure C99, no LVGL. The kit face owns the screen as soon as its neutral frame is ready and until it is cleared, except
++ * while a privacy state, a ringing timer or the clock covers it (the stock face is the fallback then).
++ */
++#ifndef MAIPAI_FACEPROV_CORE_H
++#define MAIPAI_FACEPROV_CORE_H
++
++typedef enum {
++    MFP_STOCK = 0,
++    MFP_KIT = 1
++} mfp_mode_t;
++
++/* Ticks (100 ms each) a stock face must have been up before the kit may take the screen back: a privacy toggle that
++ * flaps costs no more than one rebuild of the stock parts per half second. */
++#define MFP_HOLD_TICKS 5
++
++typedef struct {
++    mfp_mode_t mode;
++    int held_ticks; /* ticks since the last change, saturating */
++    unsigned changes;
++} mfp_state_t;
++
++/* The mode the inputs ask for. kit_ready: the neutral frame is composed and no clear is pending. kit_failed: the compose
++ * failed. hidden: privacy bits, a ringing timer or the clock cover the face. */
++static inline mfp_mode_t mfp_decide(int kit_ready, int kit_failed, int hidden)
++{
++    return (kit_ready && !kit_failed && !hidden) ? MFP_KIT : MFP_STOCK;
++}
++
++static inline void mfp_init(mfp_state_t* st)
++{
++    st->mode = MFP_STOCK;
++    st->held_ticks = MFP_HOLD_TICKS;
++    st->changes = 0;
++}
++
++/* One tick. Leaving the kit is at once (a privacy cover must never wait); coming back waits for the hold. Returns the mode. */
++static inline mfp_mode_t mfp_step(mfp_state_t* st, mfp_mode_t want)
++{
++    if (st->held_ticks < MFP_HOLD_TICKS) st->held_ticks++;
++    if (want == st->mode) return st->mode;
++    if (want == MFP_KIT && st->held_ticks < MFP_HOLD_TICKS) return st->mode;
++    st->mode = want;
++    st->held_ticks = 0;
++    st->changes++;
++    return st->mode;
++}
++
++/* The kit was cleared: the stock face owns the screen now, and the next compose may take it back at once. */
++static inline void mfp_force_stock(mfp_state_t* st)
++{
++    if (st->mode != MFP_STOCK) st->changes++;
++    st->mode = MFP_STOCK;
++    st->held_ticks = MFP_HOLD_TICKS;
++}
++
++#endif

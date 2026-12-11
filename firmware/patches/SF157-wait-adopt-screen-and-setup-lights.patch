@@ -1,0 +1,233 @@
+# Intent: The playground's UX36c Waiting for adoption screen (wait_adopt: title, caption, three dots, six languages) replaces the placeholder of SF155, and the UX38 setup light-bar patterns are wired to the setup screens: Connect to computer (waiting, found), Connect to Wi-Fi (waiting for the phone, phone joined or joining, join failed, joined) and Adopting (a fill that follows the four steps). Two small additions UX38 needs: hal_bridge::leds_cue_lights (the twelve-color sibling of leds_cue, same lock and shadow rule, one refresh) and maipai_camera_cue_active (true while the pink camera cue shows, so the patterns never paint over it). The patterns also stay off in full quiet and while a timer rings (the driver checks). One light timer: the screens' own 66 ms timers drive the 15 Hz tick; the lights stop with the screen. The light bar pixel order (which of the twelve is the base of each bar) is unverified on a unit: one macro, MAIPAI_UI_LIGHTS_PIXEL in maipai_ui_lights.h.
+# Placement: unit (first-run; light cues of the setup screens)
+# Upstream: UX36 and UX38 header-only patches of this tree (MIT), the light ring code of TB01 and the camera cue of T05
+# Check after a flash: plug the robot into a computer: the Waiting for adoption screen with moving dots and a slow cyan light pulse; on the Wi-Fi screen the light follows the phone join; during adoption the bars fill in four steps; a camera cue (pink) is never painted over; full quiet shows no light; look at the bars and say which pixel order is right if the fill runs the wrong way.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -8,6 +8,7 @@
+ #include "maipai_setupqr.h"
+ #include "maipai_setupqr_core.h"
+ #include "maipai_boot_ui.h"
++#include "maipai_ui_lights.h"   // patch UX38 (the light patterns) wired by SF157
+ #include <atomic>
+ #include <cstring>
+ #include <esp_log.h>
+@@ -41,8 +42,8 @@ lv_timer_t* s_timer = nullptr;
+ msq_usb_t s_usb;                         // patch SF155: is a computer on the USB port
+ bool s_forced = false;                   // bench only (self.bench.setup_state): the screen stays until "normal"
+ int s_force_wait = 0;                    // bench only: show state (b)
+-lv_obj_t* s_wait = nullptr;              // the Waiting for adoption screen (b), over the Connect to computer screen while a computer is on the port
+-lv_obj_t* s_dots[3] = {};
++uint32_t s_wait_t0 = 0;
++lv_obj_t* s_wait = nullptr;              // non-null while the Waiting for adoption screen (b) is up, over the Connect to computer screen
+ 
+ mbui::Screen s_adopt = {};               // Adopting
+ bool s_adopt_up = false;
+@@ -62,11 +63,13 @@ int language()  // the kit's order: en es fr de pt it
+     return 0;
+ }
+ 
++mbui::Screen s_wait_scr = {};            // the kit's wait_adopt screen (b)
++
+ void wait_hide()  // LVGL lock held
+ {
+-    if (s_wait) lv_obj_delete(s_wait);
++    if (s_wait && s_wait_scr.root) lv_obj_delete(s_wait_scr.root);
+     s_wait = nullptr;
+-    s_dots[0] = s_dots[1] = s_dots[2] = nullptr;
++    s_wait_scr = {};
+ }
+ 
+ void teardown()  // LVGL lock held
+@@ -75,6 +78,7 @@ void teardown()  // LVGL lock held
+     if (s_timer) lv_timer_delete(s_timer);
+     if (s_up && s_scr.root) lv_obj_delete(s_scr.root);  // the state, the QR and every object go with the root
+     s_timer = nullptr;
++    maipai_ui_lights_stop();
+     s_up = false;
+     s_scr = {};
+     s_change = false;
+@@ -82,6 +86,7 @@ void teardown()  // LVGL lock held
+ 
+ void adopt_hide()  // LVGL lock held
+ {
++    maipai_ui_lights_stop();
+     if (s_adopt_up && s_adopt.root) lv_obj_delete(s_adopt.root);
+     s_adopt_up = false;
+     s_adopt = {};
+@@ -115,39 +120,35 @@ int adopt_step()
+ 
+ void wait_show()  // LVGL lock held
+ {
+-    const int lang = language();
+-    s_wait = lv_obj_create(lv_layer_top());
+-    lv_obj_remove_style_all(s_wait);
+-    lv_obj_set_size(s_wait, 320, 240);
+-    lv_obj_set_style_bg_color(s_wait, lv_color_hex(0x0E1016), 0);
+-    lv_obj_set_style_bg_opa(s_wait, LV_OPA_COVER, 0);
+-    lv_obj_t* title = lv_label_create(s_wait);
+-    lv_label_set_text(title, msq_wait_text(lang, 0));
+-    lv_obj_set_width(title, 304);
+-    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+-    for (int i = 0; i < 3; i++) {
+-        s_dots[i] = lv_obj_create(s_wait);
+-        lv_obj_remove_style_all(s_dots[i]);
+-        lv_obj_set_size(s_dots[i], 18, 18);
+-        lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
+-        lv_obj_set_style_bg_color(s_dots[i], lv_color_white(), 0);
+-        lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_30, 0);
+-        lv_obj_align(s_dots[i], LV_ALIGN_CENTER, (i - 1) * 40, -10);
+-    }
+-    lv_obj_t* cap = lv_label_create(s_wait);
+-    lv_label_set_text(cap, msq_wait_text(lang, 1));
+-    lv_obj_set_width(cap, 296);
+-    lv_label_set_long_mode(cap, LV_LABEL_LONG_MODE_WRAP);
+-    lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
+-    lv_obj_set_style_text_font(cap, &lv_font_montserrat_14, 0);
+-    lv_obj_set_style_text_color(cap, lv_color_hex(0xB6BDCB), 0);
+-    lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -22);
++    mbui::Params prm;
++    s_wait_scr = mbui::build(lv_layer_top(), MBU_SCR_WAIT_ADOPT, language(), prm);   // the playground's wait_adopt: title, caption, three dots
++    s_wait = s_wait_scr.root;
++    s_wait_t0 = lv_tick_get();
+     ESP_LOGW(kTag, "Waiting for adoption screen shown: a computer is on the USB port");
+ }
+ 
++// The light-bar patterns (UX38) follow the setup state. Nothing paints while a timer rings, the camera cue shows or the unit is in full quiet (the driver checks).
++void lights_for_computer(bool found)
++{
++    const uint32_t now = lv_tick_get();
++    maipai_ui_lights_show(found ? MUL_ID_CONNECT_COMPUTER_FOUND : MUL_ID_CONNECT_COMPUTER_WAITING, now);
++    maipai_ui_lights_tick(now, true);
++}
++
++void lights_for_wifi()
++{
++    const uint32_t now = lv_tick_get();
++    int id = MUL_ID_WIFI_SETUP_WAITING_FOR_THE_PHONE;
++    switch (maipai_setup_state_get(nullptr, nullptr, 0, nullptr)) {
++    case 2: case 3: id = MUL_ID_WIFI_SETUP_PHONE_JOINED; break;       // phone_joined, adopted_joining
++    case 4: id = MUL_ID_WIFI_SETUP_JOIN_FAILED; break;                // adopted_wifi_failed
++    case 12: id = MUL_ID_WIFI_SETUP_JOINED_WI_FI; break;              // adopted_online
++    default: break;
++    }
++    maipai_ui_lights_show(static_cast<uint8_t>(id), now);
++    maipai_ui_lights_tick(now, true);
++}
++
+ void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+ {
+     if (!s_up) return;
+@@ -167,14 +168,14 @@ void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+         const int state = s_force_wait ? 1 : msq_usb_sample(&s_usb, usb_serial_jtag_is_connected() ? 1 : 0, lv_tick_get());
+         if (state == 1 && !s_wait) wait_show();
+         if (state == 0 && s_wait) wait_hide();
+-        if (s_wait) {  // a gentle waiting indicator: three dots take turns; still when the unit is quiet is the kit's rule (a later increment)
+-            const int on = static_cast<int>((lv_tick_elaps(s_t0) / 450) % 3);
+-            for (int i = 0; i < 3; i++) {
+-                if (s_dots[i]) lv_obj_set_style_bg_opa(s_dots[i], i == on ? LV_OPA_COVER : LV_OPA_30, 0);
+-            }
++        if (s_wait) {
++            mbui::tick(s_wait_scr, lv_tick_elaps(s_wait_t0));
++            lights_for_computer(true);
+             return;
+         }
++        lights_for_computer(false);
+     }
++    if (!computer) lights_for_wifi();
+     mbui::tick(s_scr, lv_tick_elaps(s_t0));
+ }
+ 
+@@ -204,6 +205,10 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+             s_adopt_step = step;
+             mbui::set_step(s_adopt, step, lv_tick_elaps(s_adopt_t0));
+         }
++        const int shown = step > 3 ? 3 : step;   // the light bar: four fill steps; later steps keep the last one
++        maipai_ui_lights_show(static_cast<uint8_t>(MUL_ID_ADOPTING_STEP_1_OF_4 + shown), lv_tick_get());
++        maipai_ui_lights_fill(static_cast<uint16_t>((shown + 1) * 250));
++        maipai_ui_lights_tick(lv_tick_get(), true);
+         mbui::tick(s_adopt, lv_tick_elaps(s_adopt_t0));
+     }
+ }
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -91,21 +91,6 @@ static inline int msq_usb_sample(msq_usb_t* u, int connected, unsigned now_ms)
+     return u->state;
+ }
+ 
+-/* The words of the waiting screen. lang: 0 en, 1 es, 2 fr, 3 de, 4 pt, 5 it. slot: 0 title, 1 caption. */
+-static inline const char* msq_wait_text(int lang, int slot)
+-{
+-    static const char* const t[6][2] = {
+-        {"Waiting for adoption", "Open the dashboard on your computer and press Adopt"},
+-        {"Esperando la adopción", "Abre el panel en tu computadora y pulsa Adoptar"},
+-        {"En attente d'adoption", "Ouvrez le tableau de bord sur votre ordinateur et appuyez sur Adopter"},
+-        {"Warte auf die Einrichtung", "Öffnen Sie das Dashboard auf Ihrem Computer und tippen Sie auf Adoptieren"},
+-        {"A aguardar adoção", "Abra o painel no computador e prima Adotar"},
+-        {"In attesa di adozione", "Apri la dashboard sul computer e premi Adotta"},
+-    };
+-    if (lang < 0 || lang > 5 || slot < 0 || slot > 1) return "";
+-    return t[lang][slot];
+-}
+-
+ /* The legacy first-run screens (language, name, brain, privacy) run only for a robot nobody has set up (patch SF156). A robot with an applied provisioning record, or
+  * with an adoption in progress, gets its language, name and brain route from the record and shows the Adopting screen, then the regular face: never first run, whatever
+  * the record's finish flag says. fr_done: mp_firstrun/done. rec_done: mp_prov/done. adopting: mp_prov/adopting. */
+diff --git a/firmware/main/hal/hal_io_expander.cpp b/firmware/main/hal/hal_io_expander.cpp
+--- a/firmware/main/hal/hal_io_expander.cpp
++++ b/firmware/main/hal/hal_io_expander.cpp
+@@ -135,6 +135,19 @@ void hal_bridge::leds_cue(uint8_t r, uint8_t g, uint8_t b)
+     _io_expander->refreshLeds();
+ }
+ 
++void hal_bridge::leds_cue_lights(const uint8_t rgb[12][3])
++{
++    std::lock_guard<std::recursive_mutex> rgb_lock(s_rgb_mutex);
++    if (!_io_expander || _rgb_offline) {
++        return;
++    }
++    _rgb_cue = true;
++    for (int i = 0; i < 12; i++) {
++        _io_expander->setLedColor(i, rgb[i][0], rgb[i][1], rgb[i][2]);
++    }
++    _io_expander->refreshLeds();
++}
++
+ void hal_bridge::leds_cue_off()
+ {
+     std::lock_guard<std::recursive_mutex> rgb_lock(s_rgb_mutex);
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -132,5 +132,7 @@ void leds_offline(bool on);
+ // the colours its owners asked for. Safe from any task; each call is one I2C transfer of the twelve LEDs.
+ void leds_cue(uint8_t r, uint8_t g, uint8_t b);
+ void leds_cue_off();
++// Patch SF157: the twelve-color sibling of leds_cue for the setup light patterns (UX38): one color per light, same lock and shadow rule, one refresh.
++void leds_cue_lights(const uint8_t rgb[12][3]);
+ 
+ }  // namespace hal_bridge
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -2191,6 +2191,13 @@ static void cue_build()
+     lv_obj_set_style_bg_color(lens, colour, 0);
+ }
+ 
++// Patch SF157: true while the camera cue (pink) is on, so the setup light patterns never paint over it.
++bool maipai_camera_cue_active()
++{
++    std::lock_guard<std::mutex> lock(s_cue_mutex);
++    return s_cue.shown != 0 && static_cast<uint32_t>(esp_timer_get_time() / 1000) < s_cue.until_ms;
++}
++
+ void hal_bridge::monitor_cue_begin(int hold_ms)
+ {
+     auto display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());

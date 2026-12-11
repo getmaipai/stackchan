@@ -1,0 +1,81 @@
+# Intent: PRIVACY proof. Measured on the unit 2026-11-25 (build 12533, muted through self.privacy.set): the microphone-off read-back never verified. mic_regs read "47:3f,48:ff,49:ff,4a:ff,4b:ff,4c:ff,06:07,..." and mic_off_verified stayed 0, because MaipaiMicOff demanded 0xff from every power register and register 0x47 reads 0x3f after the 0xff power-down write (its top two bits do not hold a value). The chip was powered down; the check was wrong, so a muted unit could never show "verified". Each power register now needs exactly the bits the datasheet defines for it (maipai_micoff_core.h, tested): 0x47 and 0x49 the low six, 0x48 and 0x4a the low five, 0x4b and 0x4c all eight (these two are the real power-down registers); a failed write or read still fails the check. Also: maipai_privacy_boot() writes one WARN line ("privacy boot: ran, muted=.. vision_off=.. quiet=..") so the unit's log shows the boot step ran, and the read-back result is a WARN too. With nothing muted there is no microphone to power down, so mic_off_verified is 0 by design; it only means something while the unit is muted or in full quiet.
+# Placement: unit (microphone-off check in the CoreS3 codec, privacy start-up log)
+# Verdict: REBUILD
+# Upstream: ours (patch 106), MIT.
+# Memory: image +about 300 bytes; no new task or buffer.
+# Check after a flash: mute the unit (self.privacy.set mute 1): self.privacy.get shows muted 1 and mic_off_verified 1 within a second. Unmute: muted 0, mic_off_verified 0. The unit log has "privacy boot: ran" after every boot; with a saved mute it is followed by "microphone off, read back verified".
+
+diff --git a/firmware/main/hal/maipai_privacy.cpp b/firmware/main/hal/maipai_privacy.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/maipai_privacy.cpp
++++ b/firmware/main/hal/maipai_privacy.cpp
+@@ -102,7 +102,7 @@
+         if (auto* c = codec()) {
+             const bool verified = c->MaipaiMicOff(s_regs, sizeof(s_regs));
+             s_mic_off_verified.store(verified);
+-            ESP_LOGI(TAG, "microphone off, read back %s (%s)", verified ? "verified" : "NOT verified", s_regs);
++            ESP_LOGW(TAG, "privacy: microphone off, read back %s (%s)", verified ? "verified" : "NOT verified", s_regs);  // patch PB02: a warning, so the unit log keeps it
+         }
+     } else if (was_mic_off) {
+         s_mic_off_verified.store(false);
+@@ -196,6 +196,9 @@
+ void maipai_privacy_boot()
+ {
+     const int bits = maipai_privacy_bits();
++    // Patch PB02: one warning line says the boot step ran, and what it found. With nothing muted there is no microphone to power down, so mic_off_verified stays 0 by design.
++    ESP_LOGW(TAG, "privacy boot: ran, muted=%d vision_off=%d quiet=%d%s", (bits & kPrivMute) ? 1 : 0, (bits & kPrivVision) ? 1 : 0, (bits & kPrivQuiet) ? 1 : 0,
++             (bits & (kPrivMute | kPrivQuiet)) ? "" : " (nothing to power down)");
+     if (bits == 0) {
+         return;
+     }
+diff --git a/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+index 1111111..2222222 100644
+--- a/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
++++ b/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+@@ -1,5 +1,6 @@
+ #include "cores3_audio_codec.h"
+ #include <hal/maipai_privacy.h>
++#include <hal/maipai_micoff_core.h>
+ #include <cstdio>
+ #include <cstring>
+ #include <freertos/FreeRTOS.h>
+@@ -134,7 +135,7 @@
+         if (!ok || in_codec_if_->get_reg(in_codec_if_, reg, &value) != 0) {
+             ok = false;
+             value = -1;
+-        } else if ((value & 0xff) != 0xff) {
++        } else if (!mmo_reg_is_off(reg, value)) {  // patch PB02: register 0x47 reads 0x3f when off
+             ok = false;
+         }
+         note(reg, value);
+diff --git a/firmware/main/hal/maipai_micoff_core.h b/firmware/main/hal/maipai_micoff_core.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/firmware/main/hal/maipai_micoff_core.h
+@@ -0,0 +1,25 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch PB02: what the ES7210 microphone chip must read back for the hard microphone-off to count as verified. Host test: host/tests/firmware/micoff_core_test.c.
++ * Datasheet (Everest ES7210 rev 21.0, registers 0x47 to 0x4c): 0x47 and 0x49 have reserved bits 7:6 and six low-power bits 5:0; 0x48 and 0x4a have reserved 7:5 and five
++ * low-power bits 4:0; 0x4b and 0x4c are the real power-down registers (reference, MICBIAS, PGA, ADC: all eight bits). A unit read back 47:3f after the write of 0xff; the old check
++ * demanded 0xff from reserved bits too, so mic_off_verified stayed 0 on a powered-down chip. Each register now needs exactly its defined bits set; 0x4b and 0x4c still need 0xff.
++ */
++#ifndef MAIPAI_MICOFF_CORE_H
++#define MAIPAI_MICOFF_CORE_H
++
++/* The bits of register `reg` (0x47 to 0x4c) that must read 1 after the power-down write. */
++static inline int mmo_off_mask(int reg)
++{
++    return (reg == 0x47 || reg == 0x49) ? 0x3f : (reg == 0x48 || reg == 0x4a) ? 0x1f : 0xff;
++}
++
++/* True when `value` read back from power register `reg` shows the powered-down state. */
++static inline int mmo_reg_is_off(int reg, int value)
++{
++    const int mask = mmo_off_mask(reg);
++    return (value & mask) == mask;
++}
++
++#endif

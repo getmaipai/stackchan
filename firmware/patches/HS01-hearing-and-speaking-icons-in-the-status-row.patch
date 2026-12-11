@@ -1,0 +1,436 @@
+# Intent: Two icons in the top status row (the strip at the right end, after Wi-Fi), always on, so a person sees at a glance what the robot can do: HEARING (a microphone) and SPEAKING (a speaker), three states each. Idle: an outline in the face's color. Active: the microphone filled with sound marks at its sides (listening now), the speaker with two waves that move (speaking now). Off: dim gray with an amber cross (amber, never red: red is kept for security alerts). Hearing is off, because the robot really cannot hear, while it is muted or in full quiet, while a dance runs (the servos are loud and ML02 holds the head still while it listens), while the speech-to-text engine is down (the host says so) and while the link to the host is down. Speaking is off in full quiet, at output volume zero and while the text-to-speech engine is down (the host says so); mute alone leaves the speaker on, because on this unit mute switches the microphone off. New pure rules in maipai_hearspeak_core.h (C test host/tests/firmware/hearspeak_core_test.c); the banner reads the unit's inputs every 100 ms timer step through one source function (maipai_hearspeak.cc) and draws with boxes and one line (no image, no font, no buffer). New tool self.speech.health {stt, tts, check}: the host reports the engines, the unit keeps the report 10 minutes and then assumes they work. The flag enum of the banner gains MB_FLAG_HEAR and MB_FLAG_SPEAK (banner_table.json follows).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc, maipai_banner.h, maipai_banner_core.h (ours, N01, NX05), hal_mcp.cpp (tool registration), maipai_privacy.h (106), maipai_dance_session.h (SF51)
+# Check after a flash: the top row shows a microphone and a speaker at its right end, both outlined. Say the wake word: the microphone fills and shows sound marks while listening; while the unit talks the speaker shows waves that move. Mute from the sheet: the microphone is dim and crossed out, the speaker stays. Full quiet or volume 0: the speaker is crossed out. Start a dance: the microphone is crossed out until it ends. self.speech.health {"stt":false,"tts":true}: the microphone is crossed out; {"stt":true,"tts":true} clears it. Largest free internal block stays at or above 24576 bytes (the memory gate); the icons are about ten small LVGL objects and one line.
+# Kconfig: none (under CONFIG_MAIPAI_BANNER_ROW)
+
+diff --git a/firmware/main/hal/maipai_banner_core.h b/firmware/main/hal/maipai_banner_core.h
+--- a/firmware/main/hal/maipai_banner_core.h
++++ b/firmware/main/hal/maipai_banner_core.h
+@@ -72,7 +72,8 @@
+ };
+ enum { MB_TAG_NONE = 0, MB_TAG_CAPTION, MB_TAG_VOLUME, MB_TAG_SAY, MB_TAG_CUE, MB_TAG_FIND, MB_TAG_LINK, MB_TAG_GAME, MB_TAG_STATUS /* patch UI04: heard, listening, thinking */, MB_TAG_DEGRADED /* patch SF97: a part needs the owner (host) */ };
+ /* Patch NX05: MB_FLAG_FACE (a face was seen, shown only while the status icons setting is on) sits next to the mic glyph. */
+-enum { MB_FLAG_MIC = 0, MB_FLAG_FACE, MB_FLAG_CAMERA, MB_FLAG_REMOTE, MB_FLAG_BATTERY, MB_FLAG_WIFI, MB_FLAG_COUNT };
++/* Patch HS01: MB_FLAG_HEAR and MB_FLAG_SPEAK are always on (the three-state hearing and speaking icons, maipai_hearspeak_core.h); they sit at the right end, after Wi-Fi. */
++enum { MB_FLAG_MIC = 0, MB_FLAG_FACE, MB_FLAG_CAMERA, MB_FLAG_REMOTE, MB_FLAG_BATTERY, MB_FLAG_WIFI, MB_FLAG_HEAR, MB_FLAG_SPEAK, MB_FLAG_COUNT };
+ enum { MB_FIT_ONE = 0, MB_FIT_MARQUEE };
+ enum { MB_BAR_HIDDEN = 0, MB_BAR_ALWAYS = 1 }; /* the "Top bar" setting */
+ 
+diff --git a/firmware/main/hal/maipai_banner.h b/firmware/main/hal/maipai_banner.h
+--- a/firmware/main/hal/maipai_banner.h
++++ b/firmware/main/hal/maipai_banner.h
+@@ -11,6 +11,7 @@
+ #include <stdint.h>
+ 
+ #include "maipai_banner_core.h"
++#include "maipai_hearspeak_core.h"
+ #include "maipai_subtitles.h"
+ 
+ struct maipai_banner_status_t {
+@@ -47,6 +48,14 @@
+ // Patch WF01: a screen that is itself about Wi-Fi is up (the connecting and setup cover, the Wi-Fi page): the strip draws no Wi-Fi glyph over it.
+ void maipai_banner_wifi_screen(bool on);
+ void maipai_banner_mic(bool live);
++// Patch HS01: the hearing and speaking icons (maipai_hearspeak_core.h). The unit registers a source that fills the raw inputs; the banner reads it
++// every timer step (100 ms), adds the host link state and draws the three states of each icon. With no source (the host renderer) the states are
++// set by hand with maipai_banner_hs_state (MHS_IDLE, MHS_ACTIVE or MHS_OFF), and a source, once set, wins.
++void maipai_banner_hs_source(void (*fn)(mhs_in_t*));
++void maipai_banner_hs_state(int hear, int speak);
++// What the icons show now (for the tests and the bench).
++int maipai_banner_hear_state();
++int maipai_banner_speak_state();
+ // "Top bar" setting: MB_BAR_HIDDEN (default) or MB_BAR_ALWAYS.
+ void maipai_banner_set_bar_mode(int mode);
+ // "Captions" setting: MB_CAP_OFF, MB_CAP_SUBTITLES (the strip at the bottom, the default when on) or MB_CAP_BANNER (the row).
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -42,6 +42,12 @@
+ lv_obj_t* s_batt_nub = nullptr;
+ lv_obj_t* s_wifi_bars[4] = {};
+ lv_obj_t* s_wifi_slash = nullptr;
++// Patch HS01: the hearing and speaking glyphs. Shapes are boxes only (no image, no font); the colors are the face's own, never red.
++lv_obj_t *s_hear_cap = nullptr, *s_hear_cradle = nullptr, *s_hear_stem = nullptr, *s_hear_dot_a = nullptr, *s_hear_dot_b = nullptr, *s_hear_slash = nullptr;
++lv_obj_t *s_spk_body = nullptr, *s_spk_cone = nullptr, *s_spk_w1 = nullptr, *s_spk_w2 = nullptr, *s_spk_slash = nullptr;
++int s_hs_hear = MHS_IDLE, s_hs_speak = MHS_IDLE, s_wave_drawn = -1;
++void (*s_hs_src)(mhs_in_t*) = nullptr;
++lv_point_precise_t s_cross_pts[2] = {{1, 16}, {19, 1}};
+ lv_obj_t* s_cam_a = nullptr;
+ lv_obj_t* s_cam_b = nullptr;
+ lv_timer_t* s_timer = nullptr;
+@@ -237,6 +243,24 @@
+             s_wifi_slash = line(s_glyph[i], s_slash_pts, 2, lv_color_make(255, 90, 80), 2);
+             lv_obj_add_flag(s_wifi_slash, LV_OBJ_FLAG_HIDDEN);
+             break;
++        case MB_FLAG_HEAR: {  // patch HS01: a microphone (capsule, cradle, stem); sound marks while listening; crossed out when it cannot hear
++            s_hear_cap = box(s_glyph[i], 7, 0, 6, 10, 3);
++            s_hear_cradle = box(s_glyph[i], 3, 5, 14, 8, 7);
++            lv_obj_set_style_border_side(s_hear_cradle, LV_BORDER_SIDE_BOTTOM, 0);
++            s_hear_stem = box(s_glyph[i], 9, 13, 2, 4, 0);
++            s_hear_dot_a = box(s_glyph[i], 0, 3, 2, 4, 1);
++            s_hear_dot_b = box(s_glyph[i], 18, 3, 2, 4, 1);
++            s_hear_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);
++            break;
++        }
++        case MB_FLAG_SPEAK: {  // patch HS01: a speaker (box and cone); two waves that move while speaking; crossed out when it cannot speak
++            s_spk_body = box(s_glyph[i], 1, 5, 4, 7, 1);
++            s_spk_cone = box(s_glyph[i], 5, 2, 5, 13, 2);
++            s_spk_w1 = box(s_glyph[i], 12, 5, 2, 7, 1);   // the sound waves are two upright bars, the near one short and the far one tall
++            s_spk_w2 = box(s_glyph[i], 16, 1, 2, 15, 1);
++            s_spk_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);
++            break;
++        }
+         default:
+             break;
+     }
+@@ -250,11 +274,15 @@
+     if (i == MB_FLAG_CAMERA) s_cam_a = s_cam_b = nullptr;
+     if (i == MB_FLAG_FACE) s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = nullptr;
+     if (i == MB_FLAG_BATTERY) s_batt_fill = s_batt_nub = nullptr;
++    if (i == MB_FLAG_HEAR) s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;
++    if (i == MB_FLAG_SPEAK) s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     if (i == MB_FLAG_WIFI) {
+         for (auto& w : s_wifi_bars) w = nullptr;
+         s_wifi_slash = nullptr;
+     }
+ }
++
++void paint_hear_speak(lv_color_t fg);  // patch HS01, below
+ 
+ void paint_strip(lv_color_t fg)
+ {
+@@ -288,6 +316,57 @@
+         }
+         if (s_wifi_up && s_hub_up) lv_obj_add_flag(s_wifi_slash, LV_OBJ_FLAG_HIDDEN);
+         else lv_obj_remove_flag(s_wifi_slash, LV_OBJ_FLAG_HIDDEN);
++    }
++    paint_hear_speak(fg);
++}
++
++// Patch HS01: the waves of the speaking icon follow the clock while it speaks (0 none, 1 near wave, 2 both); other states show a fixed picture.
++void paint_waves(lv_color_t fg)
++{
++    if (s_spk_w1 == nullptr) return;
++    const bool active = s_hs_speak == MHS_ACTIVE;
++    const int phase = active ? mhs_wave_phase(now_ms()) : 0;
++    s_wave_drawn = phase;
++    const lv_color_t c = s_hs_speak == MHS_OFF ? lv_color_make(80, 88, 98) : fg;
++    fill(s_spk_w1, c);
++    fill(s_spk_w2, c);
++    if (active && phase >= 1) lv_obj_remove_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
++    else lv_obj_add_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
++    if (active && phase >= 2) lv_obj_remove_flag(s_spk_w2, LV_OBJ_FLAG_HIDDEN);
++    else lv_obj_add_flag(s_spk_w2, LV_OBJ_FLAG_HIDDEN);
++}
++
++// Patch HS01: the two icons. Idle: outlines in the face's color. Active: filled (the microphone also shows sound marks; the speaker's waves move).
++// Off: dim gray and an amber cross (amber, because red is kept for security alerts).
++void paint_hear_speak(lv_color_t fg)
++{
++    const lv_color_t dim = lv_color_make(80, 88, 98);
++    if (s_hear_cap != nullptr) {
++        const lv_color_t c = s_hs_hear == MHS_OFF ? dim : fg;
++        if (s_hs_hear == MHS_ACTIVE) fill(s_hear_cap, c);
++        else outline(s_hear_cap, c, 2);
++        outline(s_hear_cradle, c, 2);
++        lv_obj_set_style_border_side(s_hear_cradle, LV_BORDER_SIDE_BOTTOM, 0);
++        fill(s_hear_stem, c);
++        fill(s_hear_dot_a, c);
++        fill(s_hear_dot_b, c);
++        if (s_hs_hear == MHS_ACTIVE) {
++            lv_obj_remove_flag(s_hear_dot_a, LV_OBJ_FLAG_HIDDEN);
++            lv_obj_remove_flag(s_hear_dot_b, LV_OBJ_FLAG_HIDDEN);
++        } else {
++            lv_obj_add_flag(s_hear_dot_a, LV_OBJ_FLAG_HIDDEN);
++            lv_obj_add_flag(s_hear_dot_b, LV_OBJ_FLAG_HIDDEN);
++        }
++        if (s_hs_hear == MHS_OFF) lv_obj_remove_flag(s_hear_slash, LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_hear_slash, LV_OBJ_FLAG_HIDDEN);
++    }
++    if (s_spk_body != nullptr) {
++        const lv_color_t c = s_hs_speak == MHS_OFF ? dim : fg;
++        fill(s_spk_body, c);
++        fill(s_spk_cone, c);
++        paint_waves(fg);
++        if (s_hs_speak == MHS_OFF) lv_obj_remove_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
+     }
+ }
+ 
+@@ -334,6 +413,8 @@
+     for (int i = 0; i < MB_FLAG_COUNT; i++) s_glyph[i] = nullptr;
+     s_cam_a = s_cam_b = s_batt_fill = s_batt_nub = s_wifi_slash = nullptr;
+     s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = nullptr;  // patch NX05: the face glyph's objects went with the strip
++    s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;  // patch HS01
++    s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     for (auto& w : s_wifi_bars) w = nullptr;
+ }
+ 
+@@ -479,6 +560,22 @@
+     if (s_strip != nullptr) lv_obj_move_foreground(s_strip);
+ }
+ 
++// Patch HS01: true while another visible object of the top layer reaches the corner where the strip sits (a swipe page, the control sheet, a game, a
++// setup screen, the lock screen). The hearing and speaking icons are for the face screen; elsewhere they would draw over the screen's own buttons.
++bool strip_covered()
++{
++    lv_obj_t* top = lv_layer_top();
++    const uint32_t n = lv_obj_get_child_count(top);
++    for (uint32_t i = 0; i < n; i++) {
++        lv_obj_t* c = lv_obj_get_child(top, static_cast<int32_t>(i));
++        if (c == nullptr || c == s_row || c == s_strip || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
++        lv_area_t a;
++        lv_obj_get_coords(c, &a);
++        if (a.x2 >= MB_ROW_X + MB_ROW_W - 100 && a.x1 <= MB_ROW_X + MB_ROW_W && a.y1 <= MB_ROW_Y + MB_ROW_H && a.y2 >= MB_ROW_Y) return true;
++    }
++    return false;
++}
++
+ void tick(lv_timer_t*)
+ {
+     if (s_b == nullptr) return;
+@@ -493,6 +590,22 @@
+         apply_status(st, now);
+     }
+     mb_flag(s_b, MB_FLAG_MIC, mst_mic_shown(s_mic_event.load(), s_mic_hold.load(), now, s_mic_polled), now, 0);  // every tick, not every 2 s (patch UI04)
++    // Patch HS01: the hearing and speaking icons are always on; their states come from the unit's source (every tick) or were set by hand.
++    const int hs_on = strip_covered() ? 0 : 1;  // a page, the sheet, a game or a setup screen over the top right corner has its own buttons there: the icons step aside
++    mb_flag(s_b, MB_FLAG_HEAR, hs_on, now, 0);
++    mb_flag(s_b, MB_FLAG_SPEAK, hs_on, now, 0);
++    if (s_hs_src != nullptr) {
++        mhs_in_t in = {};
++        in.volume = -1;
++        s_hs_src(&in);
++        in.link_down = !s_hub_up;
++        const int h = mhs_hear(&in), sp = mhs_speak(&in);
++        if (h != s_hs_hear || sp != s_hs_speak) {
++            s_hs_hear = h;
++            s_hs_speak = sp;
++            s_b->rev++;
++        }
++    }
+     mb_tick(s_b, now);
+     const uint32_t strip = mb_strip_visible(s_b);
+     const lv_color_t fg = fg_color();
+@@ -508,6 +621,7 @@
+         teardown_row();
+     }
+     if (s_drawn_rev != s_b->rev || s_drawn_strip != strip || s_drawn_fg != pack(fg)) render();
++    else if (s_hs_speak == MHS_ACTIVE && mhs_wave_phase(now) != s_wave_drawn) paint_waves(fg);  // patch HS01: the waves move with the clock, nothing else is redrawn
+     const int opa = mb_fade_step(s_opa, kind != 0, dt == 0 ? 33 : dt);
+     if (opa != s_opa) {
+         s_opa = opa;
+@@ -660,6 +774,24 @@
+     }
+ }
+ 
++void maipai_banner_hs_source(void (*fn)(mhs_in_t*)) { s_hs_src = fn; }
++
++void maipai_banner_hs_state(int hear, int speak)
++{
++    if (s_b == nullptr) return;
++    std::lock_guard<std::mutex> lock(s_mu);
++    const int h = hear < 0 || hear >= MHS_STATES ? MHS_IDLE : hear;
++    const int sp = speak < 0 || speak >= MHS_STATES ? MHS_IDLE : speak;
++    if (h != s_hs_hear || sp != s_hs_speak) {
++        s_hs_hear = h;
++        s_hs_speak = sp;
++        s_b->rev++;
++    }
++}
++
++int maipai_banner_hear_state() { return s_hs_hear; }
++int maipai_banner_speak_state() { return s_hs_speak; }
++
+ void maipai_banner_flag(int flag, bool on, uint32_t hold_ms)
+ {
+     if (s_b == nullptr) return;
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -43,6 +43,7 @@
+ #include "maipai_snap.h"
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
++#include "maipai_hearspeak.h"
+ #include "maipai_listen.h"
+ #include "maipai_heap_sweep.h"
+ #include "maipai_filler.h"
+@@ -852,6 +853,7 @@
+     // self.banner.face_seen (patch NX05).
+ #if CONFIG_MAIPAI_BANNER_ROW
+     maipai_banner_register_tools();
++    maipai_hearspeak_register_tools();  // patch HS01: the hearing and speaking icons, self.speech.health
+ #endif
+ 
+     // self.face.bench_fps, bench_run and snapshot (patch H01, bench builds only).
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -0,0 +1,73 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The hearing and speaking icons of the top status row (patch HS01): the pure rules. Plain C99, no ESP call, no heap, no clock of its
++ * own. Host test: host/tests/firmware/hearspeak_core_test.c.
++ *
++ * Two icons that are always on, three states each, so a person sees at a glance what the robot can do right now:
++ *   HEAR   idle (a microphone), active (the microphone filled, sound marks at its sides: listening now), off (dimmed and crossed out).
++ *   SPEAK  idle (a speaker), active (the speaker with waves that move: speaking now), off (dimmed and crossed out).
++ * The unit owns the states. The one thing it cannot know is whether the speech-to-text and text-to-speech engines work: the host says
++ * so (self.speech.health) and the unit keeps the answer for MHS_HEALTH_HOLD_MS, so a host that went away does not leave a stale "down".
++ *
++ * "Off" is what the robot really does, never a guess:
++ *   HEAR off   mute or full quiet (the microphone chip is off, maipai_privacy.h), a dance or other servo motion (the servos are loud and
++ *              the head must hold still while it listens, ML02, so the unit takes itself as deaf while it moves), the speech-to-text
++ *              engine down (host report), the link to the host down (the engine runs there).
++ *   SPEAK off  full quiet (the speaker is silent), the output volume at zero, the text-to-speech engine down (host report).
++ *              Mute alone is NOT here: on this unit mute switches the microphone off and leaves the speaker alone.
++ * Nothing is gated by charging today, so nothing here reads the charger.
++ */
++#ifndef MAIPAI_HEARSPEAK_CORE_H
++#define MAIPAI_HEARSPEAK_CORE_H
++
++#include <stdint.h>
++
++enum { MHS_IDLE = 0, MHS_ACTIVE = 1, MHS_OFF = 2, MHS_STATES = 3 };
++enum { MHS_STT_DOWN = 1, MHS_TTS_DOWN = 2 };
++
++#define MHS_HEALTH_HOLD_MS 600000u /* the host repeats its report inside this; with none the unit assumes the engines work */
++
++typedef struct {
++    int listening;  /* the unit is listening now (device state Listening) */
++    int speaking;   /* the unit is speaking now (device state Speaking) */
++    int muted;      /* mute: the microphone is off */
++    int quiet;      /* full quiet: no listening, no sound, no movement */
++    int moving;     /* a dance or other servo motion runs */
++    int link_down;  /* the link to the host is down */
++    int health;     /* MHS_STT_DOWN | MHS_TTS_DOWN, from the host report, already expired by mhs_health_bits */
++    int volume;     /* output volume 0 to 100; negative: unknown (counts as on) */
++} mhs_in_t;
++
++static inline int mhs_hear(const mhs_in_t* in)
++{
++    if (in->muted || in->quiet || in->moving || in->link_down || (in->health & MHS_STT_DOWN)) return MHS_OFF;
++    return in->listening ? MHS_ACTIVE : MHS_IDLE;
++}
++
++static inline int mhs_speak(const mhs_in_t* in)
++{
++    if (in->quiet || in->volume == 0 || (in->health & MHS_TTS_DOWN)) return MHS_OFF;
++    return in->speaking ? MHS_ACTIVE : MHS_IDLE;
++}
++
++/* The host report: `bits` is what it said is down (0 when both work); it holds until `until` (0: no report). */
++static inline uint32_t mhs_health_until(uint32_t now)
++{
++    const uint32_t t = now + MHS_HEALTH_HOLD_MS;
++    return t == 0u ? 1u : t;
++}
++static inline int mhs_health_bits(int bits, uint32_t until, uint32_t now)
++{
++    if (bits == 0 || until == 0u) return 0;
++    return (int32_t)(now - until) < 0 ? (bits & (MHS_STT_DOWN | MHS_TTS_DOWN)) : 0;
++}
++
++/* The moving waves of the speaking icon: 0 no wave, 1 the near wave, 2 both, then back (one step per MHS_WAVE_STEP_MS). */
++#define MHS_WAVE_STEP_MS 220u
++static inline int mhs_wave_phase(uint32_t now) { return (int)((now / MHS_WAVE_STEP_MS) % 3u); }
++
++/* The words for the tool answer and the dashboard. */
++static inline const char* mhs_state_name(int s) { return s == MHS_ACTIVE ? "active" : (s == MHS_OFF ? "off" : "idle"); }
++
++#endif /* MAIPAI_HEARSPEAK_CORE_H */
+diff --git a/firmware/main/hal/maipai_hearspeak.h b/firmware/main/hal/maipai_hearspeak.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hearspeak.h
+@@ -0,0 +1,11 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The hearing and speaking icons, device side (patch HS01). Logic: maipai_hearspeak_core.h. Drawing: maipai_banner.cc. This file reads what the unit
++ * knows (listening, speaking, mute, full quiet, a dance, the output volume), keeps the host's report of the speech engines (self.speech.health) and
++ * gives the banner one function that fills the raw inputs.
++ */
++#pragma once
++
++// Registers the banner's source and the tool self.speech.health. Called once from the tool registration.
++void maipai_hearspeak_register_tools();
+diff --git a/firmware/main/hal/maipai_hearspeak.cc b/firmware/main/hal/maipai_hearspeak.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hearspeak.cc
+@@ -0,0 +1,70 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The hearing and speaking icons, device side (patch HS01). Logic: maipai_hearspeak_core.h. Drawing: maipai_banner.cc.
++ *
++ * self.speech.health {stt, tts, check}: the host says whether the speech-to-text and text-to-speech engines work. The unit keeps the answer for
++ * MHS_HEALTH_HOLD_MS (the host repeats it); with no report the unit assumes they work. check=true changes nothing and only answers the state.
++ */
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_BANNER_ROW
++#include "maipai_hearspeak.h"
++#include "maipai_banner.h"
++#include "maipai_dance_session.h"
++#include "maipai_privacy.h"
++#include <application.h>
++#include <board.h>
++#include <esp_timer.h>
++#include <mcp_server.h>
++#include <atomic>
++#include <cstdio>
++#include <string>
++
++namespace {
++std::atomic<int> s_down{0};        // MHS_STT_DOWN | MHS_TTS_DOWN, as the host last said
++std::atomic<uint32_t> s_until{0};  // when that report expires (ms of the unit's clock); 0 none
++
++uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
++
++// The banner calls this every timer step with the banner's lock held: nothing here takes a lock that the banner's task could hold.
++void fill_inputs(mhs_in_t* in)
++{
++    const auto state = Application::GetInstance().GetDeviceState();
++    in->listening = state == kDeviceStateListening;
++    in->speaking = state == kDeviceStateSpeaking;
++    const int bits = maipai_privacy_bits();
++    in->muted = (bits & kPrivMute) != 0;
++    in->quiet = (bits & kPrivQuiet) != 0;
++    in->moving = maipai_dance_session_active();
++    in->health = mhs_health_bits(s_down.load(), s_until.load(), now_ms());
++    auto* codec = Board::GetInstance().GetAudioCodec();
++    in->volume = codec != nullptr ? codec->output_volume() : -1;
++}
++}  // namespace
++
++void maipai_hearspeak_register_tools()
++{
++    maipai_banner_hs_source(&fill_inputs);
++    auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.speech.health",
++                "Tells the unit whether the speech engines work, for the hearing and speaking icons in the top row: stt true when speech-to-text works, tts true when "
++                "text-to-speech works. A false one crosses out its icon (hearing or speaking). The unit keeps the report for 10 minutes, so repeat it. check true changes "
++                "nothing and only answers. Answers {ok, stt, tts, hear, speak}; hear and speak are idle, active or off.",
++                PropertyList({Property("stt", kPropertyTypeBoolean, true), Property("tts", kPropertyTypeBoolean, true), Property("check", kPropertyTypeBoolean, false)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    if (!properties["check"].value<bool>()) {
++                        int down = 0;
++                        if (!properties["stt"].value<bool>()) down |= MHS_STT_DOWN;
++                        if (!properties["tts"].value<bool>()) down |= MHS_TTS_DOWN;
++                        s_down.store(down);
++                        s_until.store(down != 0 ? mhs_health_until(now_ms()) : 0u);
++                    }
++                    const int down = mhs_health_bits(s_down.load(), s_until.load(), now_ms());
++                    char out[160];
++                    snprintf(out, sizeof(out), "{\"ok\":true,\"stt\":%s,\"tts\":%s,\"hear\":\"%s\",\"speak\":\"%s\"}", (down & MHS_STT_DOWN) ? "false" : "true",
++                             (down & MHS_TTS_DOWN) ? "false" : "true", mhs_state_name(maipai_banner_hear_state()), mhs_state_name(maipai_banner_speak_state()));
++                    return std::string(out);
++                });
++}
++#endif

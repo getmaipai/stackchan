@@ -1,0 +1,101 @@
+# Intent: Frames taken to look for a face are not a camera picture (owner bug, 2026-11-26: the camera icon flashed and the shutter clicked every few seconds). Frames now carry a purpose. self.camera.take_photo gains an optional "purpose" argument, "photo" (the default: a person or the AI asked for a picture) or "detect" (the host only looking for a face, ambient vision); only photo, and a view while a remote session is on, light the camera icon, flash its lens ring, play the shutter click or raise the camera cue. A detect frame is silent. The avatar stream's frames are views: they cue only while a remote viewer is watching (unchanged from HS02). The face icon is lit by the host's face_seen push, never by a frame.
+# Placement: unit
+# Upstream: firmware/main/hal/board/stackchan_camera.cc (T05, HS03, EC01, SF44), xiaozhi-esp32/main/mcp_server.cc (stock tool, TC01), maipai_hearspeak_core.h (HS01 to HS06)
+# Check after a flash: with ambient vision on and nobody asking for a picture, the camera icon stays faint and there is no click, while the face icon lights yellow when a face is seen. Ask "what do you see": the camera icon fills pink, the lens flashes and the shutter clicks once.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -8,16 +8,24 @@
+ void maipai_banner_camera_flash(void);  // patch HS03: declared here, not by maipai_banner.h, whose cores clash with the seek core's names
+ #include "../maipai_cue_core.h"
+ #include "../maipai_seek_wire_core.h"
++#include "../maipai_hearspeak_core.h"
++#include <atomic>
+ #include <esp_heap_caps.h>
+ 
++// Patch HS07: why the next Capture() runs (set by the take_photo tool from its "purpose" argument; photo unless the host says detect).
++static std::atomic<int> s_purpose{MHS_PURPOSE_PHOTO};
++extern "C" void maipai_capture_purpose_set(int purpose) { s_purpose.store(purpose); }
++
+ bool StackChanCamera::Capture()
+ {
+     if (maipai_vision_off()) {
+         return false;  // vision off (patch 106): no picture for a photo question either
+     }
+-    hal_bridge::monitor_cue_begin(MC_HOLD_PHOTO_MS);  // patch T05: the camera-on cue, with the shutter tone below
+-    maipai_banner_camera_flash();  // patch HS03: the lens ring flashes with the shutter
+-    (void)maipai_sounds_play("shutter");  // patch EC01: our own click, also at night (a privacy cue); the policy and the mute still decide
++    if (mhs_cue_wanted(s_purpose.load(), 1)) {  // patch HS07: a face-finding frame (detect) is not a picture: no icon, no flash, no click, no pink ring
++        hal_bridge::monitor_cue_begin(MC_HOLD_PHOTO_MS);  // patch T05: the camera-on cue, with the shutter tone below
++        maipai_banner_camera_flash();  // patch HS03: the lens ring flashes with the shutter
++        (void)maipai_sounds_play("shutter");  // patch EC01: our own click, also at night (a privacy cue); the policy and the mute still decide
++    }
+     return EspVideo::Capture();
+ }
+ 
+@@ -26,7 +34,7 @@ bool StackChanCamera::StreamCaptures()
+     if (maipai_vision_off()) {
+         return false;  // vision off (patch 106): the sensor is not read
+     }
+-    if (maipai_remote_active()) hal_bridge::monitor_cue_begin(MC_HOLD_STREAM_MS);  // patch T05, HS02: the cue stays while a remote viewer is watching; the host's own looks do not count
++    if (mhs_cue_wanted(MHS_PURPOSE_VIEW, maipai_remote_active() ? 1 : 0)) hal_bridge::monitor_cue_begin(MC_HOLD_STREAM_MS);  // patch HS07: a view only while a remote viewer watches  // patch T05, HS02: the cue stays while a remote viewer is watching; the host's own looks do not count
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+     return CaptureFrame(false, 1);  // patch SF44: the driver's first read after a pause is an old frame (see SeekGrab): keep the second, so the host sees the room as it is
+ #else
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -239,6 +239,18 @@ static inline int mhs_brain_live(int reported, uint32_t until, uint32_t now) { r
+ static inline uint32_t mhs_brain_color(int sub) { return sub == MHS_BRAIN_DATA ? 0x7300FFu : 0xFFFFE6u; } /* data: the ring's violet; thinking: the ring's white */
+ static inline const char* mhs_brain_name(int sub) { return sub == MHS_BRAIN_THINKING ? "thinking" : (sub == MHS_BRAIN_DATA ? "data" : (sub == MHS_BRAIN_DOWN ? "down" : "idle")); }
+ 
++/* Patch HS07: why a camera frame is taken. Only a PHOTO (a person or the AI asked for a picture) and a VIEW (a remote viewer watches) are camera use: they light the camera icon,
++ * flash its lens ring, play the shutter click and raise the pink ring. A DETECT frame (the host looking for a face, ambient vision) is none of those and stays silent.
++ * A view counts only while a remote session is on. An old host that sends no purpose is a photo only through the take_photo tool, which the host marks detect when it is
++ * only looking. */
++enum { MHS_PURPOSE_DETECT = 0, MHS_PURPOSE_VIEW = 1, MHS_PURPOSE_PHOTO = 2 };
++static inline int mhs_cue_wanted(int purpose, int remote_active)
++{
++    if (purpose == MHS_PURPOSE_PHOTO) return 1;
++    if (purpose == MHS_PURPOSE_VIEW) return remote_active ? 1 : 0;
++    return 0;
++}
++
+ /* The host report: `bits` is what it said is down (0 when both work); it holds until `until` (0: no report). */
+ static inline uint32_t mhs_health_until(uint32_t now)
+ {
+diff --git a/firmware/xiaozhi-esp32/main/mcp_server.cc b/firmware/xiaozhi-esp32/main/mcp_server.cc
+--- a/firmware/xiaozhi-esp32/main/mcp_server.cc
++++ b/firmware/xiaozhi-esp32/main/mcp_server.cc
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include "mcp_server.h"
++extern "C" void maipai_capture_purpose_set(int purpose);  // patch HS07: stackchan_camera.cc
+ #include <esp_app_desc.h>
+ #include <esp_log.h>
+ #include <esp_pthread.h>
+@@ -108,7 +109,8 @@ void McpServer::AddCommonTools() {
+                 "  A JSON object that provides the photo information.",
+                 PropertyList({Property("question", kPropertyTypeString),
+                               Property("source", kPropertyTypeString, std::string("")),
+-                              Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++                              Property("token", kPropertyTypeInteger, 0, 0, 2147483647),
++                              Property("purpose", kPropertyTypeString, std::string("photo"))}),  // patch HS07: "detect" is the host only looking for a face
+                 [camera](const PropertyList& properties) -> ToolResult {
+                     // patch TC01: a photo marked source=remote must carry the cue token (kind photo)
+                     if (!maipai_remote_gate("photo", properties["source"].value<std::string>().c_str(), properties["token"].value<int>())) {
+@@ -117,7 +119,10 @@ void McpServer::AddCommonTools() {
+                     // Lower the priority to do the camera capture
+                     TaskPriorityReset priority_reset(1);
+ 
+-                    if (!camera->Capture()) {
++                    maipai_capture_purpose_set(properties["purpose"].value<std::string>() == "detect" ? 0 : 2);  // patch HS07: no icon, flash or click for a face-finding frame
++                    const bool captured = camera->Capture();
++                    maipai_capture_purpose_set(2);
++                    if (!captured) {
+                         return std::unexpected("Failed to capture photo");
+                     }
+                     auto question = properties["question"].value<std::string>();

@@ -1,0 +1,26 @@
+# Source-level secret rules for this repo. The image-level check is scripts/check-no-keys.py (patch 156).
+title = "stackchan secret rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "private-network-auth-key"
+description = "Private-network auth key"
+regex = '''tskey-[A-Za-z0-9]+-[A-Za-z0-9]{8,}'''
+keywords = ["tskey-"]
+
+[allowlist]
+description = "Obvious test fakes and a file hash, never real secrets"
+regexes = [
+  '''FAKETESTKEY''',
+  '''private-secret-123''',
+  # Fake sequential test value in host/tests/firmware/seal_core_test.c, not a key (owner approved 2026-12-09).
+  '''tskey-0123456789abcd''',
+  '''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''',
+]
+paths = [
+  '''host/maipai_body/bodies/reachy_mini/fixtures/README\.md''',
+  # Git-ignored site build output (random cache ids, not secrets).
+  '''docs/site/(\.next|out|node_modules|\.kit)/''',
+]

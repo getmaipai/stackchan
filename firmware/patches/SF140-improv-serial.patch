@@ -1,0 +1,479 @@
+# Intent: A browser installer that speaks Improv Wi-Fi (the open standard) can configure the robot over the USB cable right after flashing: scan for networks, send the Wi-Fi name and password (the robot joins and saves it, as the setup page does), read device info, and a vendor command 0xF0 sets the host address, the name index and the language. The reader exists only while the setup hotspot is open, so a robot with Wi-Fi never reads the cable; nothing the network sends can reach it. The packet code is a tested core (maipai_improv_core.h) with vectors built from the standard's layout.
+# Placement: unit (first-run setup over the cable; nothing leaves the home)
+# Upstream: new files in portal/; the portal file and portal.cmake of this tree (MIT); the Improv serial standard (https://www.improv-wifi.com/serial/)
+# Check after a flash: on a fresh nofont build open the ESP Web Tools or improv-wifi.com test page over USB: it lists networks, joins one, and the robot connects without the hotspot; the vendor command sets host, name and language (read websocket/url); a robot with Wi-Fi saved answers nothing on the cable; free internal memory while the reader runs is at most 5 KB lower and returns after setup closes (4 KB task stack plus 1.5 KB driver buffers). Not available in a bench build (serial tools own the cable).
+# Kconfig: none (not started when CONFIG_MAIPAI_SERIAL_TOOLS is on).
+
+diff --git a/firmware/portal/portal.cmake b/firmware/portal/portal.cmake
+--- a/firmware/portal/portal.cmake
++++ b/firmware/portal/portal.cmake
+@@ -15,8 +15,10 @@ function(maipai_portal_swap)
+     get_target_property(srcs ${wifi_lib} SOURCES)
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration_ap\\.cc$")
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration(_done)?\\.html")
+-    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc" "${maipai_portal_dir}/maipai_provision.cc")
++    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc" "${maipai_portal_dir}/maipai_provision.cc" "${maipai_portal_dir}/maipai_improv.cc")
+     set_property(TARGET ${wifi_lib} PROPERTY SOURCES ${srcs})
++    # Patch SF140: the Improv serial reader uses the USB serial driver and the app description.
++    target_link_libraries(${wifi_lib} PRIVATE idf::esp_driver_usb_serial_jtag idf::esp_app_format)
+ endfunction()
+ 
+ cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL maipai_portal_swap)
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -39,6 +39,9 @@
+ #include "maipai_portal_core.h"
+ #include "maipai_portal_page.h"
+ 
++extern "C" void maipai_improv_start(void);  // patch SF140
++extern "C" void maipai_improv_stop(void);
++
+ #define TAG "MaiPaiPortal"
+ 
+ #define WIFI_CONNECTED_BIT BIT0
+@@ -55,6 +58,10 @@ extern "C" int maipai_portal_tailnet_save(const char* key, const char* peer) __a
+ 
+ namespace {
+ std::atomic<bool> s_active{false};
++std::atomic<WifiConfigurationAp*> s_self{nullptr};
++// The two things the Improv reader needs that touch the class's private members; set from inside StartWebServer.
++int (*s_nets_fn)(mp_net_t*, int) = nullptr;
++bool (*s_join_fn)(const char*, const char*) = nullptr;
+ char s_code[MP_PORTAL_CODE_LEN + 1];
+ mp_guard_t s_guard;
+ int s_lang = MP_LANG_EN;
+@@ -238,6 +245,8 @@ void WifiConfigurationAp::Start()
+     mp_code_make(esp_random(), s_code);
+     StartWebServer();
+     s_active = true;
++    s_self = this;
++    maipai_improv_start();  // patch SF140: a browser installer on the USB cable can set up Wi-Fi while the hotspot is open
+ 
+     esp_wifi_scan_start(nullptr, false);
+     esp_timer_create_args_t scan_args = {
+@@ -272,6 +281,62 @@ void WifiConfigurationAp::Start()
+     ESP_ERROR_CHECK(esp_timer_start_once(s_window_timer, (uint64_t)MP_PORTAL_WINDOW_S * 1000000ULL));
+ }
+ 
++// Patch SF140: what the Improv serial reader (maipai_improv.cc) needs from the open portal. All of them refuse when the
++// hotspot is closed.
++extern "C" int maipai_portal_nets(mp_net_t* out, int cap)
++{
++    return (s_nets_fn && s_active.load() && cap > 0) ? s_nets_fn(out, cap) : 0;
++}
++
++// Joins the network and saves it, as the page's submit does. 0 = joined and saved.
++extern "C" int maipai_portal_join(const char* ssid, const char* password)
++{
++    if (!s_join_fn || !s_active.load() || !mp_ssid_ok(ssid) || strlen(password) > 64) return -1;
++    return s_join_fn(ssid, password) ? 0 : -1;
++}
++
++// The vendor "set host" command: host address, name index (a digit 0 to 6) and language (en or es); each may be empty.
++// Same checks as the record (maipai_prov_core.h's rules through mp_host_url). 0 = saved; otherwise err says what to fix.
++extern "C" int maipai_portal_set_host(const char* host, const char* name, const char* lang, char* err, size_t err_cap)
++{
++    char url[96];
++    int h = mp_host_url(host, url, sizeof(url));
++    if (h < 0) {
++        snprintf(err, err_cap, "Host address is not an address. Use host, host:port or ws://host:port.");
++        return -1;
++    }
++    int nm = -1;
++    if (name[0]) {
++        if (name[0] < '0' || name[0] > '6' || name[1]) {
++            snprintf(err, err_cap, "Name must be a digit from 0 to 6.");
++            return -1;
++        }
++        nm = name[0] - '0';
++    }
++    int lg = -1;
++    if (lang[0]) {
++        lg = mp_lang_from_code(lang);
++        if (strcmp(lang, "en") != 0 && strcmp(lang, "es") != 0) {
++            snprintf(err, err_cap, "Language must be en or es.");
++            return -1;
++        }
++    }
++    nvs_handle_t n;
++    if (h > 0 && nvs_open("websocket", NVS_READWRITE, &n) == ESP_OK) {
++        nvs_set_str(n, "url", url);
++        nvs_erase_key(n, "url_found");
++        nvs_commit(n);
++        nvs_close(n);
++    }
++    if ((nm >= 0 || lg >= 0) && nvs_open("mp_firstrun", NVS_READWRITE, &n) == ESP_OK) {
++        if (nm >= 0) nvs_set_i32(n, "name", nm);
++        if (lg >= 0) nvs_set_i32(n, "lang", lg);
++        nvs_commit(n);
++        nvs_close(n);
++    }
++    return 0;
++}
++
+ // Patch SF138: the six-digit setup code for the setup cover's QR screen; empty while the hotspot is closed.
+ extern "C" const char* maipai_portal_code(void)
+ {
+@@ -352,6 +417,34 @@ void WifiConfigurationAp::StartWebServer()
+     config.send_wait_timeout = 15;
+     ESP_ERROR_CHECK(httpd_start(&server_, &config));
+ 
++    // Patch SF140: the two class-private operations the Improv reader calls (lambdas of this member function may touch them).
++    s_nets_fn = [](mp_net_t* out, int cap) -> int {
++        auto* self = s_self.load();
++        if (!self) return 0;
++        std::vector<mp_net_t> nets;
++        {
++            std::lock_guard<std::mutex> lock(self->mutex_);
++            for (const auto& r : self->ap_records_) {
++                if (nets.size() >= kMaxScan) break;
++                mp_net_t n = {};
++                strlcpy(n.ssid, reinterpret_cast<const char*>(r.ssid), sizeof(n.ssid));
++                n.rssi = r.rssi;
++                n.secure = r.authmode != WIFI_AUTH_OPEN;
++                nets.push_back(n);
++            }
++        }
++        int count = nets.empty() ? 0 : mp_nets_tidy(nets.data(), static_cast<int>(nets.size()));
++        if (count > cap) count = cap;
++        for (int i = 0; i < count; i++) out[i] = nets[i];
++        return count;
++    };
++    s_join_fn = [](const char* ssid, const char* password) -> bool {
++        auto* self = s_self.load();
++        if (!self || !self->ConnectToWifi(ssid, password)) return false;
++        self->Save(ssid, password);
++        return true;
++    };
++
+     // The page, in the language of the unit.
+     httpd_uri_t page = {
+         .uri = "/",
+@@ -656,6 +749,8 @@ void WifiConfigurationAp::IpEventHandler(void* arg, esp_event_base_t event_base,
+ void WifiConfigurationAp::Stop()
+ {
+     s_active = false;
++    s_self = nullptr;
++    maipai_improv_stop();
+     if (s_window_timer) {
+         esp_timer_stop(s_window_timer);
+         esp_timer_delete(s_window_timer);
+diff --git a/firmware/portal/maipai_improv_core.h b/firmware/portal/maipai_improv_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_improv_core.h
+@@ -0,0 +1,139 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Improv Wi-Fi over serial (patch SF140), plain C99, no ESP-IDF: the packet parser and builders of the open standard
++ * that browser installers speak (https://www.improv-wifi.com/serial/). A packet is
++ *   "IMPROV", version 1, type, length, data (length bytes), checksum (the sum of every byte before it, mod 256).
++ * Types: 1 current state, 2 error state, 3 RPC command, 4 RPC result. An RPC command's data is
++ *   command, data length, data; a result's data is command, data length, then strings (one length byte each).
++ * RPC commands: 1 send Wi-Fi settings (ssid, password), 2 request current state, 3 request device information,
++ * 4 request scanned networks, 0xF0 the vendor command "set host" (host address, name index, language; each may be empty).
++ * The parser takes bytes one at a time from a line that also carries log text; it finds the header by itself.
++ */
++#ifndef MAIPAI_IMPROV_CORE_H
++#define MAIPAI_IMPROV_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MIM_VERSION 1
++#define MIM_PACKET_MAX (9 + 255 + 1)
++
++enum { MIM_T_STATE = 1, MIM_T_ERROR = 2, MIM_T_RPC = 3, MIM_T_RESULT = 4 };
++enum { MIM_S_READY = 2, MIM_S_PROVISIONING = 3, MIM_S_PROVISIONED = 4 };
++enum { MIM_E_NONE = 0, MIM_E_INVALID = 1, MIM_E_UNKNOWN_RPC = 2, MIM_E_CONNECT = 3, MIM_E_NOT_AUTH = 4, MIM_E_UNKNOWN = 255 };
++enum { MIM_C_WIFI = 1, MIM_C_STATE = 2, MIM_C_INFO = 3, MIM_C_SCAN = 4, MIM_C_SET_HOST = 0xF0 };
++
++typedef struct {
++    uint8_t buf[MIM_PACKET_MAX];
++    size_t at;       /* bytes held */
++    size_t need;     /* total bytes of the packet once the length byte is in, 0 before */
++} mim_parser_t;
++
++typedef struct {
++    uint8_t type;
++    uint8_t len;
++    uint8_t data[255];
++} mim_packet_t;
++
++static inline void mim_parser_init(mim_parser_t* p) { p->at = 0; p->need = 0; }
++
++/* Feeds one byte. Returns 1 when a whole packet with a good checksum is in *out, -1 when a packet had a bad checksum
++ * or a version this code does not read (the parser starts again), 0 otherwise. Bytes that are not Improv are skipped. */
++static inline int mim_feed(mim_parser_t* p, uint8_t b, mim_packet_t* out)
++{
++    static const char hdr[6] = {'I', 'M', 'P', 'R', 'O', 'V'};
++    if (p->at < 6) {
++        if (b == (uint8_t)hdr[p->at]) {
++            p->buf[p->at++] = b;
++        } else {
++            p->at = (b == (uint8_t)hdr[0]) ? 1 : 0;
++            if (p->at) p->buf[0] = b;
++        }
++        p->need = 0;
++        return 0;
++    }
++    p->buf[p->at++] = b;
++    if (p->at == 7 && p->buf[6] != MIM_VERSION) { p->at = 0; return -1; }
++    if (p->at == 9) p->need = 9 + (size_t)p->buf[8] + 1;
++    if (p->need && p->at == p->need) {
++        uint8_t sum = 0;
++        for (size_t i = 0; i + 1 < p->at; i++) sum = (uint8_t)(sum + p->buf[i]);
++        int ok = sum == p->buf[p->at - 1];
++        if (ok) {
++            out->type = p->buf[7];
++            out->len = p->buf[8];
++            memcpy(out->data, p->buf + 9, out->len);
++        }
++        p->at = 0; p->need = 0;
++        return ok ? 1 : -1;
++    }
++    return 0;
++}
++
++/* Builds a packet; returns its length. data_len at most 255. */
++static inline size_t mim_build(uint8_t type, const uint8_t* data, size_t data_len, uint8_t* out)
++{
++    memcpy(out, "IMPROV", 6);
++    out[6] = MIM_VERSION; out[7] = type; out[8] = (uint8_t)data_len;
++    if (data_len) memcpy(out + 9, data, data_len);
++    uint8_t sum = 0;
++    for (size_t i = 0; i < 9 + data_len; i++) sum = (uint8_t)(sum + out[i]);
++    out[9 + data_len] = sum;
++    return 9 + data_len + 1;
++}
++
++static inline size_t mim_build_state(uint8_t state, uint8_t* out) { return mim_build(MIM_T_STATE, &state, 1, out); }
++static inline size_t mim_build_error(uint8_t err, uint8_t* out) { return mim_build(MIM_T_ERROR, &err, 1, out); }
++
++/* An RPC result: command, total length of the strings (each one length byte then its bytes), then the strings.
++ * Returns the packet length, 0 when the strings do not fit in 253 bytes. */
++static inline size_t mim_build_result(uint8_t cmd, const char* const* strs, int count, uint8_t* out)
++{
++    uint8_t d[255];
++    size_t n = 2;
++    for (int i = 0; i < count; i++) {
++        size_t l = strlen(strs[i]);
++        if (l > 255 || n + 1 + l > 255) return 0;
++        d[n++] = (uint8_t)l;
++        memcpy(d + n, strs[i], l);
++        n += l;
++    }
++    d[0] = cmd;
++    d[1] = (uint8_t)(n - 2);
++    return mim_build(MIM_T_RESULT, d, n, out);
++}
++
++/* An RPC command's strings. cmd and the string list from a command packet; strings are NUL ended in `store`
++ * (cap bytes) and pointed at by s[]. Returns the count, or -1 when the packet is malformed. */
++#define MIM_MAX_STR 4
++typedef struct {
++    uint8_t cmd;
++    int count;
++    const char* s[MIM_MAX_STR];
++    char store[256 + MIM_MAX_STR];
++} mim_rpc_t;
++
++static inline int mim_parse_rpc(const mim_packet_t* pk, mim_rpc_t* r)
++{
++    if (pk->type != MIM_T_RPC || pk->len < 2) return -1;
++    r->cmd = pk->data[0];
++    size_t dl = pk->data[1];
++    if (dl != (size_t)pk->len - 2) return -1;
++    r->count = 0;
++    size_t at = 2, st = 0;
++    while (at < pk->len) {
++        if (r->count >= MIM_MAX_STR) return -1;
++        size_t l = pk->data[at++];
++        if (at + l > pk->len) return -1;
++        r->s[r->count++] = r->store + st;
++        memcpy(r->store + st, pk->data + at, l);
++        r->store[st + l] = 0;
++        st += l + 1;
++        at += l;
++    }
++    return r->count;
++}
++
++#endif
+diff --git a/firmware/portal/maipai_improv.cc b/firmware/portal/maipai_improv.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_improv.cc
+@@ -0,0 +1,169 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Improv Wi-Fi over the USB serial cable (patch SF140). A browser installer that speaks the open Improv standard
++ * (maipai_improv_core.h) can scan for networks, hand the robot its Wi-Fi name and password, and set the host address,
++ * the name and the language, right after flashing. The reader exists only while the setup hotspot is open: a robot
++ * that already has Wi-Fi never reads the cable. Nothing the network sends can reach it.
++ */
++#include <atomic>
++#include <cstdio>
++#include <cstring>
++#include <driver/usb_serial_jtag.h>
++#include <esp_app_desc.h>
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <nvs.h>
++#include "sdkconfig.h"
++#include "maipai_improv_core.h"
++#include "maipai_portal_core.h"
++
++#define TAG "MaiPaiImprov"
++
++extern "C" int maipai_portal_nets(mp_net_t* out, int cap);
++extern "C" int maipai_portal_join(const char* ssid, const char* password);
++extern "C" int maipai_portal_set_host(const char* host, const char* name, const char* lang, char* err, size_t err_cap);
++
++namespace {
++std::atomic<bool> s_run{false};
++std::atomic<bool> s_alive{false};
++
++void send(const uint8_t* b, size_t n)
++{
++    usb_serial_jtag_write_bytes(b, n, pdMS_TO_TICKS(200));
++}
++
++void send_state(uint8_t st)
++{
++    uint8_t o[MIM_PACKET_MAX];
++    send(o, mim_build_state(st, o));
++}
++
++void send_error(uint8_t e)
++{
++    uint8_t o[MIM_PACKET_MAX];
++    send(o, mim_build_error(e, o));
++}
++
++void send_result(uint8_t cmd, const char* const* s, int n)
++{
++    uint8_t o[MIM_PACKET_MAX];
++    size_t l = mim_build_result(cmd, s, n, o);
++    if (l) send(o, l);
++}
++
++void handle(const mim_packet_t& pk)
++{
++    mim_rpc_t r;
++    if (pk.type != MIM_T_RPC) return;
++    if (mim_parse_rpc(&pk, &r) < 0) {
++        send_error(MIM_E_INVALID);
++        return;
++    }
++    switch (r.cmd) {
++    case MIM_C_STATE:
++        send_state(MIM_S_READY);
++        break;
++    case MIM_C_INFO: {
++        const esp_app_desc_t* d = esp_app_get_description();
++        const char* s[] = {"MaiPai StackChan", d ? d->version : "", "ESP32-S3", "StackChan"};
++        send_result(MIM_C_INFO, s, 4);
++        break;
++    }
++    case MIM_C_SCAN: {
++        mp_net_t nets[12];
++        int n = maipai_portal_nets(nets, 12);
++        for (int i = 0; i < n; i++) {
++            char rssi[8];
++            snprintf(rssi, sizeof(rssi), "%d", nets[i].rssi);
++            const char* s[] = {nets[i].ssid, rssi, nets[i].secure ? "YES" : "NO"};
++            send_result(MIM_C_SCAN, s, 3);
++        }
++        send_result(MIM_C_SCAN, nullptr, 0);  // the empty result ends the list
++        break;
++    }
++    case MIM_C_WIFI: {
++        if (r.count < 1 || !mp_ssid_ok(r.s[0]) || (r.count > 1 && strlen(r.s[1]) > 64)) {
++            ESP_LOGW(TAG, "Wi-Fi settings refused: the name is empty or over 32 bytes, or the password is over 64. Send them again.");
++            send_error(MIM_E_INVALID);
++            break;
++        }
++        send_state(MIM_S_PROVISIONING);
++        if (maipai_portal_join(r.s[0], r.count > 1 ? r.s[1] : "") == 0) {
++            send_state(MIM_S_PROVISIONED);
++            send_result(MIM_C_WIFI, nullptr, 0);
++        } else {
++            ESP_LOGW(TAG, "Could not join %s. Check the name and password, then send them again.", r.s[0]);
++            send_error(MIM_E_CONNECT);
++            send_state(MIM_S_READY);
++        }
++        break;
++    }
++    case MIM_C_SET_HOST: {
++        char err[96];
++        err[0] = 0;
++        if (r.count >= 1 && maipai_portal_set_host(r.s[0], r.count > 1 ? r.s[1] : "", r.count > 2 ? r.s[2] : "", err, sizeof(err)) == 0) {
++            const char* s[] = {"ok"};
++            send_result(MIM_C_SET_HOST, s, 1);
++        } else {
++            ESP_LOGW(TAG, "Host settings refused. %s", err);
++            const char* s[] = {"error", err};
++            send_result(MIM_C_SET_HOST, s, 2);
++            send_error(MIM_E_INVALID);
++        }
++        break;
++    }
++    default:
++        send_error(MIM_E_UNKNOWN_RPC);
++        break;
++    }
++}
++
++void reader_task(void*)
++{
++    mim_parser_t* p = static_cast<mim_parser_t*>(heap_caps_malloc(sizeof(mim_parser_t), MALLOC_CAP_8BIT));
++    mim_packet_t* pk = static_cast<mim_packet_t*>(heap_caps_malloc(sizeof(mim_packet_t), MALLOC_CAP_8BIT));
++    if (p && pk) {
++        mim_parser_init(p);
++        send_state(MIM_S_READY);
++        while (s_run) {
++            uint8_t b;
++            if (usb_serial_jtag_read_bytes(&b, 1, pdMS_TO_TICKS(200)) != 1) continue;
++            if (mim_feed(p, b, pk) == 1) handle(*pk);
++        }
++    }
++    free(p);
++    free(pk);
++    usb_serial_jtag_driver_uninstall();
++    s_alive = false;
++    vTaskDelete(nullptr);
++}
++}  // namespace
++
++extern "C" void maipai_improv_start(void)
++{
++#if !CONFIG_MAIPAI_SERIAL_TOOLS
++    if (s_alive.exchange(true)) return;
++    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
++    cfg.rx_buffer_size = 512;
++    cfg.tx_buffer_size = 1024;
++    if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
++        ESP_LOGW(TAG, "The USB serial port is busy; a browser installer cannot set up Wi-Fi this boot. Use the setup hotspot instead.");
++        s_alive = false;
++        return;
++    }
++    s_run = true;
++    if (xTaskCreate(reader_task, "mp_improv", 4096, nullptr, 3, nullptr) != pdPASS) {
++        usb_serial_jtag_driver_uninstall();
++        s_run = false;
++        s_alive = false;
++    }
++#endif
++}
++
++extern "C" void maipai_improv_stop(void)
++{
++    s_run = false;  // the task ends within 200 ms and gives the cable back
++}

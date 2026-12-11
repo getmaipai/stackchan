@@ -1,0 +1,18 @@
+# Intent: Switch on the Adopting captions "Waiting for your computer to approve" (step 5) and "Check the dashboard" (step 6, after 30 s) now that the playground's UX36d kit has them (the ring stays at 66 percent, the dots turn, never the check or the face). When the host closes the connection before its hello twice, the setup state adopting_waiting_approval maps to step 5, then step 6 after 30 seconds; the host's hello clears it.
+# Placement: unit (first-run; adoption states)
+# Upstream: the setup screen module of SF156 and SF157 and the UX36 kit of this tree (MIT)
+# Check after a flash: an adopting robot on Wi-Fi whose host refuses shows the ring and "Waiting for your computer to approve", then "Check the dashboard" after 30 s; approval or self.adoption.finish ends it.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -96,7 +96,7 @@ void adopt_hide()  // LVGL lock held
+ // The adoption step from the setup state: 0 getting started, 1 joining Wi-Fi, 2 finding the computer, 3 getting my face.
+ // The kit's steps 5 (STEP_APPROVE "Waiting for your computer to approve") and 6 (STEP_CHECK "Check the dashboard", after 30 s) arrive with the playground's UX36d; until
+ // the kit has them, the robot keeps showing step 2 ("finding your computer") so the ring never draws a check by mistake. Flip this when UX36d is in the tree.
+-constexpr bool kKitHasApproveSteps = false;
++constexpr bool kKitHasApproveSteps = true;
+ uint32_t s_approve_t0 = 0;
+ 
+ int adopt_step()

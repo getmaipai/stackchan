@@ -1,0 +1,158 @@
+# SF124: full quiet no longer stops a game that does not need sound; the refusal text is readable
+#
+# Intent: owner rule: a game is blocked in full quiet only if sound is critical to it; any other game plays silently. A pure core (maipai_game_sound_core.h, mgq_sound_critical) lists the picks:
+#   Do It (doit: you answer a command you hear) and the three question games (qa_riddle, qa_trivia, qa_twenty: the robot asks aloud). Judged one by one: Color Memory lights its four tiles on
+#   screen, Mole Pop, Tic-Tac-Toe, Rock Paper Scissors, Eight Ball and Dice show their result, and Four in a Row, Memory Match, Hangman, Mine Finder, 2048, Snake, Higher or Lower, Reversi,
+#   Dice Poker, Fleet Hunt, Paddle Ball, Flyer, Balance and Maze draw everything: all of those are played by sight. An installed pack counts as played by sight (the pack format has no sound flag yet).
+#   In full quiet the pack and grid games start and run without ending; their sounds stay off through the sound policy, the ring light stays off (the game ring code already checks quiet) and
+#   games never move the head. A game that needs sound is refused with a plain sentence and a running one ends. Quiet still wins for alarms, timers and privacy cues (their code is unchanged).
+#   The refusal text of the Games page (the toast) now sits on its own solid panel in front of the tiles and stays 2.6 to 7 s (about 55 ms a character); it was bare text over the tiles.
+# Placement: unit (body half).
+# Upstream: firmware/main/hal/maipai_games.cc, maipai_grid.cc, maipai_pages.cc (ours).
+# Check after a flash: in full quiet tap Mole Pop or Four in a Row: it plays silently; tap Do It: a readable panel says it needs sound, in front of the tiles, for several seconds.
+# Kconfig: none.
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -15,7 +15,8 @@
+ #include "maipai_games_core.h"
+ #include "maipai_assets.h"  // patch SF91: installed game packs
+ #include "maipai_qa_game.h"  // patch SF88: the question games the host runs
+-#include "maipai_grid.h"  // patch SF63: the grid games (Four in a Row, Memory Match)
++#include "maipai_grid.h"
++#include "maipai_game_sound_core.h"  // patch SF63: the grid games (Four in a Row, Memory Match)
+ #include "maipai_game_over_wire.h"  // patch SF86: the shared game-over screen
+ #include "maipai_pages.h"
+ #include "maipai_pages_core.h"
+@@ -860,7 +861,7 @@ void tick_cb(lv_timer_t*)
+         end_locked(how);
+         return;
+     }
+-    if (maipai_quiet()) {  // full quiet wins over everything
++    if (maipai_quiet() && mgq_sound_critical(g->id)) {  // patch SF124: full quiet ends only a game that cannot be played without sound; the others play silently
+         end_locked("quiet");
+         return;
+     }
+@@ -1002,9 +1003,9 @@ const char* maipai_games_start_locked(const char* name, const char* source)
+         return say(es, "That game is not on this unit. Ask for memory, molepop, tictactoe, doit, rps, askorb, dice, fourrow, match, hangman, mines, slide, snake, hilo, reversi, dicepoker, fleethunt, paddleball, flyer, balance or maze.",
+                    "Ese juego no esta en esta unidad. Pide memory, molepop, tictactoe, doit, rps, askorb o dice.");
+     }
+-    if (maipai_quiet()) {
+-        return say(es, "The unit is in full quiet, so no game starts. Turn full quiet off, then ask again.",
+-                   "La unidad esta en silencio total, asi que no empieza ningun juego. Quita el silencio total y pidelo otra vez.");
++    if (maipai_quiet() && mgq_sound_critical(name)) {   // patch SF124: only a game that needs sound is refused in full quiet
++        return say(es, "This game needs sound and the unit is in full quiet. Turn full quiet off, then ask again.",
++                   "Este juego necesita sonido y la unidad esta en silencio total. Quita el silencio total y pidelo otra vez.");
+     }
+     if (maipai_update_active()) {
+         return say(es, "The unit is installing an update. Ask again when it has restarted.",
+@@ -1442,7 +1443,7 @@ void maipai_games_register_tools()
+                 "hangman (guess the word letter by letter), mines (Mine Finder: open the safe cells, flag the mines), slide (2048: swipe to slide and merge the tiles), snake (steer by swipe or tilt), "
+                 "hilo (Higher or Lower: tap Higher or Lower), reversi (tap a legal cell against the unit), dicepoker (roll, hold dice and keep), fleethunt (tap the sea to find ships), "
+                 "paddleball (drag your paddle), flyer (tap to hop), balance (tilt the unit to keep the ball on the plate) or maze (tilt the unit to roll to the goal). "
+-                "It never starts in full quiet or during an update. A person stops it with a swipe down from the bottom edge "
++                "In full quiet a game plays silently, except a game that needs sound (Do It and the question games), which does not start. It never starts during an update. A person stops it with a swipe down from the bottom edge "
+                 "or by saying stop. Answers {ok} or {ok:false,error}.",
+                 PropertyList({Property("name", kPropertyTypeString, std::string("memory")),
+                               Property("source", kPropertyTypeString, std::string("")),
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -218,7 +218,7 @@ void banner(const Grid* g, const char* en, const char* es, uint32_t ms)
+ 
+ void cue(int c)
+ {
+-    switch (c) {  // the sound policy decides: muted is silent, full quiet never gets here
++    switch (c) {  // the sound policy decides: muted is silent, full quiet is silent too
+         case GR_CUE_TAP: maipai_sounds_play("popup"); break;
+         case GR_CUE_UNIT_MOVE: maipai_sounds_play("popup"); break;
+         case GR_CUE_MATCH:
+@@ -840,10 +840,7 @@ void tick_cb(lv_timer_t*)
+         end_locked(how);
+         return;
+     }
+-    if (maipai_quiet()) {  // full quiet wins over everything
+-        end_locked("quiet");
+-        return;
+-    }
++    // patch SF124: full quiet does not end a grid game (none of them needs sound); the sound policy keeps it silent, and nothing here lights the ring or moves the head
+     if (maipai_update_active()) {
+         end_locked("update");
+         return;
+@@ -990,10 +987,6 @@ const char* maipai_grid_start_locked(const char* name, const char* source)
+         return say(es, "A game is already running. Stop it first (swipe down from the bottom edge, or say stop), then start another.",
+                    "Ya hay un juego en marcha. Detenlo primero (desliza hacia abajo desde el borde inferior, o di para), y luego empieza otro.");
+     }
+-    if (maipai_quiet()) {
+-        return say(es, "The unit is in full quiet, so no game starts. Turn full quiet off, then ask again.",
+-                   "La unidad esta en silencio total, asi que no empieza ningun juego. Quita el silencio total y pidelo otra vez.");
+-    }
+     if (maipai_update_active()) {
+         return say(es, "The unit is installing an update. Ask again when it has restarted.", "La unidad esta instalando una actualizacion. Pidelo otra vez cuando se reinicie.");
+     }
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -252,12 +252,23 @@ void toast(const char* msg)
+     }
+     if (s_ui->toast == nullptr) {
+         s_ui->toast = text(s_page, "", kSmall, fg(100));
+-        lv_obj_set_width(s_ui->toast, 300);
++        lv_obj_set_width(s_ui->toast, 296);
+         lv_obj_set_style_text_align(s_ui->toast, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_set_pos(s_ui->toast, 10, 126);
++        // patch SF124: the refusal sits on its own solid panel over the page (it was bare text over the game tiles, partly hidden by them)
++        lv_obj_set_style_bg_opa(s_ui->toast, LV_OPA_COVER, 0);
++        lv_obj_set_style_bg_color(s_ui->toast, maipai_ui_style::bg(), 0);
++        lv_obj_set_style_border_width(s_ui->toast, 2, 0);
++        lv_obj_set_style_border_color(s_ui->toast, fg(70), 0);
++        lv_obj_set_style_radius(s_ui->toast, 10, 0);
++        lv_obj_set_style_pad_all(s_ui->toast, 8, 0);
+     }
+     lv_label_set_text(s_ui->toast, msg);
+-    s_ui->toast_until = now_ms() + 2500;
++    lv_obj_remove_flag(s_ui->toast, LV_OBJ_FLAG_HIDDEN);
++    lv_obj_align(s_ui->toast, LV_ALIGN_BOTTOM_MID, 0, -6);
++    lv_obj_move_foreground(s_ui->toast);   // in front of the tiles and the pager
++    uint32_t hold = static_cast<uint32_t>(strlen(msg)) * 55u;   // time to read: about 55 ms a character, 2.6 to 7 s
++    hold = hold < 2600u ? 2600u : (hold > 7000u ? 7000u : hold);
++    s_ui->toast_until = now_ms() + hold;
+ }
+ 
+ void pager(lv_obj_t* parent)
+@@ -1469,6 +1480,7 @@ void maipai_pages_step()
+         }
+         if (s_ui != nullptr && s_ui->toast != nullptr && s_ui->toast_until != 0 && now_ms() >= s_ui->toast_until) {
+             lv_label_set_text(s_ui->toast, "");
++            lv_obj_add_flag(s_ui->toast, LV_OBJ_FLAG_HIDDEN);   // patch SF124: the panel goes with the text
+             s_ui->toast_until = 0;
+         }
+     }
+diff --git a/firmware/main/hal/maipai_game_sound_core.h b/firmware/main/hal/maipai_game_sound_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_game_sound_core.h
+@@ -0,0 +1,21 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Which games cannot be played without sound (patch SF124). In full quiet a game that does not need sound starts and plays silently (no tones, no ring light, no head motion); a game
++ * that does need it is refused with a plain sentence. The picks: Do It (doit: you answer a spoken or sounded command) and the three question games (qa_riddle, qa_trivia, qa_twenty: the
++ * robot asks aloud). Every other built-in game is played by sight: Color Memory lights its four tiles on screen, Mole Pop, Tic-Tac-Toe, Rock Paper Scissors, Eight Ball and Dice show
++ * their result, and the grid and board games (Four in a Row, Memory Match, Hangman, Mine Finder, 2048, Snake, Higher or Lower, Reversi, Dice Poker, Fleet Hunt, Paddle Ball, Flyer, Balance,
++ * Maze) draw everything. An installed pack counts as played by sight (the pack format has no sound flag yet). Pure C99.
++ */
++#ifndef MAIPAI_GAME_SOUND_CORE_H
++#define MAIPAI_GAME_SOUND_CORE_H
++
++#include <string.h>
++
++static inline int mgq_sound_critical(const char* id)
++{
++    if (id == 0) return 0;
++    return strcmp(id, "doit") == 0 || strncmp(id, "qa_", 3) == 0;
++}
++
++#endif

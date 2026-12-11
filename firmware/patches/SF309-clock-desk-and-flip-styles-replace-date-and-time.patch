@@ -1,0 +1,284 @@
+# Intent: Owner ask 2026-12-03: drop the small large-clock style, add a desk clock (corner brackets, small date widget) and a flip-card clock. Style 2 is the desk clock, style 3 the flip clock; a saved 2 now reads as the desk clock. The face configuration accepts 0 to 3.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, firmware/main/hal/maipai_pages.cc, firmware/main/hal/maipai_face_core.h, firmware/main/hal/maipai_face.cc, firmware/main/hal/maipai_pages_unit.cc (ours)
+# Check after a flash: tap the clock four times: classic, ring, desk, flip, classic; capture each and check nothing touches a screen edge or the page dots.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+index 320ade1..9a98800 100644
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -576,7 +576,7 @@ void maipai_face_attach(DefaultAvatar* face)
+ // Patch SF81: the clock style chosen by a tap on the clock page. Memory only (the page redraws itself); the caller arms the debounced save.
+ void maipai_face_set_clock_style(int style)
+ {
+-    if (style < 0 || style > 2) return;
++    if (style < 0 || style > 3) return;
+     std::lock_guard<std::mutex> lock(s_mutex);
+     s_cfg.clock_style = static_cast<uint8_t>(style);
+ }
+diff --git a/firmware/main/hal/maipai_face_core.h b/firmware/main/hal/maipai_face_core.h
+index 9013ab2..acfd61c 100644
+--- a/firmware/main/hal/maipai_face_core.h
++++ b/firmware/main/hal/maipai_face_core.h
+@@ -36,7 +36,7 @@ typedef struct {
+     uint8_t thinking_tone;/* 1: a quiet tone with the thinking dots (default on, decision 23) */
+     uint8_t lang;         /* MF_LANG_*: weekday names on the clock face */
+     uint8_t clock24;      /* 1: 24 hour clock, 0: 12 hour */
+-    uint8_t clock_style;  /* 0 big digits, 1 ring, 2 date and time (patch SF81) */
++    uint8_t clock_style;  /* 0 big digits, 1 ring, 2 desk, 3 flip (patches SF81, SF309) */
+     uint16_t clock_idle_s;/* 0: the clock face never shows by itself; otherwise after this many idle seconds */
+     uint8_t caption_size; /* 0 small, 1 medium (default), 2 large: the size of the words on the face (patch U06) */
+ } mf_config_t;
+@@ -106,7 +106,7 @@ static inline int mf_set_caption_size(mf_config_t* c, const char* name)
+ /* A clean config: every field in range. Used after a load so a damaged blob falls back to defaults. */
+ static inline int mf_valid(const mf_config_t* c)
+ {
+-    if (c->captions > 1 || c->tod > 1 || c->thinking_tone > 1 || c->clock24 > 1 || c->clock_style > 2)  /* patch SF81: 0 digits, 1 ring, 2 date and time */ {
++    if (c->captions > 1 || c->tod > 1 || c->thinking_tone > 1 || c->clock24 > 1 || c->clock_style > 3)  /* patch SF81, SF309: 0 digits, 1 ring, 2 desk, 3 flip */ {
+         return 0;
+     }
+     if (c->lang >= MF_LANG_COUNT || c->caption_size > 2) {
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 22a0891..862d2c1 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -329,7 +329,7 @@ struct FlipItem {
+ struct Flip {
+     gan_t anim;
+     lv_timer_t* timer;
+-    FlipItem it[56];
++    FlipItem it[64];
+     int n;
+     bool swapped;
+ };
+@@ -343,7 +343,7 @@ void flip_capture(Flip* f)
+     if (s_page == nullptr) return;  // patch UX14c: no page, nothing to capture (a null page stops the display task for good)
+     lv_obj_update_layout(s_page);  // a page built a moment ago has no coordinates until it is laid out
+     const uint32_t kids = lv_obj_get_child_count(s_page);
+-    for (uint32_t i = 0; i < kids && f->n < 56; i++) {
++    for (uint32_t i = 0; i < kids && f->n < 64; i++) {
+         lv_obj_t* o = lv_obj_get_child(s_page, static_cast<int32_t>(i));
+         FlipItem& it = f->it[f->n++];
+         it.o    = o;
+@@ -474,6 +474,7 @@ void clock_place_digits(const int box_digit[4])
+             lv_obj_set_size(s_ui->seg[d][sgm], rw > 0 ? rw : 1, rh);
+         }
+     }
++    if (l.no_colon) return;
+     const int cx = p.colon_x + (l.colon_w - l.bar) / 2;
+     lv_obj_set_x(s_ui->colon[0], cx);
+     lv_obj_set_x(s_ui->colon[1], cx);
+@@ -520,6 +521,9 @@ void clock_paint()
+     }
+     const bool dots = !known || s_host->asleep() || (t.tm_sec % 2) == 0;  // a sleeping unit's colon stays steady
+     for (lv_obj_t* o : s_ui->colon) {
++        if (s_ui->lay.no_colon) {
++            break;
++        }
+         if (dots) {
+             lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+         } else {
+@@ -532,13 +536,15 @@ void clock_paint()
+         static const char* const mo[2][12] = {{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+                                               {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"}};
+         const int l = es() ? 1 : 0;
+-        if (l) {
++        if (s_ui->lay.widget) {
++            snprintf(line, sizeof(line), "%04d/%02d/%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);  // patch SF309: the desk clock's date widget
++        } else if (l) {
+             snprintf(line, sizeof(line), "%s %d %s", wd[l][t.tm_wday % 7], t.tm_mday, mo[l][t.tm_mon % 12]);
+         } else {
+             snprintf(line, sizeof(line), "%s %s %d", wd[l][t.tm_wday % 7], mo[l][t.tm_mon % 12], t.tm_mday);
+         }
+     } else {
+-        snprintf(line, sizeof(line), "%s", tx("Time not set", "Hora sin ajustar"));
++        snprintf(line, sizeof(line), "%s", s_ui->lay.widget ? "----/--/--" : tx("Time not set", "Hora sin ajustar"));
+     }
+     set_text_if(s_ui->date, line);
+     if (s_ui->ampm != nullptr) {
+@@ -552,7 +558,6 @@ void clock_paint()
+ void build_clock(lv_obj_t* root)
+ {
+     mpg_clock_layout_t l = mpg_clock_layout(s_host->clock_style());
+-    if (s_host->clock_style() == 2 && s_host->clock24()) l.x0 += 18;  // patch SF304: no AM/PM mark in 24 hour time, so the digits alone are centered
+     const lv_color_t c         = fg(100);
+     s_ui->lay = l;
+     for (int d = 0; d < 4; d++) s_ui->placed_x[d] = s_ui->placed_w[d] = -1;  // the first paint places them
+@@ -570,6 +575,17 @@ void build_clock(lv_obj_t* root)
+         lv_obj_set_style_arc_color(s_ui->arc, fg(25), LV_PART_MAIN);
+         lv_obj_set_style_arc_color(s_ui->arc, c, LV_PART_INDICATOR);
+     }
++    if (l.cards) {  // patch SF309: the flip clock's two cards
++        for (int i = 0; i < 2; i++) box(root, l.card_x[i], l.card_y, l.card_w, l.card_h, fg(16), 14);
++    }
++    if (l.frame) {  // patch SF309: the desk clock's four corner brackets
++        const lv_color_t bc = fg(55);
++        const int fx = l.frame_x, fy = l.frame_y, fw = l.frame_w, fh = l.frame_h, a = l.frame_arm, t = l.frame_t;
++        box(root, fx, fy, a, t, bc, 1);                  box(root, fx, fy, t, a, bc, 1);
++        box(root, fx + fw - a, fy, a, t, bc, 1);         box(root, fx + fw - t, fy, t, a, bc, 1);
++        box(root, fx, fy + fh - t, a, t, bc, 1);         box(root, fx, fy + fh - a, t, a, bc, 1);
++        box(root, fx + fw - a, fy + fh - t, a, t, bc, 1); box(root, fx + fw - t, fy + fh - a, t, a, bc, 1);
++    }
+     const int xs[4] = {l.x0, l.x0 + l.digit_w + l.gap, l.x0 + 2 * l.digit_w + l.gap + l.colon_w, l.x0 + 3 * l.digit_w + 2 * l.gap + l.colon_w};
+     for (int d = 0; d < 4; d++) {
+         for (int sgm = 0; sgm < 7; sgm++) {
+@@ -583,10 +599,28 @@ void build_clock(lv_obj_t* root)
+     const int cx  = l.x0 + 2 * l.digit_w + l.gap + (l.colon_w - l.bar) / 2;
+     s_ui->colon[0] = box(root, cx, l.y0 + l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.bar / 3);
+     s_ui->colon[1] = box(root, cx, l.y0 + 2 * l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.bar / 3);
+-    s_ui->date     = text(root, "", l.date_big ? kBig : kSmall, fg(l.date_big ? 90 : 70));  // inside the ring the date needs the smaller font; style 2 shows it in the body text
+-    lv_obj_set_width(s_ui->date, MPG_ZONE_W);
+-    lv_obj_set_style_text_align(s_ui->date, LV_TEXT_ALIGN_CENTER, 0);
+-    lv_obj_set_pos(s_ui->date, 0, l.date_y);
++    if (l.no_colon) {
++        lv_obj_add_flag(s_ui->colon[0], LV_OBJ_FLAG_HIDDEN);
++        lv_obj_add_flag(s_ui->colon[1], LV_OBJ_FLAG_HIDDEN);
++    }
++    if (l.cards) {  // the line where the two halves of a flip card meet, over the digits
++        for (int i = 0; i < 2; i++) box(root, l.card_x[i], l.card_y + l.card_h / 2 - 1, l.card_w, 2, maipai_ui_style::bg(), 0);
++    }
++    s_ui->date     = text(root, "", l.date_big ? kBig : kSmall, fg(l.date_big ? 90 : 70));  // inside the ring the date needs the smaller font
++    if (l.widget) {  // patch SF309: a small calendar mark and yyyy/mm/dd, the text ending at widget_right
++        const int tw = text_w("0000/00/00", kSmall);
++        const int tx = l.widget_right - tw;
++        lv_obj_set_width(s_ui->date, tw + 4);
++        lv_obj_set_style_text_align(s_ui->date, LV_TEXT_ALIGN_RIGHT, 0);
++        lv_obj_set_pos(s_ui->date, tx, l.date_y + 2);
++        const lv_color_t wc = fg(70);
++        box(root, tx - 26, l.date_y + 2, 18, 18, wc, 4);                         // the calendar: a card with a heavier top band
++        box(root, tx - 24, l.date_y + 8, 14, 10, maipai_ui_style::bg(), 2);
++    } else {
++        lv_obj_set_width(s_ui->date, MPG_ZONE_W);
++        lv_obj_set_style_text_align(s_ui->date, LV_TEXT_ALIGN_CENTER, 0);
++        lv_obj_set_pos(s_ui->date, 0, l.date_y);
++    }
+     if (!s_host->clock24()) {
+         s_ui->ampm = text(root, "", kSmall, fg(70));
+         lv_obj_set_pos(s_ui->ampm, l.ampm_x, l.ampm_y);
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+index f884d8e..61d3fe0 100644
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -889,7 +889,7 @@ static inline uint8_t mpg_scale(uint8_t c, int pct) { return (uint8_t)((c * pct
+ /* The clock page in zone coordinates (0, 0 is the top left of the zone). Digits and colon as bars (see maipai_face_clock_core.h).
+  * Patch UX14: three styles that a tap cycles, kept across restarts (docs/design/clock-styles.md): 0 classic digits on the black card, 1 the ring, 2 date and time
+  * (smaller digits, the full date line in the 20 px body text). The sleep sign (a moon and "Zz") sits at icon_x, icon_y. */
+-#define MPG_CLOCK_STYLES 3
++#define MPG_CLOCK_STYLES 4  /* patch SF309: 0 classic, 1 ring, 2 desk (corner brackets, small date widget), 3 flip (two cards); the date and time style is gone */
+ #define MPG_ASLEEP_DIM_PCT 40 /* a sleeping unit dims the whole page to this */
+ static inline int mpg_clock_style_next(int style) { return (style + 1) % MPG_CLOCK_STYLES; }
+ static inline int mpg_clock_style_clamp(int style) { return style < 0 || style >= MPG_CLOCK_STYLES ? 0 : style; }
+@@ -902,6 +902,16 @@ typedef struct {
+     int ring_cx, ring_cy;
+     int ampm_x, ampm_y;
+     int icon_x, icon_y;  /* the sleep sign's top left */
++    /* patch SF309: the desk style's corner brackets and date widget, the flip style's two cards */
++    int frame;                   /* 1: four corner brackets around the time */
++    int frame_x, frame_y, frame_w, frame_h, frame_arm, frame_t;
++    int widget;                  /* 1: the date is a small widget (a calendar mark and yyyy/mm/dd) at the right end of its row, ending at widget_right */
++    int widget_right;
++    int cards;                   /* 1: two cards behind the hour pair and the minute pair, split by a line, no colon */
++    int card_y, card_w, card_h;
++    int card_x[2];
++    int no_colon;
++    int gcx[2];                  /* with cards: the center of the hour pair and of the minute pair */
+ } mpg_clock_layout_t;
+ 
+ /* Patch SF308: where the four digits and the colon go for what shows now, centered in ink and evenly spaced. A digit 1 is drawn one bar wide (its bars are on the right), no digit (the
+@@ -923,6 +933,18 @@ static inline mpg_clock_place_t mpg_clock_place(const mpg_clock_layout_t* l, con
+     for (int d = 0; d < 4; d++) w[d] = mpg_digit_box_w(l, digits[d]);
+     const int hour_w = w[0] + (w[0] > 0 ? l->gap : 0) + w[1];
+     const int min_w  = w[2] + l->gap + w[3];
++    if (l->cards) {   /* patch SF309: each pair is centered on its own card */
++        p.colon_x = 0;
++        p.x[0] = l->gcx[0] - hour_w / 2;
++        p.w[0] = w[0];
++        p.x[1] = p.x[0] + w[0] + (w[0] > 0 ? l->gap : 0);
++        p.w[1] = w[1];
++        p.x[2] = l->gcx[1] - min_w / 2;
++        p.w[2] = w[2];
++        p.x[3] = p.x[2] + w[2] + l->gap;
++        p.w[3] = w[3];
++        return p;
++    }
+     const int total  = hour_w + l->colon_w + min_w;
+     int x = cx - total / 2;
+     p.x[0] = x;
+@@ -961,17 +983,33 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+         l.ampm_y = l.y0 - 24;
+         l.icon_x = 10;
+         l.icon_y = 12;
+-    } else if (style == 2) {   /* the digits and the AM/PM mark (about 30 px) are one block, centered: 32 px at each side */
+-        l.digit_w = 46; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 20;  /* h = 3 bar + 2 L: 30 + 68 */
+-        const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+-        l.x0 = (MPG_ZONE_W - (w + 36)) / 2;
+-        l.y0 = 35;                    /* digits 35 to 133, date 153 to 177: the block's middle is zone row 92 */
+-        l.date_y = l.y0 + l.digit_h + 20;
+-        l.date_big = 1;
+-        l.ampm_x = l.x0 + w + 6;
+-        l.ampm_y = l.y0 + l.digit_h - 20;
+-        l.icon_x = 10;
+-        l.icon_y = 14;
++    } else if (style == 2) {   /* patch SF309: the desk clock. Four corner brackets (x 14 to 306, y 16 to 190, the middle of the band is row 103), the time in 52 by 104 digits with a 34 px colon slot, a date widget under it:
++                                * the block of digits (33 to 137) and the widget row (151 to 173) is centered on row 103 */
++        l.digit_w = 52; l.digit_h = 104; l.bar = 12; l.gap = 7; l.colon_w = 34;  /* h = 3 bar + 2 L: 36 + 68 */
++        l.x0 = (MPG_ZONE_W - (4 * l.digit_w + 2 * l.gap + l.colon_w)) / 2;
++        l.y0 = 33;
++        l.date_y = 151;
++        l.date_big = 0;
++        l.frame = 1; l.frame_x = 14; l.frame_y = 16; l.frame_w = 292; l.frame_h = 174; l.frame_arm = 30; l.frame_t = 3;
++        l.widget = 1; l.widget_right = 290;
++        l.ampm_x = 112;
++        l.ampm_y = 154;
++        l.icon_x = 28;
++        l.icon_y = 150;
++    } else if (style == 3) {   /* patch SF309: the flip clock. Two cards 132 by 140 (x 20 to 152 and 168 to 300, y 20 to 160), digits 52 by 112 with the hour and the minute pair centered on their card, the date under the cards:
++                                * the block (20 to 186) is centered on row 103 */
++        l.digit_w = 52; l.digit_h = 112; l.bar = 12; l.gap = 8; l.colon_w = 0;  /* h = 3 bar + 2 L: 36 + 76 */
++        l.x0 = 0;
++        l.y0 = 34;
++        l.cards = 1; l.card_y = 20; l.card_w = 132; l.card_h = 140; l.card_x[0] = 20; l.card_x[1] = 168;
++        l.gcx[0] = l.card_x[0] + l.card_w / 2;
++        l.gcx[1] = l.card_x[1] + l.card_w / 2;
++        l.no_colon = 1;
++        l.date_y = 170;
++        l.ampm_x = 30;
++        l.ampm_y = 25;
++        l.icon_x = 24;
++        l.icon_y = 168;
+     } else {   /* patch SF308: digits 58 by 128, 8 px apart, and 13 px at each side of the colon (14 px wide in a 40 px slot); a digit 1 is only a bar wide, so the gaps look the same whatever shows; the block of digits and date (26 to 187) has its middle on zone row 92 */
+         l.digit_w = 58; l.digit_h = 128; l.bar = 14; l.gap = 8; l.colon_w = 40;  /* h = 3 bar + 2 L: 42 + 86 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+index 65d17e9..ecb687f 100644
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -265,13 +265,13 @@ public:
+     bool night() override { return maipai_face_is_night(); }
+     bool clock24() override { return maipai_face_config().clock24 != 0; }
+     bool clock_ring() override { return maipai_face_config().clock_style == 1; }
+-    // Patch SF81 (docs/design/clock-styles.md): the style is kept in the face configuration (0 digits, 1 ring, 2 date and time). A tap changes it in memory at once; the flash is written once,
++    // Patch SF81 (docs/design/clock-styles.md): the style is kept in the face configuration (0 digits, 1 ring, 2 desk, 3 flip). A tap changes it in memory at once; the flash is written once,
+     // 700 ms after the last tap, on the application task (never the display task or a task with its stack in PSRAM), and only when the style changed since the last write.
+     int clock_style() override { return maipai_face_config().clock_style; }
+     void clock_set_style(int v) override
+     {
+         const int cur = maipai_face_config().clock_style;
+-        if (v < 0 || v > 2 || v == cur) return;
++        if (v < 0 || v > 3 || v == cur) return;
+         if (s_clock_saved < 0) s_clock_saved = cur;  // what flash holds now: the config loaded at boot
+         maipai_face_set_clock_style(v);
+         arm_clock_save();
+@@ -831,9 +831,9 @@ void maipai_pages_unit_register_tools()
+                     return maipai_pages_show(type) ? std::string("{\"ok\":true}") : error_json("That page cannot show right now. Try again in a moment.");
+                 });
+     mcp.AddTool("self.page.clock_style",
+-                "Bench only: choose the clock page style (0 classic, 1 ring, 2 date and time) and show the clock page in it, so each style can be measured on the glass. "
++                "Bench only: choose the clock page style (0 classic, 1 ring, 2 desk, 3 flip) and show the clock page in it, so each style can be measured on the glass. "
+                 "The style is kept in memory only. Answers {ok} or {ok:false,error}.",
+-                PropertyList({Property("style", kPropertyTypeInteger, 0, 0, 2)}), [](const PropertyList& properties) -> ReturnValue {   // patch SF306
++                PropertyList({Property("style", kPropertyTypeInteger, 0, 0, 3)}), [](const PropertyList& properties) -> ReturnValue {   // patch SF306
+                     const int style = properties["style"].value<int>();
+                     if (!maipai_display_ready()) {
+                         return error_json("The unit is still starting up. Try again in a few seconds.");

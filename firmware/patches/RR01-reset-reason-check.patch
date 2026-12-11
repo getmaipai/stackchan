@@ -1,0 +1,200 @@
+# Intent: Add the last reset reason and persistent boot number to the unit self-check list.
+# Placement: unit (robot diagnostics)
+# Upstream: none
+# Check after a flash: self.diag.run lists boot reset with the reset reason and boot number; unexpected poweron warns and crash resets fail with self.system.crash_info guidance.
+diff --git a/firmware/main/hal/maipai_diag.cc b/firmware/main/hal/maipai_diag.cc
+index ef87693..ebc32d3 100644
+--- a/firmware/main/hal/maipai_diag.cc
++++ b/firmware/main/hal/maipai_diag.cc
+@@ -9,6 +9,8 @@
+ #include "maipai_diag.h"
+ #include "maipai_diag_core.h"
+ #include "maipai_diag_bundle.h"
++#include "maipai_resetdiag_core.h"  // patch RR01
++#include "maipai_heal.h"
+ #include "maipai_netpath_core.h"   // patch NR02
+ #include "maipai_tailnet.h"
+ #include <wifi_manager.h>
+@@ -18,6 +20,7 @@
+ #include <esp_heap_caps.h>
+ #include <esp_ota_ops.h>
+ #include <esp_timer.h>
++#include <esp_system.h>
+ #include <cstdio>
+ 
+ namespace {
+@@ -82,6 +85,16 @@ mdg_level_t check_net_path(char* detail, size_t size)
+     return g_net.in_use == g_lan ? MDG_OK : MDG_WARN;
+ }
+ 
++// Patch RR01: name the reset reason and include the persistent boot number in the self-check.
++mdg_level_t check_boot_reset(char* detail, size_t size)
++{
++    const int reason = static_cast<int>(esp_reset_reason());
++    const unsigned long boot_count = maipai_heal_boot_count();
++    mrd_detail(detail, size, reason, boot_count);
++    const int level = mrd_level(reason, boot_count);
++    return level == 0 ? MDG_OK : (level == 1 ? MDG_WARN : MDG_FAIL);
++}
++
+ mdg_list_t g_list;
+ bool g_ready = false;
+ 
+@@ -93,6 +106,7 @@ void ensure_list()
+     mdg_add(&g_list, "mem", "psram", check_psram);
+     mdg_add(&g_list, "ota", "image", check_image);
+     mdg_add(&g_list, "net", "path", check_net_path);
++    mdg_add(&g_list, "boot", "reset", check_boot_reset);
+     g_ready = true;
+ }
+ 
+diff --git a/firmware/main/hal/maipai_diag_core.h b/firmware/main/hal/maipai_diag_core.h
+index 2381133..41388df 100644
+--- a/firmware/main/hal/maipai_diag_core.h
++++ b/firmware/main/hal/maipai_diag_core.h
+@@ -9,7 +9,7 @@
+ #include <string.h>
+ 
+ #define MDG_MAX_CHECKS 24
+-#define MDG_DETAIL_MAX 48
++#define MDG_DETAIL_MAX 112
+ 
+ typedef enum { MDG_OK = 0, MDG_WARN = 1, MDG_FAIL = 2 } mdg_level_t;
+ 
+diff --git a/firmware/main/hal/maipai_heal.cc b/firmware/main/hal/maipai_heal.cc
+index c29ef3f..f8492de 100644
+--- a/firmware/main/hal/maipai_heal.cc
++++ b/firmware/main/hal/maipai_heal.cc
+@@ -40,6 +40,8 @@ bool s_loaded  = false;
+ int s_count    = 0;  // restarts in the current window
+ int s_window_s = 0;  // window clock at boot
+ std::atomic<uint32_t> s_alive{0};
++unsigned long s_boot_n = 0;
++bool s_boot_counted = false;
+ 
+ // Patch Z01: a breadcrumb in RTC memory (kept across a panic or a watchdog reset, not across a power loss). The motion
+ // task writes it every 100 ms: the task that was running on the OTHER core (the motion task itself is on this one) and
+@@ -347,6 +349,14 @@ void maipai_heal_boot_report()
+     char why[16] = "";
+     nvs_handle_t h;
+     if (nvs_open(kNs, NVS_READWRITE, &h) == ESP_OK) {
++        if (!s_boot_counted) {
++            int32_t boot_n = 0;
++            (void)nvs_get_i32(h, "boot_n", &boot_n);
++            if (boot_n < 2147483647) ++boot_n;
++            s_boot_n = static_cast<unsigned long>(boot_n);
++            if (nvs_set_i32(h, "boot_n", boot_n) == ESP_OK) nvs_commit(h);
++            s_boot_counted = true;
++        }
+         size_t size = sizeof(why);
+         if (nvs_get_str(h, "heal_why", why, &size) == ESP_OK) {
+             nvs_erase_key(h, "heal_why");  // read once: empty after a power-on or a panic
+@@ -376,10 +386,10 @@ void maipai_heal_boot_report()
+                  static_cast<unsigned>(s_crumb.up_s));
+     }
+     memset(&s_crumb, 0, sizeof(s_crumb));
+-    char extra[200];
++    char extra[240];
+     snprintf(extra, sizeof(extra),
+-             "\"reason\":%d,\"reason_name\":\"%s\",\"last_task\":\"%s\",\"heal_n\":%d,\"heal_hold\":%d,\"heal_why\":\"%s\"",
+-             static_cast<int>(rr), reset_name(rr), last, count, hold ? 1 : 0, why);
++             "\"reason\":%d,\"reason_name\":\"%s\",\"last_task\":\"%s\",\"boot_n\":%lu,\"heal_n\":%d,\"heal_hold\":%d,\"heal_why\":\"%s\"",
++             static_cast<int>(rr), reset_name(rr), last, s_boot_n, count, hold ? 1 : 0, why);
+     ESP_LOGI(kTag, "boot: %s", extra);
+     device_events_push("boot", extra);
+ #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
+@@ -420,3 +430,8 @@ void maipai_heal_boot_report()
+ #endif
+ #endif
+ }
++
++unsigned long maipai_heal_boot_count()
++{
++    return s_boot_n;
++}
+diff --git a/firmware/main/hal/maipai_heal.h b/firmware/main/hal/maipai_heal.h
+index 37dc9a6..5f80168 100644
+--- a/firmware/main/hal/maipai_heal.h
++++ b/firmware/main/hal/maipai_heal.h
+@@ -33,3 +33,6 @@ void maipai_heal_watch();
+ // Boot: one "boot" event with the reset reason, this hour's count, whether a restart is held, and why the
+ // last restart was chosen (empty after a power-on or a panic).
+ void maipai_heal_boot_report();
++
++// Persistent boot number, incremented once by the boot report.
++unsigned long maipai_heal_boot_count();
+diff --git a/firmware/main/hal/maipai_resetdiag_core.h b/firmware/main/hal/maipai_resetdiag_core.h
+new file mode 100644
+index 0000000..7becdbd
+--- /dev/null
++++ b/firmware/main/hal/maipai_resetdiag_core.h
+@@ -0,0 +1,69 @@
++/* Pure reset-reason diagnostics shared with the host test. */
++#pragma once
++#include <stddef.h>
++#include <stdio.h>
++
++static inline const char *mrd_name(int code)
++{
++    switch (code) {
++        case 1: return "poweron";
++        case 2: return "external";
++        case 3: return "software";
++        case 4: return "panic";
++        case 5: return "int_wdt";
++        case 6: return "task_wdt";
++        case 7: return "wdt";
++        case 8: return "deepsleep";
++        case 9: return "brownout";
++        case 10: return "sdio";
++        case 11: return "usb";
++        case 12: return "jtag";
++        case 13: return "efuse";
++        case 14: return "power_glitch";
++        case 15: return "cpu_lockup";
++        default: return "other";
++    }
++}
++
++static inline int mrd_level(int code, unsigned long boot_count)
++{
++    switch (code) {
++        case 1: return boot_count <= 1 ? 0 : 1;
++        case 2:
++        case 3:
++        case 8:
++        case 10:
++        case 11:
++        case 12: return 0;
++        case 13: return 1;
++        case 4:
++        case 5:
++        case 6:
++        case 7:
++        case 9:
++        case 14:
++        case 15: return 2;
++        default: return 1;
++    }
++}
++
++static inline void mrd_detail(char *out, size_t n, int code, unsigned long boot_count)
++{
++    if (out == NULL || n == 0) return;
++    const char *name = mrd_name(code);
++    if (code == 1) {
++        snprintf(out, n, "last restart: %s (power was lost), boot %lu", name, boot_count);
++    } else if (code == 4 || (code >= 5 && code <= 7) || code == 9 || code == 14 || code == 15) {
++        if (code >= 5 && code <= 7) {
++            snprintf(out, n,
++                     "last restart was a watchdog reset (%s), boot %lu; read the crash info with self.system.crash_info",
++                     name, boot_count);
++        } else {
++            snprintf(out, n, "last restart was a %s reset, boot %lu; read the crash info with self.system.crash_info", name,
++                     boot_count);
++        }
++    } else {
++        snprintf(out, n, "last restart: %s, boot %lu", name, boot_count);
++    }
++    out[n - 1] = '\0';
++}

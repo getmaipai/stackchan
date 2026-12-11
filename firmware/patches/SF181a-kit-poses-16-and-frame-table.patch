@@ -1,0 +1,96 @@
+# Intent: A part may hold up to 16 poses, and a pose a part does not have falls back to pose 0 (neutral). The pure kit core knows the twelve frames of the kit-only face and the pose each shelf shows in each. The running five-frame demo is unchanged.
+# Placement: unit (face kit core)
+# Upstream: main/hal/maipai_parts_core.h and maipai_kit_core.h of patches SF168, SF171 in this tree (MIT)
+# Check after a flash: nothing changes on the robot (the consumer still composes five frames); a kit part with fewer poses than asked shows pose 0.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+index ffe4951..f99ba41 100644
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -109,4 +109,32 @@ static inline int mk_render_frame(const mpp_pack_t* pk, const mk_recipe_t* r, in
+     return mpp_compose(pk, ids, poses, NULL, mk_group_pct(r), &cv, r->pal);
+ }
+ 
++#define MK_ALL_FRAMES 12
++static const char* const MK_ALL_FRAME_NAME[MK_ALL_FRAMES] = {"neutral", "happy", "thinking", "sleepy", "speaking", "listening", "surprised", "muted", "camera_off", "quiet", "error", "blink"};
++
++/* Pose per shelf for the twelve kit-only frames. Out of range frames stay neutral. */
++static inline void mk_frame_poses(int frame, uint8_t poses[MPP_SHELVES])
++{
++    memset(poses, 0, MPP_SHELVES);
++    if (frame < 0 || frame >= MK_ALL_FRAMES) return;
++    switch (frame) {
++        case 1:
++        case 2:
++        case 3:
++        case 6: {
++            const uint8_t state_pose = frame == 1 ? 1 : frame == 2 ? 2 : frame == 3 ? 4 : 3;
++            for (int s = 0; s < MPP_SHELVES; s++) poses[s] = state_pose;
++            break;
++        }
++        case 4: poses[MPP_SH_MOUTH] = 6; break;
++        case 5: poses[MPP_SH_EYES] = 6; poses[MPP_SH_BROWS] = 3; break;
++        case 7: poses[MPP_SH_MOUTH] = 5; break;
++        case 8: poses[MPP_SH_EYES] = 5; break;
++        case 9: poses[MPP_SH_EYES] = 4; poses[MPP_SH_BROWS] = 4; poses[MPP_SH_MOUTH] = 4; poses[MPP_SH_PROPS] = 5; break;
++        case 10: poses[MPP_SH_EYES] = 7; poses[MPP_SH_BROWS] = 2; poses[MPP_SH_MOUTH] = 5; poses[MPP_SH_PROPS] = 6; break;
++        case 11: poses[MPP_SH_EYES] = 5; break;
++        default: break;
++    }
++}
++
+ #endif /* MAIPAI_KIT_CORE_H */
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+index 6bd3f2d..bbe40e7 100644
+--- a/firmware/main/hal/maipai_parts_core.h
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -10,10 +10,10 @@
+  * Pack (little endian):
+  *   header, 12 bytes: "MPK2", version 2, part count (1 to 255), kit version (u8), reserved 0, total length (u32)
+  *   index, 8 bytes per part: shelf (0 to 13), part id (1 to 255, unique on its shelf), offset (u16), length (u16), 2 reserved zero bytes
+- *   part: 12 byte header: shape count, pose count (0 to 5), anchor (0 to 10), flags (bit 0: a PAIR, drawn at the left anchor and mirrored at the right),
++ *   part: 12 byte header: shape count, pose count (0 to 16), anchor (0 to 10), flags (bit 0: a PAIR, drawn at the left anchor and mirrored at the right),
+  *                         box width (u16), box height (u16) in pixels, offset x (i16), offset y (i16) in pixels from the anchor to the center of the box
+  *         then the poses, 4 bytes each: first shape, count, second run's first shape, second run's count (a pose draws run A, then run B; a part with no
+- *         poses draws every shape; a pose number past the last uses the last one, so a half-made part never shows a blank)
++ *         poses draws every shape; a pose number past the last falls back to pose 0, so a half-made part never shows a blank)
+  *         then the shapes, variable size: kind, color (0 to 16), flags, stroke, opacity, point count, then the points as i16 x, i16 y
+  *   Lengths and points are in EIGHTHS of a pixel in the part's box (so 12.4 is 99), exact to 1/8 pixel; box sizes, offsets and strokes are whole pixels.
+  *   shape kinds and points:
+@@ -47,7 +47,7 @@
+ #define MPP_MAX_PARTS 255u
+ #define MPP_MAX_PACK 65535u        /* the asset kind's cap: offsets are u16. 70 parts of the first kit are a few KB */
+ #define MPP_MAX_SHAPES 200
+-#define MPP_MAX_POSES 5
++#define MPP_MAX_POSES 16
+ #define MPP_SHELVES 14
+ #define MPP_ANCHORS 11
+ #define MPP_COLORS 17
+@@ -77,7 +77,7 @@ static const char* const MPP_ERR_EN[MPP_E_COUNT_ERRORS] = {
+     "A part in the kit index points outside the kit, has a shelf the unit does not know, or has an id of 0. Build the kit again.",
+     "A part is not the size its counts say, or its box or anchor is not valid. Build the kit again.",
+     "A shape has an unknown kind, color or flag, too few or too many points, or a point far outside its box. Fix the part and build again.",
+-    "A pose points past the part's shapes, or the part has more than 5 poses or 200 shapes. Fix the part and build again.",
++    "A pose points past the part's shapes, or the part has more than 16 poses or 200 shapes. Fix the part and build again.",
+     "Two parts on one shelf have the same id. Give every part its own id on its shelf.",
+     "This look uses a part this robot does not have. Update the face kit, then try again."
+ };
+@@ -91,7 +91,7 @@ static const char* const MPP_ERR_ES[MPP_E_COUNT_ERRORS] = {
+     "Una pieza del indice apunta fuera del kit, tiene un estante desconocido o un id 0. Vuelve a crear el kit.",
+     "Una pieza no tiene el tamano que indican sus cuentas, o su caja o ancla no son validas. Vuelve a crear el kit.",
+     "Una forma tiene un tipo, color o marca desconocidos, muy pocos o demasiados puntos, o un punto muy fuera de su caja. Corrige la pieza y crea de nuevo.",
+-    "Una pose apunta mas alla de las formas de la pieza, o la pieza tiene mas de 5 poses o 200 formas. Corrige la pieza y crea de nuevo.",
++    "Una pose apunta mas alla de las formas de la pieza, o la pieza tiene mas de 16 poses o 200 formas. Corrige la pieza y crea de nuevo.",
+     "Dos piezas de un mismo estante tienen el mismo id. Dale a cada pieza su propio id en su estante.",
+     "Este aspecto usa una pieza que este robot no tiene. Actualiza el kit de rostro y vuelve a intentarlo."
+ };
+@@ -343,7 +343,7 @@ static inline int mpp_render_at(const mpp_part_t* part, int pose, const mpp_canv
+     unsigned run[4] = {0, part->nshapes, 0, 0};
+     if (part->nposes > 0) {
+         if (pose < 0) pose = 0;
+-        if (pose >= part->nposes) pose = part->nposes - 1;
++        if (pose >= part->nposes) pose = 0;
+         for (int k = 0; k < 4; k++) run[k] = part->poses[4 * pose + k];
+     }
+     const mpp_i64 sc = xf->scale_pct, gp = xf->group_pct, gx8 = 8 * (mpp_i64)xf->group_x, gy8 = 8 * (mpp_i64)xf->group_y;

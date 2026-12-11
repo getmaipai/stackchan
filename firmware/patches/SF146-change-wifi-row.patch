@@ -1,0 +1,126 @@
+# Intent: A visible way to change the Wi-Fi of an adopted robot that is online: Settings > Wi-Fi gets a "Change Wi-Fi" button. It opens the adopted-robot hotspot screen (join QR and the big setup code, as SF144) plus a Cancel button; the setup page asks only for the Wi-Fi name and password (SF145). The screen ends after a join (the robot goes to normal on the new network), after Cancel, or after 5 minutes; Cancel and the timeout keep the old Wi-Fi (the saved networks are untouched and the station restarts on them). The long-press gesture is dropped.
+# Placement: unit (settings; nothing leaves the home)
+# Upstream: the Wi-Fi page of stackchan_display.cc (patch UI09) and the setup cover of SF138/SF144 in this tree (MIT)
+# Check after a flash: on an online robot open Settings > Wi-Fi > Change Wi-Fi: the QR and code appear, the robot leaves its Wi-Fi; Cancel (or 5 minutes) puts it back on the old network with no change; joining a new network through the page makes it connect there and the cover goes away. Watch serial for "Stopping config AP" then a station connect, and check free internal memory returns afterwards.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -12,6 +12,7 @@
+ #include <esp_lvgl_port.h>
+ #include <lvgl.h>
+ #include <wifi_manager.h>
++#include <application.h>
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+ extern "C" size_t maipai_setup_state_line(int lang, char* out, size_t cap, unsigned* rev);  // patch SF141
+@@ -24,6 +25,10 @@ lv_obj_t* s_root = nullptr;
+ lv_obj_t* s_label = nullptr;
+ lv_timer_t* s_timer = nullptr;
+ bool s_usb_mode = false;
++bool s_change_pending = false;
++bool s_change = false;          // opened from Settings > Wi-Fi > Change Wi-Fi (patch SF146)
++uint32_t s_change_start = 0;
++constexpr uint32_t kChangeMs = 300000;  // 5 minutes
+ unsigned s_rev = 0xFFFFFFFFu;
+ int s_lang = 0;
+ 
+@@ -32,6 +37,7 @@ void teardown()  // LVGL lock held
+     if (s_timer) lv_timer_delete(s_timer);
+     if (s_root) lv_obj_delete(s_root);  // deletes the children with it
+     s_timer = nullptr;
++    s_change = false;
+     s_root = s_label = nullptr;
+     s_rev = 0xFFFFFFFFu;
+ }
+@@ -56,8 +62,14 @@ lv_obj_t* panel(int x, int y, int w, int h, uint32_t bg)
+ void on_timer(lv_timer_t*)  // LVGL lock held
+ {
+     auto& wifi = WifiManager::GetInstance();
++    if (s_change && wifi.IsConfigMode() && lv_tick_elaps(s_change_start) >= kChangeMs) {  // patch SF146: the time is up; the old Wi-Fi stays
++        Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); });
++        s_change_start = lv_tick_get();  // do not ask again before the stop has happened
++    }
+     if (s_usb_mode ? wifi.IsConnected() : !wifi.IsConfigMode()) {
++        const bool change = s_change;
+         teardown();
++        if (change) Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StartStation(); });  // joined, cancelled or timed out: back to normal
+         return;
+     }
+     if (s_usb_mode) {  // a computer on the USB port changes the line: the owner sees the robot was found
+@@ -102,6 +114,18 @@ void maipai_setupqr_show(const char* ssid, const char* code)
+     lv_obj_set_style_text_font(l, &lv_font_montserrat_24, 0);
+     lv_obj_set_style_text_color(l, lv_color_white(), 0);
+     lv_obj_align(l, LV_ALIGN_RIGHT_MID, -10, 0);
++    if (s_change_pending) {  // patch SF146: a visible way out; it keeps the old Wi-Fi
++        s_change_pending = false;
++        s_change = true;
++        s_change_start = lv_tick_get();
++        lv_obj_t* b = lv_button_create(s_root);
++        lv_obj_set_size(b, 110, 40);
++        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -10, -8);
++        lv_obj_t* bl = lv_label_create(b);
++        lv_label_set_text(bl, s_lang == 1 ? "Cancelar" : "Cancel");
++        lv_obj_center(bl);
++        lv_obj_add_event_cb(b, [](lv_event_t*) { Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); }); }, LV_EVENT_CLICKED, nullptr);
++    }
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lvgl_port_unlock();
+     ESP_LOGI(kTag, "Wi-Fi setup cover shown for %s", ssid);
+@@ -146,3 +170,20 @@ void maipai_setupqr_usb()
+     lvgl_port_unlock();
+     ESP_LOGI(kTag, "USB screen shown: this robot is not adopted yet");
+ }
++
++extern "C" void maipai_setupqr_change_wifi(void)
++{
++    // Runs from the Wi-Fi page's button (LVGL lock held): the radio work goes to the application task.
++    Application::GetInstance().Schedule([]() {
++        auto& wifi = WifiManager::GetInstance();
++        if (wifi.IsConfigMode()) return;
++        wifi.StartConfigAp();  // stops the station first; the saved networks stay
++        if (!wifi.IsConfigMode()) {
++            ESP_LOGW(kTag, "Change Wi-Fi could not open the hotspot. Try again, or restart StackChan.");
++            wifi.StartStation();
++            return;
++        }
++        s_change_pending = true;
++        maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_code());
++    });
++}
+diff --git a/firmware/main/hal/maipai_setupqr.h b/firmware/main/hal/maipai_setupqr.h
+--- a/firmware/main/hal/maipai_setupqr.h
++++ b/firmware/main/hal/maipai_setupqr.h
+@@ -18,3 +18,7 @@ void maipai_setupqr_show(const char* ssid, const char* code);
+ // UNADOPTED robot: a strip under the face with a USB-C cable icon and one line ("Plug me into your computer"; "Connected to your computer"
+ // once a computer is on the USB port). No hotspot, no code, no address. It removes itself when Wi-Fi is up.
+ void maipai_setupqr_usb();
++
++// Patch SF146: Settings > Wi-Fi > Change Wi-Fi. Opens the adopted-robot hotspot screen (QR, setup code, a Cancel button) on a robot that is online.
++// It ends after a join, after Cancel, or after 5 minutes; Cancel and the timeout keep the old Wi-Fi (the station restarts on the saved networks).
++extern "C" void maipai_setupqr_change_wifi(void);
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -985,6 +985,7 @@ static void wifi_page_close()
+     maipai_banner_wifi_screen(false);  // patch WF01
+     maipai_screen_closed(MSCR_WIFI);
+ }
++extern "C" void maipai_setupqr_change_wifi(void);  // patch SF146 (maipai_setupqr.cc)
+ extern "C" void maipai_display_open_wifi(void)
+ {
+     if (maipai_lock_locked()) {  // patch LK02
+@@ -1028,6 +1029,12 @@ extern "C" void maipai_display_open_wifi(void)
+     lv_obj_set_size(done, 108, 44);
+     lv_obj_center(label(done, es ? "Listo" : "Done", 0, 0));
+     lv_obj_add_event_cb(done, [](lv_event_t*) { wifi_page_close(); }, LV_EVENT_CLICKED, nullptr);
++    // Patch SF146: the visible way to change the network: opens the hotspot screen (QR and setup code); Cancel or 5 minutes keep this Wi-Fi
++    lv_obj_t* change = lv_button_create(p);
++    lv_obj_set_pos(change, 60, 8);
++    lv_obj_set_size(change, 138, 44);
++    lv_obj_center(label(change, es ? "Cambiar Wi-Fi" : "Change Wi-Fi", 0, 0));
++    lv_obj_add_event_cb(change, [](lv_event_t*) { wifi_page_close(); maipai_setupqr_change_wifi(); }, LV_EVENT_CLICKED, nullptr);
+     // the current network and its signal
+     wifi_ap_record_t ap;
+     char line[72];

@@ -1,0 +1,74 @@
+# Intent: Measure read, AFE feed, Opus encode/send, and remaining time in the 10 ms audio input path on devgap builds; also time reply prebuffer to first speaker write. Counters are devgap-only and do not alter AEC or scheduling.
+# Placement: unit (devgap measurement only; AEC stays ON)
+# Upstream: firmware/xiaozhi-esp32/main/audio/audio_service.cc (ours)
+# Check after a flash: devgap logs one AINPUT avg/max line per 10 s and "reply first audio: prebuffer N ms" on each reply.
+# Kconfig: none (uses CONFIG_MAIPAI_GAP_TRACE)
+
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -2,6 +2,12 @@
+ #include <esp_log.h>
+ #include <esp_timer.h>
+ #include <atomic>
++#if CONFIG_MAIPAI_GAP_TRACE
++namespace {
++struct AinPhase { uint64_t read=0, feed=0, encode=0, other=0, max_read=0, max_feed=0, max_encode=0, max_other=0, blocks=0; int64_t window=0, reply_start=0; bool reply_logged=false; };
++AinPhase g_ain_phase;
++}
++#endif
+ #if CONFIG_MAIPAI_REPLY_PAUSE
+ // Patch SF292: true while a reply packet arrived or played within the last 1.5 s (read by the kit compose worker and the camera stream).
+ static std::atomic<int64_t> s_reply_until_us{0};
+@@ -498,8 +504,19 @@
+         if (bits & (AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING)) {
+             int samples = 160;  // 10ms
+             std::vector<int16_t> data;
++#if CONFIG_MAIPAI_GAP_TRACE
++            const int64_t read_t0=esp_timer_get_time();
++#endif
+             if (ReadAudioData(data, 16000, samples)) {
++#if CONFIG_MAIPAI_GAP_TRACE
++                const int64_t feed_t0 = esp_timer_get_time();
++                const uint64_t read=(uint64_t)(feed_t0-read_t0); g_ain_phase.read+=read; if(read>g_ain_phase.max_read)g_ain_phase.max_read=read;
++#endif
+                 audio_engine_->Feed(std::move(data));
++#if CONFIG_MAIPAI_GAP_TRACE
++                { const int64_t now=esp_timer_get_time(); const uint64_t feed=(uint64_t)(now-feed_t0); g_ain_phase.feed+=feed; if(feed>g_ain_phase.max_feed)g_ain_phase.max_feed=feed; g_ain_phase.blocks++;
++                  const uint64_t other=10000u>read+feed?10000u-read-feed:0; g_ain_phase.other+=other; if(other>g_ain_phase.max_other)g_ain_phase.max_other=other; if(!g_ain_phase.window)g_ain_phase.window=now; if(now-g_ain_phase.window>=10000000){ const uint64_t n=g_ain_phase.blocks?g_ain_phase.blocks:1,w=(uint64_t)(now-g_ain_phase.window); ESP_LOGW("AINPUT", "win=%ums blocks=%u read=%u/%u feed=%u/%u encode=%u/%u other=%u/%u us avg/max",(unsigned)(w/1000),(unsigned)g_ain_phase.blocks,(unsigned)(g_ain_phase.read/n),(unsigned)g_ain_phase.max_read,(unsigned)(g_ain_phase.feed/n),(unsigned)g_ain_phase.max_feed,(unsigned)(g_ain_phase.encode/n),(unsigned)g_ain_phase.max_encode,(unsigned)(g_ain_phase.other/n),(unsigned)g_ain_phase.max_other); g_ain_phase.read=g_ain_phase.feed=g_ain_phase.encode=g_ain_phase.other=g_ain_phase.max_read=g_ain_phase.max_feed=g_ain_phase.max_encode=g_ain_phase.max_other=g_ain_phase.blocks=0; g_ain_phase.window=now; } }
++#endif
+                 continue;
+             }
+         }
+@@ -595,6 +612,8 @@
+ #elif CONFIG_MAIPAI_GAP_TRACE
+         {   // patch SF290: time between the end of one block and the start of the next while a reply is playing
+             const int64_t t0 = esp_timer_get_time();
++            if (!speech_open_) { g_ain_phase.reply_start=0; g_ain_phase.reply_logged=false; }
++            if (speech_open_ && !g_ain_phase.reply_logged && g_ain_phase.reply_start != 0) { ESP_LOGW("AINPUT", "reply first audio: prebuffer %ums", (unsigned)((t0 - g_ain_phase.reply_start) / 1000)); g_ain_phase.reply_logged = true; }
+             if (g_gt.end_us != 0 && t0 - g_gt.end_us > 80000 && t0 - g_gt.end_us < 10000000) {
+                 const int ms = (int)((t0 - g_gt.end_us) / 1000);
+                 g_gt.gaps++;
+@@ -764,7 +783,13 @@
+                     .len = (uint32_t)encoder_outbuf_size_,
+                     .encoded_bytes = 0,
+                 };
++#if CONFIG_MAIPAI_GAP_TRACE
++                const int64_t enc_t0=esp_timer_get_time();
++#endif
+                 auto ret = esp_opus_enc_process(opus_encoder_, &in, &out);
++#if CONFIG_MAIPAI_GAP_TRACE
++                { const uint64_t enc=(uint64_t)(esp_timer_get_time()-enc_t0); g_ain_phase.encode+=enc; if(enc>g_ain_phase.max_encode)g_ain_phase.max_encode=enc; }
++#endif
+                 if (ret == ESP_AUDIO_ERR_OK) {
+                     packet->payload.resize(out.encoded_bytes);
+ 
+@@ -886,6 +911,9 @@
+ }
+ 
+ bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait) {
++#if CONFIG_MAIPAI_GAP_TRACE
++    if (speech_open_ && g_ain_phase.reply_start == 0) g_ain_phase.reply_start = esp_timer_get_time();
++#endif
+     maipai_heap_mark_once("first_reply_packet");   // patch SF232
+     std::unique_lock<std::mutex> lock(audio_queue_mutex_);
+     const uint32_t generation = playback_generation_;

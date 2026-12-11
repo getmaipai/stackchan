@@ -1,0 +1,451 @@
+# PARKED, not in firmware/patches/ORDER (the default face is the original Big eyes; the owner has not asked for this). Apply on top of SF254 with `git apply` after renaming, add it to ORDER and its tests, then run the checks.
+# Intent: the tall eyes get a silhouette set and a glow in the style direction of a reference sheet (solid chunky eyes with a soft glow; our own proportions, angles and notches): each eye is a solid shape whose outline carries the expression (angry cuts the inner top corners, sad the outer, happy is a dome with a notch in its flat bottom edge, sleepy and blink are the same eye squashed to a flat rounded pill of 45, 30 and 24 percent of its height), drawn as a polygon (new shape kind MBE_SH_SIL, a fan of triangles that overlap by 1.5 px so no seam shows, with a solid core under it), with a soft glow of three dim copies of the eye (two for a cut silhouette) that breathes with the 4 s breathing, a face color option (0 the pack's color, 1 a pale cyan that is not the ring's speaking cyan) and a glow option, both in self.face.set (color, glow) and in the status (face_color, face_glow). No lid cut over the glow: the lids became silhouette cuts.
+# Placement: unit (maipai_twineyes_core.h, maipai_bigeye_core.h and maipai_bigeye_draw.cc for the new shape kind, maipai_kitface.cc and .h, maipai_kit.cc). Cost: a cut silhouette is about 20 triangles per copy; the glow of a cut eye adds two more copies, so a frame of an angry face draws about 100 triangles (each a transient LVGL draw task in internal RAM: measure the largest free block before landing).
+# Upstream: none (MaiPai own code). Test: host/tests/firmware/twineyes_core_test.parked.c (compile it with the header of this patch; it replaces twineyes_core_test.c). Renders: sil-after.png and options2.png in this folder.
+# Also needed with it: scripts/fw-face-render/kit_real.cc faceopt takes two more numbers (color, glow); host settings keys robot.face.color and robot.face.glow; tests for them.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_bigeye_core.h b/firmware/main/hal/maipai_bigeye_core.h
+--- a/firmware/main/hal/maipai_bigeye_core.h
++++ b/firmware/main/hal/maipai_bigeye_core.h
+@@ -194,6 +194,10 @@ static inline float mbe_clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ?
+ #define MBE_SH_QUAD 3   /* v: x0, y0, x1, y1, x2, y2, x3, y3 */
+ #define MBE_SH_LINE 4   /* v: x1, y1, x2, y2, width (round ends) */
+ #define MBE_SH_HEART 5  /* v: cx, cy, size */
++#define MBE_SH_SIL 6    /* patch SF253, a solid silhouette around (0, 0): v: w, h, top radius, bottom radius, lid height at the left edge, lid height at the right edge (the top is cut by the
++                         * straight line between them, measured down from the top; 0 and 0: no cut), notch depth and notch half width in the bottom edge (a concave dip). Drawn as a triangle
++                         * fan. mbe_sil_points builds the outline. */
++#define MBE_SIL_MAX_POINTS 48
+ #define MBE_COL_FG 0    /* the eye color after the tint */
+ #define MBE_COL_BG 1    /* the screen color (the pupil, the lid and the cheek are cut in it) */
+ #define MBE_COL_HL 2    /* a highlight: the eye color after the tint */
+@@ -222,6 +226,55 @@ static inline void mbe_round_shapes(mbe_shape_t* sh, int n)
+         for (int k = 0; k < 8; k++) sh[i].v[k] = roundf(sh[i].v[k]);
+ }
+ 
++/* The outline of a silhouette (MBE_SH_SIL), clockwise from the top left, around (0, 0): a box with its top corners rounded by rt and its bottom corners by rb (each at most half the
++ * short side), the bottom edge dipped by a notch, the top cut by the lid line. Returns the number of points (at most MBE_SIL_MAX_POINTS). The outline is star-shaped around its middle,
++ * so a fan of triangles from the middle fills it. */
++static inline int mbe_sil_points(const float v[8], float* px, float* py)
++{
++    const float hw = v[0] * 0.5f, hh = v[1] * 0.5f;
++    float rt = v[2], rb = v[3];
++    const float maxr = hw < hh ? hw : hh;
++    if (rt > maxr) rt = maxr;
++    if (rb > maxr) rb = maxr;
++    if (rt + rb > 2.0f * hh) { rt = hh; rb = hh; }
++    float ax[MBE_SIL_MAX_POINTS], ay[MBE_SIL_MAX_POINTS];
++    int n = 0;
++#define MBE_SIL_ARC(cx_, cy_, r_, a0_)                                                         \
++    for (int k = 0; k <= 4; k++) {                                                             \
++        const float ang = (a0_) + 1.5707963f * (float)k / 4.0f;                                \
++        ax[n] = (cx_) + (r_) * cosf(ang); ay[n] = (cy_) + (r_) * sinf(ang); n++;                \
++    }
++    MBE_SIL_ARC(-hw + rt, -hh + rt, rt, 3.1415927f)          /* top left */
++    MBE_SIL_ARC(hw - rt, -hh + rt, rt, 4.7123890f)           /* top right */
++    MBE_SIL_ARC(hw - rb, hh - rb, rb, 0.0f)                  /* bottom right */
++    if (v[6] > 0.5f) {                                       /* the notch in the bottom edge */
++        const float nw = v[7] < hw - rb ? v[7] : hw - rb;
++        ax[n] = nw; ay[n] = hh; n++;
++        ax[n] = 0.0f; ay[n] = hh - v[6]; n++;
++        ax[n] = -nw; ay[n] = hh; n++;
++    }
++    MBE_SIL_ARC(-hw + rb, hh - rb, rb, 1.5707963f)           /* bottom left */
++#undef MBE_SIL_ARC
++    const int cut = v[4] > 0.01f || v[5] > 0.01f;
++    if (!cut) {
++        for (int i = 0; i < n; i++) { px[i] = ax[i]; py[i] = ay[i]; }
++        return n;
++    }
++    /* cut the top by the lid line y = -hh + yl + (yr - yl) (x + hw) / w: keep what lies on or below it (one pass of Sutherland and Hodgman) */
++    int m = 0;
++    for (int i = 0; i < n && m + 2 <= MBE_SIL_MAX_POINTS; i++) {
++        const int j = (i + 1) % n;
++        const float li = -hh + v[4] + (v[5] - v[4]) * (ax[i] + hw) / (2.0f * hw), lj = -hh + v[4] + (v[5] - v[4]) * (ax[j] + hw) / (2.0f * hw);
++        const float di = ay[i] - li, dj = ay[j] - lj;   /* positive: below the line (kept) */
++        if (di >= 0.0f) { px[m] = ax[i]; py[m] = ay[i]; m++; }
++        if ((di >= 0.0f) != (dj >= 0.0f)) {
++            const float t = di / (di - dj);
++            px[m] = ax[i] + (ax[j] - ax[i]) * t; py[m] = ay[i] + (ay[j] - ay[i]) * t; m++;
++        }
++    }
++    return m;
++}
++
+ /* ---------------------------------------------------------------- the eye */
+ typedef struct {
+     int side;     /* -1 the left eye, +1 the right */
+@@ -377,6 +430,12 @@ static inline int mbe_lit_bbox(const mbe_shape_t* sh, int n, float b[4])
+                 break;
+             }
+             case MBE_SH_HEART: MBE_BB(v[0] - v[2] * 0.95f, v[1] - v[2] * 0.55f); MBE_BB(v[0] + v[2] * 0.95f, v[1] + v[2] * 0.5f); break;
++            case MBE_SH_SIL: {   /* the box of the outline (the cut top is found from the points) */
++                float qx[MBE_SIL_MAX_POINTS], qy[MBE_SIL_MAX_POINTS];
++                const int cnt = mbe_sil_points(v, qx, qy);
++                for (int k = 0; k < cnt; k++) MBE_BB(qx[k], qy[k]);
++                break;
++            }
+             default: break;
+         }
+     }
+@@ -423,6 +482,7 @@ static inline void mbe_shape_bounds(const mbe_shape_t* s, int ox, int oy, mbe_re
+             break;
+         }
+         case MBE_SH_HEART: x1 = v[0] - v[2] * 1.1f; x2 = v[0] + v[2] * 1.1f; y1 = v[1] - v[2] * 1.1f; y2 = v[1] + v[2] * 1.1f; break;
++        case MBE_SH_SIL: x1 = -v[0] * 0.5f; x2 = v[0] * 0.5f; y1 = -v[1] * 0.5f; y2 = v[1] * 0.5f; break;
+         default: break;
+     }
+     r->x1 = ox + (int)floorf(x1) - 2;
+diff --git a/firmware/main/hal/maipai_bigeye_draw.cc b/firmware/main/hal/maipai_bigeye_draw.cc
+--- a/firmware/main/hal/maipai_bigeye_draw.cc
++++ b/firmware/main/hal/maipai_bigeye_draw.cc
+@@ -126,6 +126,29 @@ void mbe_draw_shapes(lv_layer_t* layer, const mbe_shape_t* sh, int n, int cx, in
+                 }
+                 break;
+             }
++            case MBE_SH_SIL: {  // patch SF253: a solid silhouette, a fan of triangles from its middle (see mbe_sil_points)
++                float qx[MBE_SIL_MAX_POINTS], qy[MBE_SIL_MAX_POINTS];
++                const int cnt = mbe_sil_points(s.v, qx, qy);
++                if (cnt < 3) break;
++                float mx = 0.0f, my = 0.0f;
++                for (int k = 0; k < cnt; k++) { mx += qx[k]; my += qy[k]; }
++                mx /= (float)cnt; my /= (float)cnt;
++                lv_draw_triangle_dsc_t td;
++                lv_draw_triangle_dsc_init(&td);
++                td.color = col;
++                td.opa   = s.opa;
++                td.p[0].x = cx + (int)lroundf(mx);
++                td.p[0].y = cy + (int)lroundf(my);
++                for (int k = 0; k < cnt; k++) {
++                    const int j = (k + 1) % cnt;
++                    // each triangle runs 1.5 px past both ends of its boundary edge (at most a quarter of a short edge), so neighbors overlap and no seam of the fill shows
++                    const float ex = qx[j] - qx[k], ey = qy[j] - qy[k], len = sqrtf(ex * ex + ey * ey), f = len > 0.01f ? (len * 0.25f < 1.5f ? 0.25f : 1.5f / len) : 0.0f;
++                    td.p[1].x = cx + (int)lroundf(qx[k] - ex * f); td.p[1].y = cy + (int)lroundf(qy[k] - ey * f);
++                    td.p[2].x = cx + (int)lroundf(qx[j] + ex * f); td.p[2].y = cy + (int)lroundf(qy[j] + ey * f);
++                    lv_draw_triangle(layer, &td);
++                }
++                break;
++            }
+             default: break;
+         }
+     }
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -491,19 +491,22 @@ void maipai_kit_register_tools()
+                     return std::string(live ? "{\"ok\":true,\"applied\":true}" : "{\"ok\":true,\"applied\":false,\"reason\":\"This face has no gaze. Only the live Big eyes face moves its pupils.\"}");
+                 });
+     // Patch SF250: the live face options. variant 0 the tall eyes, 1 the Big eyes; mouth, brows (an option, off by default) and night (the dim warm palette). -1 keeps a value.
+-    mcp.AddTool("self.face.set", "Set the live face options: variant (0 tall eyes, 1 Big eyes), mouth, brows and night (0 off, 1 on); -1 keeps the value. Answers {ok,variant,mouth,brows,night}.",
++    mcp.AddTool("self.face.set", "Set the live face options: variant (0 tall eyes, 1 Big eyes), mouth, brows, night, color (0 the face color, 1 pale cyan) and glow (0 off, 1 on); -1 keeps the value. Answers {ok,variant,mouth,brows,night,color,glow}.",
+                 PropertyList({Property("variant", kPropertyTypeInteger, -1, -1, 1), Property("mouth", kPropertyTypeInteger, -1, -1, 1), Property("brows", kPropertyTypeInteger, -1, -1, 1),
+-                              Property("night", kPropertyTypeInteger, -1, -1, 1)}),
++                              Property("night", kPropertyTypeInteger, -1, -1, 1), Property("color", kPropertyTypeInteger, -1, -1, 1), Property("glow", kPropertyTypeInteger, -1, -1, 1)}),
+                 [](const PropertyList& p) -> ReturnValue {
+                     if (p["variant"].value<int>() >= 0) maipai_kitface_set_variant(p["variant"].value<int>());
+                     if (p["mouth"].value<int>() >= 0) maipai_kitface_set_mouth(p["mouth"].value<int>() != 0);
+                     if (p["brows"].value<int>() >= 0) maipai_kitface_set_brows(p["brows"].value<int>() != 0);
+                     if (p["night"].value<int>() >= 0) maipai_kitface_set_night(p["night"].value<int>() != 0);
++                    if (p["color"].value<int>() >= 0) maipai_kitface_set_color(p["color"].value<int>());
++                    if (p["glow"].value<int>() >= 0) maipai_kitface_set_glow(p["glow"].value<int>() != 0);
+                     int variant = 0;
+-                    bool mouth = false, brows = false, night = false;
+-                    maipai_kitface_options(&variant, &mouth, &brows, &night);
+-                    char out[96];
+-                    snprintf(out, sizeof(out), "{\"ok\":true,\"variant\":%d,\"mouth\":%d,\"brows\":%d,\"night\":%d}", variant, mouth ? 1 : 0, brows ? 1 : 0, night ? 1 : 0);
++                    bool mouth = false, brows = false, night = false, glow = true;
++                    int color = 0;
++                    maipai_kitface_options(&variant, &mouth, &brows, &night, &color, &glow);
++                    char out[128];
++                    snprintf(out, sizeof(out), "{\"ok\":true,\"variant\":%d,\"mouth\":%d,\"brows\":%d,\"night\":%d,\"color\":%d,\"glow\":%d}", variant, mouth ? 1 : 0, brows ? 1 : 0, night ? 1 : 0, color, glow ? 1 : 0);
+                     return std::string(out);
+                 });
+     {   // a saved recipe is composed again after a restart, unless the boot-loop safety says no (read here, on the registering task's own stack)
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -443,13 +443,15 @@ bool s_live_on = false;                         // the live objects are set up a
+ mkf_look_t s_look = {};                         // what the face shows, decided on the 100 ms tick
+ bool s_look_wink_seen = false;
+ std::atomic<int> s_named_row{-1};               // the MBE_NAMES row of the held word (show_named)
+-// Patch SF249 and SF254: which live face draws. 1 the Big eyes (the default), 0 the tall eyes; the mouth switch (off by default, tall eyes only).
+-std::atomic<int> s_face_variant{1};   // patch SF254: the Big eyes are the default face again (owner, 2026-11-26: "it is just two balls for eyes"); the tall eyes stay selectable (0)
++// Patch SF249: which live face draws. 0 the tall eyes (default), 1 the Big eyes. The mouth switch: off by default in both; the tall eyes never draw one unless a recipe asks.
++std::atomic<int> s_face_variant{1};
+ std::atomic<bool> s_mouth_on{false};
+ std::atomic<int> s_tw_word{-1};                 // patch SF250: the tall eyes' held word (a twe_state_t) and when it ends
+ std::atomic<uint32_t> s_tw_word_until{0};
+ std::atomic<bool> s_brows_on{false};            // the brows option (off by default)
+ std::atomic<bool> s_night_on{false};            // the night palette
++std::atomic<int> s_face_color{0};               // patch SF254: the tall eyes' face color (0 the pack's color, 1 a pale cyan)
++std::atomic<bool> s_face_glow{true};            // and their soft glow
+ int s_tw_prev_state = TWE_NEUTRAL;
+ std::atomic<int> s_twe_lit_w{0}, s_twe_lit_h{0}, s_twe_state{-1};   // patch SF250: what the tall eyes draw now, for self.character.status
+ std::atomic<unsigned> s_twe_steps{0};
+@@ -660,7 +662,7 @@ void live_step(uint32_t now)
+         m.wob = lv.mouth[MKM_MS_WOB]; m.split = lv.mouth[MKM_MS_SPLIT]; m.tilt = lv.mouth[MKM_MS_TILT];
+         const float mon = lv.pose[MKM_PS_MON];
+         const float phase = static_cast<float>(now % 2400u) / 2400.0f;
+-        int n = mbe_mouth_frame(&m, phase, mon, lk.tongue, lf->sh, MBE_MAX_SHAPES);   // the Big eyes always draw their mouth (patch SF253 restores it: the mouth switch is the tall eyes')
++        int n = mbe_mouth_frame(&m, phase, mon, lk.tongue, lf->sh, MBE_MAX_SHAPES);
+         if (s_mot->dots_on) {
+             int nd = mbe_dots_shapes(s_mot->t - s_mot->dots_t0, 1.0f - mon, lf->sh + n, MBE_MAX_SHAPES - n);
+             mbe_round_shapes(lf->sh + n, nd);
+@@ -716,6 +718,8 @@ bool twin_step(uint32_t now)
+     s_tw_prev_state = st;
+     tw.brows = s_brows_on.load() ? 1 : 0;
+     tw.night = s_night_on.load() ? 1 : 0;
++    tw.tone = s_face_color.load() == 1 ? TWE_TONE_PALE_CYAN : TWE_TONE_FACE;
++    tw.glow = s_face_glow.load() ? 1.0f : 0.0f;
+     float voice = -1.0f;
+     if (speaking) {
+         const int fed = s_speech_level.load();
+@@ -1423,9 +1427,9 @@ size_t maipai_kitface_layers_json(char* out, size_t cap)
+         if (n > 0 && static_cast<size_t>(n) < cap) n += snprintf(out + n, cap - n, "]");
+         if (n > 0 && static_cast<size_t>(n) < cap) {   // patch SF250: which live face draws (one read proves it): variant 0 tall eyes, 1 Big eyes; the eye box and what is lit now
+             const bool twe = s_live_status.load() && s_boxes_variant == 0;
+-            n += snprintf(out + n, cap - n, ",\"face_variant\":%d,\"twe_active\":%s,\"twe_eye\":\"%dx%d\",\"twe_lit\":\"%dx%d\",\"twe_state\":%d,\"twe_steps\":%u,\"face_mouth\":%s,\"face_brows\":%s,\"face_night\":%s",
++            n += snprintf(out + n, cap - n, ",\"face_variant\":%d,\"twe_active\":%s,\"twe_eye\":\"%dx%d\",\"twe_lit\":\"%dx%d\",\"twe_state\":%d,\"twe_steps\":%u,\"face_mouth\":%s,\"face_brows\":%s,\"face_night\":%s,\"face_color\":%d,\"face_glow\":%s",
+                           s_face_variant.load(), twe ? "true" : "false", TWE_EW, TWE_EH, s_twe_lit_w.load(), s_twe_lit_h.load(), s_twe_state.load(), s_twe_steps.load(),
+-                          s_mouth_on.load() ? "true" : "false", s_brows_on.load() ? "true" : "false", s_night_on.load() ? "true" : "false");
++                          s_mouth_on.load() ? "true" : "false", s_brows_on.load() ? "true" : "false", s_night_on.load() ? "true" : "false", s_face_color.load(), s_face_glow.load() ? "true" : "false");
+         }
+     }
+     return (n < 0 || static_cast<size_t>(n) >= cap) ? 0 : static_cast<size_t>(n);
+@@ -1533,18 +1537,22 @@ void maipai_kitface_show_named(const char* name, uint32_t hold_ms)
+     s_motion_request.fetch_add(1);
+ }
+ void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); s_motion_request.fetch_add(1); }
+-// Patches SF249 and SF254: 1 the Big eyes (default), 0 the tall eyes; the mouth switch (off by default, tall eyes only).
++// Patch SF249: 0 the tall eyes (default), 1 the old Big eyes; the mouth switch (off by default).
+ void maipai_kitface_set_variant(int variant) { s_face_variant.store(variant == 1 ? 1 : 0); }
+ int maipai_kitface_variant() { return s_face_variant.load(); }
+ void maipai_kitface_set_mouth(bool on) { s_mouth_on.store(on); }
+ void maipai_kitface_set_brows(bool on) { s_brows_on.store(on); }
+ void maipai_kitface_set_night(bool on) { s_night_on.store(on); }
+-void maipai_kitface_options(int* variant, bool* mouth, bool* brows, bool* night)
++void maipai_kitface_set_color(int color) { s_face_color.store(color == 1 ? 1 : 0); }
++void maipai_kitface_set_glow(bool on) { s_face_glow.store(on); }
++void maipai_kitface_options(int* variant, bool* mouth, bool* brows, bool* night, int* color, bool* glow)
+ {
+     if (variant != nullptr) *variant = s_face_variant.load();
+     if (mouth != nullptr) *mouth = s_mouth_on.load();
+     if (brows != nullptr) *brows = s_brows_on.load();
+     if (night != nullptr) *night = s_night_on.load();
++    if (color != nullptr) *color = s_face_color.load();
++    if (glow != nullptr) *glow = s_face_glow.load();
+ }
+ void maipai_kitface_set_speaking(bool on) { s_speaking.store(on ? 1 : 0); }
+ void maipai_kitface_set_listening(bool on) { s_listening.store(on ? 1 : 0); }
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -47,7 +47,9 @@ int maipai_kitface_variant();
+ void maipai_kitface_set_mouth(bool on);
+ void maipai_kitface_set_brows(bool on);
+ void maipai_kitface_set_night(bool on);
+-void maipai_kitface_options(int* variant, bool* mouth, bool* brows, bool* night);
++void maipai_kitface_set_color(int color);
++void maipai_kitface_set_glow(bool on);
++void maipai_kitface_options(int* variant, bool* mouth, bool* brows, bool* night, int* color, bool* glow);
+ void maipai_kitface_set_speaking(bool on);
+ void maipai_kitface_set_listening(bool on);
+ void maipai_kitface_set_thinking(bool on);
+@@ -88,7 +90,9 @@ inline int maipai_kitface_variant() { return 0; }
+ inline void maipai_kitface_set_mouth(bool) {}
+ inline void maipai_kitface_set_brows(bool) {}
+ inline void maipai_kitface_set_night(bool) {}
+-inline void maipai_kitface_options(int*, bool*, bool*, bool*) {}
++inline void maipai_kitface_set_color(int) {}
++inline void maipai_kitface_set_glow(bool) {}
++inline void maipai_kitface_options(int*, bool*, bool*, bool*, int*, bool*) {}
+ inline void maipai_kitface_set_speaking(bool) {}
+ inline void maipai_kitface_set_listening(bool) {}
+ inline void maipai_kitface_set_thinking(bool) {}
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+--- a/firmware/main/hal/maipai_twineyes_core.h
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -45,7 +45,7 @@
+ #define TWE_BLINK_SLOW_OPEN 0.20f
+ #define TWE_BLINK_DOUBLE 0.15f      /* chance of a double blink */
+ #define TWE_BLINK_DOUBLE_GAP 0.18f  /* seconds between the two blinks of a double */
+-#define TWE_BLINK_SQUASH 0.06f      /* width grows 6 percent while the height closes */
++#define TWE_BLINK_SQUASH 0.04f      /* width grows 4 percent while the height closes */
+ #define TWE_DRIFT_PX 9.0f           /* gaze drift radius in pixels (the Board's 8, scaled for the bigger eye) */
+ #define TWE_DRIFT_EVERY_MIN 0.7f    /* a new gaze spot every 0.7 to 2.2 s */
+ #define TWE_DRIFT_EVERY_MAX 2.2f
+@@ -84,12 +84,26 @@
+ #define TWE_ARCH_CTRL_Y -58.0f
+ #define TWE_BLUSH_W 36.0f           /* the cheek blush under each arch: a soft oval */
+ #define TWE_BLUSH_H 16.0f
+-#define TWE_BLUSH_Y 34.0f
++#define TWE_BLUSH_Y 54.0f
+ #define TWE_BLUSH_OPA 0.9f
++#define TWE_DOME_H 0.58f            /* happy: the eye is a solid dome (round top, a notch in the flat bottom edge) this share of its height; the rounded box morphs into it */
++#define TWE_DOME_NOTCH 12.0f        /* the notch in the dome's bottom edge: its depth */
++#define TWE_DOME_NOTCH_HW 0.20f     /* and its half width, as a share of the eye width */
++#define TWE_DOME_RB 6.0f            /* the dome's bottom corner radius */
++#define TWE_GLOW_GROW 4.0f          /* the soft glow: dimmer solid copies of the eye drawn first, each this many px bigger than the last (three steps) */
++#define TWE_GLOW_OPA_1 0.15f        /* opacity (of the face color) of the copy next to the eye, */
++#define TWE_GLOW_OPA_2 0.09f        /* the next, */
++#define TWE_GLOW_OPA_3 0.05f        /* and the outer one */
++#define TWE_GLOW_SIL_GROW 5.0f      /* a cut or dome silhouette has two copies (a polygon costs a fan of triangles): this much bigger each */
++#define TWE_GLOW_SIL_OPA_1 0.14f
++#define TWE_GLOW_SIL_OPA_2 0.07f
++#define TWE_GLOW_BREATH 0.22f       /* the glow breathes with the 4 s breathing: its opacity swings by this share */
+ #define TWE_HAPPY_BOUNCE_PX 2.0f    /* the gentle bounce of a happy face */
+ #define TWE_HAPPY_BOUNCE_HZ 1.4f
+-#define TWE_BAR_PX 10.0f            /* a closed eye (sleeping, the end of a blink) is a flat bar: this thick, as wide as the eye */
+-#define TWE_BAR_RADIUS 5.0f         /* the bar's cap radius: half its thickness, a pill */
++#define TWE_SQUASH_BLINK 0.30f      /* the lowest point of a blink: the eye is squashed to this share of its height (about 41 px of 138), as wide as before (4 percent wider), still a rounded pill: never a line (owner, 2026-11-26) */
++#define TWE_SQUASH_SLEEP 0.24f      /* sleeping: squashed to this share (about 33 px) */
++#define TWE_SQUASH_SLEEPY 0.45f     /* sleepy: squashes gradually to about this share, nodding */
++#define TWE_MIN_H 8.0f              /* the safe minimum height of any eye shape */
+ #define TWE_ARC_HAPPY_PX 14.0f      /* stroke of the happy arch: round caps */
+ #define TWE_BROW_STROKE 8.0f        /* brows (an option, off by default): one soft arc per eye */
+ #define TWE_BROW_GAP 16.0f          /* from the eye top to the brow center at rest */
+@@ -98,6 +112,11 @@
+ #define TWE_BROW_TOP 30             /* a brow never rises above this y */
+ #define TWE_BROWS_SHRINK 0.93f      /* with brows on the eyes are a little smaller and lower, to leave room above them */
+ #define TWE_BROWS_DROP 9.0f
++#define TWE_TONE_FACE 0             /* the face color: the pack's eye color (white) */
++#define TWE_TONE_PALE_CYAN 1        /* or a pale cyan, kept apart from the speaking cyan of the ring: a softer, whiter blue-green */
++#define TWE_PALE_R 190
++#define TWE_PALE_G 238
++#define TWE_PALE_B 245
+ #define TWE_NIGHT_DIM 0.52f         /* the night palette: brightness, and a warm white (no red, no blue) */
+ #define TWE_NIGHT_R 1.00f
+ #define TWE_NIGHT_G 0.93f
+@@ -136,7 +155,7 @@ static inline twe_spec_t twe_spec(int state)
+         case TWE_SAD: s.sh = 0.95f; s.lid = 0.16f; s.slant = -0.55f; s.gy = 5; s.deco = TWE_D_TEAR; s.brow = 1; s.blift = -3; s.btilt = -1; break;
+         case TWE_ANGRY: s.lid = 0.30f; s.slant = 0.85f; s.deco = TWE_D_ANGER; s.brow = 1; s.blift = -2; s.btilt = 1; break;
+         case TWE_DOUBT: s.rscale = 0.62f; s.rlift = -12; s.lid = 0.20f; s.slant = 0.15f; s.gx = 6; s.gy = -3; s.deco = TWE_D_Q; s.brow = 1; s.blift = 12; break;
+-        case TWE_SLEEPY: s.lid = 0.45f; s.slant = 0.0f; s.gy = 3; s.dr = 0.5f; s.blink_slow = 1; s.nod_px = 7; s.nod_lid = 0.25f; s.nod_hz = 0.125f; s.deco = TWE_D_ZZZ; break;
++        case TWE_SLEEPY: s.closed = 0.5f; s.gy = 3; s.dr = 0.5f; s.blink_slow = 1; s.nod_px = 7; s.nod_lid = 0.29f; s.nod_hz = 0.125f; s.deco = TWE_D_ZZZ; break;
+         case TWE_SPEAKING: break;
+         case TWE_THINKING: s.lid = 0.18f; s.slant = 0.20f; s.rscale = 0.88f; s.gx = 12; s.gy = -10; s.deco = TWE_D_DOTS; s.brow = 1; s.blift = 5; break;
+         case TWE_LISTENING: s.sw = 1.06f; s.sh = 1.08f; s.dr = 0.35f; s.deco = TWE_D_LISTEN; break;
+@@ -239,6 +258,8 @@ typedef struct {
+     float seq_last[TWE_Q_N];
+     uint8_t brows;     /* the brows option (off by default) */
+     uint8_t night;     /* the night palette */
++    uint8_t tone;      /* TWE_TONE_*: the face color option */
++    float glow;        /* the soft glow around each eye: 1 on (default), 0 off */
+     float jx, jy;      /* the tremble */
+ } twe_t;
+ 
+@@ -274,6 +295,7 @@ static inline void twe_init(twe_t* e, uint32_t seed)
+     e->bnext = twe_rand(e, 1.0f, 3.0f);
+     e->bdur0 = TWE_BLINK_CLOSE; e->bdur1 = TWE_BLINK_OPEN;
+     e->dA = 1.0f;
++    e->glow = 1.0f;
+ }
+ 
+ /* Starts a timed sequence (wake, yawn) on top of the current state. */
+@@ -354,7 +376,7 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+             if (twe_seq_value(e, c, &v)) Tuse[map[c]] = v;
+         if (e->seq_t > twe_seq_length_s(e->seq) + 0.05f) e->seq = TWE_SEQ_NONE;
+     }
+-    if (sp->nod_lid > 0.0f) Tuse[TWE_K_LID] += sp->nod_lid * 0.5f * (1.0f - cosf(e->t * 6.2831853f * sp->nod_hz));   /* the lids come down with the nod */
++    if (sp->nod_lid > 0.0f) Tuse[TWE_K_CLOSED] += sp->nod_lid * 0.5f * (1.0f - cosf(e->t * 6.2831853f * sp->nod_hz));   /* the eyes squash further with the nod */
+     const float cz = 2.0f * sqrtf(TWE_SPRING_K) * TWE_SPRING_ZETA;
+     for (int n = 0; n < 2; n++) {
+         const float h = dt * 0.5f;
+@@ -475,6 +497,7 @@ static inline void twe_fg(const twe_t* e, const uint8_t eye[3], uint8_t out[3])
+ {
+     float k = twe_dim(e);
+     float m[3] = {1.0f, 1.0f, 1.0f};
++    if (e->tone == TWE_TONE_PALE_CYAN && !e->night) { out[0] = (uint8_t)lroundf((float)TWE_PALE_R * k); out[1] = (uint8_t)lroundf((float)TWE_PALE_G * k); out[2] = (uint8_t)lroundf((float)TWE_PALE_B * k); return; }
+     if (e->night) { k *= TWE_NIGHT_DIM; m[0] = TWE_NIGHT_R; m[1] = TWE_NIGHT_G; m[2] = TWE_NIGHT_B; }
+     for (int i = 0; i < 3; i++) out[i] = (uint8_t)lroundf(twe_clampf((float)eye[i] * k * m[i], 0.0f, 255.0f));
+ }
+@@ -547,35 +570,69 @@ static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int
+     float fx = heart > spiral ? heart : spiral;
+     if (star > fx) fx = star;
+     if (xeye > fx) fx = xeye;
+-    if (cheek1 * 2.2f > fx) fx = cheek1 * 2.2f > 1.0f ? 1.0f : cheek1 * 2.2f;   /* the box gives way to the arch quickly, so no ghost box shows under it */
+     const float eyeA = 1.0f - fx;
+     if (eyeA > 0.02f) {
+-        /* a blink and a closed eye are the same squash: the tall box comes down to the flat bar (TWE_BAR_PX thick, as wide as the eye), its corners going from soft to a pill */
++        /* a blink and a closed eye are the same eye squashed down: a rounded pill as wide as the eye, TWE_SQUASH_BLINK of its height at the bottom of a blink, TWE_SQUASH_SLEEP when
++         * asleep, TWE_SQUASH_SLEEPY and moving when sleepy. Its corners go from soft to a full pill. Never a line. */
+         float sq = bl > closed ? bl : closed;
+-        if (side > 0 && e->wink > sq) sq = e->wink;   /* a wink: the right eye is the bar */
++        if (side > 0 && e->wink > sq) sq = e->wink;   /* a wink: the right eye is squashed */
+         sq = twe_clampf(sq, 0.0f, 1.0f);
++        const float f_blink = 1.0f - (1.0f - TWE_SQUASH_BLINK) * bl;   /* bl already holds the wink for the right eye */
++        const float f_closed = 1.0f - (1.0f - TWE_SQUASH_SLEEP) * closed;
+         const float ww = ew * (1.0f + TWE_BLINK_SQUASH * sq);
+-        float hh = TWE_BAR_PX + (eh - TWE_BAR_PX) * (1.0f - sq);
+-        if (hh < TWE_BAR_PX) hh = TWE_BAR_PX;
++        float hh = eh * (f_blink < f_closed ? f_blink : f_closed);
++        /* happy: the box morphs into a solid dome with a notch in its bottom edge (the arch key is the morph, it may overshoot a little) */
++        const float dome = cheek > 1.25f ? 1.25f : cheek;
++        const float dome1 = dome > 1.0f ? 1.0f : dome;
++        hh *= 1.0f - (1.0f - TWE_DOME_H) * dome1;
++        if (hh < TWE_MIN_H) hh = TWE_MIN_H;
+         const float pct = (float)TWE_RADIUS_PCT / 100.0f, sm = ww < hh ? ww : hh;
+-        mbe_shape_t* r = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA);
+-        if (r) { r->v[2] = ww; r->v[3] = hh; r->v[4] = sm * 0.5f * (pct + (1.0f - pct) * sq * sq); }
+-        const float top = -hh * 0.5f;
+-        if (lid > 0.005f || fabsf(slant) > 0.005f) {   /* the lid: a flat cut, level or slanted, never curved */
+-            const float x0 = -ww * 0.5f - 3.0f, x1 = ww * 0.5f + 3.0f, T = top - 6.0f;
+-            const float k = slant * ww * TWE_SLANT_K * (float)(-side) / (ww * 0.5f);
+-            const float y0 = top + lid * hh + k * x0, y1 = top + lid * hh + k * x1;
+-            if (y0 > T || y1 > T) {
+-                float a0 = x0, b0 = T, a1 = x1, b1 = T, a2 = x1, b2 = y1, a3 = x0, b3 = y0;
+-                if (y0 <= T) { const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0); a0 = xc; a3 = xc; b3 = T; }
+-                else if (y1 <= T) { const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0); a1 = xc; a2 = xc; b2 = T; }
+-                mbe_shape_t* q = mbe_sh(out, &n, max, MBE_SH_QUAD, MBE_COL_BG, 1.0f);
+-                if (q) { q->v[0] = a0; q->v[1] = b0; q->v[2] = a1; q->v[3] = b1; q->v[4] = a2; q->v[5] = b2; q->v[6] = a3; q->v[7] = b3; }
++        const float rbase = sm * 0.5f * (pct + (1.0f - pct) * sq * sq);
++        float rt = rbase + (ww * 0.5f - rbase) * dome1, rb = rbase + (TWE_DOME_RB - rbase) * dome1;
++        if (rb < 1.0f) rb = 1.0f;
++        const float notch = TWE_DOME_NOTCH * dome, nhw = ww * TWE_DOME_NOTCH_HW;
++        /* the lid: a flat cut across the top, level or slanted, measured down from the top at the left and right edges. Never curved. */
++        const float kk = slant * ww * TWE_SLANT_K * (float)(-side) / (ww * 0.5f);
++        const float yl = lid * hh - kk * ww * 0.5f, yr = lid * hh + kk * ww * 0.5f;
++        const int cut = yl > 0.01f || yr > 0.01f;
++        const int sil = cut || notch > 0.5f;
++        /* the glow: a dimmer solid copy of the eye, bigger, drawn first (no per-pixel blending beyond the alpha of one solid shape); it breathes with the 4 s breathing */
++        const float gb = 1.0f + TWE_GLOW_BREATH * sinf(e->t * 6.2831853f / TWE_BREATH_S);
++        if (e->glow > 0.0f) {
++            if (!sil) {
++                for (int ring = 3; ring >= 1; ring--) {
++                    const float g = TWE_GLOW_GROW * (float)ring;
++                    mbe_shape_t* gl = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA * (ring == 3 ? TWE_GLOW_OPA_3 : (ring == 2 ? TWE_GLOW_OPA_2 : TWE_GLOW_OPA_1)) * gb * e->glow);
++                    if (gl) { gl->v[2] = ww + 2.0f * g; gl->v[3] = hh + 2.0f * g; gl->v[4] = rbase + g; }
++                }
++            } else {
++                for (int ring = 2; ring >= 1; ring--) {
++                    mbe_shape_t* gl = mbe_sh(out, &n, max, MBE_SH_SIL, MBE_COL_FG, eyeA * (ring == 2 ? TWE_GLOW_SIL_OPA_2 : TWE_GLOW_SIL_OPA_1) * gb * e->glow);
++                    if (gl) {
++                        const float g = TWE_GLOW_SIL_GROW * (float)ring;
++                        gl->v[0] = ww + 2.0f * g; gl->v[1] = hh + 2.0f * g; gl->v[2] = rt + g; gl->v[3] = rb + g; gl->v[4] = yl > 0.01f ? yl + g : 0.0f; gl->v[5] = yr > 0.01f ? yr + g : 0.0f; gl->v[6] = notch; gl->v[7] = nhw;   /* the cut edge keeps no glow: the copy is cut on the same line */
++                    }
++                }
++            }
++        }
++        if (!sil) {
++            mbe_shape_t* r = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA);
++            if (r) { r->v[2] = ww; r->v[3] = hh; r->v[4] = rbase; }
++        } else {
++            /* a solid core under the fan of triangles, so the seams of the fan never show (the core lies wholly inside the outline) */
++            {
++                const float rmax = rt > rb ? rt : rb, lidmax = yl > yr ? (yl > 0.0f ? yl : 0.0f) : (yr > 0.0f ? yr : 0.0f);
++                const float cw = ww - 1.2f * rmax, ctop = -hh * 0.5f + lidmax + 0.45f * rt, cbot = hh * 0.5f - (notch + 2.0f > 0.45f * rb ? notch + 2.0f : 0.45f * rb);
++                if (cw > 4.0f && cbot - ctop > 4.0f && eyeA > 0.02f) {
++                    mbe_shape_t* core = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA);
++                    if (core) { core->v[1] = 0.5f * (ctop + cbot); core->v[2] = cw; core->v[3] = cbot - ctop; core->v[4] = 0.0f; }
++                }
+             }
++            mbe_shape_t* r = mbe_sh(out, &n, max, MBE_SH_SIL, MBE_COL_FG, eyeA);
++            if (r) { r->v[0] = ww; r->v[1] = hh; r->v[2] = rt; r->v[3] = rb; r->v[4] = yl; r->v[5] = yr; r->v[6] = notch; r->v[7] = nhw; }
+         }
+     }
+-    if (cheek1 > 0.02f) {   /* a happy eye: a clear arch (^) that rises about 48 px, with a soft blush oval under it */
+-        twe_arc(out, &n, max, (float)TWE_EW * TWE_ARC_W, TWE_ARCH_END_Y, TWE_ARCH_END_Y + (TWE_ARCH_CTRL_Y - TWE_ARCH_END_Y) * cheek, TWE_ARC_HAPPY_PX, twe_clampf(cheek1 * 3.0f, 0.0f, 1.0f));
++    if (cheek1 > 0.02f) {   /* a happy eye: a soft rose blush oval under the dome */
+         mbe_shape_t* b = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_HL, cheek1 * TWE_BLUSH_OPA);
+         if (b) { b->v[0] = 0; b->v[1] = TWE_BLUSH_Y; b->v[2] = TWE_BLUSH_W; b->v[3] = TWE_BLUSH_H; b->v[4] = TWE_BLUSH_H * 0.5f; }
+     }

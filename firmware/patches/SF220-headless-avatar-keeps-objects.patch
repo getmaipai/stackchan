@@ -1,0 +1,30 @@
+# Intent: A headless avatar (the kit face owns the screen, SF195/SF208) still creates its eye and mouth objects and drops their screen parts at once, so the modifiers that dereference leftEye(), rightEye() and mouth() never read a null pointer. SF208 built no objects at all and crashed at boot (LoadProhibited, breath.h:82), which the first over-the-air trials reported as a core dump.
+# Placement: unit (stock avatar classes, headless path).
+# Upstream: firmware/main/stackchan/avatar/skins/default/default.cpp of SF195 and SF208 in this tree (MIT).
+# Check after a flash: boot reaches the kit face with no crash; crash_info is null; the object count of the avatar is unchanged from SF195's headless state.
+# Kconfig: none
+
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -37,10 +37,16 @@
+     _zone->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+     _zone->removeFlag(LV_OBJ_FLAG_CLICKABLE);
+ 
+-    if (!_headless) {
+-        _key_elements.leftEye  = std::make_unique<DefaultEyes>(_zone->get(), primaryColor, secondaryColor, true);
+-        _key_elements.rightEye = std::make_unique<DefaultEyes>(_zone->get(), primaryColor, secondaryColor, false);
+-        _key_elements.mouth    = std::make_unique<DefaultMouth>(_zone->get(), primaryColor, secondaryColor);
++    // Patch SF220: the eye and mouth OBJECTS always exist, because the modifiers (breath, blink, gaze, speaking, idle) call leftEye(), rightEye() and mouth() and
++    // dereference them: with no objects the first breath step read a null pointer (LoadProhibited at breath.h:82) and every over-the-air image of SF208 crashed
++    // at boot. A headless avatar drops their screen parts at once (SF195), so no stock face is ever drawn or kept.
++    _key_elements.leftEye  = std::make_unique<DefaultEyes>(_zone->get(), primaryColor, secondaryColor, true);
++    _key_elements.rightEye = std::make_unique<DefaultEyes>(_zone->get(), primaryColor, secondaryColor, false);
++    _key_elements.mouth    = std::make_unique<DefaultMouth>(_zone->get(), primaryColor, secondaryColor);
++    if (_headless) {
++        static_cast<DefaultEyes*>(_key_elements.leftEye.get())->setHeadless(true);
++        static_cast<DefaultEyes*>(_key_elements.rightEye.get())->setHeadless(true);
++        static_cast<DefaultMouth*>(_key_elements.mouth.get())->setHeadless(true);
+     }
+     _key_elements.speechBubble =
+         std::make_unique<DefaultSpeechBubble>(_zone->get(), primaryColor, secondaryColor, font);

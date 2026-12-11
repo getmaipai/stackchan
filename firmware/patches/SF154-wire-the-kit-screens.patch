@@ -1,0 +1,435 @@
+# Intent: The three setup screens use the playground's kit (UX36: maipai_boot_ui.h, the animation core, six-language strings, screenTitle and screenCaption on every screen) instead of the placeholder shapes: Connect to Wi-Fi (title "Set up Wi-Fi", QR card, network name chip, caption "Scan to join"), Change Wi-Fi (the same with the kit's Cancel pill), Adopting (ring with the step caption: getting started, joining Wi-Fi, finding the computer, getting my face, taken from the setup state) and Connect to computer (title and instruction, the plug that grows and clicks in; the Start and Finish variants switch in place). One animation timer runs only while a screen is up (66 ms, the kit asks for at most 15 frames a second). One QR and one join-text implementation: the kit's (mbu_wifi_join_text and lv_qrcode); the earlier payload functions are removed from the setup core. The hotspot password is 10 letters and digits (about 57 bits) so the join code stays at QR version 3 as the kit requires. The language of the screens follows the unit's language (six).
+# Placement: unit (first-run; screens by the playground's kit)
+# Upstream: UX36 header-only kit of this tree (MIT), the setup screen module of SF138 to SF153
+# Check after a flash: each screen shows its title at the top and its caption below, text at least 16 px; the plug animation plays on Connect to computer; the Wi-Fi code scans from arm's length; the Adopting ring advances through its steps; Cancel on Change Wi-Fi keeps the old Wi-Fi; first frame of the USB screen still about 1.7 s after reset (log "first frame at tick ...").
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -1,11 +1,13 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The three setup screens (patches SF138, SF144, SF147). Each is built only while needed and deleted when done, so an idle unit holds none of
+- * it. Only one layer draws in setup mode. The choice and the words are in maipai_setupqr_core.h.
++ * The three setup screens (patches SF138, SF144, SF147, SF150, SF154), drawn with the playground's kit (patch UX36: maipai_boot_ui.h, the animation
++ * core, six languages, screenTitle and screenCaption). Each screen is built only while needed and deleted when done, so an idle unit holds none of it.
++ * Only one layer draws in setup mode. Which screen and when is maipai_setupqr_core.h; what the screen looks like and how it moves is the kit.
+  */
+ #include "maipai_setupqr.h"
+ #include "maipai_setupqr_core.h"
++#include "maipai_boot_ui.h"
+ #include <atomic>
+ #include <cstring>
+ #include <esp_log.h>
+@@ -18,115 +20,117 @@
+ #include "ssid_manager.h"
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
++extern "C" int maipai_setup_state_get(int* code, char* detail, size_t cap, unsigned* rev);  // patch SF141
+ 
+ namespace {
+ const char* kTag = "MAIPAI-SETUPQR";
+ constexpr uint32_t kChangeMs = 300000;   // Change Wi-Fi ends after 5 minutes
+-constexpr uint32_t kAdoptMs = 600000;    // the Adopting ring gives way after 10 minutes
++constexpr uint32_t kAdoptMs = 600000;    // the Adopting screen gives way after 10 minutes
++constexpr uint32_t kFrameMs = 66;        // the kit asks for at most 15 frames a second
+ 
+-lv_obj_t* s_root = nullptr;      // Connect to Wi-Fi or Connect to computer
+-lv_timer_t* s_timer = nullptr;
+-bool s_computer = false;         // the root is Connect to computer
+-bool s_computer_finish = false;  // which variant
++mbui::Screen s_scr = {};                 // the screen up now (Connect to Wi-Fi, Change Wi-Fi or Connect to computer)
++bool s_up = false;
++int s_kind = 0;                          // MBU_SCR_* of s_scr
++bool s_finish = false;                   // Connect to computer variant
+ bool s_change_pending = false;
+-bool s_change = false;           // opened from Settings > Wi-Fi > Change Wi-Fi (patch SF146)
+-uint32_t s_change_start = 0;
+-int s_lang = 0;
++bool s_change = false;                   // opened from the Wi-Fi page > Change Wi-Fi (patch SF146)
++uint32_t s_t0 = 0, s_change_start = 0;
++lv_timer_t* s_timer = nullptr;
+ 
+-lv_obj_t* s_adopt = nullptr;     // Adopting
++mbui::Screen s_adopt = {};               // Adopting
++bool s_adopt_up = false;
++uint32_t s_adopt_t0 = 0;
++int s_adopt_step = -1;
+ lv_timer_t* s_adopt_timer = nullptr;
+ std::atomic<bool> s_adopting{false};
+ std::atomic<bool> s_adopt_started{false};
+ 
+-int language()
++int language()  // the kit's order: en es fr de pt it
+ {
++    static const char* const codes[6] = {"en", "es", "fr", "de", "pt", "it"};
+     const char* l = maipai_portal_language ? maipai_portal_language() : nullptr;
+-    return (l && l[0] == 'e' && l[1] == 's') ? 1 : 0;
++    for (int i = 0; l && l[0] && l[1] && i < 6; i++) {
++        if (l[0] == codes[i][0] && l[1] == codes[i][1]) return i;
++    }
++    return 0;
+ }
+ 
+ void teardown()  // LVGL lock held
+ {
+     if (s_timer) lv_timer_delete(s_timer);
+-    if (s_root) lv_obj_delete(s_root);  // deletes the children with it
++    if (s_up && s_scr.root) lv_obj_delete(s_scr.root);  // the state, the QR and every object go with the root
+     s_timer = nullptr;
+-    s_root = nullptr;
++    s_up = false;
++    s_scr = {};
+     s_change = false;
+-    s_computer = false;
+ }
+ 
+-lv_obj_t* panel(int x, int y, int w, int h)
++void adopt_hide()  // LVGL lock held
+ {
+-    lv_obj_t* o = lv_obj_create(lv_layer_top());
+-    lv_obj_remove_style_all(o);
+-    lv_obj_set_pos(o, x, y);
+-    lv_obj_set_size(o, w, h);
+-    lv_obj_set_style_bg_color(o, lv_color_hex(0x0E1016), 0);
+-    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+-    return o;
++    if (s_adopt_up && s_adopt.root) lv_obj_delete(s_adopt.root);
++    s_adopt_up = false;
++    s_adopt = {};
++    s_adopt_step = -1;
+ }
+ 
+-lv_obj_t* label(lv_obj_t* parent, const char* text, const lv_font_t* font, int w)
++// The adoption step from the setup state: 0 getting started, 1 joining Wi-Fi, 2 finding the computer, 3 getting my face.
++int adopt_step()
+ {
+-    lv_obj_t* l = lv_label_create(parent);
+-    lv_label_set_text(l, text);
+-    lv_obj_set_width(l, w);
+-    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+-    lv_obj_set_style_text_font(l, font, 0);
+-    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+-    return l;
++    int code = 0;
++    unsigned rev = 0;
++    switch (maipai_setup_state_get(&code, nullptr, 0, &rev)) {
++    case 3: return 1;   // adopted_joining
++    case 5: return 2;   // looking_for_host
++    case 6: return 3;   // host_found
++    default: return 0;
++    }
+ }
+ 
+-void on_timer(lv_timer_t*)  // LVGL lock held
++void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+ {
++    if (!s_up) return;
+     auto& wifi = WifiManager::GetInstance();
++    const bool computer = s_kind == MBU_SCR_CONNECT_COMPUTER;
+     if (s_change && wifi.IsConfigMode() && lv_tick_elaps(s_change_start) >= kChangeMs) {  // patch SF146: the time is up; the old Wi-Fi stays
+         Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); });
+         s_change_start = lv_tick_get();  // do not ask again before the stop has happened
+     }
+-    if (s_computer ? wifi.IsConnected() : !wifi.IsConfigMode()) {
++    if (computer ? wifi.IsConnected() : !wifi.IsConfigMode()) {
+         const bool change = s_change;
+         teardown();
+         if (change) Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StartStation(); });  // joined, cancelled or timed out: back to normal
++        return;
+     }
++    mbui::tick(s_scr, lv_tick_elaps(s_t0));
+ }
+ 
+-void adopt_show();  // below
+-
+-void adopt_hide()  // LVGL lock held
++void adopt_show()  // LVGL lock held
+ {
+-    if (s_adopt) lv_obj_delete(s_adopt);
+-    s_adopt = nullptr;
++    mbui::Params prm;
++    prm.step = s_adopt_step = adopt_step();
++    s_adopt = mbui::build(lv_layer_top(), MBU_SCR_ADOPTING, language(), prm);
++    s_adopt_up = s_adopt.root != nullptr;
++    s_adopt_t0 = lv_tick_get();
++    ESP_LOGW(kTag, "Adopting screen shown");
+ }
+ 
+-void on_adopt_timer(lv_timer_t*)  // LVGL lock held, every 500 ms
++void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+ {
+     static uint32_t s_since = 0;
+     if (s_since == 0) s_since = lv_tick_get();
+-    const bool want = s_adopting.load() && lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode() && s_root == nullptr;
+-    if (want && !s_adopt) {
++    const bool want = s_adopting.load() && lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode() && !s_up;
++    if (want && !s_adopt_up) {
+         adopt_show();
+-    } else if (!want && s_adopt) {
++    } else if (!want && s_adopt_up) {
+         adopt_hide();
+     }
+-}
+-
+-void adopt_show()  // LVGL lock held
+-{
+-    {
+-        s_lang = language();
+-        s_adopt = panel(0, 0, 320, 240);
+-        lv_obj_t* ring = lv_spinner_create(s_adopt);  // gentle: a quarter arc, one turn in 2 seconds
+-        lv_spinner_set_anim_params(ring, 2000, 90);
+-        lv_obj_set_size(ring, 96, 96);
+-        lv_obj_align(ring, LV_ALIGN_CENTER, 0, -22);
+-        lv_obj_set_style_arc_width(ring, 8, LV_PART_MAIN);
+-        lv_obj_set_style_arc_width(ring, 8, LV_PART_INDICATOR);
+-        lv_obj_set_style_arc_color(ring, lv_color_hex(0x2A2F3A), LV_PART_MAIN);
+-        lv_obj_set_style_arc_color(ring, lv_color_white(), LV_PART_INDICATOR);
+-        lv_obj_t* l = label(s_adopt, msq_text(s_lang, 3), &lv_font_montserrat_20, 300);
+-        lv_obj_align(l, LV_ALIGN_CENTER, 0, 60);
+-        ESP_LOGW(kTag, "Adopting screen shown");
++    if (s_adopt_up) {
++        const int step = adopt_step();
++        if (step != s_adopt_step) {
++            s_adopt_step = step;
++            mbui::set_step(s_adopt, step, lv_tick_elaps(s_adopt_t0));
++        }
++        mbui::tick(s_adopt, lv_tick_elaps(s_adopt_t0));
+     }
+ }
+ }  // namespace
+@@ -134,43 +138,30 @@ void adopt_show()  // LVGL lock held
+ void maipai_setupqr_show(const char* ssid, const char* password)
+ {
+     if (!ssid || !password) return;
+-    char join[MSQ_PAYLOAD_MAX + 8];
+-    size_t jn = msq_wifi_payload_wpa(ssid, password, join, sizeof(join));
+-    if (jn == 0) {
++    char join[96];
++    if (mbu_wifi_join_text(ssid, password, join, sizeof(join)) <= 0) {
+         ESP_LOGW(kTag, "Hotspot name or password does not fit a code; the hotspot is still open");
+         return;
+     }
+     if (!lvgl_port_lock(1000)) return;
+     teardown();
+     adopt_hide();
+-    s_lang = language();
+-    s_root = panel(0, 0, 320, 240);
+-    lv_obj_t* q = lv_qrcode_create(s_root);
+-    lv_qrcode_set_size(q, 150);
+-    lv_qrcode_set_quiet_zone(q, true);
+-    lv_qrcode_set_dark_color(q, lv_color_black());
+-    lv_qrcode_set_light_color(q, lv_color_white());
+-    if (lv_qrcode_update(q, join, static_cast<uint32_t>(jn)) != LV_RESULT_OK) {
+-        ESP_LOGW(kTag, "The join code did not fit; the hotspot is still open");
+-    }
+-    lv_obj_align(q, LV_ALIGN_TOP_MID, 0, 14);
+-    lv_obj_t* l1 = label(s_root, msq_text(s_lang, 0), &lv_font_montserrat_20, 300);  // "Scan to join"
+-    lv_obj_align(l1, LV_ALIGN_TOP_MID, 0, 172);
+-    lv_obj_t* l2 = label(s_root, ssid, &lv_font_montserrat_14, 300);                 // the network name
+-    lv_obj_align(l2, LV_ALIGN_TOP_MID, 0, 202);
+-    if (s_change_pending) {  // patch SF146: a visible way out; it keeps the old Wi-Fi
+-        s_change_pending = false;
++    mbui::Params prm;
++    prm.ssid = ssid;
++    prm.join = join;
++    s_kind = s_change_pending ? MBU_SCR_CHANGE_WIFI : MBU_SCR_WIFI_SETUP;
++    s_scr = mbui::build(lv_layer_top(), s_kind, language(), prm);
++    s_up = s_scr.root != nullptr;
++    s_t0 = lv_tick_get();
++    if (s_up && s_change_pending) {  // patch SF146: a visible way out (the kit's Cancel pill); it keeps the old Wi-Fi
+         s_change = true;
+         s_change_start = lv_tick_get();
+-        lv_obj_t* b = lv_button_create(s_root);
+-        lv_obj_set_size(b, 92, 36);
+-        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -6, -4);
+-        lv_obj_t* bl = lv_label_create(b);
+-        lv_label_set_text(bl, msq_text(s_lang, 4));
+-        lv_obj_center(bl);
+-        lv_obj_add_event_cb(b, [](lv_event_t*) { Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); }); }, LV_EVENT_CLICKED, nullptr);
++        if (s_scr.n_hits > 0 && s_scr.hit[0]) {
++            lv_obj_add_event_cb(s_scr.hit[0], [](lv_event_t*) { Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); }); }, LV_EVENT_CLICKED, nullptr);
++        }
+     }
+-    s_timer = lv_timer_create(on_timer, 500, nullptr);
++    s_change_pending = false;
++    if (s_up) s_timer = lv_timer_create(on_timer, kFrameMs, nullptr);
+     lvgl_port_unlock();
+     ESP_LOGW(kTag, "Connect to Wi-Fi screen shown for %s", ssid);
+ }
+@@ -181,40 +172,22 @@ void maipai_setupqr_computer(bool finish)
+         ESP_LOGW(kTag, "Connect to computer screen not drawn: the display is busy. It is drawn again at the Wi-Fi decision.");
+         return;
+     }
+-    if (s_computer && s_root != nullptr && s_computer_finish == finish) {  // already showing this one (the early draw): keep it, do not redraw
++    if (s_up && s_kind == MBU_SCR_CONNECT_COMPUTER) {  // already up (the early draw): switch the variant in place, never redraw
++        if (s_finish != finish) mbui::set_finish(s_scr, finish, lv_tick_elaps(s_t0));
++        s_finish = finish;
+         lvgl_port_unlock();
+         return;
+     }
+     teardown();
+-    s_computer_finish = finish;
+     adopt_hide();
+-    s_computer = true;
+-    s_lang = language();
+-    s_root = panel(0, 0, 320, 240);
+-    // A big USB-C plug: a rounded outline with a bar inside, and a cable stub above it.
+-    lv_obj_t* plug = lv_obj_create(s_root);
+-    lv_obj_remove_style_all(plug);
+-    lv_obj_set_size(plug, 150, 74);
+-    lv_obj_align(plug, LV_ALIGN_TOP_MID, 0, 54);
+-    lv_obj_set_style_radius(plug, 37, 0);
+-    lv_obj_set_style_border_width(plug, 6, 0);
+-    lv_obj_set_style_border_color(plug, lv_color_white(), 0);
+-    lv_obj_t* bar = lv_obj_create(plug);
+-    lv_obj_remove_style_all(bar);
+-    lv_obj_set_size(bar, 74, 18);
+-    lv_obj_center(bar);
+-    lv_obj_set_style_radius(bar, 9, 0);
+-    lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
+-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+-    lv_obj_t* cable = lv_obj_create(s_root);
+-    lv_obj_remove_style_all(cable);
+-    lv_obj_set_size(cable, 12, 36);
+-    lv_obj_align(cable, LV_ALIGN_TOP_MID, 0, 18);
+-    lv_obj_set_style_bg_color(cable, lv_color_white(), 0);
+-    lv_obj_set_style_bg_opa(cable, LV_OPA_COVER, 0);
+-    lv_obj_t* l = label(s_root, msq_text(s_lang, finish ? 2 : 1), &lv_font_montserrat_20, 300);
+-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 160);
+-    s_timer = lv_timer_create(on_timer, 500, nullptr);
++    mbui::Params prm;
++    prm.finish = finish;
++    s_kind = MBU_SCR_CONNECT_COMPUTER;
++    s_finish = finish;
++    s_scr = mbui::build(lv_layer_top(), MBU_SCR_CONNECT_COMPUTER, language(), prm);
++    s_up = s_scr.root != nullptr;
++    s_t0 = lv_tick_get();
++    if (s_up) s_timer = lv_timer_create(on_timer, kFrameMs, nullptr);
+     lv_refr_now(nullptr);  // push the frame now, under the lock, so the log below is the time the first frame went to the panel
+     lvgl_port_unlock();
+     ESP_LOGW(kTag, "first frame at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
+@@ -231,7 +204,7 @@ extern "C" void maipai_adopting_start(void)
+         s_adopt_started = false;
+         return;
+     }
+-    s_adopt_timer = lv_timer_create(on_adopt_timer, 500, nullptr);
++    s_adopt_timer = lv_timer_create(on_adopt_timer, kFrameMs, nullptr);
+     if (!WifiManager::GetInstance().IsConfigMode()) {  // draw it now, like the first screen, not at the first timer tick
+         adopt_show();
+         lv_refr_now(nullptr);
+@@ -273,8 +246,8 @@ extern "C" void maipai_setupqr_change_wifi(void)
+     });
+ }
+ 
+-// Patch SF150: the first screen as early as the display exists (about 1.1 s after reset; the face and the Wi-Fi decision come at about 4 s). A robot with
+-// no saved Wi-Fi that is not adopted shows Connect to computer at once. Adopted robots, and robots with Wi-Fi, draw nothing here: the Adopting ring has its
++// Patch SF150: the first screen as early as the display exists (about 1.7 s after reset; the face and the Wi-Fi decision come at about 4 s). A robot with
++// no saved Wi-Fi that is not adopted shows Connect to computer at once. Adopted robots, and robots with Wi-Fi, draw nothing here: the Adopting screen has its
+ // own watcher and the Wi-Fi screen needs the radio.
+ extern "C" void maipai_setup_early(void)
+ {
+@@ -282,7 +255,6 @@ extern "C" void maipai_setup_early(void)
+     maipai_adoption_get(&ver, &done, &adopting);
+     const int wifi_ok = SsidManager::GetInstance().GetSsidList().empty() ? 0 : 1;
+     const int screen = msq_boot_screen(1, maipai_adopted(), wifi_ok, ver, done, adopting);
+-    // One line, always: what the early path decided and when (ms since reset), so a timing run can see it.
+     ESP_LOGW(kTag, "early screen: saved networks %d, adopted %d, record %d/%d, adopting %d -> screen %d at %u ms", wifi_ok, maipai_adopted(), ver, done, adopting, screen,
+              static_cast<unsigned>(esp_timer_get_time() / 1000));
+     if (screen == MSQ_SCREEN_COMPUTER_START || screen == MSQ_SCREEN_COMPUTER_FINISH) {
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -12,61 +12,8 @@
+ #include <stdio.h>
+ #include <string.h>
+ 
+-#define MSQ_PAYLOAD_MAX 54   /* version 3, byte mode, ECC low: 53 bytes and the end */
+-#define MSQ_PAGE_URL "http://192.168.4.1/"
+-
+-/* Writes WIFI:T:nopass;S:<ssid>;; with the characters \ ; , : " escaped by a backslash (the Wi-Fi QR convention).
+- * Returns the length, or 0 when it would not fit (nothing is cut). */
+-static inline size_t msq_wifi_payload(const char* ssid, char* out, size_t cap)
+-{
+-    if (!ssid || !ssid[0] || cap < 4) return 0;
+-    size_t n = 0;
+-    const char* head = "WIFI:T:nopass;S:";
+-    size_t hl = strlen(head);
+-    if (hl >= cap) return 0;
+-    memcpy(out, head, hl);
+-    n = hl;
+-    for (const char* p = ssid; *p; p++) {
+-        int esc = (*p == '\\' || *p == ';' || *p == ',' || *p == ':' || *p == '"');
+-        if (n + (esc ? 2 : 1) + 3 > cap) return 0;
+-        if (esc) out[n++] = '\\';
+-        out[n++] = *p;
+-    }
+-    if (n + 3 > cap) return 0;
+-    out[n++] = ';';
+-    out[n++] = ';';
+-    out[n] = 0;
+-    return n > MSQ_PAYLOAD_MAX - 1 ? 0 : n;
+-}
+-
+-/* The Wi-Fi join string for a hotspot with a password (WPA2): WIFI:T:WPA;S:<name>;P:<password>;;, characters \ ; , : " escaped.
+- * The password is random per hotspot session and lives only inside this code (patch SF147). Returns the length, 0 when it would not fit. */
+-static inline size_t msq_wifi_payload_wpa(const char* ssid, const char* pass, char* out, size_t cap)
+-{
+-    if (!ssid || !ssid[0] || !pass || strlen(pass) < 8 || cap < 8) return 0;
+-    size_t n = 0;
+-    const char* head = "WIFI:T:WPA;S:";
+-    size_t hl = strlen(head);
+-    if (hl + 3 >= cap) return 0;
+-    memcpy(out, head, hl);
+-    n = hl;
+-    for (int part = 0; part < 2; part++) {
+-        const char* p = part == 0 ? ssid : pass;
+-        if (part == 1) {
+-            if (n + 3 + 1 > cap) return 0;
+-            out[n++] = ';'; out[n++] = 'P'; out[n++] = ':';
+-        }
+-        for (; *p; p++) {
+-            int esc = (*p == '\\' || *p == ';' || *p == ',' || *p == ':' || *p == '"');
+-            if (n + (esc ? 2 : 1) + 3 > cap) return 0;
+-            if (esc) out[n++] = '\\';
+-            out[n++] = *p;
+-        }
+-    }
+-    if (n + 3 > cap) return 0;
+-    out[n++] = ';'; out[n++] = ';'; out[n] = 0;
+-    return n > MSQ_PAYLOAD_MAX - 1 ? 0 : n;
+-}
++/* The Wi-Fi join string and every word on the screens are the playground's kit (patch UX36: mbu_wifi_join_text, maipai_boot_ui_core.h); this file keeps
++ * only the choice of screen and the service rule. */
+ 
+ /* The three setup screens (patch SF147) and what picks them.
+  *   WIFI      connect to Wi-Fi: QR, "Scan to join", the network name. An adopted robot (key or applied record) with no working Wi-Fi,
+@@ -113,13 +60,4 @@ static inline int msq_boot_screen(int valid_app, int adopted, int wifi_ok, int r
+     return msq_screen(adopted, wifi_ok, rec_ver, rec_done, adopting);
+ }
+ 
+-/* The words. lang: 0 English, 1 Spanish. slot: 0 "Scan to join", 1 start line, 2 finish line, 3 adopting caption, 4 "Cancel". Plain ASCII. */
+-static inline const char* msq_text(int lang, int slot)
+-{
+-    static const char* const en[] = {"Scan to join", "Start setup: plug me into your computer", "Finish setup: plug me back in", "Setting me up...", "Cancel"};
+-    static const char* const es[] = {"Escanea para unirte", "Empezar: conectame a tu computadora", "Terminar: conectame otra vez", "Preparandome...", "Cancelar"};
+-    if (slot < 0 || slot > 4) return "";
+-    return lang == 1 ? es[slot] : en[slot];
+-}
+-
+ #endif
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -410,7 +410,7 @@ void WifiConfigurationAp::StartAccessPoint()
+     // and the setup page needs no code.
+     {
+         static const char alphabet[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // no look-alike characters
+-        uint8_t rnd[12];
++        uint8_t rnd[10];  // 10 letters and digits keep the join code at QR version 3 (the kit's rule); about 57 bits
+         esp_fill_random(rnd, sizeof(rnd));
+         for (size_t i = 0; i < sizeof(rnd); i++) s_pass[i] = alphabet[rnd[i] % (sizeof(alphabet) - 1)];
+         s_pass[sizeof(rnd)] = 0;

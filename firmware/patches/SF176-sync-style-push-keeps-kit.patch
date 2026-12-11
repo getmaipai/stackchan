@@ -1,0 +1,61 @@
+# Intent: A style push from the host's sync no longer clears the kit face; only a push marked user=true that really changes the style does; self.character.status reports the mode.
+# Placement: unit (face config, face kit)
+# Upstream: main/hal/maipai_face.cc and maipai_kit.cc of patches SF119, SF171, SF175 in this tree (MIT)
+# Check after a flash: with a kit face shown, self.face.set_config with the same or any style and no user flag leaves the kit face; the same with user true and a different style shows that style and self.character.status answers mode style; with a kit face active the status answers mode kit.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -855,8 +855,9 @@
+                 "a name or a dark #rrggbb), emotion_tint (true: the eyes lean a little toward a colour per emotion), captions (true shows the words on the face), tod (time-of-day looks), tod_hours "
+                 "([morning, day, evening, night] start hours), thinking_tone, lang (en, es, fr, de, pt or it), caption_size (small, medium or large), clock24, "
+                 "clock_style (digits, ring or date_time), clock_idle_s (0 to 3600, 0 never shows the clock by itself). "
+-                "Nothing changes unless every field is valid. Answers the new settings or {ok:false,error}.",
+-                PropertyList({Property("config", kPropertyTypeString, std::string("{}"))}),
++                "Nothing changes unless every field is valid. Answers the new settings or {ok:false,error}. "
++                "user: true only when the owner chose the style on purpose; the host's sync leaves it off and never clears a character face.",
++                PropertyList({Property("config", kPropertyTypeString, std::string("{}")), Property("user", kPropertyTypeBoolean, false)}),
+                 [](const PropertyList& properties) -> ReturnValue {
+                     const std::string text = properties["config"].value<std::string>();
+                     cJSON* root            = cJSON_Parse(text.c_str());
+@@ -876,6 +877,9 @@
+                         std::string word = std::string(bad) + ": " + mf_err_word(err);
+                         return reply_error(word.c_str());
+                     }
++                    const mf_config_t prev = maipai_face_config();
++                    const char* previous_style = MF_STYLE_NAMES[prev.style];
++                    std::string before = maipai_style_assets_active_name()[0] != '\0' ? maipai_style_assets_active_name() : (previous_style != nullptr ? previous_style : "");
+                     {
+                         std::lock_guard<std::mutex> lock(s_mutex);
+                         s_cfg = next;
+@@ -883,7 +887,7 @@
+                     save(next);
+                     if (!style_name.empty()) {
+                         maipai_style_assets_choose(style_name.c_str());
+-                        maipai_kit_style_chosen();
++                        if (properties["user"].value<bool>() && style_name != before) maipai_kit_style_chosen();
+                     }
+                     {
+                         LvglLockGuard lock;
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -261,13 +261,13 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the five frames took, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000). Answers {ok, state, error, ms, total_ms, kit_bytes, internal_big_min, saved, boot}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), and mode (kit or style). Answers {ok, state, mode, error, ms, total_ms, kit_bytes, internal_big_min, saved, boot}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+-                    char out[480];
++                    char out[560];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
+-                             names[s_state.load()], s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]),
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style", s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]),
+                              static_cast<unsigned>(s_ms[3]), static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
+                              static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
+                     return std::string(out);

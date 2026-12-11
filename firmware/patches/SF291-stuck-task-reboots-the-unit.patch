@@ -1,0 +1,19 @@
+# Intent: A task that stops reporting must reboot the unit, and the idle tasks are no longer the judge (bench 2026-12-02: with the panic on, the idle tasks starved by a busy screen redraw rebooted the unit again and again; the screen task now reports for itself, patch SF293). A task that spins forever must reboot the unit, never leave it dead until someone cuts the power (bench 2026-12-01: the display task looped in a null-object check, the idle watchdog on core 1 printed a warning every 10 s and the unit stayed frozen, the microphone feed overflowed and the host lost the unit). The task watchdog now panics, the panic reboots (already the setting) and the core dump already on flash tells the next boot what was running. Nothing changes while every task yields inside 10 s. No safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/sdkconfig.defaults (ours)
+# Check after a flash: nothing visible in normal use; a boot after a stuck task reports a core dump naming the task, and the unit answers the host again within about 30 s without a power cycle.
+# Kconfig: CONFIG_ESP_TASK_WDT_PANIC=y
+
+diff --git a/firmware/sdkconfig.defaults b/firmware/sdkconfig.defaults
+--- a/firmware/sdkconfig.defaults
++++ b/firmware/sdkconfig.defaults
+@@ -37,6 +37,9 @@
+ CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+ CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
++CONFIG_ESP_TASK_WDT_PANIC=y
++CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
++CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+ CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=3
+ CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=6
+ CONFIG_ESP_WIFI_DYNAMIC_RX_MGMT_BUFFER=y

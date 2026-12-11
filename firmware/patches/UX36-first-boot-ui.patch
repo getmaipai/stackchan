@@ -1,0 +1,2108 @@
+# Intent: the robot's first-boot screen was ugly and said "connecting" while the unit was only waiting for the owner (flat blue, default white text, a signal-bars icon, an address that wrapped mid-word, later too much text and two status lines drawn over each other). This patch adds the screen kit of docs/design/unit-ui-kit.md, exactly THREE setup screens of docs/design/first-boot-screens.md (the owner's final list, 2026-11-20), the system screens, and the gentle motion of docs/design/unit-ui-motion.md, as header-only drawing code drawn by the host renderer (scripts/fw-face-render/boot_render.cc) with the unit's own LVGL and fonts. Title and caption (owner, 2026-11-20): every screen has a screenTitle (20 px, text color, the 32 px top bar, a 3 px accent rule above it, baseline at y 24) and a screenCaption (16 or 20 px, text2 color, the row y 200 to 224) in fixed positions, every string is split into title and caption keys in six languages, and a screen registry in maipai_boot_ui_core.h makes every screen declare a title key and a caption key or a reason it has none (a test fails when a screen declares neither). The three setup screens: (1) Wi-Fi setup: the title "Set up Wi-Fi", a big QR that LVGL's own lv_qrcode draws (a WPA2 Wi-Fi join code, so a phone joins in one scan), a small Wi-Fi mark whose three arcs pulse, the network name as a chip, and the caption "Scan to join"; a failed join adds one line "Try again"; (2) adopting: the title "Setting me up", one calm ring that eases to 33, 66 and 100 percent with three dots inside it, the step as the caption (getting started, joining your Wi-Fi, finding your computer, getting my face), a check that draws itself, then the face with "Hello, I'm Nova"; steps 5 and 6 (UX36d, the host closed the connection before its hello) are two more captions at 66 percent with no check, "Waiting for your computer to approve" and, 30 s later, "Check the dashboard"; (3) connect to computer: the title "Start setup" or "Finish setup", a USB graphic whose plug grows toward the viewer and clicks into the port, and the instruction as the caption; (3b) wait_adopt (UX36c, owner tweak 2026-11-20; firmware state unadopted_usb_connected), shown instead of (3) while a computer is on the USB port and the install has not started: the title "Waiting for adoption", the USB mark with the plug seated, three pulsing dots under it (animation wait_dots, 400 ms a step, still dot in quiet mode) and the caption "Open the dashboard on your computer and press Adopt" in two 16 px rows (the adopting screen takes over when the install starts). System screens: boot (the logo mark draws in), connecting Wi-Fi and Home, update progress (a bar with a shine), update installed (a check that draws itself), update refused, generic error, Wi-Fi list, settings roots, quick settings, Reset (a quarter arc turning round the ring) and Change Wi-Fi (the Wi-Fi setup screen with a Cancel pill). Motion lives in maipai_ui_motion_core.h (pure C99: easing, a tiny timeline, one frame function per animation that returns dirty rectangles inside the animation's region, a quiet flag that returns the still frame, the caller passes the time, no LVGL, no clock): 15 fps ceiling, ease-out for entering, smooth step for loops, text fades in 4 steps of its color, one allowed bounce (the plug's 2 px click); maipai_boot_ui.h has one draw callback and invalidates one lv_obj_invalidate_area per dirty rectangle (no per-frame bitmap, no allocation per frame). Every string is in six languages with the real accents. Each screen is its root object, ONE canvas object with one draw callback (the pattern of UX15d) and its touch targets, plus the lv_qrcode object on the Wi-Fi setup screens: 2 to 6 objects, no bitmap, no new font, no timer, no heap beyond the screen's own State. The call sites (the hotspot, the portal, the adoption states, the update cover, the 15 fps tick) are the firmware track's: nothing here calls them and no existing file changes. Not on firmware/patches/ORDER until the call sites exist. LV_USE_QRCODE is already on in firmware/sdkconfig.defaults.
+# Placement: unit
+# Upstream: none (four new files, ours: firmware/main/hal/maipai_ui_kit.h, maipai_boot_ui_core.h, maipai_ui_motion_core.h, maipai_boot_ui.h). The QR is LVGL's own lv_qrcode (src/libs/qrcode), no other QR code is used or copied. The tokens repeat hal/maipai_ui_style.h of UX02a for the host render and the contrast test; that header stays the one definition on the unit.
+# Check after a flash: none yet, nothing calls the screens (header only). When the call sites land: each screen of docs/design/unit-ui-kit-build.md draws on the glass with its title in the top bar and its caption in the caption row, text at least 16 px, the Wi-Fi code scans from a phone at arm's length and joins the hotspot, every animation plays at its frame rate without flicker or tearing (plug click, ring ease, shine, check, arcs), quiet and night mode show the stills and nothing moves, no screen shows the signal-bars icon while waiting, and a pill held down shows its pressed look.
+# Kconfig: none (CONFIG_LV_USE_QRCODE=y is already in firmware/sdkconfig.defaults).
+# Memory cost: flash about 28 KB (xtensa gcc 15 -Os with the unit's flags on a probe object that calls the kit, the motion core and all 16 screens, less the probe's own code: 17.4 KB code, 3.1 KB literals, 7.3 KB words and tables; the waiting screen added 0.9 KB of it, almost all strings in six languages; the motion core and its drawing helpers are about 5 KB of the code, the 13-icon function alone 3.7 KB, a screen's draw function 0.1 to 0.7 KB); internal RAM none until a screen shows, then 2 to 4 LVGL objects (about 0.3 to 0.6 KB) and a 0.43 KB State that holds the animation state (under 16 B), all freed with the screen's root, and no allocation per frame; the Wi-Fi setup screens add lv_qrcode's 1-bit image (version 3, 116 by 116 px, about 1.9 KB) and a 0.2 KB encoder scratch that lives only inside the entry call; no PSRAM; stack: the draw callback's (under 0.5 KB) and a frame function's (a dirty list is 26 B). No encoder code is added: lv_qrcode is already built (CONFIG_LV_USE_QRCODE=y). An animation that is off (quiet, night, or a screen without one) costs nothing: no tick, no invalidate.
+
+diff --git a/firmware/main/hal/maipai_ui_kit.h b/firmware/main/hal/maipai_ui_kit.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_ui_kit.h
+@@ -0,0 +1,568 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The robot screen kit (patch UX36, docs/design/unit-ui-kit.md): tokens, drawing helpers and components for the three setup screens and the system screens (boot, update, error, lists), header only. Every helper
++ * draws with LVGL's draw calls into a layer from ONE draw callback per screen (like the game-over look of UX15d), so a screen is its root object, one canvas object and its touch targets, and a
++ * component costs no object of its own. No bitmap, no new font, no timer, no heap: rectangles, discs, rings, lines, arcs and the unit's own fonts (Noto Sans basic 16 and 20).
++ * Tokens: hal/maipai_ui_style.h is the one definition on the unit; the values here repeat the design note's table (maipai_boot_ui_core.h MBU_C_*) so the host render and the contrast test see the
++ * same colors. Digits: the unit has no large digit font; the six-digit codes use the clock page's seven bars (same segment geometry as mf_seg_rect in maipai_face_clock_core.h), drawn, not objects.
++ */
++#ifndef MAIPAI_UI_KIT_H
++#define MAIPAI_UI_KIT_H
++
++#include <lvgl.h>
++#include <math.h>
++#include <stdint.h>
++#include <string.h>
++#include "maipai_boot_ui_core.h"
++#include "maipai_ui_motion_core.h"
++
++extern const lv_font_t font_noto_sans_basic_16_4;
++extern const lv_font_t font_noto_sans_basic_20_4;
++
++namespace mui {
++
++// ---- tokens (hal/maipai_ui_style.h is the one definition on the unit) ----
++constexpr uint32_t kBase = MBU_C_BASE, kBase2 = MBU_C_BASE2, kCard = MBU_C_CARD, kText = MBU_C_TEXT, kText2 = MBU_C_TEXT2, kMuted = MBU_C_MUTED, kAccent = MBU_C_ACCENT, kDeep = MBU_C_DEEP,
++                   kPale = MBU_C_PALE, kGood = MBU_C_GOOD, kWarn = MBU_C_WARN, kBad = MBU_C_BAD, kQrDark = MBU_C_QR_DARK, kQrLight = MBU_C_QR_LIGHT, kFaceBlack = 0x000000;
++constexpr int kW = 320, kH = 240, kGrid = 8, kMargin = 16, kPillH = 56, kCardR = 16, kRingD = 160, kRingStroke = 10, kQrFrame = MBU_QR_FRAME, kDotD = 10, kChipH = 32;
++constexpr int kAdoptRingD = 128;   // the calm ring of the adopting screen
++constexpr int kSafeBottom = kH - kMargin;
++
++inline const lv_font_t* f20() { return &font_noto_sans_basic_20_4; }
++inline const lv_font_t* f16() { return &font_noto_sans_basic_16_4; }
++inline int line_h(const lv_font_t* f) { return lv_font_get_line_height(f); }
++
++// ---- pen: the layer and the screen position of the canvas ----
++struct Pen {
++    lv_layer_t* L;
++    int ox, oy;
++};
++inline lv_area_t area(const Pen& p, int x, int y, int w, int h)
++{
++    return {static_cast<lv_coord_t>(p.ox + x), static_cast<lv_coord_t>(p.oy + y), static_cast<lv_coord_t>(p.ox + x + w - 1), static_cast<lv_coord_t>(p.oy + y + h - 1)};
++}
++inline void fill(const Pen& p, int x, int y, int w, int h, int r, uint32_t c, int opa = 255)
++{
++    if (w < 1 || h < 1) return;
++    lv_draw_rect_dsc_t d;
++    lv_draw_rect_dsc_init(&d);
++    d.base.layer = p.L;
++    d.bg_color = lv_color_hex(c);
++    d.bg_opa = static_cast<lv_opa_t>(opa);
++    d.radius = r;
++    const lv_area_t a = area(p, x, y, w, h);
++    lv_draw_rect(p.L, &d, &a);
++}
++// A box with an outline (and an optional fill).
++inline void frame(const Pen& p, int x, int y, int w, int h, int r, int bw, uint32_t bc, bool filled = false, uint32_t fc = 0)
++{
++    lv_draw_rect_dsc_t d;
++    lv_draw_rect_dsc_init(&d);
++    d.base.layer = p.L;
++    d.bg_opa = filled ? LV_OPA_COVER : LV_OPA_TRANSP;
++    d.bg_color = lv_color_hex(fc);
++    d.radius = r;
++    d.border_width = bw;
++    d.border_color = lv_color_hex(bc);
++    const lv_area_t a = area(p, x, y, w, h);
++    lv_draw_rect(p.L, &d, &a);
++}
++inline void disc(const Pen& p, int cx, int cy, int rad, uint32_t c, int opa = 255) { fill(p, cx - rad, cy - rad, 2 * rad, 2 * rad, LV_RADIUS_CIRCLE, c, opa); }
++inline void circle(const Pen& p, int cx, int cy, int rad, int bw, uint32_t c) { frame(p, cx - rad, cy - rad, 2 * rad, 2 * rad, LV_RADIUS_CIRCLE, bw, c); }
++inline void line(const Pen& p, int x1, int y1, int x2, int y2, int w, uint32_t c, int opa = 255, bool round = true)
++{
++    lv_draw_line_dsc_t d;
++    lv_draw_line_dsc_init(&d);
++    d.base.layer = p.L;
++    d.color = lv_color_hex(c);
++    d.width = w;
++    d.opa = static_cast<lv_opa_t>(opa);
++    d.round_start = d.round_end = round ? 1 : 0;
++    d.p1.x = p.ox + x1;
++    d.p1.y = p.oy + y1;
++    d.p2.x = p.ox + x2;
++    d.p2.y = p.oy + y2;
++    lv_draw_line(p.L, &d);
++}
++// An arc: angles in degrees, 0 at 3 o'clock, clockwise; the stroke grows inward from `rad`.
++inline void arc(const Pen& p, int cx, int cy, int rad, int a0, int a1, int w, uint32_t c, bool rounded = true)
++{
++    lv_draw_arc_dsc_t d;
++    lv_draw_arc_dsc_init(&d);
++    d.base.layer = p.L;
++    d.color = lv_color_hex(c);
++    d.width = w;
++    d.rounded = rounded ? 1 : 0;
++    d.center.x = p.ox + cx;
++    d.center.y = p.oy + cy;
++    d.radius = rad;
++    d.start_angle = a0;
++    d.end_angle = a1;
++    lv_draw_arc(p.L, &d);
++}
++
++// ---- text: always one row; the area is as wide as the text, so nothing wraps ----
++inline int text_w(const char* s, const lv_font_t* f)
++{
++    lv_point_t sz;
++    lv_text_get_size(&sz, s, f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
++    return sz.x;
++}
++enum { kLeft = 0, kCenter = 1, kRight = 2 };
++inline void text(const Pen& p, const char* s, const lv_font_t* f, uint32_t c, int x, int y, int w, int align = kLeft, int opa = 255)
++{
++    if (s == nullptr || s[0] == '\0') return;
++    const int tw = text_w(s, f);
++    const int tx = align == kCenter ? x + (w - tw) / 2 : (align == kRight ? x + w - tw : x);
++    lv_draw_label_dsc_t d;
++    lv_draw_label_dsc_init(&d);
++    d.base.layer = p.L;
++    d.font = f;
++    d.color = lv_color_hex(c);
++    d.opa = static_cast<lv_opa_t>(opa);
++    d.text = s;
++    d.align = LV_TEXT_ALIGN_LEFT;
++    const lv_area_t a = area(p, tx, y, tw + 4, line_h(f));
++    lv_draw_label(p.L, &d, &a);
++}
++// 20 px when the text fits `maxw`, else the 16 px fallback; never a third size.
++inline const lv_font_t* fit_font(const char* s, int px, int maxw) { return (px == 20 && text_w(s, f20()) <= maxw) ? f20() : f16(); }
++inline const lv_font_t* font_for(int px) { return px == 20 ? f20() : f16(); }
++// Words broken at spaces into at most `max_lines` lines of at most `maxw` px (a single word is never cut); returns the lines and whether every line fits.
++struct Lines {
++    char row[3][96];
++    int n;
++    bool fits;
++};
++inline Lines wrap(const char* s, const lv_font_t* f, int maxw)
++{
++    Lines L = {};
++    L.fits = true;
++    char cur[96] = "";
++    const char* p = s;
++    while (*p != '\0') {
++        char word[48];
++        int wn = 0;
++        while (*p != '\0' && *p != ' ' && wn < 47) word[wn++] = *p++;
++        word[wn] = '\0';
++        while (*p == ' ') p++;
++        char trial[160];
++        snprintf(trial, sizeof(trial), "%s%s%s", cur, cur[0] ? " " : "", word);
++        if (cur[0] != '\0' && text_w(trial, f) > maxw && L.n < 2) {
++            snprintf(L.row[L.n++], sizeof(L.row[0]), "%s", cur);
++            snprintf(cur, sizeof(cur), "%s", word);
++        } else {
++            snprintf(cur, sizeof(cur), "%.90s", trial);
++        }
++        if (text_w(word, f) > maxw) L.fits = false;
++    }
++    if (cur[0] != '\0' && L.n < 3) snprintf(L.row[L.n++], sizeof(L.row[0]), "%s", cur);
++    if (L.n == 3 && text_w(L.row[2], f) > maxw) L.fits = false;
++    return L;
++}
++// A block of text in a column: 20 px when every line fits, else 16 px; returns the height used.
++inline int text_block(const Pen& p, const char* s, int px, uint32_t c, int x, int y, int w, int align, int gap = 0)
++{
++    const lv_font_t* f = font_for(px);
++    Lines L = wrap(s, f, w);
++    if (px == 20 && !L.fits) {
++        f = f16();
++        L = wrap(s, f, w);
++    }
++    for (int i = 0; i < L.n; i++) text(p, L.row[i], f, c, x, y + i * (line_h(f) + gap), w, align);
++    return L.n * (line_h(f) + gap);
++}
++
++// The height text_block would use (so a screen can center a stack of blocks).
++inline int text_block_h(const char* s, int px, int w, int gap = 0)
++{
++    const lv_font_t* f = font_for(px);
++    Lines L = wrap(s, f, w);
++    if (px == 20 && !L.fits) {
++        f = f16();
++        L = wrap(s, f, w);
++    }
++    return L.n * (line_h(f) + gap);
++}
++
++// ---- components ----
++// 1. Card: a rounded card with a 1 px outline and a pale hairline along its top edge.
++inline void card(const Pen& p, int x, int y, int w, int h)
++{
++    frame(p, x, y, w, h, kCardR, 1, kDeep, true, kCard);
++    line(p, x + kCardR, y + 1, x + w - kCardR - 1, y + 1, 1, kPale, 46, false);
++}
++// 2. Pill: 56 px high, full radius. Primary: accent fill, base text. Secondary: card fill, accent text, deep outline. Pressed: deep fill, white text.
++enum { kPrimary = 0, kSecondary = 1 };
++inline void pill(const Pen& p, int x, int y, int w, int h, const char* label, int style, bool pressed)
++{
++    const uint32_t fillc = pressed ? kDeep : (style == kPrimary ? kAccent : kCard);
++    const uint32_t textc = pressed ? kText : (style == kPrimary ? kBase : kAccent);
++    if (style == kSecondary && !pressed) frame(p, x, y, w, h, h / 2, 2, kDeep, true, fillc);
++    else fill(p, x, y, w, h, h / 2, fillc);
++    const lv_font_t* f = fit_font(label, 20, w - 24);
++    text(p, label, f, textc, x, y + (h - line_h(f)) / 2 + (pressed ? 2 : 0), w, kCenter);
++}
++// 3. Status chip: 32 px high, the status color at 20 percent over the card, a 12 px dot (optional), 16 px text.
++inline uint32_t tint(uint32_t c, uint32_t over, int pct)
++{
++    auto ch = [&](int s) { return static_cast<uint32_t>((((c >> s) & 255) * pct + ((over >> s) & 255) * (100 - pct) + 50) / 100) << s; };
++    return ch(16) | ch(8) | ch(0);
++}
++inline int chip_w(const char* label, bool dot) { return text_w(label, f16()) + (dot ? 12 + 12 + 8 + 12 : 24); }
++inline void chip(const Pen& p, int x, int y, const char* label, uint32_t status, bool dot, uint32_t text_color = kText)
++{
++    const int w = chip_w(label, dot);
++    fill(p, x, y, w, kChipH, kChipH / 2, tint(status, kCard, 20));
++    int tx = x + 12;
++    if (dot) {
++        disc(p, x + 12 + 6, y + kChipH / 2, 6, status);
++        tx = x + 12 + 12 + 8;
++    }
++    text(p, label, f16(), text_color, tx, y + (kChipH - line_h(f16())) / 2, text_w(label, f16()));
++}
++// 4. Progress ring: a `d` px ring (160 on the update screen, 128 on adopting), 10 px stroke, accent over deep; `left_deg` of 360 is the accent arc, from 12 o'clock clockwise.
++inline void ring(const Pen& p, int cx, int cy, int left_deg, uint32_t color = kAccent, int d = kRingD)
++{
++    const int r = d / 2;
++    frame(p, cx - r, cy - r, d, d, LV_RADIUS_CIRCLE, kRingStroke, kDeep);
++    if (left_deg >= 360) frame(p, cx - r, cy - r, d, d, LV_RADIUS_CIRCLE, kRingStroke, color);
++    else if (left_deg > 0) arc(p, cx, cy, r, 270, (270 + left_deg) % 360, kRingStroke, color);
++}
++// A ring with a turning arc (Reset): the track, and an accent arc of `sweep` degrees that starts `a0` degrees clockwise from 12 o'clock.
++inline void ring_arc(const Pen& p, int cx, int cy, int a0, int sweep, int d = kRingD)
++{
++    const int r = d / 2;
++    frame(p, cx - r, cy - r, d, d, LV_RADIUS_CIRCLE, kRingStroke, kDeep);
++    arc(p, cx, cy, r, (270 + a0) % 360, (270 + a0 + sweep) % 360, kRingStroke, kAccent);
++}
++// 5. Dots: three 10 px discs, 22 px apart, the active one accent, the others deep (their box is mum_dots_box in the motion core).
++constexpr int kDotPitch = 22;
++inline void dots(const Pen& p, int cx, int cy, int active)
++{
++    for (int i = 0; i < 3; i++) disc(p, cx + (i - 1) * kDotPitch, cy, kDotD / 2, i == active ? kAccent : kDeep);
++}
++// 6. QR card: the kQrFrame px square card of the QR, the quiet zone of 4 modules as a white square under it. The code itself is LVGL's lv_qrcode object, which the screen puts over the white square
++// (mbui::build); `size` is the code's modules a side. Returns the white square's top left and side so the screen can place the object.
++struct QrBox {
++    int x, y, side, module;
++};
++inline QrBox qr_card(const Pen& p, int x, int y, int size)
++{
++    const int m = mbu_qr_module_px(size);
++    const int white = (size + 8) * m;
++    const int ring_w = (kQrFrame - white) / 2;
++    const int rad = ring_w > 4 ? ring_w : 4;
++    fill(p, x, y, kQrFrame, kQrFrame, rad, kCard);
++    frame(p, x, y, kQrFrame, kQrFrame, rad, 1, kDeep);
++    const int wx = x + (kQrFrame - white) / 2, wy = y + (kQrFrame - white) / 2;
++    fill(p, wx, wy, white, white, 0, kQrLight);
++    return {wx, wy, white, m};
++}
++// 7. Icons: 13 shapes in a 48 px box (scaled to `sz`), 3 px strokes, one color.
++enum { kIconWave = 0, kIconPhone, kIconWifi, kIconWifiOff, kIconComputer, kIconLink, kIconCheck, kIconCross, kIconLock, kIconUpdate, kIconPower, kIconWarning, kIconUsbCable, kIconCount };
++inline const char* icon_name(int id)
++{
++    static const char* const n[kIconCount] = {"wave", "phone", "wifi", "wifi-off", "computer", "link", "check", "cross", "lock", "update", "power", "warning", "usb-cable"};
++    return (id >= 0 && id < kIconCount) ? n[id] : "";
++}
++inline void arrow_head(const Pen& p, int cx, int cy, int rad, float deg, int len, int w, uint32_t c)
++{
++    const float a = deg * 3.14159265f / 180.0f;
++    const float tx = -sinf(a), ty = cosf(a);   // the clockwise tangent
++    const int ex = cx + static_cast<int>(lroundf(rad * cosf(a))), ey = cy + static_cast<int>(lroundf(rad * sinf(a)));
++    const float back = 2.5f;                    // 150 degrees off the tangent, either side
++    const float c1 = cosf(back), s1 = sinf(back);
++    const int x1 = ex + static_cast<int>(lroundf(len * (tx * c1 - ty * s1))), y1 = ey + static_cast<int>(lroundf(len * (tx * s1 + ty * c1)));
++    const int x2 = ex + static_cast<int>(lroundf(len * (tx * c1 + ty * s1))), y2 = ey + static_cast<int>(lroundf(len * (-tx * s1 + ty * c1)));
++    line(p, ex, ey, x1, y1, w, c);
++    line(p, ex, ey, x2, y2, w, c);
++}
++inline void icon(const Pen& p, int id, int x, int y, int sz, uint32_t c, uint32_t under = kBase)
++{
++    auto S = [&](int v) { return x + (v * sz + 24) / 48; };
++    auto T = [&](int v) { return y + (v * sz + 24) / 48; };
++    auto D = [&](int v) { return (v * sz + 24) / 48; };
++    int sw = D(3) < 2 ? 2 : D(3);   // the stroke
++    const int bold = sw + (sz >= 40 ? 1 : 0);
++    switch (id) {
++        case kIconWave: {   // a hand: palm, four fingers, a thumb, two motion arcs
++            fill(p, S(13), T(24), D(22), D(20), D(10), c);
++            line(p, S(17), T(26), S(16), T(11), D(6), c);
++            line(p, S(23), T(24), S(23), T(7), D(6), c);
++            line(p, S(29), T(25), S(31), T(9), D(6), c);
++            line(p, S(34), T(28), S(39), T(16), D(6), c);
++            line(p, S(15), T(34), S(8), T(28), D(6), c);
++            arc(p, S(30), T(30), D(21), 322, 352, bold, c);
++            break;
++        }
++        case kIconPhone:
++            frame(p, S(13), T(3), D(22), D(42), D(6), bold, c);
++            line(p, S(21), T(9), S(27), T(9), sw, c);
++            disc(p, S(24), T(38), D(2) < 2 ? 2 : D(2), c);
++            break;
++        case kIconWifi:
++        case kIconWifiOff: {
++            const uint32_t wc = id == kIconWifiOff ? kMuted : c;
++            for (int i = 1; i <= 3; i++) arc(p, S(24), T(36), D(8 * i), 228, 312, bold, wc);
++            disc(p, S(24), T(36), D(3) < 2 ? 2 : D(3), wc);
++            if (id == kIconWifiOff) line(p, S(8), T(6), S(41), T(41), bold + 1, kBad);
++            break;
++        }
++        case kIconComputer:
++            frame(p, S(5), T(7), D(38), D(26), D(5), bold, c);
++            line(p, S(24), T(34), S(24), T(41), bold, c);
++            line(p, S(14), T(42), S(34), T(42), bold, c);
++            break;
++        case kIconLink:
++            frame(p, S(3), T(15), D(25), D(18), D(9), bold, c);
++            frame(p, S(20), T(15), D(25), D(18), D(9), bold, c);
++            break;
++        case kIconCheck:
++            line(p, S(9), T(25), S(20), T(36), bold + 2, c);
++            line(p, S(20), T(36), S(40), T(12), bold + 2, c);
++            break;
++        case kIconCross:
++            line(p, S(12), T(12), S(36), T(36), bold + 2, c);
++            line(p, S(36), T(12), S(12), T(36), bold + 2, c);
++            break;
++        case kIconLock:
++            arc(p, S(24), T(21), D(10), 180, 360, bold + 1, c, false);
++            line(p, S(15), T(21), S(15), T(26), bold + 1, c, 255, false);
++            line(p, S(33), T(21), S(33), T(26), bold + 1, c, 255, false);
++            fill(p, S(9), T(22), D(30), D(23), D(5), c);
++            disc(p, S(24), T(31), D(3) < 2 ? 2 : D(3), under);
++            line(p, S(24), T(32), S(24), T(38), bold, under);
++            break;
++        case kIconUpdate:
++            arc(p, S(24), T(24), D(15), 205, 345, bold, c);
++            arc(p, S(24), T(24), D(15), 25, 165, bold, c);
++            arrow_head(p, S(24), T(24), D(15), 345.0f, D(8), bold, c);
++            arrow_head(p, S(24), T(24), D(15), 165.0f, D(8), bold, c);
++            break;
++        case kIconPower:
++            arc(p, S(24), T(26), D(16), 305, 235, bold + 1, c);
++            line(p, S(24), T(5), S(24), T(25), bold + 1, c);
++            break;
++        case kIconWarning:
++            line(p, S(24), T(6), S(44), T(40), bold, c);
++            line(p, S(44), T(40), S(4), T(40), bold, c);
++            line(p, S(4), T(40), S(24), T(6), bold, c);
++            line(p, S(24), T(17), S(24), T(28), bold + 1, c);
++            disc(p, S(24), T(34), D(2) < 2 ? 2 : D(2), c);
++            break;
++        case kIconUsbCable:   // a plug pointing up, its cable leaving the boot downward and turning right
++            frame(p, S(16), T(3), D(16), D(15), D(4), bold, c);
++            line(p, S(21), T(9), S(21), T(13), sw, c, 255, false);
++            line(p, S(27), T(9), S(27), T(13), sw, c, 255, false);
++            fill(p, S(13), T(17), D(22), D(13), D(5), c);
++            line(p, S(24), T(30), S(24), T(35), bold, c, 255, false);
++            arc(p, S(34), T(35), D(10) + bold / 2, 90, 180, bold, c);
++            line(p, S(34), T(45), S(45), T(45), bold, c);
++            break;
++        default: break;
++    }
++}
++// An icon with a status badge (a check or a cross on a disc of the status color) at its lower right: "phone + check", "lock + cross".
++inline void icon_badged(const Pen& p, int id, int badge, int x, int y, int sz, uint32_t c, uint32_t badge_color)
++{
++    icon(p, id, x, y, sz, c);
++    const int r = sz * 14 / 48, bx = x + sz - r + 2, by = y + sz - r + 2;
++    disc(p, bx, by, r + 2, kBase);
++    disc(p, bx, by, r, badge_color);
++    icon(p, badge, bx - r * 6 / 10, by - r * 6 / 10, r * 12 / 10, kBase);
++}
++// 8. Step label: a 24 px accent disc with the number, then a caption.
++inline void step_label(const Pen& p, int x, int y, int n, const char* caption, int caption_w)
++{
++    disc(p, x + 12, y + 12, 12, kAccent);
++    char num[4];
++    snprintf(num, sizeof(num), "%d", n);
++    text(p, num, f16(), kBase, x, y + (24 - line_h(f16())) / 2, 24, kCenter);
++    text(p, caption, f16(), kText2, x + 32, y + (24 - line_h(f16())) / 2, caption_w);
++}
++// The accent rule above a title: 32 by 3 px.
++inline void rule(const Pen& p, int cx, int y) { fill(p, cx - 16, y, 32, 3, 1, kAccent); }
++
++// 9. The USB graphic of the connect screen: an S-bend cable ending in a plug, and a port the plug clicks into. Rounded rectangles, arcs and lines. The graphic is drawn in a local pixel design (the cable
++// and plug end at x 140, the port is x 128 to 166, y 18 to 51) through the motion core's scale, gap and bounce (mum_usb_sx and mum_usb_sy), so the plug can start small and a bit far and grow into the
++// port. The port never moves; its highlight is `glow` (0 to 4). `vis` (0 to 4) steps the plug and cable's colors toward the base for the fade.
++inline uint32_t mix(uint32_t from, uint32_t to, int lvl, int steps)
++{
++    auto ch = [&](int s) { return static_cast<uint32_t>((((from >> s) & 255) * (steps - lvl) + ((to >> s) & 255) * lvl + steps / 2) / steps) << s; };
++    return ch(16) | ch(8) | ch(0);
++}
++inline void usb_graphic(const Pen& p, int x, int y, const mum_usb_t& s)
++{
++    // the port first: it stays
++    frame(p, x + 128, y + 18, 38, 33, 16, 3, kMuted, true, kCard);
++    fill(p, x + 135, y + 31, 23, 5, 3, kBase);
++    if (s.glow > 0) frame(p, x + 124, y + 13, 44, 43, 19, 2, mix(kBase, kPale, s.glow, 4));
++    if (s.vis == 0) return;
++    auto X = [&](int lx) { return x + mum_usb_sx(&s, lx); };
++    auto Y = [&](int ly) { return y + mum_usb_sy(&s, ly); };
++    auto D = [&](int v) { const int r = (v * s.scale + 500) / 1000; return r < 1 ? 1 : r; };
++    auto C = [&](uint32_t c) { return mix(kBase, c, s.vis, 4); };
++    const int cw = D(10);
++    const uint32_t cable = C(kText2);
++    line(p, X(22), Y(70), X(37), Y(70), cw, cable);
++    arc(p, X(37), Y(52), D(23), 0, 90, cw, cable);
++    arc(p, X(73), Y(52), D(23), 180, 270, cw, cable);
++    line(p, X(73), Y(34), X(82), Y(34), cw, cable, 255, false);
++    fill(p, X(82), Y(18), D(23), D(33), D(9), C(kAccent));
++    fill(p, X(105), Y(23), D(35), D(23), D(6), C(kText));
++    fill(p, X(112), Y(31), D(20), D(5), D(3), C(kMuted));
++}
++
++// ---- screenTitle and screenCaption (docs/design/unit-ui-kit.md, "Title and caption"): fixed positions and tokens, one style each ----
++// screenTitle: the 32 px top bar; 20 px text in the text color with its baseline at y 24, the 32 by 3 px accent rule above it, at the left margin or centered. One short line: the 20 px font, or the 16 px
++// fallback when a title is wider than the row.
++inline void screen_title(const Pen& p, const char* s, bool center)
++{
++    const lv_font_t* f = fit_font(s, 20, kW - 2 * kMargin);
++    const int tw = text_w(s, f);
++    const int top = MBU_TITLE_BASELINE - (line_h(f) - f->base_line);
++    fill(p, center ? (kW - 32) / 2 : MBU_TITLE_X, MBU_TITLE_RULE_Y, 32, 3, 1, kAccent);
++    text(p, s, f, kText, center ? (kW - tw) / 2 : MBU_TITLE_X, top, tw);
++}
++// screenCaption: the row y 200 to 224, text2 color, regular weight, one line (20 px when `px` is 20 and it fits, else 16 px); a line too wide for the row at 16 px breaks at a space into two rows that
++// end at y 224. `lvl` 0 to 4 steps the color between the base and text2 (a fade is 4 steps of the text color, never an alpha layer).
++inline void screen_caption(const Pen& p, const char* s, int px, bool center = true, int lvl = 4)
++{
++    if (s == nullptr || s[0] == '\0' || lvl <= 0) return;
++    const uint32_t c = mix(kBase, kText2, lvl, 4);
++    const int maxw = kW - 2 * kMargin;
++    const lv_font_t* f = (px == 20 && text_w(s, f20()) <= maxw) ? f20() : f16();
++    if (text_w(s, f) <= maxw) {
++        text(p, s, f, c, MBU_TITLE_X, MBU_CAP_Y + (MBU_CAP_H - line_h(f)) / 2, maxw, center ? kCenter : kLeft);
++        return;
++    }
++    const Lines L = wrap(s, f16(), maxw);
++    const int lh = line_h(f16());
++    for (int i = 0; i < L.n; i++) text(p, L.row[i], f16(), c, MBU_TITLE_X, MBU_CAP_BOTTOM - (L.n - i) * lh, maxw, center ? kCenter : kLeft);
++}
++// The rows a caption uses (1 or 2): the layout test of the sheet and the renderer read it.
++inline int caption_rows(const char* s, int px)
++{
++    const int maxw = kW - 2 * kMargin;
++    const lv_font_t* f = (px == 20 && text_w(s, f20()) <= maxw) ? f20() : f16();
++    return text_w(s, f) <= maxw ? 1 : wrap(s, f16(), maxw).n;
++}
++
++// The small Wi-Fi mark of the Wi-Fi setup screens: a dot and three arcs in a 56 by 40 px box; each arc's color is a level 1 to 4 between the deep and the accent tokens (the pulse).
++inline void wifi_mark(const Pen& p, int x, int y, const uint8_t lv[3])
++{
++    const int cx = x + 28, cy = y + 36;
++    for (int i = 0; i < 3; i++) arc(p, cx, cy, 12 + 10 * i, 225, 315, 4, mix(kDeep, kAccent, lv[i], 4));
++    disc(p, cx, cy, 3, kAccent);
++}
++// A check that draws itself: the two strokes of the check icon grown to `units` of MUM_CHECK_UNITS in a box of `sz` px.
++inline void check_stroke(const Pen& p, int x, int y, int sz, int units, uint32_t c)
++{
++    if (units <= 0) return;
++    const int pts[6] = {x + 9 * sz / 48, y + 25 * sz / 48, x + 20 * sz / 48, y + 36 * sz / 48, x + 40 * sz / 48, y + 12 * sz / 48};
++    int ex, ey, second;
++    mum_check_end(units, pts, &ex, &ey, &second);
++    const int w = (3 * sz / 48 < 2 ? 2 : 3 * sz / 48) + (sz >= 40 ? 3 : 2);
++    if (second) {
++        line(p, pts[0], pts[1], pts[2], pts[3], w, c);
++        line(p, pts[2], pts[3], ex, ey, w, c);
++    } else {
++        line(p, pts[0], pts[1], ex, ey, w, c);
++    }
++}
++// The power mark of the boot screen drawing itself: the stem first (the first 30 percent), then the arc (the rest), in the 48 px icon box of kIconPower.
++inline void power_mark(const Pen& p, int x, int y, int sz, int units, uint32_t c)
++{
++    if (units <= 0) return;
++    auto S = [&](int v) { return x + (v * sz + 24) / 48; };
++    auto T = [&](int v) { return y + (v * sz + 24) / 48; };
++    auto D = [&](int v) { return (v * sz + 24) / 48; };
++    const int w = (3 * sz / 48 < 2 ? 2 : 3 * sz / 48) + (sz >= 40 ? 1 : 0) + 1;
++    const int f = units * 1000 / MUM_BOOT_UNITS;
++    const int stem = f >= 300 ? 1000 : f * 1000 / 300;
++    line(p, S(24), T(5), S(24), T(5) + (T(25) - T(5)) * stem / 1000, w, c);
++    if (f > 300) {
++        const int sweep = 290 * (f - 300) / 700;
++        arc(p, S(24), T(26), D(16), 305, (305 + sweep) % 360, w, c);
++    }
++}
++// The progress bar of the update screen: a deep track, an accent fill and the shine, a short pale slice that crosses the filled part (clipped to the straight part, so it never shows past the round end).
++inline void bar(const Pen& p, int x, int y, int w, int h, int fill_w, bool shine, int shine_x)
++{
++    fill(p, x, y, w, h, h / 2, kDeep);
++    if (fill_w > 0) fill(p, x, y, fill_w < h ? h : fill_w, h, h / 2, kAccent);
++    if (shine) {
++        const int lo = shine_x < h / 2 ? h / 2 : shine_x, hi = shine_x + MUM_UPD_SLICE_W > fill_w - h / 2 ? fill_w - h / 2 : shine_x + MUM_UPD_SLICE_W;
++        if (hi > lo) fill(p, x + lo, y, hi - lo, h, 0, mix(kAccent, kPale, 3, 5));
++    }
++}
++
++// ---- digits: the clock page's seven bars ----
++constexpr uint8_t kSegMask[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
++// One digit in a box w by h (h = 3 bar + 2 L), the bars exactly as the clock page draws them.
++inline void digit7(const Pen& p, int digit, int x, int y, int w, int h, int bar, uint32_t c)
++{
++    if (digit < 0 || digit > 9) return;
++    const int len = (h - 3 * bar) / 2;
++    const int rx[7] = {x + bar, x + w - bar, x + w - bar, x + bar, x, x, x + bar};
++    const int ry[7] = {y, y + bar, y + 2 * bar + len, y + 2 * bar + 2 * len, y + 2 * bar + len, y + bar, y + bar + len};
++    const int rw[7] = {w - 2 * bar, bar, bar, w - 2 * bar, bar, bar, w - 2 * bar};
++    const int rh[7] = {bar, len, len, bar, len, len, bar};
++    for (int s = 0; s < 7; s++) {
++        if (!(kSegMask[digit] & (1 << s))) continue;
++        fill(p, rx[s], ry[s], rw[s], rh[s], 0, c);
++    }
++}
++// A run of digits ("123456"): box w by h each, `gap` between neighbors and `group_gap` after the 3rd digit when `grouped`.
++inline int digits_width(int n, int w, int gap, int group_gap, bool grouped) { return n * w + (n - 1) * gap + ((grouped && n > 3) ? group_gap - gap : 0); }
++inline void digits(const Pen& p, const char* s, int x, int y, int w, int h, int bar, int gap, int group_gap, bool grouped, uint32_t c)
++{
++    const int n = static_cast<int>(strlen(s));
++    int cx = x;
++    for (int i = 0; i < n; i++) {
++        digit7(p, s[i] - '0', cx, y, w, h, bar, c);
++        cx += w + ((grouped && i == 2) ? group_gap : gap);
++    }
++}
++
++// ---- the robot's face in a card (the stand-in the host draws; on the unit the face code draws the real face in this slot) ----
++inline void face_standin(const Pen& p, int x, int y, int w, int h, bool happy)
++{
++    fill(p, x, y, w, h, kCardR, kFaceBlack);
++    frame(p, x, y, w, h, kCardR, 1, kDeep);
++    const int cx = x + w / 2, cy = y + h / 2 - 4;
++    const int er = h * 22 / 88, off = w * 46 / 168;
++    for (int s = -1; s <= 1; s += 2) {
++        if (happy) {
++            arc(p, cx + s * off, cy + er / 3, er, 205, 335, 6, 0xFFFFFF);
++        } else {
++            disc(p, cx + s * off, cy, er, 0xFFFFFF);
++            disc(p, cx + s * off, cy, er * 62 / 100, 0x14161C);
++            disc(p, cx + s * off - er / 4, cy - er / 4, er / 4 + 1, 0xFFFFFF);
++            disc(p, cx + s * off + er / 3, cy + er / 3, er / 8 + 1, 0xFFFFFF);
++        }
++    }
++    const int mr = happy ? h * 20 / 88 : h * 12 / 88;
++    arc(p, cx, cy + er + (happy ? 0 : 4), mr, 35, 145, 6, 0xFFFFFF);
++}
++
++// ---- the one gradient a screen may have: the root's own background style, drawn once at entry ----
++inline void style_root(lv_obj_t* root)
++{
++    lv_obj_remove_style_all(root);
++    lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(root, kW, kH);
++    lv_obj_set_pos(root, 0, 0);
++    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
++    lv_obj_set_style_bg_color(root, lv_color_hex(kBase), 0);
++#if MBU_GRADIENT
++    lv_obj_set_style_bg_grad_color(root, lv_color_hex(kBase2), 0);
++    lv_obj_set_style_bg_grad_dir(root, LV_GRAD_DIR_VER, 0);
++#endif
++}
++
++}  // namespace mui
++
++#endif
+diff --git a/firmware/main/hal/maipai_boot_ui_core.h b/firmware/main/hal/maipai_boot_ui_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_boot_ui_core.h
+@@ -0,0 +1,378 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The data of the robot screen kit and the three setup screens (patch UX36, docs/design/unit-ui-kit.md and docs/design/first-boot-screens.md): screen ids, the color tokens, the string table in six
++ * languages (en, es, fr, de, pt, it) with the real accents, which strings may exceed 24 characters (and then must fit one row at 20 or 16 px or break into two rows), the object budget of each
++ * screen, the screen registry (title and caption of every screen), the fixed layout positions, the pure helpers the drawing code uses (the adopting ring steps, the dots phase, the QR module size, the short name
++ * with an ellipsis at the dots) and the checks that keep the table honest (a screen that lacks a string in any language fails). The QR itself is LVGL's own lv_qrcode: nothing here encodes one. Pure C99: no LVGL, no
++ * heap, no clock, no math library.
++ */
++#ifndef MAIPAI_BOOT_UI_CORE_H
++#define MAIPAI_BOOT_UI_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define MBU_LANGS 6 /* en es fr de pt it */
++
++/* ---- the tokens (hal/maipai_ui_style.h is the one definition on the unit; the kit header repeats these for the host render and the contrast test) ---- */
++#define MBU_C_BASE 0x0B0F1Au
++#define MBU_C_BASE2 0x111A2Eu /* the foot of the one gradient a screen may have (off by default: see MBU_GRADIENT) */
++/* 1 draws the base-to-foot gradient in each screen's background. Off: the panel is 16 bit, so the 10 steps of this gradient show as bands that also shift hue (green, then blue, then purple) because red,
++ * green and blue step at different rows. A flat base looks cleaner; the code and the token stay for a panel or a dither that can carry it. */
++#define MBU_GRADIENT 0
++#define MBU_C_CARD 0x182033u
++#define MBU_C_TEXT 0xFFFFFFu
++#define MBU_C_TEXT2 0xB8C2D6u
++#define MBU_C_MUTED 0x8C96AAu
++#define MBU_C_ACCENT 0x5AAAFFu
++#define MBU_C_DEEP 0x2E5E99u
++#define MBU_C_PALE 0xBFE0FFu
++#define MBU_C_GOOD 0x46BE6Eu
++#define MBU_C_WARN 0xFABE32u
++#define MBU_C_BAD 0xFF6B6Bu
++#define MBU_C_QR_DARK 0x000000u
++#define MBU_C_QR_LIGHT 0xFFFFFFu
++
++/* a text color over a background that a screen really draws, and the least contrast it must reach (WCAG, x10: 45 is 4.5 to 1) */
++typedef struct {
++    const char* name;
++    uint32_t fg, bg;
++    int min_x10;
++} mbu_pair_t;
++
++#define MBU_CHIP_TINT(c) (((((c) >> 16 & 255) * 51 + (MBU_C_CARD >> 16 & 255) * 204 + 127) / 255) << 16 | ((((c) >> 8 & 255) * 51 + (MBU_C_CARD >> 8 & 255) * 204 + 127) / 255) << 8 | ((((c) & 255) * 51 + (MBU_C_CARD & 255) * 204 + 127) / 255))
++
++static const mbu_pair_t MBU_PAIRS[] = {
++    {"text on base", MBU_C_TEXT, MBU_C_BASE, 45},
++    {"text on gradient foot", MBU_C_TEXT, MBU_C_BASE2, 45},
++    {"text on card", MBU_C_TEXT, MBU_C_CARD, 45},
++    {"text2 on base", MBU_C_TEXT2, MBU_C_BASE, 45},
++    {"text2 on card", MBU_C_TEXT2, MBU_C_CARD, 45},
++    {"muted on base", MBU_C_MUTED, MBU_C_BASE, 45},
++    {"muted on gradient foot", MBU_C_MUTED, MBU_C_BASE2, 45},
++    {"muted on card", MBU_C_MUTED, MBU_C_CARD, 45},
++    {"accent on base", MBU_C_ACCENT, MBU_C_BASE, 45},
++    {"accent on card", MBU_C_ACCENT, MBU_C_CARD, 45},
++    {"accent pale on base", MBU_C_PALE, MBU_C_BASE, 45},
++    {"accent pale on card", MBU_C_PALE, MBU_C_CARD, 45},
++    {"good on base", MBU_C_GOOD, MBU_C_BASE, 45},
++    {"warn on base", MBU_C_WARN, MBU_C_BASE, 45},
++    {"bad on base", MBU_C_BAD, MBU_C_BASE, 45},
++    {"bad on card", MBU_C_BAD, MBU_C_CARD, 45},
++    {"base on accent (primary pill)", MBU_C_BASE, MBU_C_ACCENT, 45},
++    {"text on accent deep (pressed pill)", MBU_C_TEXT, MBU_C_DEEP, 45},
++    {"text on good chip", MBU_C_TEXT, MBU_CHIP_TINT(MBU_C_GOOD), 45},
++    {"text on warn chip", MBU_C_TEXT, MBU_CHIP_TINT(MBU_C_WARN), 45},
++    {"text on bad chip", MBU_C_TEXT, MBU_CHIP_TINT(MBU_C_BAD), 45},
++    {"QR dark on QR light", MBU_C_QR_DARK, MBU_C_QR_LIGHT, 70},
++};
++#define MBU_N_PAIRS ((int)(sizeof(MBU_PAIRS) / sizeof(MBU_PAIRS[0])))
++
++/* ---- the strings. X(ID, font px, fallback, en, es, fr, de, pt, it): px is the size the string is drawn at (20 or 16); fallback 1 lists a string that is longer than 24 characters in some language.
++ * Every string is at most 24 characters or, when listed, at most 44 and the renderer proves it fits ONE row of its screen at its size (or at 16 px), or breaks at a space into TWO rows that fit
++ * (boot_render `widths`). {name} in a string is replaced by the robot's name. Title and caption rule (docs/design/unit-ui-kit.md, "Title and caption"): every screen has a title string and, apart
++ * from the screens that say why not in the registry below, a caption string; the two are different strings in different styles. Keys: <screen>_title and <screen>_caption (the three setup
++ * screens keep the keys of docs/design/first-boot-screens.md: wifi_scan, step_*, usb_*_line). ---- */
++#define MBU_STRINGS(X)                                                                                                                                                                           \
++    X(WIFI_TITLE, 20, 0, "Set up Wi-Fi", "Configurar Wi-Fi", "Configurer le Wi-Fi", "WLAN einrichten", "Configurar o Wi-Fi", "Imposta il Wi-Fi")                                                  \
++    X(WIFI_SCAN, 20, 0, "Scan to join", "Escanea para unirte", "Scannez pour joindre", "Zum Verbinden scannen", "Escaneie para entrar", "Scansiona per unirti")                                  \
++    X(WIFI_RETRY, 20, 0, "Try again", "Inténtalo de nuevo", "Réessayez", "Nochmal versuchen", "Tente de novo", "Riprova")                                                                        \
++    X(CHANGE_WIFI_TITLE, 20, 0, "Change Wi-Fi", "Cambiar Wi-Fi", "Changer de Wi-Fi", "WLAN wechseln", "Trocar o Wi-Fi", "Cambia il Wi-Fi")                                                       \
++    X(CANCEL_BTN, 16, 0, "Cancel", "Cancelar", "Annuler", "Abbrechen", "Cancelar", "Annulla")                                                                                                    \
++    X(ADOPT_TITLE, 20, 0, "Setting me up", "Preparándome", "Je me prépare", "Ich richte mich ein", "Me preparando", "Mi preparo")                                                                \
++    X(STEP_START, 20, 0, "Getting started...", "Empezando...", "Je démarre...", "Es geht los...", "Começando...", "Si parte...")                                                                 \
++    X(STEP_SETUP, 20, 0, "Setting me up...", "Preparándome...", "Je me prépare...", "Ich richte mich ein...", "Me preparando...", "Mi preparo...")                                                \
++    X(STEP_WIFI, 20, 0, "Joining your Wi-Fi...", "Uniéndome a tu Wi-Fi...", "Connexion au Wi-Fi...", "Verbinde mit dem WLAN...", "Entrando no Wi-Fi...", "Mi collego al Wi-Fi...")              \
++    X(STEP_FIND, 20, 1, "Finding your computer...", "Buscando tu ordenador...", "Je cherche l'ordinateur...", "Suche deinen Computer...", "Procurando o computador...", "Cerco il computer...") \
++    X(STEP_FACE, 20, 0, "Getting my face...", "Preparando mi cara...", "Je prépare mon visage...", "Mein Gesicht kommt...", "Preparando meu rosto...", "Preparo la mia faccia...")                \
++    X(USB_START_TITLE, 20, 0, "Start setup", "Empezar", "Commencer", "Einrichtung starten", "Começar", "Inizia")                                                                                 \
++    X(USB_START_LINE, 20, 1, "Plug me into your computer", "Conéctame a tu ordenador", "Branchez-moi à l'ordinateur", "Steck mich an den Computer", "Ligue-me ao computador", "Collegami al computer") \
++    X(USB_FINISH_TITLE, 20, 0, "Finish setup", "Terminar", "Terminer", "Einrichtung beenden", "Terminar", "Finisci")                                                                             \
++    X(USB_FINISH_LINE, 20, 1, "Open the dashboard on your computer", "Abre el panel en tu ordenador", "Ouvrez le tableau de bord sur l'ordinateur", "Öffne das Dashboard am Computer", "Abra o painel no computador", "Apri la dashboard sul computer") \
++    X(WAIT_TITLE, 20, 0, "Waiting for adoption", "Esperando la adopción", "En attente d'adoption", "Warte auf Adoption", "Aguardando a adoção", "In attesa dell'adozione")                                \
++    X(WAIT_LINE, 16, 1, "Open the dashboard on your computer and press Adopt", "Abre el panel en tu ordenador y pulsa Adoptar", "Ouvrez le tableau de bord et appuyez sur Adopter", "Öffne das Dashboard am Computer, wähle Adoptieren", "Abra o painel no computador e toque em Adotar", "Apri la dashboard sul computer e premi Adotta") \
++    X(STEP_APPROVE, 20, 1, "Waiting for your computer to approve", "Esperando que tu ordenador lo apruebe", "En attente de l'accord de l'ordinateur", "Warte auf die Freigabe vom Computer", "Aguardando o computador aprovar", "In attesa che il computer approvi") \
++    X(STEP_CHECK, 20, 1, "Check the dashboard", "Mira el panel", "Vérifiez le tableau de bord", "Prüfe das Dashboard", "Confira o painel", "Controlla la dashboard")                                                   \
++    X(HELLO, 20, 0, "Hello, I'm {name}", "Hola, soy {name}", "Bonjour, je suis {name}", "Hallo, ich bin {name}", "Olá, eu sou {name}", "Ciao, sono {name}")                                      \
++    X(BOOT_TITLE, 20, 0, "Starting up", "Arrancando", "Démarrage", "Starte", "Iniciando", "Avvio")                                                                                                \
++    X(BOOT_CAPTION, 16, 0, "One moment", "Un momento", "Un instant", "Einen Moment", "Um momento", "Un attimo")                                                                                   \
++    X(CONN_TITLE, 20, 0, "Connecting", "Conectando", "Connexion", "Verbinde", "Conectando", "Connessione")                                                                                        \
++    X(CON_HOME, 20, 0, "Reaching Home...", "Conectando con Home...", "Connexion à Home...", "Verbinde mit Home...", "Conectando ao Home...", "Mi collego a Home...")                              \
++    X(UPD_TITLE, 20, 0, "Updating", "Actualizando", "Mise à jour", "Aktualisiere", "Atualizando", "Aggiorno")                                                                                     \
++    X(UPD_CAPTION, 20, 0, "Do not unplug", "No me desenchufes", "Ne me débranchez pas", "Nicht ausstecken", "Não me desligue", "Non scollegarmi")                                                 \
++    X(UPD_DONE_TITLE, 20, 0, "Update installed", "Actualización lista", "Mise à jour installée", "Update installiert", "Atualização instalada", "Aggiornamento installato")                      \
++    X(UPD_DONE_CAPTION, 16, 0, "Restarting...", "Reiniciando...", "Redémarrage...", "Starte neu...", "Reiniciando...", "Riavvio...")                                                              \
++    X(UPD_REFUSED_TITLE, 20, 0, "Update refused", "Actualización rechazada", "Mise à jour refusée", "Update abgelehnt", "Atualização recusada", "Aggiornamento rifiutato")                       \
++    X(UPD_REFUSED_CAPTION, 16, 1, "Nothing changed. Try again later", "No cambió nada. Inténtalo luego", "Rien n'a changé. Réessayez", "Nichts geändert. Später nochmal", "Nada mudou. Tente mais tarde", "Nulla è cambiato. Riprova più tardi") \
++    X(ERR_TITLE, 20, 1, "Something went wrong", "Algo salió mal", "Un problème est survenu", "Etwas ging schief", "Algo deu errado", "Qualcosa è andato storto")                                  \
++    X(ERR_CAPTION, 20, 1, "Restart me and try again", "Reiníciame e inténtalo", "Redémarrez-moi et réessayez", "Starte mich neu", "Reinicie e tente de novo", "Riavviami e riprova")                \
++    X(WL_TITLE, 20, 0, "Wi-Fi networks", "Redes Wi-Fi", "Réseaux Wi-Fi", "WLAN-Netze", "Redes Wi-Fi", "Reti Wi-Fi")                                                                              \
++    X(SET_TITLE, 20, 0, "Settings", "Ajustes", "Réglages", "Einstellungen", "Ajustes", "Impostazioni")                                                                                            \
++    X(SET_GENERAL, 20, 0, "General", "General", "Général", "Allgemein", "Geral", "Generale")                                                                                                      \
++    X(SET_NETWORK, 20, 0, "Network", "Red", "Réseau", "Netzwerk", "Rede", "Rete")                                                                                                                 \
++    X(SET_FACES, 20, 0, "Faces", "Caras", "Visages", "Gesichter", "Rostos", "Volti")                                                                                                              \
++    X(DONE_BTN, 20, 0, "Done", "Listo", "Terminé", "Fertig", "Pronto", "Fatto")                                                                                                                   \
++    X(QS_TITLE, 20, 0, "Quick settings", "Ajustes rápidos", "Réglages rapides", "Schnellzugriff", "Ajustes rápidos", "Impostazioni rapide")                                                       \
++    X(QS_WIFI, 20, 0, "Wi-Fi", "Wi-Fi", "Wi-Fi", "WLAN", "Wi-Fi", "Wi-Fi")                                                                                                                       \
++    X(QS_HOME, 20, 0, "Home", "Home", "Home", "Home", "Home", "Home")                                                                                                                             \
++    X(QS_NIGHT, 20, 0, "Night", "Noche", "Nuit", "Nacht", "Noite", "Notte")                                                                                                                       \
++    X(QS_UPDATE, 20, 0, "Update", "Actualizar", "Mise à jour", "Update", "Atualizar", "Aggiorna")                                                                                                 \
++    X(RESET_TITLE, 20, 0, "Resetting", "Restableciendo", "Réinitialisation", "Zurücksetzen", "Redefinindo", "Ripristino")                                                                         \
++    X(RESET_CAPTION, 20, 1, "Erasing my settings...", "Borrando mis ajustes...", "J'efface mes réglages...", "Lösche meine Daten...", "Apagando meus ajustes...", "Cancello le impostazioni...")
++
++#define MBU_ENUM_ENTRY(id, px, fb, a, b, c, d, e, f) MBU_S_##id,
++enum { MBU_STRINGS(MBU_ENUM_ENTRY) MBU_S_COUNT };
++
++typedef struct {
++    const char* key;
++    uint8_t px, fallback16;
++    const char* t[MBU_LANGS];
++} mbu_str_t;
++
++#define MBU_TABLE_ENTRY(id, px, fb, a, b, c, d, e, f) {#id, px, fb, {a, b, c, d, e, f}},
++static const mbu_str_t MBU_STR[] = {MBU_STRINGS(MBU_TABLE_ENTRY)};
++
++/* the string `id` in language `lang` from a table of `n` entries, or NULL when the id, the language or the text is missing (the test feeds a fake table) */
++static inline const char* mbu_str_in(const mbu_str_t* tab, int n, int id, int lang)
++{
++    if (tab == NULL || id < 0 || id >= n || lang < 0 || lang >= MBU_LANGS) return NULL;
++    return (tab[id].t[lang] != NULL && tab[id].t[lang][0] != '\0') ? tab[id].t[lang] : NULL;
++}
++/* the unit's table; an unknown language falls back to English, an unknown id is NULL (the drawing code then draws nothing) */
++static inline const char* mbu_str(int id, int lang) { return mbu_str_in(MBU_STR, MBU_S_COUNT, id, (lang >= 0 && lang < MBU_LANGS) ? lang : 0); }
++
++/* characters of a UTF-8 text (an accented letter is one) */
++static inline int mbu_utf8_len(const char* s)
++{
++    int n = 0;
++    for (; *s; s++) n += ((*s & 0xC0) != 0x80);
++    return n;
++}
++
++/* `tmpl` with {name} replaced by `name` (cut to fit `cap`); returns the length written */
++static inline int mbu_subst(const char* tmpl, const char* name, char* out, int cap)
++{
++    int o = 0;
++    for (const char* p = tmpl; *p != '\0' && o < cap - 1;) {
++        if (strncmp(p, "{name}", 6) == 0) {
++            for (const char* q = name; *q != '\0' && o < cap - 1; q++) out[o++] = *q;
++            p += 6;
++        } else {
++            out[o++] = *p++;
++        }
++    }
++    out[o] = '\0';
++    return o;
++}
++
++/* a computer's name cut to at most `maxc` characters: a name that fits is kept; a longer one is cut at its last dot that leaves room for "..." (else its last hyphen, else a plain cut) and ended with "...".
++ * Never wraps and never ends in the middle of a UTF-8 letter. Returns the length written. */
++static inline int mbu_short_name(const char* name, int maxc, char* out, int cap)
++{
++    const int len = (int)strlen(name);
++    if (maxc < 4) maxc = 4;
++    if (len <= maxc && len < cap) {
++        memcpy(out, name, (size_t)len + 1);
++        return len;
++    }
++    int cut = -1;
++    for (int i = 0; i < len && i <= maxc - 3; i++)
++        if (name[i] == '.') cut = i;   /* the last dot that leaves room for the ellipsis */
++    if (cut < 3) {
++        cut = -1;
++        for (int i = 0; i < len && i <= maxc - 3; i++)
++            if (name[i] == '-') cut = i;   /* none: the last hyphen */
++    }
++    if (cut < 3) {
++        cut = maxc - 3;
++        while (cut > 0 && ((unsigned char)name[cut] & 0xC0) == 0x80) cut--;
++    }
++    if (cut + 4 > cap) cut = cap - 4;
++    if (cut < 0) cut = 0;
++    memcpy(out, name, (size_t)cut);
++    memcpy(out + cut, "...", 4);
++    return cut + 3;
++}
++
++/* ---- layout: the fixed positions (px, glass 320 by 240; the kit and the motion core both read these) ---- */
++typedef struct {
++    int16_t x, y, w, h;
++} mbu_rect_t;
++#define MBU_W 320
++#define MBU_H 240
++/* screenTitle: a 32 px top bar; 20 px text, baseline at y 24 (the 20 px font has a 28 px line and an 8 px base line, so the line box starts at y 4); the accent rule is 32 by 3 px above the text at y 3
++ * (the 3 rows from y 3 to 5 sit above the capitals, which start near y 9); left margin 16, or centered on the splash screens. */
++#define MBU_TITLE_BAR_H 32
++#define MBU_TITLE_BASELINE 24
++#define MBU_TITLE_RULE_Y 3
++#define MBU_TITLE_X 16
++/* screenCaption: the row y 200 to 224 (16 px or 20 px, text2, one line; a long one breaks into two 16 px rows that end at y 224). */
++#define MBU_CAP_Y 200
++#define MBU_CAP_H 24
++#define MBU_CAP_BOTTOM 224
++/* Wi-Fi setup (and Change Wi-Fi): the QR card on the left, the pulsing mark and the network chip in the column on its right */
++#define MBU_QR_X 8
++#define MBU_QR_Y 40
++#define MBU_WIFI_COL_X 168
++#define MBU_WIFI_COL_W 144
++#define MBU_WIFI_MARK_X 212
++#define MBU_WIFI_MARK_Y 56
++#define MBU_WIFI_MARK_W 56
++#define MBU_WIFI_MARK_H 40
++#define MBU_WIFI_CHIP_Y 152
++#define MBU_WIFI_NOTE_Y 104 /* the "Try again" line sits between the mark and the chip: y 104 to 148 */
++#define MBU_WIFI_NOTE_H 44
++/* the calm ring of Adopting and Reset (128 px) with the dots and the check inside it */
++#define MBU_RING_CX 160
++#define MBU_RING_CY 116
++#define MBU_RING_D 128
++#define MBU_RING_BOX_PAD 8 /* the ring's dirty boxes reach 8 px past its outer edge (stroke 10, round ends) */
++/* Connect to computer: the plug, cable and port in one box (design units 1.25 x; see the kit's usb_graphic) */
++#define MBU_USB_X 69
++#define MBU_USB_Y 70
++#define MBU_USB_W 172
++#define MBU_USB_H 96
++/* the icon disc of the system screens (boot, connecting, update done, update refused): radius 48 around (160, 108); the mark inside it is a 48 px icon */
++#define MBU_DISC_CX 160
++#define MBU_DISC_CY 108
++#define MBU_DOTS_Y 176
++#define MBU_WAIT_DOTS_Y 160 /* wait_adopt: the dots sit just under the USB mark so the two caption rows below keep clear air */
++/* Update progress: the percent digits and the bar */
++#define MBU_BAR_X 32
++#define MBU_BAR_Y 128
++#define MBU_BAR_W 256
++#define MBU_BAR_H 14
++
++/* ---- the screens: exactly three setup screens (wifi_setup, adopting, connect_computer) and the system screens ---- */
++enum {
++    MBU_SCR_WIFI_SETUP = 0, MBU_SCR_ADOPTING, MBU_SCR_CONNECT_COMPUTER,
++    MBU_SCR_BOOT, MBU_SCR_CONN_WIFI, MBU_SCR_CONN_HOME, MBU_SCR_UPDATE, MBU_SCR_UPDATE_DONE, MBU_SCR_UPDATE_REFUSED, MBU_SCR_ERROR, MBU_SCR_WIFI_LIST, MBU_SCR_SETTINGS,
++    MBU_SCR_QUICK_SETTINGS, MBU_SCR_RESET, MBU_SCR_CHANGE_WIFI,
++    MBU_SCR_WAIT_ADOPT, /* the waiting sub-state of setup screen 3 (plugged in, the dashboard has not started the install): its own id so it has its own registry entry and animation */
++    MBU_SCR_COUNT
++};
++#define MBU_SETUP_SCREENS 3 /* the first three ids are the setup screens of the owner's final list; nothing else is a setup screen (Change Wi-Fi and Reset are system screens of Settings) */
++/* the animation each screen plays (docs/design/unit-ui-motion.md; the frame functions are in maipai_ui_motion_core.h) */
++enum { MBU_ANIM_NONE = 0, MBU_ANIM_WIFI_PULSE, MBU_ANIM_ADOPT, MBU_ANIM_USB_PLUG, MBU_ANIM_BOOT_LOGO, MBU_ANIM_UPDATE_SHINE, MBU_ANIM_DONE_CHECK, MBU_ANIM_RESET_RING, MBU_ANIM_DOTS, MBU_ANIM_WAIT_DOTS, MBU_ANIM_COUNT };
++#define MBU_NONE 255 /* no string: a registry entry that has no caption says why in no_caption */
++#define MBU_MAX_STR 10
++
++typedef struct {
++    const char* name;  /* what boot_render and the scenarios call it */
++    uint8_t n;         /* strings the screen shows (all variants)... */
++    uint8_t str[MBU_MAX_STR]; /* ... by id */
++    uint8_t title;     /* the screenTitle string, or MBU_NONE (only a screen that is the face: it says why in no_caption's text) */
++    uint8_t caption;   /* the screenCaption string (the default one when a screen has several), or MBU_NONE */
++    const char* no_caption; /* NULL when the screen has a caption; else why it has none ("no caption: the rows are the content") */
++    uint8_t center;    /* 1 the title is centered (the splash and status screens), 0 at the left margin (lists and settings) */
++    uint8_t objects;   /* LVGL objects the screen may hold (the renderer counts the real number) */
++    uint8_t anim;      /* MBU_ANIM_* */
++} mbu_screen_t;
++
++/* The screen registry: every screen declares its title string and its caption string, or an explicit reason it has no caption. mbu_screen_registry_check() fails a screen that declares neither. */
++static const mbu_screen_t MBU_SCREENS[MBU_SCR_COUNT] = {
++    {"wifi_setup", 3, {MBU_S_WIFI_TITLE, MBU_S_WIFI_SCAN, MBU_S_WIFI_RETRY}, MBU_S_WIFI_TITLE, MBU_S_WIFI_SCAN, NULL, 1, 3, MBU_ANIM_WIFI_PULSE},
++    {"adopting", 9, {MBU_S_ADOPT_TITLE, MBU_S_STEP_START, MBU_S_STEP_SETUP, MBU_S_STEP_WIFI, MBU_S_STEP_FIND, MBU_S_STEP_FACE, MBU_S_STEP_APPROVE, MBU_S_STEP_CHECK, MBU_S_HELLO}, MBU_S_ADOPT_TITLE, MBU_S_STEP_START, NULL, 1, 2, MBU_ANIM_ADOPT},
++    {"connect_computer", 4, {MBU_S_USB_START_TITLE, MBU_S_USB_START_LINE, MBU_S_USB_FINISH_TITLE, MBU_S_USB_FINISH_LINE}, MBU_S_USB_START_TITLE, MBU_S_USB_START_LINE, NULL, 1, 2, MBU_ANIM_USB_PLUG},
++    {"boot", 2, {MBU_S_BOOT_TITLE, MBU_S_BOOT_CAPTION}, MBU_S_BOOT_TITLE, MBU_S_BOOT_CAPTION, NULL, 1, 2, MBU_ANIM_BOOT_LOGO},
++    {"conn_wifi", 2, {MBU_S_CONN_TITLE, MBU_S_STEP_WIFI}, MBU_S_CONN_TITLE, MBU_S_STEP_WIFI, NULL, 1, 2, MBU_ANIM_DOTS},
++    {"conn_home", 2, {MBU_S_CONN_TITLE, MBU_S_CON_HOME}, MBU_S_CONN_TITLE, MBU_S_CON_HOME, NULL, 1, 2, MBU_ANIM_DOTS},
++    {"update", 2, {MBU_S_UPD_TITLE, MBU_S_UPD_CAPTION}, MBU_S_UPD_TITLE, MBU_S_UPD_CAPTION, NULL, 1, 2, MBU_ANIM_UPDATE_SHINE},
++    {"update_done", 2, {MBU_S_UPD_DONE_TITLE, MBU_S_UPD_DONE_CAPTION}, MBU_S_UPD_DONE_TITLE, MBU_S_UPD_DONE_CAPTION, NULL, 1, 2, MBU_ANIM_DONE_CHECK},
++    {"update_refused", 2, {MBU_S_UPD_REFUSED_TITLE, MBU_S_UPD_REFUSED_CAPTION}, MBU_S_UPD_REFUSED_TITLE, MBU_S_UPD_REFUSED_CAPTION, NULL, 1, 2, MBU_ANIM_NONE},
++    {"error", 3, {MBU_S_ERR_TITLE, MBU_S_ERR_CAPTION, MBU_S_WIFI_RETRY}, MBU_S_ERR_TITLE, MBU_S_ERR_CAPTION, NULL, 1, 3, MBU_ANIM_NONE},
++    {"wifi_list", 1, {MBU_S_WL_TITLE}, MBU_S_WL_TITLE, MBU_NONE, "no caption: the networks are the content", 0, 5, MBU_ANIM_NONE},
++    {"settings", 5, {MBU_S_SET_TITLE, MBU_S_SET_GENERAL, MBU_S_SET_NETWORK, MBU_S_SET_FACES, MBU_S_DONE_BTN}, MBU_S_SET_TITLE, MBU_NONE, "no caption: the rows are the content", 0, 6, MBU_ANIM_NONE},
++    {"quick_settings", 5, {MBU_S_QS_TITLE, MBU_S_QS_WIFI, MBU_S_QS_HOME, MBU_S_QS_NIGHT, MBU_S_QS_UPDATE}, MBU_S_QS_TITLE, MBU_NONE, "no caption: the tiles are the content", 0, 6, MBU_ANIM_NONE},
++    {"reset", 2, {MBU_S_RESET_TITLE, MBU_S_RESET_CAPTION}, MBU_S_RESET_TITLE, MBU_S_RESET_CAPTION, NULL, 1, 2, MBU_ANIM_RESET_RING},
++    {"change_wifi", 4, {MBU_S_CHANGE_WIFI_TITLE, MBU_S_WIFI_SCAN, MBU_S_WIFI_RETRY, MBU_S_CANCEL_BTN}, MBU_S_CHANGE_WIFI_TITLE, MBU_S_WIFI_SCAN, NULL, 1, 4, MBU_ANIM_WIFI_PULSE},
++    {"wait_adopt", 2, {MBU_S_WAIT_TITLE, MBU_S_WAIT_LINE}, MBU_S_WAIT_TITLE, MBU_S_WAIT_LINE, NULL, 1, 2, MBU_ANIM_WAIT_DOTS},
++};
++
++static inline int mbu_screen_by_name(const char* name)
++{
++    for (int i = 0; i < MBU_SCR_COUNT; i++)
++        if (strcmp(MBU_SCREENS[i].name, name) == 0) return i;
++    return -1;
++}
++
++/* how many (string, language) pairs of a screen are missing from a table: 0 means the screen can be drawn in all six languages. A fake string id counts as missing in every language. */
++static inline int mbu_screen_missing(const mbu_str_t* tab, int ntab, const mbu_screen_t* s)
++{
++    int missing = 0;
++    for (int i = 0; i < s->n && i < MBU_MAX_STR; i++)
++        for (int l = 0; l < MBU_LANGS; l++)
++            if (mbu_str_in(tab, ntab, s->str[i], l) == NULL) missing++;
++    return missing;
++}
++
++/* The title and caption rule on one registry entry. 0 ok; 1 no title; 2 neither a caption nor a reason for having none; 3 both a caption and a no-caption reason (say one thing); 4 the title or caption is not
++ * one of the screen's own strings or not in the table (a fake id); 5 the reason is empty. */
++static inline int mbu_screen_registry_check(const mbu_str_t* tab, int ntab, const mbu_screen_t* s)
++{
++    if (s == NULL || s->name == NULL || s->name[0] == '\0') return 4;
++    if (s->title == MBU_NONE) return 1;
++    const int has_reason = s->no_caption != NULL;
++    if (s->caption == MBU_NONE && !has_reason) return 2;
++    if (s->caption != MBU_NONE && has_reason) return 3;
++    if (has_reason && s->no_caption[0] == '\0') return 5;
++    int t_ok = 0, c_ok = s->caption == MBU_NONE;
++    for (int i = 0; i < s->n && i < MBU_MAX_STR; i++) {
++        if (s->str[i] == s->title) t_ok = 1;
++        if (s->caption != MBU_NONE && s->str[i] == s->caption) c_ok = 1;
++    }
++    if (!t_ok || !c_ok) return 4;
++    if (mbu_str_in(tab, ntab, s->title, 0) == NULL) return 4;
++    if (s->caption != MBU_NONE && mbu_str_in(tab, ntab, s->caption, 0) == NULL) return 4;
++    return 0;
++}
++
++/* ---- motion data shared by the kit and the motion core ---- */
++#define MBU_DOTS_MS 400 /* one dot step */
++static inline int mbu_dots_active(uint32_t ms) { return (int)((ms / MBU_DOTS_MS) % 3u); }
++
++/* The adopting ring: four steps (step_start, step_wifi, step_find, step_face) at 0, 33, 66 and 100 percent; step 4 is the end (the check, then the face screen with a hello). The arc is in degrees
++ * (360 full), from 12 o'clock clockwise. The ring eases to a step's arc in maipai_ui_motion_core.h (ease-out, 600 ms). MBU_ADOPT_STEPS stays 4: it is the progress steps and the end. Two more
++ * steps (UX36d) are for a host that closed the connection before its hello: step 5 (step_approve, "Waiting for your computer to approve") and step 6 (step_check, "Check the dashboard", 30 s
++ * later) draw the ring at 66 percent, the dots keep turning, never a check, and the caption cross-fades as for steps 1 to 4. */
++#define MBU_ADOPT_STEPS 4
++#define MBU_ADOPT_LAST 6   /* the highest step set_step takes */
++static inline int mbu_adopt_percent(int step)
++{
++    static const int pc[MBU_ADOPT_LAST + 1] = {0, 33, 66, 100, 100, 66, 66};
++    return pc[step < 0 ? 0 : (step > MBU_ADOPT_LAST ? MBU_ADOPT_LAST : step)];
++}
++static inline int mbu_adopt_deg(int step) { return mbu_adopt_percent(step) * 360 / 100; }
++
++/* ---- the QR: LVGL's own lv_qrcode draws it (nothing here encodes one). The card is a white square of the code plus a 4 module quiet zone, centered in a 152 px frame. ---- */
++#define MBU_QR_FRAME 152
++/* the modules a side of the code lv_qrcode makes for `len` bytes of text at its error level (medium): version 1 to 10 hold 14, 26, 42, 62, 84, 106, 122, 152, 180, 213 bytes; the side is 17 + 4 x
++ * version. 0 when the text is too long for the table (the screen then draws no code and the caller must shorten the password). */
++static inline int mbu_qr_size_for_len(int len)
++{
++    static const int cap[10] = {14, 26, 42, 62, 84, 106, 122, 152, 180, 213};
++    for (int v = 0; v < 10; v++)
++        if (len <= cap[v]) return 21 + 4 * v;
++    return 0;
++}
++/* the pixels of a module for a code of `size` modules (version 3 is 29): the largest whole number that keeps (size + 8) * px inside the frame */
++static inline int mbu_qr_module_px(int size) { return size <= 0 ? 0 : MBU_QR_FRAME / (size + 8) > 4 ? 4 : MBU_QR_FRAME / (size + 8); }
++/* the Wi-Fi join text a phone reads (a WPA2 hotspot) into `out`: WIFI:T:WPA;S:<ssid>;P:<password>;; with \ ; , : " in the name or the password escaped by a backslash. The password is the firmware
++ * track's random one: 10 letters and digits keep the code at version 3 (4 px a module); 11 to 30 make version 4 (3 px). Returns the length written. */
++static inline int mbu_wifi_join_text(const char* ssid, const char* pass, char* out, int cap)
++{
++    int n = 0;
++    const char* parts[5] = {"WIFI:T:WPA;S:", ssid, ";P:", pass, ";;"};
++    for (int i = 0; i < 5; i++)
++        for (const char* q = parts[i]; *q != '\0'; q++) {
++            const int esc = (i == 1 || i == 3) && (*q == '\\' || *q == ';' || *q == ',' || *q == ':' || *q == '"');
++            if (n + (esc ? 2 : 1) >= cap) { out[n] = '\0'; return n; }
++            if (esc) out[n++] = '\\';
++            out[n++] = *q;
++        }
++    out[n] = '\0';
++    return n;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_ui_motion_core.h b/firmware/main/hal/maipai_ui_motion_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_ui_motion_core.h
+@@ -0,0 +1,639 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The motion of the setup and system screens (patch UX36, docs/design/unit-ui-motion.md): the easing functions, a tiny timeline, and one frame function per animation. Pure C99: no LVGL, no clock,
++ * no heap, no math library (a 91 entry sine table and integers). The caller passes the time; the same time gives the same frame. A frame function takes the time (and what the screen knows: the
++ * adopting step, the update percent), a quiet flag, the state of the frame before (or NULL for the first), and writes the next state and the dirty rectangles: only those rectangles are invalidated,
++ * every one of them inside the animation's allowed region (mum_regions). Quiet or night mode: the quiet flag returns the still frame (the last frame of the entry) and no loop.
++ * Tokens (motion doc): 15 fps ceiling, ease-out for entering (1 - (1 - t)^3), smooth step for loops, never linear, never bouncing (the one allowed bounce is the plug's 2 px click), 300 to 600 ms
++ * for a move or fade, 1.2 to 2.4 s for a calm loop; text fades in 4 steps of its color, never per-frame alpha layers.
++ * Time is in milliseconds, easing in permille (0 to 1000), levels are small integers the drawing code turns into a color between two tokens. Nothing here knows a color or a pixel format.
++ */
++#ifndef MAIPAI_UI_MOTION_CORE_H
++#define MAIPAI_UI_MOTION_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++#include "maipai_boot_ui_core.h"
++
++#define MUM_FPS_MAX 15
++#define MUM_FRAME_MS 66 /* the 15 fps ceiling */
++#define MUM_RULE_MEAN_PX 6500
++#define MUM_RULE_WORST_PX 16000
++
++/* ---- easing (permille in, permille out; endpoints 0 and 1000, never decreasing) ---- */
++static inline int mum_clamp(int t) { return t < 0 ? 0 : (t > 1000 ? 1000 : t); }
++/* entering: 1 - (1 - t)^3 */
++static inline int mum_ease_out(int t)
++{
++    const int64_t u = 1000 - mum_clamp(t);
++    return (int)(1000 - (u * u * u) / 1000000);
++}
++/* loops: the smooth step 3t^2 - 2t^3 */
++static inline int mum_ease_inout(int t)
++{
++    const int64_t x = mum_clamp(t);
++    return (int)((x * x * (3000 - 2 * x)) / 1000000);
++}
++static inline int mum_lerp(int a, int b, int t) { return a + (int)(((int64_t)(b - a) * mum_clamp(t)) / 1000); }
++/* a level 0 to `steps` from a permille (a text fade is 4 steps) */
++static inline int mum_q(int permille, int steps) { return (mum_clamp(permille) * steps + 500) / 1000; }
++
++/* ---- a tiny timeline: one segment that starts at t0, lasts dur and may repeat every `loop` ms (0: once) ---- */
++typedef struct {
++    uint32_t t0, dur, loop;
++} mum_tl_t;
++/* how far into the segment `now` is, in permille (0 before it starts, 1000 after it ends) */
++static inline int mum_tl_at(const mum_tl_t* tl, uint32_t now)
++{
++    if (tl == NULL || tl->dur == 0 || now < tl->t0) return 0;
++    uint32_t t = now - tl->t0;
++    if (tl->loop > 0) t %= tl->loop;
++    return t >= tl->dur ? 1000 : (int)((uint64_t)t * 1000u / tl->dur);
++}
++static inline int mum_progress(uint32_t ms, uint32_t dur) { return dur == 0 ? 1000 : (ms >= dur ? 1000 : (int)((uint64_t)ms * 1000u / dur)); }
++
++/* ---- dirty rectangles ---- */
++#define MUM_MAX_RECTS 4
++typedef mbu_rect_t mum_rect_t;
++typedef struct {
++    mum_rect_t r[MUM_MAX_RECTS];
++    uint8_t n;
++    uint8_t full; /* 1: the whole screen repaints (the one allowed full frame: the hello face); the rectangles are then empty */
++} mum_dirty_t;
++
++static inline mum_rect_t mum_rc(int x, int y, int w, int h)
++{
++    mum_rect_t r = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
++    return r;
++}
++static inline void mum_add(mum_dirty_t* d, mum_rect_t r)
++{
++    if (r.w <= 0 || r.h <= 0 || d->n >= MUM_MAX_RECTS) return;
++    d->r[d->n++] = r;
++}
++static inline mum_rect_t mum_union(mum_rect_t a, mum_rect_t b)
++{
++    if (a.w <= 0 || a.h <= 0) return b;
++    if (b.w <= 0 || b.h <= 0) return a;
++    const int x0 = a.x < b.x ? a.x : b.x, y0 = a.y < b.y ? a.y : b.y;
++    const int x1 = a.x + a.w > b.x + b.w ? a.x + a.w : b.x + b.w, y1 = a.y + a.h > b.y + b.h ? a.y + a.h : b.y + b.h;
++    return mum_rc(x0, y0, x1 - x0, y1 - y0);
++}
++static inline int mum_rect_inside(mum_rect_t r, mum_rect_t box) { return r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h; }
++static inline int mum_rect_px(mum_rect_t r) { return r.w > 0 && r.h > 0 ? r.w * r.h : 0; }
++
++/* ---- the sine table (permille, whole degrees 0 to 90) for the ring's dirty boxes ---- */
++static const int16_t MUM_SIN[91] = {
++    0, 17, 35, 52, 70, 87, 105, 122, 139, 156, 174, 191, 208, 225, 242,
++    259, 276, 292, 309, 326, 342, 358, 375, 391, 407, 423, 438, 454, 469, 485,
++    500, 515, 530, 545, 559, 574, 588, 602, 616, 629, 643, 656, 669, 682, 695,
++    707, 719, 731, 743, 755, 766, 777, 788, 799, 809, 819, 829, 839, 848, 857,
++    866, 875, 883, 891, 899, 906, 914, 921, 927, 934, 940, 946, 951, 956, 961,
++    966, 970, 974, 978, 982, 985, 988, 990, 993, 995, 996, 998, 999, 999, 1000,
++    1000};
++static inline int mum_sin(int deg)
++{
++    deg %= 360;
++    if (deg < 0) deg += 360;
++    const int s = deg >= 180 ? -1 : 1;
++    deg %= 180;
++    if (deg > 90) deg = 180 - deg;
++    return s * MUM_SIN[deg];
++}
++static inline int mum_cos(int deg) { return mum_sin(deg + 90); }
++
++/* The box of a ring's arc between two angles (degrees clockwise from 12 o'clock, from <= to, may pass 360): the centre line of the stroke sampled every 10 degrees, widened by half the stroke and
++ * 3 px for the round ends. A ring of diameter d has a 10 px stroke. */
++#define MUM_RING_STROKE 10
++static inline mum_rect_t mum_ring_span_box(int cx, int cy, int d, int from, int to)
++{
++    if (to < from) {
++        const int t = from;
++        from = to;
++        to = t;
++    }
++    const int rm = d / 2 - MUM_RING_STROKE / 2;
++    int x0 = 100000, y0 = 100000, x1 = -100000, y1 = -100000;
++    for (int a = from;; a += 10) {
++        const int ad = a > to ? to : a;
++        const int px = cx + (rm * mum_sin(ad) + (mum_sin(ad) >= 0 ? 500 : -500)) / 1000;      /* clockwise from 12 o'clock: x = sin, y = -cos */
++        const int py = cy - (rm * mum_cos(ad) + (mum_cos(ad) >= 0 ? 500 : -500)) / 1000;
++        if (px < x0) x0 = px;
++        if (px > x1) x1 = px;
++        if (py < y0) y0 = py;
++        if (py > y1) y1 = py;
++        if (ad >= to) break;
++    }
++    const int pad = MUM_RING_STROKE / 2 + 3;
++    return mum_rc(x0 - pad, y0 - pad, x1 - x0 + 1 + 2 * pad, y1 - y0 + 1 + 2 * pad);
++}
++
++/* a text swap (the connect screen's instruction between its start and finish variants): the old text fades out over 200 ms, then the new one fades in over 200 ms. `since` is the ms since the swap
++ * began; *second_text says which text to draw and *lvl (0 to 4) steps its color between the base and its own. After 400 ms: the new text, level 4. */
++#define MUM_SWAP_MS 400
++static inline void mum_swap_fade(uint32_t since, int* second_text, int* lvl)
++{
++    if (since < MUM_SWAP_MS / 2) {
++        *second_text = 0;
++        *lvl = 4 - mum_q(mum_ease_inout(mum_progress(since, MUM_SWAP_MS / 2)), 4);
++    } else {
++        *second_text = 1;
++        *lvl = mum_q(mum_ease_inout(mum_progress(since - MUM_SWAP_MS / 2, MUM_SWAP_MS / 2)), 4);
++    }
++}
++
++/* ---- what a frame function is told ---- */
++typedef struct {
++    uint32_t ms;     /* ms since the screen appeared */
++    int step;        /* adopting: the step now (0 to 4) */
++    int from_step;   /* adopting: the step before it (-1 for the first) */
++    uint32_t since;  /* adopting: ms since the step began */
++    int from_deg;    /* adopting: the ring's arc when the step began */
++    int pct;         /* update: percent 0 to 100 */
++} mum_in_t;
++
++/* the animation ids are MBU_ANIM_* (maipai_boot_ui_core.h) */
++
++/* ======================= 1. Wi-Fi setup and Change Wi-Fi: three arcs pulse outward from the mark, the network name fades in once ======================= */
++#define MUM_WIFI_LOOP_MS 1800 /* three arcs, 600 ms each, one at a time */
++#define MUM_WIFI_ARC_MS 600
++#define MUM_WIFI_FADE_MS 400
++#define MUM_WIFI_FPS 10
++typedef struct {
++    uint8_t arc[3]; /* 1 (soft) to 4 (lit): the arc's color between the deep and the accent token */
++    uint8_t name;   /* 0 to 4: the chip's text between the chip fill and the text token */
++} mum_wifi_t;
++static inline mum_rect_t mum_wifi_mark_box(void) { return mum_rc(MBU_WIFI_MARK_X, MBU_WIFI_MARK_Y, MBU_WIFI_MARK_W, MBU_WIFI_MARK_H); }
++static inline mum_rect_t mum_wifi_chip_box(void) { return mum_rc(MBU_WIFI_COL_X, MBU_WIFI_CHIP_Y, MBU_WIFI_COL_W, 32); }
++static inline void mum_wifi_still(mum_wifi_t* o)
++{
++    o->arc[0] = o->arc[1] = o->arc[2] = 3;
++    o->name = 4;
++}
++static inline void mum_wifi_frame(const mum_in_t* in, int quiet, const mum_wifi_t* prev, mum_wifi_t* out, mum_dirty_t* d)
++{
++    if (quiet) {
++        mum_wifi_still(out);
++    } else {
++        const uint32_t p = in->ms % MUM_WIFI_LOOP_MS;
++        for (int k = 0; k < 3; k++) {
++            int lvl = 1;
++            if (p >= (uint32_t)k * MUM_WIFI_ARC_MS && p < (uint32_t)(k + 1) * MUM_WIFI_ARC_MS) {
++                const int t = mum_progress(p - (uint32_t)k * MUM_WIFI_ARC_MS, MUM_WIFI_ARC_MS);
++                const int tri = t < 500 ? 2 * t : 2 * (1000 - t);
++                lvl = 1 + mum_q(mum_ease_inout(tri), 3);
++            }
++            out->arc[k] = (uint8_t)lvl;
++        }
++        out->name = (uint8_t)mum_q(mum_ease_out(mum_progress(in->ms, MUM_WIFI_FADE_MS)), 4);
++    }
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL || memcmp(prev->arc, out->arc, 3) != 0) mum_add(d, mum_wifi_mark_box());
++    if (prev == NULL || prev->name != out->name) mum_add(d, mum_wifi_chip_box());
++}
++
++/* ======================= 2. Adopting: the ring eases to each step's percent, the caption fades, the dots turn, at the end a check draws itself ======================= */
++#define MUM_ADOPT_RING_MS 600  /* the ring's ease-out move to a step's arc */
++#define MUM_ADOPT_FADE_MS 400  /* the caption's change: 200 out, 200 in */
++#define MUM_CHECK_MS 400       /* the check draws itself */
++#define MUM_ADOPT_HOLD_MS 300  /* the finished check holds before the hello */
++#define MUM_ADOPT_STEP_MS 2000 /* the demo (sheet and measurements) moves to the next step every 2 s */
++#define MUM_ADOPT_DEMO_MS (5 * MUM_ADOPT_STEP_MS)
++#define MUM_CHECK_UNITS 20     /* the check's stroke in 5 percent steps */
++typedef struct {
++    int16_t deg;      /* the arc now */
++    uint8_t cap;      /* the caption shown: the step's string, 0 to 6 (4, the check, shows the last progress caption's index 3) */
++    uint8_t cap_lvl;  /* 0 (the base color) to 4 (the text color) */
++    uint8_t dots;     /* the active dot */
++    uint8_t check;    /* 0 to MUM_CHECK_UNITS */
++    uint8_t face;     /* 1: the face screen with the hello */
++} mum_adopt_t;
++static inline mum_rect_t mum_ring_box(void) { return mum_rc(MBU_RING_CX - MBU_RING_D / 2 - MBU_RING_BOX_PAD, MBU_RING_CY - MBU_RING_D / 2 - MBU_RING_BOX_PAD, MBU_RING_D + 2 * MBU_RING_BOX_PAD, MBU_RING_D + 2 * MBU_RING_BOX_PAD); }
++static inline mum_rect_t mum_caption_box(void) { return mum_rc(MBU_TITLE_X, MBU_CAP_Y - 4, MBU_W - 2 * MBU_TITLE_X, MBU_CAP_H + 8); }
++static inline mum_rect_t mum_dots_box(int cx, int cy) { return mum_rc(cx - 22 - 5 - 1, cy - 5 - 1, 2 * 22 + 10 + 2, 12); }
++static inline mum_rect_t mum_check_box(void) { return mum_rc(MBU_RING_CX - 28, MBU_RING_CY - 28, 56, 56); }
++static inline void mum_adopt_frame(const mum_in_t* in, int quiet, const mum_adopt_t* prev, mum_adopt_t* out, mum_dirty_t* d)
++{
++    const int step = in->step < 0 ? 0 : (in->step > MBU_ADOPT_LAST ? MBU_ADOPT_LAST : in->step);
++    const int end = step == MBU_ADOPT_STEPS;   /* the check and the face; steps 5 and 6 are captions at 66 percent */
++    const int to_deg = mbu_adopt_deg(step);
++    if (quiet) {
++        out->deg = (int16_t)to_deg;
++        out->cap = (uint8_t)(end ? MBU_ADOPT_STEPS - 1 : step);
++        out->cap_lvl = end ? 0 : 4;
++        out->dots = 1;
++        out->check = end ? MUM_CHECK_UNITS : 0;
++        out->face = end;
++    } else {
++        out->deg = (int16_t)mum_lerp(in->from_deg, to_deg, mum_ease_out(mum_progress(in->since, MUM_ADOPT_RING_MS)));
++        if (end) {   /* the last caption fades out while the check draws */
++            out->cap = MBU_ADOPT_STEPS - 1;
++            out->cap_lvl = (uint8_t)(4 - mum_q(mum_ease_inout(mum_progress(in->since, MUM_ADOPT_FADE_MS / 2)), 4));
++        } else if (in->from_step < 0 || in->from_step == step) {
++            out->cap = (uint8_t)step;
++            out->cap_lvl = (uint8_t)mum_q(mum_ease_out(mum_progress(in->since, MUM_ADOPT_FADE_MS)), 4);
++        } else if (in->since < MUM_ADOPT_FADE_MS / 2) {
++            out->cap = (uint8_t)in->from_step;
++            out->cap_lvl = (uint8_t)(4 - mum_q(mum_ease_inout(mum_progress(in->since, MUM_ADOPT_FADE_MS / 2)), 4));
++        } else {
++            out->cap = (uint8_t)step;
++            out->cap_lvl = (uint8_t)mum_q(mum_ease_inout(mum_progress(in->since - MUM_ADOPT_FADE_MS / 2, MUM_ADOPT_FADE_MS / 2)), 4);
++        }
++        out->dots = (uint8_t)mbu_dots_active(in->ms);
++        out->check = (uint8_t)(end ? mum_q(mum_ease_inout(mum_progress(in->since, MUM_CHECK_MS)), MUM_CHECK_UNITS) : 0);
++        out->face = end && in->since >= MUM_CHECK_MS + MUM_ADOPT_HOLD_MS;
++    }
++    d->n = 0;
++    d->full = 0;
++    if (out->face) {   /* the face screen is static: the one full repaint when it appears, nothing after it */
++        out->deg = 360;
++        out->cap = MBU_ADOPT_STEPS - 1;
++        out->cap_lvl = 0;
++        out->dots = 1;
++        out->check = MUM_CHECK_UNITS;
++        d->full = (uint8_t)(prev == NULL || !prev->face);
++        return;
++    }
++    if (prev != NULL && prev->face) {   /* the demo starts over (or quiet mode ends): back from the face to the ring screen */
++        d->full = 1;
++        return;
++    }
++    const int step4 = end;
++    if (prev == NULL || prev->deg != out->deg) mum_add(d, prev == NULL ? mum_ring_box() : mum_ring_span_box(MBU_RING_CX, MBU_RING_CY, MBU_RING_D, prev->deg, out->deg));
++    if (prev == NULL || prev->cap != out->cap || prev->cap_lvl != out->cap_lvl) mum_add(d, mum_caption_box());
++    if (step4) {
++        if (prev == NULL || prev->check != out->check || prev->dots != out->dots) mum_add(d, mum_check_box());
++    } else if (prev == NULL || prev->dots != out->dots) {
++        mum_add(d, mum_dots_box(MBU_RING_CX, MBU_RING_CY));
++    }
++}
++/* the demo run the sheet plays and the measurements use: step 0 at 0 ms, the next every 2 s, step 4 (the check, then the face) at 8 s; `ms` is any time, it wraps at the demo's end */
++static inline void mum_adopt_demo(uint32_t ms, mum_in_t* in)
++{
++    ms %= MUM_ADOPT_DEMO_MS;
++    memset(in, 0, sizeof(*in));
++    in->ms = ms;
++    in->step = (int)(ms / MUM_ADOPT_STEP_MS);
++    in->from_step = in->step - 1;
++    in->since = ms % MUM_ADOPT_STEP_MS;
++    in->from_deg = in->step > 0 ? mbu_adopt_deg(in->step - 1) : 0;
++}
++
++/* ======================= 3. Connect to computer: the plug grows toward the viewer and clicks into the port ======================= */
++#define MUM_USB_LOOP_MS 2400
++#define MUM_USB_ENTER_MS 900 /* grow, ease-out */
++#define MUM_USB_CLICK_MS 200 /* the 2 px bounce and the port's highlight */
++#define MUM_USB_HOLD_MS 600
++#define MUM_USB_FADE_MS 300
++#define MUM_USB_FPS 15
++#define MUM_USB_SCALE0 550 /* the plug starts at 55 percent of its size... */
++#define MUM_USB_GAP0 28    /* ...and 28 px short of the port */
++/* the graphic's design (local pixels, origin at MBU_USB_X, MBU_USB_Y): the cable and the plug end at x 140 (the sleeve's tip, seated 12 px into the port), the port is at x 128 to 166 */
++#define MUM_USB_AX 140
++#define MUM_USB_AY 34
++#define MUM_USB_CABLE_X0 17 /* the plug and cable's local box: x 17 to 141, y 18 to 76 */
++#define MUM_USB_CABLE_Y0 18
++#define MUM_USB_CABLE_X1 141
++#define MUM_USB_CABLE_Y1 76
++typedef struct {
++    int16_t scale;  /* permille of the full size, MUM_USB_SCALE0 to 1000 */
++    int8_t gap;     /* px short of the port (28 to 0) */
++    int8_t bounce;  /* 0 or 2 px pushed in on the click */
++    uint8_t vis;    /* 0 (not drawn) to 4: the plug and cable's color between the base and their own */
++    uint8_t glow;   /* 0 to 4: the highlight on the port */
++} mum_usb_t;
++/* local design x or y through the plug's scale, gap and bounce (the drawing code uses the same two functions) */
++static inline int mum_usb_sx(const mum_usb_t* s, int lx) { return MUM_USB_AX + ((lx - MUM_USB_AX) * s->scale) / 1000 - s->gap + s->bounce; }
++static inline int mum_usb_sy(const mum_usb_t* s, int ly) { return MUM_USB_AY + ((ly - MUM_USB_AY) * s->scale) / 1000; }
++/* the plug and the cable are two boxes (the S-bend is mostly empty, so one box around both would repaint a lot of background): local x 17 to 83 and y 29 to 76 for the cable, x 82 to 142 and y 18 to 51 for
++ * the boot and sleeve, each through the same scale, gap and bounce the drawing code uses, widened by 3 px */
++static inline mum_rect_t mum_usb_part_box(const mum_usb_t* s, int lx0, int ly0, int lx1, int ly1)
++{
++    if (s->vis == 0) return mum_rc(0, 0, 0, 0);
++    const int x0 = mum_usb_sx(s, lx0) - 3, x1 = mum_usb_sx(s, lx1) + 3, y0 = mum_usb_sy(s, ly0) - 3, y1 = mum_usb_sy(s, ly1) + 3;
++    return mum_rc(MBU_USB_X + x0, MBU_USB_Y + y0, x1 - x0, y1 - y0);
++}
++static inline mum_rect_t mum_usb_cable_box(const mum_usb_t* s) { return mum_usb_part_box(s, MUM_USB_CABLE_X0, 29, 83, MUM_USB_CABLE_Y1); }
++static inline mum_rect_t mum_usb_plug_box(const mum_usb_t* s) { return mum_usb_part_box(s, 82, MUM_USB_CABLE_Y0, MUM_USB_CABLE_X1, 51); }
++static inline mum_rect_t mum_usb_box_of(const mum_usb_t* s) { return mum_union(mum_usb_cable_box(s), mum_usb_plug_box(s)); }
++static inline mum_rect_t mum_usb_port_box(void) { return mum_rc(MBU_USB_X + 122, MBU_USB_Y + 11, 48, 47); }
++static inline mum_rect_t mum_usb_region(void) { return mum_rc(MBU_USB_X, MBU_USB_Y, MBU_USB_W, MBU_USB_H); }
++static inline void mum_usb_still(mum_usb_t* o)
++{
++    o->scale = 1000;
++    o->gap = 0;
++    o->bounce = 0;
++    o->vis = 4;
++    o->glow = 3;
++}
++static inline void mum_usb_frame(const mum_in_t* in, int quiet, const mum_usb_t* prev, mum_usb_t* out, mum_dirty_t* d)
++{
++    if (quiet) {
++        mum_usb_still(out);
++    } else {
++        const uint32_t p = in->ms % MUM_USB_LOOP_MS;
++        out->scale = MUM_USB_SCALE0;
++        out->gap = MUM_USB_GAP0;
++        out->bounce = 0;
++        out->vis = 0;
++        out->glow = 0;
++        if (p < MUM_USB_ENTER_MS) {
++            const int e = mum_ease_out(mum_progress(p, MUM_USB_ENTER_MS));
++            out->scale = (int16_t)mum_lerp(MUM_USB_SCALE0, 1000, e);
++            out->gap = (int8_t)mum_lerp(MUM_USB_GAP0, 0, e);
++            out->vis = (uint8_t)mum_q(mum_ease_out(mum_progress(p, 200)), 4);
++        } else if (p < MUM_USB_ENTER_MS + MUM_USB_CLICK_MS) {
++            const int t = mum_progress(p - MUM_USB_ENTER_MS, MUM_USB_CLICK_MS);
++            out->scale = 1000;
++            out->gap = 0;
++            out->bounce = t < 500 ? 2 : 0;
++            out->vis = 4;
++            out->glow = (uint8_t)mum_q(mum_ease_out(t), 4);
++        } else if (p < MUM_USB_ENTER_MS + MUM_USB_CLICK_MS + MUM_USB_HOLD_MS) {
++            out->scale = 1000;
++            out->gap = 0;
++            out->vis = 4;
++            out->glow = p < MUM_USB_ENTER_MS + MUM_USB_CLICK_MS + 200 ? 4 : 3;
++        } else if (p < MUM_USB_ENTER_MS + MUM_USB_CLICK_MS + MUM_USB_HOLD_MS + MUM_USB_FADE_MS) {
++            const int f = mum_q(mum_ease_inout(mum_progress(p - (MUM_USB_ENTER_MS + MUM_USB_CLICK_MS + MUM_USB_HOLD_MS), MUM_USB_FADE_MS)), 4);
++            out->scale = 1000;
++            out->gap = 0;
++            out->vis = (uint8_t)(4 - f);
++            out->glow = out->vis > 3 ? 3 : out->vis;
++        }
++    }
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL) {
++        mum_add(d, mum_usb_cable_box(out));
++        mum_add(d, mum_usb_plug_box(out));
++        mum_add(d, mum_usb_port_box());
++        return;
++    }
++    if (prev->scale != out->scale || prev->gap != out->gap || prev->bounce != out->bounce || prev->vis != out->vis) {
++        mum_add(d, mum_union(mum_usb_cable_box(prev), mum_usb_cable_box(out)));
++        mum_add(d, mum_union(mum_usb_plug_box(prev), mum_usb_plug_box(out)));
++    }
++    if (prev->glow != out->glow) mum_add(d, mum_usb_port_box());
++}
++
++/* ======================= 4. Boot: the logo mark draws in, then holds (the dots wait below it) ======================= */
++#define MUM_BOOT_DRAW_MS 600
++#define MUM_BOOT_UNITS 20
++#define MUM_BOOT_FPS 15
++typedef struct {
++    uint8_t mark; /* 0 to MUM_BOOT_UNITS: the stroke drawn so far */
++    uint8_t dots;
++} mum_boot_t;
++static inline mum_rect_t mum_boot_mark_box(void) { return mum_rc(MBU_DISC_CX - 26, MBU_DISC_CY - 26, 52, 52); }
++static inline mum_rect_t mum_boot_disc_box(void) { return mum_rc(MBU_DISC_CX - 48, MBU_DISC_CY - 48, 96, 96); }
++static inline void mum_boot_frame(const mum_in_t* in, int quiet, const mum_boot_t* prev, mum_boot_t* out, mum_dirty_t* d)
++{
++    if (quiet) {
++        out->mark = MUM_BOOT_UNITS;
++        out->dots = 1;
++    } else {
++        out->mark = (uint8_t)mum_q(mum_ease_inout(mum_progress(in->ms, MUM_BOOT_DRAW_MS)), MUM_BOOT_UNITS);
++        out->dots = (uint8_t)mbu_dots_active(in->ms);
++    }
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL || prev->mark != out->mark) mum_add(d, mum_boot_mark_box());
++    if (prev == NULL || prev->dots != out->dots) mum_add(d, mum_dots_box(160, MBU_DOTS_Y));
++}
++
++/* ======================= 5. Update progress: a pale shine crosses the filled part of the bar ======================= */
++#define MUM_UPD_LOOP_MS 1500
++#define MUM_UPD_SHINE_MS 900 /* the crossing; 600 ms rest */
++#define MUM_UPD_SLICE_W 28
++#define MUM_UPD_FPS 15
++#define MUM_UPD_DEMO_MS 7500 /* the demo: the percent climbs 5 every 300 ms to 100, the shine keeps crossing */
++typedef struct {
++    uint8_t pct;
++    uint8_t on;     /* the shine is on the bar */
++    int16_t x;      /* the slice's left edge, px from the bar's left edge (may start before it) */
++} mum_upd_t;
++static inline int mum_upd_fill_w(int pct) { return (pct < 0 ? 0 : (pct > 100 ? 100 : pct)) * MBU_BAR_W / 100; }
++static inline mum_rect_t mum_upd_bar_box(void) { return mum_rc(MBU_BAR_X - 2, MBU_BAR_Y - 2, MBU_BAR_W + 4, MBU_BAR_H + 4); }
++static inline mum_rect_t mum_upd_digits_box(void) { return mum_rc(80, 52, 160, 56); }
++static inline mum_rect_t mum_upd_slice_box(int x, int fill_w)
++{
++    int x0 = x < 0 ? 0 : x, x1 = x + MUM_UPD_SLICE_W > fill_w ? fill_w : x + MUM_UPD_SLICE_W;
++    if (x1 <= x0) return mum_rc(0, 0, 0, 0);
++    return mum_rc(MBU_BAR_X + x0 - 1, MBU_BAR_Y - 1, x1 - x0 + 2, MBU_BAR_H + 2);
++}
++static inline void mum_upd_frame(const mum_in_t* in, int quiet, const mum_upd_t* prev, mum_upd_t* out, mum_dirty_t* d)
++{
++    const int pct = in->pct < 0 ? 0 : (in->pct > 100 ? 100 : in->pct);
++    const int fill_w = mum_upd_fill_w(pct);
++    out->pct = (uint8_t)pct;
++    out->on = 0;
++    out->x = 0;
++    if (!quiet) {
++        const uint32_t p = in->ms % MUM_UPD_LOOP_MS;
++        if (p < MUM_UPD_SHINE_MS && fill_w >= 12) {
++            out->on = 1;
++            out->x = (int16_t)mum_lerp(-MUM_UPD_SLICE_W, fill_w, mum_ease_inout(mum_progress(p, MUM_UPD_SHINE_MS)));
++        }
++    }
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL) {
++        mum_add(d, mum_upd_digits_box());
++        mum_add(d, mum_upd_bar_box());
++        return;
++    }
++    if (prev->pct != out->pct) {
++        mum_add(d, mum_upd_digits_box());
++        const int a = mum_upd_fill_w(prev->pct), b = fill_w, lo = a < b ? a : b, hi = a < b ? b : a;
++        const int x0 = lo - MBU_BAR_H / 2 - 2 < -2 ? -2 : lo - MBU_BAR_H / 2 - 2;   /* the round end and the shine's clip move with the fill */
++        mum_add(d, mum_rc(MBU_BAR_X + x0, MBU_BAR_Y - 2, lo + (hi - lo) + 2 - x0, MBU_BAR_H + 4));   /* the fill's change; a shorter fill also wipes the shine that was past it */
++    }
++    if (prev->on != out->on || prev->x != out->x || ((prev->on || out->on) && prev->pct != out->pct)) {
++        const int pf = mum_upd_fill_w(prev->pct);
++        const mum_rect_t u = mum_union(prev->on ? mum_upd_slice_box(prev->x, pf > fill_w ? pf : fill_w) : mum_rc(0, 0, 0, 0), out->on ? mum_upd_slice_box(out->x, fill_w) : mum_rc(0, 0, 0, 0));
++        mum_add(d, u);
++    }
++}
++static inline void mum_upd_demo(uint32_t ms, mum_in_t* in)
++{
++    ms %= MUM_UPD_DEMO_MS;
++    memset(in, 0, sizeof(*in));
++    in->ms = ms;
++    in->pct = (int)((ms / 300u) * 5u > 100u ? 100u : (ms / 300u) * 5u);
++}
++
++/* ======================= 6. Update done: the check draws itself ======================= */
++#define MUM_DONE_FPS 15
++typedef struct {
++    uint8_t check; /* 0 to MUM_CHECK_UNITS */
++} mum_done_t;
++static inline mum_rect_t mum_done_box(void) { return mum_rc(MBU_DISC_CX - 28, MBU_DISC_CY - 28, 56, 56); }
++static inline void mum_done_frame(const mum_in_t* in, int quiet, const mum_done_t* prev, mum_done_t* out, mum_dirty_t* d)
++{
++    out->check = (uint8_t)(quiet ? MUM_CHECK_UNITS : mum_q(mum_ease_inout(mum_progress(in->ms, MUM_CHECK_MS)), MUM_CHECK_UNITS));
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL || prev->check != out->check) mum_add(d, mum_done_box());
++}
++/* the check's stroke at `units` of MUM_CHECK_UNITS along two segments (the short one is a third of the length) through the points pts = {x0, y0, x1, y1, x2, y2}: the end of the part drawn so far
++ * (ex, ey) and whether it has passed the corner (second = 1: draw p0 to p1, then p1 to the end; else draw p0 to the end) */
++static inline void mum_check_end(int units, const int pts[6], int* ex, int* ey, int* second)
++{
++    const int f = mum_clamp(units * 1000 / MUM_CHECK_UNITS);
++    if (f <= 333) {
++        *ex = pts[0] + (pts[2] - pts[0]) * f / 333;
++        *ey = pts[1] + (pts[3] - pts[1]) * f / 333;
++        *second = 0;
++    } else {
++        *ex = pts[2] + (pts[4] - pts[2]) * (f - 333) / 667;
++        *ey = pts[3] + (pts[5] - pts[3]) * (f - 333) / 667;
++        *second = 1;
++    }
++}
++
++/* ======================= 7. Reset: a quarter arc turns once around the ring, ease-in-out ======================= */
++#define MUM_RESET_LOOP_MS 1800
++#define MUM_RESET_SWEEP 90
++#define MUM_RESET_FPS 15
++typedef struct {
++    int16_t a0; /* where the arc starts, degrees clockwise from 12 o'clock (0 to 359) */
++} mum_reset_t;
++static inline void mum_reset_frame(const mum_in_t* in, int quiet, const mum_reset_t* prev, mum_reset_t* out, mum_dirty_t* d)
++{
++    out->a0 = (int16_t)(quiet ? 0 : (mum_lerp(0, 360, mum_ease_inout(mum_progress(in->ms % MUM_RESET_LOOP_MS, MUM_RESET_LOOP_MS)))) % 360);
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL) {
++        mum_add(d, mum_ring_box());
++        return;
++    }
++    const int delta = (out->a0 - prev->a0 + 360) % 360;
++    if (delta == 0) return;
++    const int a = prev->a0, b = out->a0;
++    if (delta >= MUM_RESET_SWEEP) {   /* no overlap: the old arc goes, the new one comes */
++        mum_add(d, mum_ring_span_box(MBU_RING_CX, MBU_RING_CY, MBU_RING_D, a, a + MUM_RESET_SWEEP));
++        mum_add(d, mum_ring_span_box(MBU_RING_CX, MBU_RING_CY, MBU_RING_D, b, b + MUM_RESET_SWEEP));
++    } else {   /* the tail the arc leaves and the head it grows */
++        mum_add(d, mum_ring_span_box(MBU_RING_CX, MBU_RING_CY, MBU_RING_D, a, a + delta));
++        mum_add(d, mum_ring_span_box(MBU_RING_CX, MBU_RING_CY, MBU_RING_D, a + MUM_RESET_SWEEP, a + MUM_RESET_SWEEP + delta));
++    }
++}
++
++/* ======================= 8. The waiting dots of the connecting screens ======================= */
++#define MUM_DOTS_FPS 8
++typedef struct {
++    uint8_t dots;
++} mum_dots_t;
++static inline void mum_dots_frame_at(const mum_in_t* in, int quiet, const mum_dots_t* prev, mum_dots_t* out, mum_dirty_t* d, int cy)
++{
++    out->dots = (uint8_t)(quiet ? 1 : mbu_dots_active(in->ms));
++    d->n = 0;
++    d->full = 0;
++    if (prev == NULL || prev->dots != out->dots) mum_add(d, mum_dots_box(160, cy));
++}
++static inline void mum_dots_frame(const mum_in_t* in, int quiet, const mum_dots_t* prev, mum_dots_t* out, mum_dirty_t* d)
++{
++    mum_dots_frame_at(in, quiet, prev, out, d, MBU_DOTS_Y);
++}
++
++/* ======================= the state of any animation, the table, the regions ======================= */
++typedef union {
++    mum_wifi_t wifi;
++    mum_adopt_t adopt;
++    mum_usb_t usb;
++    mum_boot_t boot;
++    mum_upd_t upd;
++    mum_done_t done;
++    mum_reset_t reset;
++    mum_dots_t dots;
++} mum_state_t;
++
++typedef struct {
++    const char* name;
++    uint8_t id;        /* MBU_ANIM_* */
++    uint8_t fps;       /* the rate it plays at (15 ceiling) */
++    uint16_t loop_ms;  /* the loop the sheet plays and the measurements run over (the demo run for adopting and update) */
++    uint16_t entry_ms; /* the entry: the part of the loop before it settles (0: no separate entry) */
++    uint8_t state_bytes;
++    const char* what;
++} mum_anim_t;
++static const mum_anim_t MUM_ANIMS[MBU_ANIM_COUNT] = {
++    {"none", MBU_ANIM_NONE, 0, 0, 0, 0, "static"},
++    {"wifi_pulse", MBU_ANIM_WIFI_PULSE, MUM_WIFI_FPS, MUM_WIFI_LOOP_MS, MUM_WIFI_FADE_MS, sizeof(mum_wifi_t), "three arcs pulse outward from the mark, one at a time; the network name fades in once"},
++    {"adopt_run", MBU_ANIM_ADOPT, MUM_USB_FPS, MUM_ADOPT_DEMO_MS, MUM_ADOPT_RING_MS, sizeof(mum_adopt_t), "the ring eases to each step, the caption fades, the dots turn, the check draws itself, the hello"},
++    {"usb_plug", MBU_ANIM_USB_PLUG, MUM_USB_FPS, MUM_USB_LOOP_MS, MUM_USB_ENTER_MS + MUM_USB_CLICK_MS, sizeof(mum_usb_t), "the plug grows toward the viewer, clicks into the port, holds, fades, loops"},
++    {"boot_logo", MBU_ANIM_BOOT_LOGO, MUM_BOOT_FPS, 2400, MUM_BOOT_DRAW_MS, sizeof(mum_boot_t), "the logo mark draws in, then holds while the dots turn"},
++    {"update_shine", MBU_ANIM_UPDATE_SHINE, MUM_UPD_FPS, MUM_UPD_DEMO_MS, 0, sizeof(mum_upd_t), "the bar fills and a pale shine crosses the filled part every 1.5 s"},
++    {"done_check", MBU_ANIM_DONE_CHECK, MUM_DONE_FPS, 1200, MUM_CHECK_MS, sizeof(mum_done_t), "the check draws itself, then holds"},
++    {"reset_ring", MBU_ANIM_RESET_RING, MUM_RESET_FPS, MUM_RESET_LOOP_MS, 0, sizeof(mum_reset_t), "a quarter arc turns once around the ring, ease-in-out"},
++    {"dots", MBU_ANIM_DOTS, MUM_DOTS_FPS, 2400, 0, sizeof(mum_dots_t), "three waiting dots, 400 ms a step"},
++    {"wait_dots", MBU_ANIM_WAIT_DOTS, MUM_DOTS_FPS, 2400, 0, sizeof(mum_dots_t), "wait_adopt: three dots take turns under the USB mark, 400 ms a step; quiet holds one dot"},
++};
++static inline int mum_anim_by_name(const char* name)
++{
++    for (int i = 1; i < MBU_ANIM_COUNT; i++)
++        if (strcmp(MUM_ANIMS[i].name, name) == 0) return i;
++    return 0;
++}
++/* the ms of frame `index` at the animation's own rate */
++static inline uint32_t mum_frame_ms(int anim, int index) { return MUM_ANIMS[anim].fps ? (uint32_t)index * 1000u / MUM_ANIMS[anim].fps : 0u; }
++
++/* the regions an animation may touch (the motion doc's last column); returns how many (at most 3) */
++static inline int mum_regions(int anim, mum_rect_t out[3])
++{
++    switch (anim) {
++        case MBU_ANIM_WIFI_PULSE: out[0] = mum_wifi_mark_box(); out[1] = mum_wifi_chip_box(); return 2;   /* the chip only during the 400 ms entry */
++        case MBU_ANIM_ADOPT: out[0] = mum_ring_box(); out[1] = mum_caption_box(); return 2;
++        case MBU_ANIM_USB_PLUG: out[0] = mum_usb_region(); return 1;
++        case MBU_ANIM_BOOT_LOGO: out[0] = mum_boot_disc_box(); out[1] = mum_dots_box(160, MBU_DOTS_Y); return 2;
++        case MBU_ANIM_UPDATE_SHINE: out[0] = mum_upd_bar_box(); out[1] = mum_upd_digits_box(); return 2;
++        case MBU_ANIM_DONE_CHECK: out[0] = mum_done_box(); return 1;
++        case MBU_ANIM_RESET_RING: out[0] = mum_ring_box(); return 1;
++        case MBU_ANIM_DOTS: out[0] = mum_dots_box(160, MBU_DOTS_Y); return 1;
++        case MBU_ANIM_WAIT_DOTS: out[0] = mum_dots_box(160, MBU_WAIT_DOTS_Y); return 1;
++        default: return 0;
++    }
++}
++/* every rectangle of a dirty list lies inside one of the animation's regions (a full-screen frame is the one exception and is flagged) */
++static inline int mum_dirty_in_region(int anim, const mum_dirty_t* d)
++{
++    mum_rect_t reg[3];
++    const int n = mum_regions(anim, reg);
++    for (int i = 0; i < d->n; i++) {
++        int ok = 0;
++        for (int j = 0; j < n; j++)
++            if (mum_rect_inside(d->r[i], reg[j])) ok = 1;
++        if (!ok) return 0;
++    }
++    return 1;
++}
++/* one frame of any animation at `ms` by its demo or loop script: the input for the adopting and update demos is derived from the time; `prev` may be NULL; `out` and `d` are written */
++static inline void mum_anim_frame(int anim, uint32_t ms, int quiet, const mum_state_t* prev, mum_state_t* out, mum_dirty_t* d)
++{
++    mum_in_t in;
++    memset(&in, 0, sizeof(in));
++    memset(out, 0, sizeof(*out));   /* the padding too: the same time gives the same bytes */
++    in.ms = ms;
++    in.pct = 62;
++    if (anim == MBU_ANIM_ADOPT) mum_adopt_demo(ms, &in);
++    if (anim == MBU_ANIM_UPDATE_SHINE) mum_upd_demo(ms, &in);
++    d->n = 0;
++    d->full = 0;
++    switch (anim) {
++        case MBU_ANIM_WIFI_PULSE: mum_wifi_frame(&in, quiet, prev ? &prev->wifi : NULL, &out->wifi, d); break;
++        case MBU_ANIM_ADOPT: mum_adopt_frame(&in, quiet, prev ? &prev->adopt : NULL, &out->adopt, d); break;
++        case MBU_ANIM_USB_PLUG: mum_usb_frame(&in, quiet, prev ? &prev->usb : NULL, &out->usb, d); break;
++        case MBU_ANIM_BOOT_LOGO: mum_boot_frame(&in, quiet, prev ? &prev->boot : NULL, &out->boot, d); break;
++        case MBU_ANIM_UPDATE_SHINE: mum_upd_frame(&in, quiet, prev ? &prev->upd : NULL, &out->upd, d); break;
++        case MBU_ANIM_DONE_CHECK: mum_done_frame(&in, quiet, prev ? &prev->done : NULL, &out->done, d); break;
++        case MBU_ANIM_RESET_RING: mum_reset_frame(&in, quiet, prev ? &prev->reset : NULL, &out->reset, d); break;
++        case MBU_ANIM_DOTS: mum_dots_frame(&in, quiet, prev ? &prev->dots : NULL, &out->dots, d); break;
++        case MBU_ANIM_WAIT_DOTS: mum_dots_frame_at(&in, quiet, prev ? &prev->dots : NULL, &out->dots, d, MBU_WAIT_DOTS_Y); break;
++        default: memset(out, 0, sizeof(*out)); break;
++    }
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_boot_ui.h b/firmware/main/hal/maipai_boot_ui.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_boot_ui.h
+@@ -0,0 +1,496 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The three setup screens and the system screens, drawn with the kit (patch UX36, docs/design/first-boot-screens.md, docs/design/unit-ui-kit.md, docs/design/unit-ui-motion.md). Header only. One function
++ * builds any screen by id: a root object, ONE canvas object whose draw callback paints everything, and the touch targets (transparent objects over the pills and rows). The Wi-Fi setup screens add one
++ * more object, LVGL's own lv_qrcode, over the white square their callback paints. Every screen has a screenTitle and, apart from the three that say why not in the registry, a screenCaption.
++ * Motion: tick(screen, ms) asks the motion core (maipai_ui_motion_core.h) for the frame at `ms` (the caller passes the time; at most 15 a second) and invalidates only the dirty rectangles it returns
++ * with lv_obj_invalidate_area; the draw callback paints the state the core made. No per-frame bitmap, no allocation per frame, no timer here (the firmware track calls tick). Quiet or night mode:
++ * Params::quiet (or set_quiet) shows the still frame of every animation and tick moves nothing. Nothing is allocated except the screen's State and objects, freed with the root.
++ * The caller (the firmware track) wires the call sites; this file has no knowledge of the Wi-Fi hotspot, the portal or the provisioning record.
++ */
++#ifndef MAIPAI_BOOT_UI_H
++#define MAIPAI_BOOT_UI_H
++
++#include <stdio.h>
++#include "maipai_ui_kit.h"
++
++namespace mbui {
++using namespace mui;
++
++// What a screen needs beyond its id and language. Pointers need not stay valid after build() (the screen copies what it keeps).
++struct Params {
++    const char* ssid = "";          // wifi_setup, change_wifi: the unit's own network name, for the name chip
++    const char* join = "";          // wifi_setup, change_wifi: the Wi-Fi join text (mbu_wifi_join_text: WIFI:T:WPA;S:<ssid>;P:<password>;;), which lv_qrcode draws as the code
++    bool retry = false;             // wifi_setup, change_wifi: a join failed; one short line "Try again" is added
++    int step = 0;                   // adopting: 0 getting started, 1 joining Wi-Fi, 2 finding the computer, 3 getting my face (0, 33, 66, 100 percent), 4 the check and the face with the hello
++    const char* name = "";          // adopting step 4: the robot's name ("Nova")
++    bool finish = false;            // connect_computer: false is "Start setup" (a new robot), true is "Finish setup" (adoption was in progress)
++    int percent = 0;                // update progress 0 to 100
++    const char* rows[3] = {"", "", ""};   // Wi-Fi list: network names
++    int row_selected = 0;
++    bool quiet = false;             // quiet or night mode: every animation shows its still frame and nothing moves
++};
++
++constexpr int kMaxHits = 4;
++struct State {
++    lv_obj_t* canvas;
++    int scr, lang, pressed;   // pressed: index of the touch target held down, or -1
++    Params prm;
++    char join[96], ssid[32], name[32], rows[3][40];
++    int qr_size, qr_box_x, qr_box_y;   // modules a side of the code and the white square's top left
++    uint32_t t;               // ms since the screen appeared (the last tick)
++    mum_state_t anim;         // the animation's state now (maipai_ui_motion_core.h); under 16 bytes
++    bool have;                // anim holds a frame (the entry paints the whole screen)
++    int step, from_step, from_deg;   // adopting: the step shown, the one before it and the arc when the step began
++    uint32_t step_t0;         // adopting: when the step began
++    bool finish, swapping;    // connect_computer: the variant shown, and a text swap in progress
++    uint32_t swap_t0;
++};
++
++struct Screen {
++    lv_obj_t* root;
++    lv_obj_t* canvas;
++    lv_obj_t* qr;              // wifi_setup: the lv_qrcode object (null on every other screen)
++    lv_obj_t* hit[kMaxHits];   // touch targets, in the order listed by targets(); the firmware track attaches its click callbacks here
++    int n_hits;
++    State* st;
++};
++
++constexpr int kQrX = MBU_QR_X, kQrY = MBU_QR_Y;   // the QR card of the Wi-Fi screens
++constexpr int kCancelRight = 304, kCancelY = 4, kCancelH = 26;   // the Cancel pill of Change Wi-Fi: right edge, top, height; its width follows the word (at least 72 px)
++constexpr int kFaceX = 52, kFaceY = 40, kFaceW = 216, kFaceH = 140;
++inline bool is_wifi(int scr) { return scr == MBU_SCR_WIFI_SETUP || scr == MBU_SCR_CHANGE_WIFI; }
++inline bool title_centered(int scr) { return MBU_SCREENS[scr].center != 0; }
++
++// the touch targets of each screen (x, y, w, h); the pills of the design have 56 px height. The three setup screens have none: they are only looked at.
++struct Target {
++    int x, y, w, h;
++};
++inline int targets(int scr, Target* t)
++{
++    switch (scr) {
++        case MBU_SCR_ERROR: t[0] = {40, 112, 240, kPillH}; return 1;
++        case MBU_SCR_WIFI_LIST: t[0] = {16, 40, 288, 56}; t[1] = {16, 104, 288, 56}; t[2] = {16, 168, 288, 56}; return 3;
++        case MBU_SCR_SETTINGS: t[0] = {16, 48, 288, 48}; t[1] = {16, 104, 288, 48}; t[2] = {16, 160, 288, 48}; t[3] = {216, 0, 88, 48}; return 4;
++        case MBU_SCR_QUICK_SETTINGS: t[0] = {16, 44, 140, 68}; t[1] = {164, 44, 140, 68}; t[2] = {16, 120, 140, 68}; t[3] = {164, 120, 140, 68}; return 4;
++        case MBU_SCR_CHANGE_WIFI: t[0] = {200, 0, 112, 48}; return 1;
++        default: return 0;
++    }
++}
++
++inline const char* S(const State* s, int id) { return mbu_str(id, s->lang); }
++inline int px_of(int id) { return MBU_STR[id].px; }
++// the title and the caption of a screen are its registry entries
++inline void title(const Pen& p, const State* s, int id) { screen_title(p, S(s, id), title_centered(s->scr)); }
++inline void caption(const Pen& p, const State* s, int id, int lvl = 4) { screen_caption(p, S(s, id), px_of(id), title_centered(s->scr), lvl); }
++
++// ---- the three setup screens ----
++// 1. Wi-Fi setup (and Change Wi-Fi, which adds the Cancel pill and its own title): the title; the QR on its card at the left; at the right the pulsing Wi-Fi mark, after a failed join one short line
++// "Try again", and the network name as a chip; the caption "Scan to join".
++inline void draw_wifi_setup(const Pen& p, const State* s)
++{
++    const bool change = s->scr == MBU_SCR_CHANGE_WIFI;
++    title(p, s, change ? MBU_S_CHANGE_WIFI_TITLE : MBU_S_WIFI_TITLE);
++    if (change) {
++        const int cw = text_w(S(s, MBU_S_CANCEL_BTN), f16()) + 24, w = cw < 72 ? 72 : cw;
++        pill(p, kCancelRight - w, kCancelY, w, kCancelH, S(s, MBU_S_CANCEL_BTN), kSecondary, s->pressed == 0);
++    }
++    qr_card(p, kQrX, kQrY, s->qr_size > 0 ? s->qr_size : 29);
++    const mum_wifi_t& w = s->anim.wifi;
++    wifi_mark(p, MBU_WIFI_MARK_X, MBU_WIFI_MARK_Y, w.arc);
++    if (s->prm.retry) {
++        const char* again = S(s, MBU_S_WIFI_RETRY);
++        const int px = text_block_h(again, 20, MBU_WIFI_COL_W) <= MBU_WIFI_NOTE_H ? 20 : 16;
++        const int h = text_block_h(again, px, MBU_WIFI_COL_W);
++        text_block(p, again, px, kWarn, MBU_WIFI_COL_X, MBU_WIFI_NOTE_Y + (MBU_WIFI_NOTE_H - h) / 2, MBU_WIFI_COL_W, kCenter);
++    }
++    const int cw = chip_w(s->ssid, false);
++    chip(p, MBU_WIFI_COL_X + (MBU_WIFI_COL_W - cw) / 2, MBU_WIFI_CHIP_Y, s->ssid, kAccent, false, mix(tint(kAccent, kCard, 20), kText, w.name, 4));
++    caption(p, s, MBU_S_WIFI_SCAN);
++}
++inline const int kAdoptStr[MBU_ADOPT_LAST + 1] = {MBU_S_STEP_START, MBU_S_STEP_WIFI, MBU_S_STEP_FIND, MBU_S_STEP_FACE, MBU_S_STEP_FACE, MBU_S_STEP_APPROVE, MBU_S_STEP_CHECK};
++// 2. Adopting: the title, one calm ring with the three dots inside it (a check that draws itself at the end), the step as the caption; the end is the face with a hello under it (the host draws a
++// stand-in face; on the unit the face code draws the real one).
++inline void draw_adopting(const Pen& p, const State* s)
++{
++    const mum_adopt_t& a = s->anim.adopt;
++    if (a.face) {
++        face_standin(p, kFaceX, kFaceY, kFaceW, kFaceH, false);
++        char line_text[96], nm[32];
++        mbu_short_name(s->name, 16, nm, sizeof(nm));
++        mbu_subst(S(s, MBU_S_HELLO), nm, line_text, sizeof(line_text));
++        screen_caption(p, line_text, 20, true, 4);
++        return;
++    }
++    title(p, s, MBU_S_ADOPT_TITLE);
++    disc(p, MBU_RING_CX, MBU_RING_CY, MBU_RING_D / 2 - kRingStroke, kCard);
++    ring(p, MBU_RING_CX, MBU_RING_CY, a.deg, kAccent, MBU_RING_D);
++    if (s->step == MBU_ADOPT_STEPS) check_stroke(p, MBU_RING_CX - 24, MBU_RING_CY - 24, 48, a.check, kGood);
++    else dots(p, MBU_RING_CX, MBU_RING_CY, a.dots);
++    caption(p, s, kAdoptStr[a.cap <= MBU_ADOPT_LAST ? a.cap : 3], a.cap_lvl);
++}
++// 3. Connect to the computer: the title ("Start setup" or "Finish setup"), the USB graphic (the plug grows toward the viewer and clicks into the port), the instruction as the caption. When the variant
++// changes the instruction fades out and in (mum_swap_fade).
++inline void draw_connect_computer(const Pen& p, const State* s)
++{
++    bool fin = s->finish;
++    int lvl = 4;
++    if (s->swapping) {
++        int second_text, l;
++        mum_swap_fade(s->t > s->swap_t0 ? s->t - s->swap_t0 : 0, &second_text, &l);
++        fin = second_text ? s->finish : !s->finish;
++        lvl = l;
++    }
++    screen_title(p, S(s, fin ? MBU_S_USB_FINISH_TITLE : MBU_S_USB_START_TITLE), true);
++    usb_graphic(p, MBU_USB_X, MBU_USB_Y, s->anim.usb);
++    const int id = fin ? MBU_S_USB_FINISH_LINE : MBU_S_USB_START_LINE;
++    screen_caption(p, S(s, id), px_of(id), true, lvl);
++}
++
++// 3b. Waiting for adoption (the waiting sub-state of screen 3: plugged into a computer, the dashboard has not started the install; the firmware state is unadopted_usb_connected): the title, the USB mark with
++// the plug seated (the still of the plug animation), three waiting dots under it (the dots animation, 400 ms a step), the instruction as the caption (two 16 px rows). Quiet mode holds one dot.
++inline void draw_wait_adopt(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_WAIT_TITLE);
++    mum_usb_t seated;
++    mum_usb_still(&seated);
++    usb_graphic(p, MBU_USB_X, MBU_USB_Y, seated);
++    dots(p, 160, MBU_WAIT_DOTS_Y, s->anim.dots.dots);
++    caption(p, s, MBU_S_WAIT_LINE);
++}
++
++// ---- the system screens ----
++// A centered icon in a disc (the picture of the system and result screens).
++inline void icon_disc(const Pen& p, int cy, int ic, uint32_t color)
++{
++    disc(p, MBU_DISC_CX, cy, 48, kCard);
++    circle(p, MBU_DISC_CX, cy, 48, 1, kDeep);
++    if (ic >= 0) icon(p, ic, MBU_DISC_CX - 24, cy - 24, 48, color);
++}
++// Connecting screens (a later boot that joins a saved network, or reaches Home): the title, one icon, the dots, one sentence as the caption.
++inline void draw_connecting(const Pen& p, const State* s)
++{
++    const bool wifi = s->scr == MBU_SCR_CONN_WIFI;
++    title(p, s, MBU_S_CONN_TITLE);
++    icon_disc(p, MBU_DISC_CY, wifi ? kIconWifi : kIconLink, kAccent);
++    dots(p, 160, MBU_DOTS_Y, s->anim.dots.dots);
++    caption(p, s, wifi ? MBU_S_STEP_WIFI : MBU_S_CON_HOME);
++}
++inline void draw_boot(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_BOOT_TITLE);
++    icon_disc(p, MBU_DISC_CY, -1, kAccent);
++    power_mark(p, MBU_DISC_CX - 24, MBU_DISC_CY - 24, 48, s->anim.boot.mark, kAccent);
++    dots(p, 160, MBU_DOTS_Y, s->anim.boot.dots);
++    caption(p, s, MBU_S_BOOT_CAPTION);
++}
++inline void draw_update(const Pen& p, const State* s)
++{
++    const mum_upd_t& u = s->anim.upd;
++    title(p, s, MBU_S_UPD_TITLE);
++    char num[8];
++    snprintf(num, sizeof(num), "%d", u.pct);
++    const int dw = 28, bw = 6, gap = 8;
++    const int nw = digits_width(static_cast<int>(strlen(num)), dw, gap, gap, false);
++    const int pw = text_w("%", f20());
++    const int x0 = (kW - (nw + 6 + pw)) / 2;
++    digits(p, num, x0, 56, dw, 48, bw, gap, gap, false, kText);
++    text(p, "%", f20(), kText2, x0 + nw + 6, 56 + 48 - line_h(f20()), pw);
++    bar(p, MBU_BAR_X, MBU_BAR_Y, MBU_BAR_W, MBU_BAR_H, mum_upd_fill_w(u.pct), u.on != 0, u.x);
++    caption(p, s, MBU_S_UPD_CAPTION);
++}
++inline void draw_update_done(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_UPD_DONE_TITLE);
++    icon_disc(p, MBU_DISC_CY, -1, kGood);
++    check_stroke(p, MBU_DISC_CX - 24, MBU_DISC_CY - 24, 48, s->anim.done.check, kGood);
++    caption(p, s, MBU_S_UPD_DONE_CAPTION);
++}
++inline void draw_update_refused(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_UPD_REFUSED_TITLE);
++    icon_disc(p, MBU_DISC_CY, kIconWarning, kWarn);
++    caption(p, s, MBU_S_UPD_REFUSED_CAPTION);
++}
++inline void draw_error(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_ERR_TITLE);
++    icon(p, kIconWarning, MBU_DISC_CX - 24, 48, 48, kBad);
++    pill(p, 40, 112, 240, kPillH, S(s, MBU_S_WIFI_RETRY), kPrimary, s->pressed == 0);
++    caption(p, s, MBU_S_ERR_CAPTION);
++}
++inline void draw_wifi_list(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_WL_TITLE);
++    for (int i = 0; i < 3; i++) {
++        const int y = 40 + i * 64;
++        const bool sel = i == s->prm.row_selected;
++        frame(p, 16, y, 280, 56, kCardR, sel ? 2 : 1, sel ? kPale : kDeep, true, s->pressed == i ? kDeep : kCard);
++        text(p, s->rows[i], f20(), kText, 32, y + (56 - line_h(f20())) / 2, 190);
++        if (i != 1) icon(p, kIconLock, 220, y + 16, 24, kText2);
++        icon(p, kIconWifi, 256, y + 16, 24, i == 2 ? kMuted : kAccent);
++    }
++    fill(p, 306, 52, 4, 90, 2, kDeep);   // the thin scroll thumb
++    fill(p, 306, 52, 4, 36, 2, kMuted);
++}
++inline void draw_settings(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_SET_TITLE);
++    // Done: a text button in the top bar (accent text, a 88 by 48 px touch target at the right)
++    const char* done = S(s, MBU_S_DONE_BTN);
++    text(p, done, f20(), s->pressed == 3 ? kPale : kAccent, 216, MBU_TITLE_BASELINE - (line_h(f20()) - f20()->base_line), 88, kRight);
++    const int ids[3] = {MBU_S_SET_GENERAL, MBU_S_SET_NETWORK, MBU_S_SET_FACES};
++    const int ics[3] = {kIconPower, kIconWifi, kIconWave};
++    for (int i = 0; i < 3; i++) {
++        const int y = 48 + i * 56;
++        frame(p, 16, y, 288, 48, kCardR, 1, kDeep, true, s->pressed == i ? kDeep : kCard);
++        icon(p, ics[i], 28, y + 8, 32, kAccent);
++        text(p, S(s, ids[i]), f20(), kText, 76, y + (48 - line_h(f20())) / 2, 180);
++        line(p, 282, y + 17, 290, y + 24, 3, kMuted);
++        line(p, 290, y + 24, 282, y + 31, 3, kMuted);
++    }
++}
++// Quick settings: the title and four tiles (an icon and a word each).
++inline void draw_quick_settings(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_QS_TITLE);
++    const int ids[4] = {MBU_S_QS_WIFI, MBU_S_QS_HOME, MBU_S_QS_NIGHT, MBU_S_QS_UPDATE};
++    const int ics[4] = {kIconWifi, kIconLink, kIconPower, kIconUpdate};
++    for (int i = 0; i < 4; i++) {
++        const int x = 16 + (i % 2) * 148, y = 44 + (i / 2) * 76;
++        frame(p, x, y, 140, 68, kCardR, 1, kDeep, true, s->pressed == i ? kDeep : kCard);
++        icon(p, ics[i], x + 14, y + 18, 32, kAccent);
++        text(p, S(s, ids[i]), fit_font(S(s, ids[i]), 20, 70), kText, x + 56, y + (68 - line_h(f20())) / 2, 78);
++    }
++}
++// Reset: the title, the calm ring with a quarter arc turning once around it, the caption.
++inline void draw_reset(const Pen& p, const State* s)
++{
++    title(p, s, MBU_S_RESET_TITLE);
++    disc(p, MBU_RING_CX, MBU_RING_CY, MBU_RING_D / 2 - kRingStroke, kCard);
++    ring_arc(p, MBU_RING_CX, MBU_RING_CY, s->anim.reset.a0, MUM_RESET_SWEEP, MBU_RING_D);
++    caption(p, s, MBU_S_RESET_CAPTION);
++}
++
++// The one draw callback.
++inline void draw_cb(lv_event_t* e)
++{
++    const State* s = static_cast<const State*>(lv_event_get_user_data(e));
++    lv_layer_t* layer = lv_event_get_layer(e);
++    if (s == nullptr || layer == nullptr) return;
++    lv_area_t cv;
++    lv_obj_get_coords(s->canvas, &cv);
++    const Pen p = {layer, cv.x1, cv.y1};
++    switch (s->scr) {
++        case MBU_SCR_WIFI_SETUP: case MBU_SCR_CHANGE_WIFI: draw_wifi_setup(p, s); break;
++        case MBU_SCR_ADOPTING: draw_adopting(p, s); break;
++        case MBU_SCR_CONNECT_COMPUTER: draw_connect_computer(p, s); break;
++        case MBU_SCR_WAIT_ADOPT: draw_wait_adopt(p, s); break;
++        case MBU_SCR_CONN_WIFI: case MBU_SCR_CONN_HOME: draw_connecting(p, s); break;
++        case MBU_SCR_BOOT: draw_boot(p, s); break;
++        case MBU_SCR_UPDATE: draw_update(p, s); break;
++        case MBU_SCR_UPDATE_DONE: draw_update_done(p, s); break;
++        case MBU_SCR_UPDATE_REFUSED: draw_update_refused(p, s); break;
++        case MBU_SCR_ERROR: draw_error(p, s); break;
++        case MBU_SCR_WIFI_LIST: draw_wifi_list(p, s); break;
++        case MBU_SCR_SETTINGS: draw_settings(p, s); break;
++        case MBU_SCR_QUICK_SETTINGS: draw_quick_settings(p, s); break;
++        case MBU_SCR_RESET: draw_reset(p, s); break;
++        default: break;
++    }
++}
++inline void state_deleted(lv_event_t* e) { lv_free(lv_event_get_user_data(e)); }
++
++inline void invalidate(const Screen& s, int x, int y, int w, int h)
++{
++    const lv_area_t a = {static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y), static_cast<lv_coord_t>(x + w - 1), static_cast<lv_coord_t>(y + h - 1)};
++    lv_obj_invalidate_area(s.canvas, &a);
++}
++
++// What the frame function is told at `ms`.
++inline mum_in_t frame_in(const State* st, uint32_t ms)
++{
++    mum_in_t in = {};
++    in.ms = ms;
++    in.pct = st->prm.percent;
++    in.step = st->step;
++    in.from_step = st->from_step;
++    in.since = ms > st->step_t0 ? ms - st->step_t0 : 0;
++    in.from_deg = st->from_deg;
++    return in;
++}
++// Make the frame at `ms`: ask the core, keep its state, invalidate its dirty rectangles (one lv_obj_invalidate_area each; the whole screen only for the hello face). Returns the dirty list.
++inline mum_dirty_t advance(const Screen& s, uint32_t ms)
++{
++    mum_dirty_t d = {};
++    State* st = s.st;
++    if (st == nullptr) return d;
++    st->t = ms;
++    const int anim = MBU_SCREENS[st->scr].anim;
++    if (anim == MBU_ANIM_NONE) return d;
++    const mum_in_t in = frame_in(st, ms);
++    mum_state_t next = {};
++    const mum_state_t* prev = st->have ? &st->anim : nullptr;
++    const bool q = st->prm.quiet;
++    switch (anim) {
++        case MBU_ANIM_WIFI_PULSE: mum_wifi_frame(&in, q, prev ? &prev->wifi : nullptr, &next.wifi, &d); break;
++        case MBU_ANIM_ADOPT: mum_adopt_frame(&in, q, prev ? &prev->adopt : nullptr, &next.adopt, &d); break;
++        case MBU_ANIM_USB_PLUG: mum_usb_frame(&in, q, prev ? &prev->usb : nullptr, &next.usb, &d); break;
++        case MBU_ANIM_BOOT_LOGO: mum_boot_frame(&in, q, prev ? &prev->boot : nullptr, &next.boot, &d); break;
++        case MBU_ANIM_UPDATE_SHINE: mum_upd_frame(&in, q, prev ? &prev->upd : nullptr, &next.upd, &d); break;
++        case MBU_ANIM_DONE_CHECK: mum_done_frame(&in, q, prev ? &prev->done : nullptr, &next.done, &d); break;
++        case MBU_ANIM_RESET_RING: mum_reset_frame(&in, q, prev ? &prev->reset : nullptr, &next.reset, &d); break;
++        case MBU_ANIM_DOTS: mum_dots_frame(&in, q, prev ? &prev->dots : nullptr, &next.dots, &d); break;
++        case MBU_ANIM_WAIT_DOTS: mum_dots_frame_at(&in, q, prev ? &prev->dots : nullptr, &next.dots, &d, MBU_WAIT_DOTS_Y); break;
++        default: break;
++    }
++    st->anim = next;
++    const bool first = !st->have;
++    st->have = true;
++    if (first) d.n = 0;   // the entry paints the whole screen once; the first frame adds nothing
++    if (d.full) invalidate(s, 0, 0, kW, kH);
++    for (int i = 0; i < d.n; i++) invalidate(s, d.r[i].x, d.r[i].y, d.r[i].w, d.r[i].h);
++    if (st->scr == MBU_SCR_CONNECT_COMPUTER && st->swapping) {   // the instruction fades between the variants (title and caption rows only)
++        invalidate(s, 0, 0, kW, MBU_TITLE_BAR_H);
++        invalidate(s, 0, MBU_CAP_Y - 14, kW, MBU_CAP_H + 14);
++        if (ms >= st->swap_t0 + MUM_SWAP_MS) st->swapping = false;
++    }
++    return d;
++}
++// Time passes: `ms` since the screen appeared. At most 15 calls a second (MUM_FRAME_MS); the dirty rectangles are invalidated.
++inline void tick(const Screen& s, uint32_t ms) { advance(s, ms); }
++
++// The arc a screen starts with.
++inline int initial_ring_deg(int scr, const Params& prm) { return scr == MBU_SCR_ADOPTING ? mbu_adopt_deg(prm.step) : 0; }
++
++// Build screen `scr` (MBU_SCR_*) in language `lang` (0 en, 1 es, 2 fr, 3 de, 4 pt, 5 it) on `parent`. Returns the root, the canvas, the QR object and the touch targets (all deleted with the root). The
++// first frame is the animation at 0 ms (or its still in quiet mode); the caller paints the screen once at entry and then calls tick.
++inline Screen build(lv_obj_t* parent, int scr, int lang, const Params& prm)
++{
++    Screen s = {};
++    if (scr < 0 || scr >= MBU_SCR_COUNT) return s;
++    s.root = lv_obj_create(parent);
++    style_root(s.root);
++    s.canvas = lv_obj_create(s.root);
++    lv_obj_remove_style_all(s.canvas);
++    lv_obj_remove_flag(s.canvas, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_remove_flag(s.canvas, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(s.canvas, kW, kH);
++    lv_obj_set_pos(s.canvas, 0, 0);
++    s.st = static_cast<State*>(lv_malloc(sizeof(State)));
++    if (s.st == nullptr) return s;
++    memset(s.st, 0, sizeof(State));
++    s.st->canvas = s.canvas;
++    s.st->scr = scr;
++    s.st->lang = (lang >= 0 && lang < MBU_LANGS) ? lang : 0;
++    s.st->pressed = -1;
++    s.st->prm = prm;
++    snprintf(s.st->join, sizeof(s.st->join), "%s", prm.join != nullptr ? prm.join : "");
++    snprintf(s.st->ssid, sizeof(s.st->ssid), "%s", prm.ssid != nullptr ? prm.ssid : "");
++    snprintf(s.st->name, sizeof(s.st->name), "%s", prm.name != nullptr ? prm.name : "");
++    for (int i = 0; i < 3; i++) snprintf(s.st->rows[i], sizeof(s.st->rows[i]), "%s", prm.rows[i] != nullptr ? prm.rows[i] : "");
++    s.st->prm.join = s.st->join;
++    s.st->prm.ssid = s.st->ssid;
++    s.st->prm.name = s.st->name;
++    s.st->step = prm.step < 0 ? 0 : (prm.step > MBU_ADOPT_LAST ? MBU_ADOPT_LAST : prm.step);
++    s.st->from_step = -1;
++    s.st->from_deg = initial_ring_deg(scr, prm);
++    s.st->finish = prm.finish;
++    s.st->qr_size = mbu_qr_size_for_len(static_cast<int>(strlen(s.st->join)));
++    lv_obj_add_event_cb(s.canvas, draw_cb, LV_EVENT_DRAW_MAIN, s.st);
++    lv_obj_add_event_cb(s.canvas, state_deleted, LV_EVENT_DELETE, s.st);
++    if (is_wifi(scr) && s.st->qr_size > 0) {
++        // LVGL's own QR: an object of exactly size x module-px pixels on the white square (the quiet zone of 4 modules is the square's margin)
++        const int m = mbu_qr_module_px(s.st->qr_size), side = s.st->qr_size * m, white = (s.st->qr_size + 8) * m;
++        s.qr = lv_qrcode_create(s.root);
++        lv_obj_remove_style_all(s.qr);
++        lv_qrcode_set_size(s.qr, side);
++        lv_qrcode_set_quiet_zone(s.qr, false);
++        lv_qrcode_set_dark_color(s.qr, lv_color_hex(kQrDark));
++        lv_qrcode_set_light_color(s.qr, lv_color_hex(kQrLight));
++        lv_qrcode_set_data(s.qr, s.st->join);
++        lv_obj_remove_flag(s.qr, LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_remove_flag(s.qr, LV_OBJ_FLAG_SCROLLABLE);
++        s.st->qr_box_x = kQrX + (kQrFrame - white) / 2 + 4 * m;
++        s.st->qr_box_y = kQrY + (kQrFrame - white) / 2 + 4 * m;
++        lv_obj_set_pos(s.qr, s.st->qr_box_x, s.st->qr_box_y);
++    }
++    Target t[kMaxHits];
++    s.n_hits = targets(scr, t);
++    for (int i = 0; i < s.n_hits; i++) {
++        s.hit[i] = lv_obj_create(s.root);
++        lv_obj_remove_style_all(s.hit[i]);
++        lv_obj_remove_flag(s.hit[i], LV_OBJ_FLAG_SCROLLABLE);
++        lv_obj_add_flag(s.hit[i], LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_set_size(s.hit[i], t[i].w, t[i].h);
++        lv_obj_set_pos(s.hit[i], t[i].x, t[i].y);
++    }
++    advance(s, 0);   // the frame at 0 ms (the still in quiet mode); the entry paints it with the rest of the screen
++    return s;
++}
++
++// The adopting step changed (0 to 3, or 4 for the end): the caption starts its fade and the ring eases to the step's arc (both move on tick). Step 4 draws the check, then the face screen. Steps 5 and
++// 6 (UX36d, the host closed the connection before its hello): 5 "Waiting for your computer to approve" (two 16 px rows), 6 "Check the dashboard" (30 s later); the ring eases to 66 percent, the dots keep
++// turning, no check. The firmware calls set_step(s, 5, ms) and later set_step(s, 6, ms).
++inline void set_step(const Screen& s, int step, uint32_t now_ms)
++{
++    State* st = s.st;
++    if (st == nullptr || st->scr != MBU_SCR_ADOPTING) return;
++    if (step < 0) step = 0;
++    if (step > MBU_ADOPT_LAST) step = MBU_ADOPT_LAST;
++    if (step == st->step) return;
++    st->from_step = st->step;
++    st->from_deg = st->anim.adopt.deg;
++    st->step = step;
++    st->step_t0 = now_ms;
++    advance(s, now_ms);
++}
++// The connect screen's variant changed (start to finish or back): the title and the instruction fade out and in over 400 ms (the plug keeps playing).
++inline void set_finish(const Screen& s, bool finish, uint32_t now_ms)
++{
++    State* st = s.st;
++    if (st == nullptr || st->scr != MBU_SCR_CONNECT_COMPUTER || st->finish == finish) return;
++    st->finish = finish;
++    st->prm.finish = finish;
++    st->swapping = !st->prm.quiet;
++    st->swap_t0 = now_ms;
++    st->t = now_ms;
++    invalidate(s, 0, 0, kW, MBU_TITLE_BAR_H);
++    invalidate(s, 0, MBU_CAP_Y - 14, kW, MBU_CAP_H + 14);
++}
++// The update screen's percent changed (0 to 100): the digits and the change of the fill repaint, nothing else.
++inline void set_percent(const Screen& s, int percent)
++{
++    State* st = s.st;
++    if (st == nullptr || st->scr != MBU_SCR_UPDATE) return;
++    st->prm.percent = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
++    advance(s, st->t);
++}
++// Quiet or night mode on or off: the still frame of every animation, or the loop from now. The animation's region repaints once.
++inline void set_quiet(const Screen& s, bool quiet, uint32_t now_ms)
++{
++    State* st = s.st;
++    if (st == nullptr || st->prm.quiet == quiet) return;
++    st->prm.quiet = quiet;
++    st->swapping = false;
++    st->have = false;
++    mum_rect_t reg[3];
++    const int n = mum_regions(MBU_SCREENS[st->scr].anim, reg);
++    advance(s, now_ms);
++    for (int i = 0; i < n; i++) invalidate(s, reg[i].x, reg[i].y, reg[i].w, reg[i].h);
++}
++// A touch target held down (index in the order of Screen::hit) or let go (-1): the pill or row repaints once in its pressed look.
++inline void set_pressed(const Screen& s, int target)
++{
++    State* st = s.st;
++    if (st == nullptr || st->pressed == target) return;
++    st->pressed = target;
++    Target t[kMaxHits];
++    const int n = targets(st->scr, t);
++    for (int i = 0; i < n; i++) invalidate(s, t[i].x - 2, t[i].y - 2, t[i].w + 4, t[i].h + 6);
++}
++
++}  // namespace mbui
++
++#endif

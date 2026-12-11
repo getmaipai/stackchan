@@ -1,0 +1,61 @@
+# Intent: Report a valid core dump left in flash at boot whatever the reset reason says (a bootloader rollback after a crash of a new image reads "software" and hid the crash), and tell self.version.get the build date and time (built) and the first nine hex characters of the image's ELF sha256 (elf), the same word a crash report calls sha.
+# Placement: unit (reset diagnostics and version).
+# Upstream: firmware/main/hal/maipai_crash.cc of SF200 and maipai_version.cc of U05 in this tree (MIT).
+# Check after a flash: crash_info shows reason DUMP with sha and pc when a dump is in flash, null when there is none; self.version.get shows built and elf.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_crash.cc b/firmware/main/hal/maipai_crash.cc
+--- a/firmware/main/hal/maipai_crash.cc
++++ b/firmware/main/hal/maipai_crash.cc
+@@ -30,7 +30,7 @@
+     case ESP_RST_TASK_WDT: return "TASK_WDT";
+     case ESP_RST_WDT: return "WDT";
+     case ESP_RST_BROWNOUT: return "BROWNOUT";
+-    default: return nullptr;
++    default: return "DUMP";   // patch SF218: any other reset reason (a bootloader rollback reads "software"): a valid core dump left in flash is still reported
+     }
+ }
+ }  // namespace
+@@ -39,7 +39,7 @@
+ void maipai_crash_collect()
+ {
+     const char* word = crash_word(esp_reset_reason());
+-    if (word == nullptr) return;   // a normal start: nothing to report
++    const bool dump_only = std::strcmp(word, "DUMP") == 0;
+     s_have = false;
+     s_json[0] = '\0';
+     bool done = false;
+@@ -67,6 +67,7 @@
+     // and a release image erases it after that report (patch SF11).
+ #endif
+     if (!done) {
++        if (dump_only) return;   // patch SF218: a normal start with no dump in flash: nothing to report
+         mcrash_build(s_json, sizeof(s_json), word, "", 0, 0, 0, 0, nullptr, 0, 0, nullptr);
+     }
+     s_have = s_json[0] != '\0';
+diff --git a/firmware/main/hal/maipai_version.cc b/firmware/main/hal/maipai_version.cc
+--- a/firmware/main/hal/maipai_version.cc
++++ b/firmware/main/hal/maipai_version.cc
+@@ -62,7 +62,7 @@
+     McpServer::GetInstance().AddTool(
+         "self.version.get",
+         "The firmware version, its release tag, whether the image can be trusted (installed by a signed update, or "
+-        "flashed by cable), the slot it runs from and the free memory. Answers {ok,version,tag,image,slot,"
++        "flashed by cable), the slot it runs from and the free memory. Answers {ok,version,tag,image,slot,built,elf,"
+         "internal_free,internal_min,internal_big,psram_free,psram_min,psram_big,uptime_s}.",
+         std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+             mv_info_t i;
+@@ -75,6 +75,13 @@
+             cJSON_AddStringToObject(root, "tag", tag);
+             cJSON_AddStringToObject(root, "image", mv_signature_word(&i));
+             cJSON_AddStringToObject(root, "slot", i.slot_known ? i.slot : "unknown");
++            cJSON_AddStringToObject(root, "built", i.built);   // patch SF218: the build date and time of the running image
++            {   // patch SF218: the first nine hex characters of the image's ELF sha256: the same word a crash report calls "sha"
++                const esp_app_desc_t* d = esp_app_get_description();
++                char elf[10] = "";
++                if (d != nullptr) snprintf(elf, sizeof(elf), "%02x%02x%02x%02x%x", d->app_elf_sha256[0], d->app_elf_sha256[1], d->app_elf_sha256[2], d->app_elf_sha256[3], d->app_elf_sha256[4] >> 4);
++                cJSON_AddStringToObject(root, "elf", elf);
++            }
+             cJSON_AddNumberToObject(root, "internal_free", i.internal_free);
+             cJSON_AddNumberToObject(root, "internal_min", i.internal_min);
+             cJSON_AddNumberToObject(root, "internal_big", i.internal_big);

@@ -1,0 +1,65 @@
+# Intent: The layer view's build-time check used a scratch buffer of 320 by 240 bytes for one sprite, but a real sprite is bigger (the props window over all poses is 250 by 213 pixels, 159,750 bytes; the Atlas glasses are 214 by 86), so every recipe with that window failed with "a sprite is larger than the check buffer" and the face stayed on the whole-frame image. The check now allocates a buffer of exactly the largest sprite (mkl_scratch_bytes) in PSRAM and frees it after the check.
+# Placement: unit (pure core maipai_kitlayer_core.h; device side maipai_kitface.cc).
+# Upstream: none (MaiPai own code).
+# Check after a flash: Atlas shows layers_built true, layers_on true at rest, layers_why ok and real layers_boxes in self.character.status; the log shows "layers built"; internal_big stays at or above 24,000 B.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitlayer_core.h b/firmware/main/hal/maipai_kitlayer_core.h
+--- a/firmware/main/hal/maipai_kitlayer_core.h
++++ b/firmware/main/hal/maipai_kitlayer_core.h
+@@ -185,9 +185,17 @@
+     return m;
+ }
+ 
++/* The scratch buffer mkl_diff_frame needs for these windows: the largest sprite (the props window over all poses can be 250 by 213 pixels, 160 KB, so no fixed size
++ * such as a 320 by 240 byte plane will do; patch SF228d). Never 0. */
++static inline unsigned mkl_scratch_bytes(const mkl_boxes_t* bx)
++{
++    const unsigned m = mkl_max_sprite_bytes(bx);
++    return m > 0 ? m : 4u;
++}
++
+ /* The check the unit runs before it trusts the layers for a frame: draws the whole frame into full, the background plus every sprite of that frame laid in
+  * stacking order into laid, and returns how many pixels differ (0: the layers are the frame), or -1 when a draw failed. A shelf drawn after a layer in the
+- * face (a hat over the mouth, cheeks under the mood marks) can overlap it; such a frame shows as the whole-frame picture. sprite is mkl_max_sprite_bytes bytes. */
++ * face (a hat over the mouth, cheeks under the mood marks) can overlap it; such a frame shows as the whole-frame picture. sprite is mkl_scratch_bytes bytes. */
+ static inline int mkl_diff_frame(const mpp_pack_t* pk, const mk_recipe_t* r, const mkl_boxes_t* bx, int frame, uint16_t* full, uint16_t* laid, void* sprite)
+ {
+     if (mk_render_frame_all(pk, r, frame, full) < 0 || mkl_render_bg(pk, r, laid) < 0) return -1;
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -633,7 +633,7 @@
+     const auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+     LayerSet* set = static_cast<LayerSet*>(heap_caps_calloc(1, sizeof(LayerSet), caps));
+     uint16_t* tmp_a = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps));       // scratch: the fit's pixels, then the checked frame laid over the background
+-    uint8_t* tmp_b = static_cast<uint8_t*>(heap_caps_malloc(320u * 240u, caps));         // scratch: the fit's alpha, then one sprite
++    uint8_t* tmp_b = static_cast<uint8_t*>(heap_caps_malloc(320u * 240u, caps));         // scratch: the fit alpha plane
+     uint16_t* full = nullptr;
+     bool full_owned = false;
+     bool ok = set != nullptr && tmp_a != nullptr && tmp_b != nullptr;
+@@ -695,17 +695,22 @@
+         if (full == nullptr) { ok = false; why = "the robot is low on large memory"; }
+     }
+     unsigned checked = 0, equal = 0;
++    void* sprite = nullptr;
+     for (int frame = 0; ok && frame < MK_ALL_FRAMES; ++frame) {
+         int idx[MKL_LAYERS];
+         if (!mkl_frame_layerable(frame) || (frame >= 12 && MEM_FRAMES[frame - 12].motion != 0) || !find_slots_in(set, frame, idx)) continue;
+         if (s_cancelled.load() || s_clear_requested.load()) { ok = false; why = "the face was cleared while the layers were checked"; break; }
+-        if (mkl_max_sprite_bytes(&set->boxes) > 320u * 240u) { ok = false; why = "a sprite is larger than the check buffer"; break; }
+-        const int diff = mkl_diff_frame(pk, r, &set->boxes, frame, full, tmp_a, tmp_b);
++        if (sprite == nullptr) {   // sized for the largest sprite of this recipe (SF228d: the props window alone can be 160 KB); PSRAM, freed after the check
++            sprite = heap_caps_malloc(mkl_scratch_bytes(&set->boxes), caps);
++            if (sprite == nullptr) { ok = false; why = "the robot is low on large memory"; break; }
++        }
++        const int diff = mkl_diff_frame(pk, r, &set->boxes, frame, full, tmp_a, sprite);
+         ++checked;
+         if (diff == 0) { set->ok_frames |= UINT64_C(1) << frame; ++equal; }
+         vTaskDelay(1);
+     }
+     if (ok && (set->ok_frames & 1) == 0) { ok = false; why = "the layers differ from the whole frame at rest"; }
++    if (sprite != nullptr) heap_caps_free(sprite);
+     if (full_owned && full != nullptr) heap_caps_free(full);
+     if (tmp_a != nullptr) heap_caps_free(tmp_a);
+     if (tmp_b != nullptr) heap_caps_free(tmp_b);

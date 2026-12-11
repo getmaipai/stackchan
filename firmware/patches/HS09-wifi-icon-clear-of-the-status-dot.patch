@@ -1,0 +1,27 @@
+# Intent: In the connecting and offline states the corner Wi-Fi icon no longer sits where the status dot (x 6 to 12) and its private-network ring (x 4 to 14) are drawn: it starts at x 22, 8 px right of the ring, and stays there whether the dot is shown or hidden, so nothing jumps when the state changes (owner, 2026-11-30: the Wi-Fi icon drew on top of the dot).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc (HS02)
+# Check after a flash: unplug the router; the orange (connecting) and then red crossed (offline) Wi-Fi icon sits to the right of the empty dot spot, never over it; when Wi-Fi returns the green dot appears at the far left.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+index fb132eb..4a0088e 100644
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -57,6 +57,7 @@ mhs_ev_t s_ev = {};  // patch HS02: what the wake, listen-end and speak events s
+ lv_obj_t* s_ring = nullptr;  // patch HS02: the thin ring round the corner indicator while the host link runs over the private network
+ int s_ring_on = 0, s_ring_hand = -1, s_ring_src = 0;
+ lv_obj_t *s_nw = nullptr, *s_nw_bars[3] = {}, *s_nw_slash = nullptr;  // patch HS02: the upper-left Wi-Fi icon (connecting, disconnected)
++constexpr int MB_NW_X = 22;  // patch HS09: the corner Wi-Fi icon starts 8 px right of the ring (the ring ends at x 14)
+ lv_point_precise_t s_nw_pts[2] = {{0, 6}, {6, 0}};
+ mhs_net_t s_net_logic = {};
+ int s_net_state = -1, s_net_hand = -1, s_net_bars_drawn = -1;
+@@ -393,7 +394,7 @@ void paint_net(int net, bool covered)
+     }
+     if (s_dot != nullptr) lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
+     if (s_nw == nullptr) {
+-        s_nw = box(lv_layer_top(), 6, MB_ROW_Y + (MB_ROW_H - 6) / 2, 6, 6, 0);
++        s_nw = box(lv_layer_top(), MB_NW_X, MB_ROW_Y + (MB_ROW_H - 6) / 2, 6, 6, 0);  // patch HS09: clear of the dot (x 6 to 12) and its ring (x 4 to 14), even while both are hidden
+         for (int k = 0; k < 3; k++) s_nw_bars[k] = box(s_nw, k * 2, 6 - (2 + k * 2), 2, 2 + k * 2, 0);
+         s_nw_slash = line(s_nw, s_nw_pts, 2, lv_color_make(0xFF, 0x4D, 0x4D), 2);
+     }

@@ -1,0 +1,364 @@
+# Intent: The Games page of the pager (self.page.show {"name":"games"}, the third main page) draws the same game cards as the Games wall (owner bug found on the bench: it was plain title and Best tiles). Each tile now has the game's own color (a quarter of its accent for the background, 70 percent for the border, as on the wall), its card at three quarters of the wall's size on the left, and the title and the Best line on the right; a game this build has no card for gets the gamepad. To keep one drawer for every games list, the card drawing moves into a new header, maipai_game_cards_draw.h (LVGL, header only, scaled by num/den), which the wall and the pager both call; the seven data packs (Color Memory, Mole Pop, Tic-Tac-Toe, Do It, Rock Paper Scissors, Ask the Orb, Dice and Coin), whose pictures were drawn by code in maipai_apps.cc, become cards of the same table, so every game has a card and no list can draw one without its picture. Applies on top of UX32 (the card table, the wall drawer). A test (host/tests/test_game_lists_have_cards.py) checks the table covers every registered game, that both list builders use the shared drawer and accent, and that no card in the goldens of either list is plain.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages.cc, maipai_apps.cc (ours); maipai_game_cards_core.h (UX32), maipai_game_cards_draw.h (new, ours)
+# Check after a flash: Quick settings, Games (the wall) and the third main page (Games): both show every game with its own picture and color, and the pager page scrolls to Maze.
+# Kconfig: none.
+# Memory cost: flash about 1.5 KB more (the seven packs as data, the drawer replaces the old code); internal RAM none beyond the objects on screen (the pager shows eight tiles of at most 12 shapes plus 3 objects each, freed with the page: about 3 KB at most while the page is open, against 46,000 B of median headroom).
+
+diff --git a/firmware/main/hal/maipai_game_cards_core.h b/firmware/main/hal/maipai_game_cards_core.h
+--- a/firmware/main/hal/maipai_game_cards_core.h
++++ b/firmware/main/hal/maipai_game_cards_core.h
+@@ -4,7 +4,7 @@
+  * The picture and the color of every game card on the Games wall (patch UX32). The wall (maipai_apps.cc) drew a picture for the seven data packs only and gave every other game a plain play triangle on
+  * gray, so the fourteen grid games looked blank. This table holds one card per game: an accent (the tile's color, 0xRRGGBB, per family as in docs/design/games-look.md section 2) and a short list of
+  * plain shapes in the 48 by 44 picture box: rectangles, discs, rings and lines, in six color roles the screen maps to its own palette. No bitmap, at most MGC_MAX_SHAPES shapes a card (each one is
+- * one LVGL object on the wall, four tiles at a time). A game that has no card here and none of the seven old pictures is a defect: host/tests/test_game_cards.py fails when any registered game lacks one.
++ * one LVGL object on the wall, four tiles at a time). A game that has no card here is a defect: host/tests/test_game_cards.py fails when any registered game lacks one.
+  * An installed pack the build has never heard of gets the gamepad card and the neutral gray accent. Pure C99: no LVGL, no heap, no clock.
+  */
+ #ifndef MAIPAI_GAME_CARDS_CORE_H
+@@ -92,6 +92,20 @@
+     /* Flying (tilt, patch UX31): a plane flying through an amber ring */
+     {"flying", 0x2F6FD8, MGC_TILT, 9, {MGC_O(MGC_AMBER, 20, 2, 27, 3), MGC_O(MGC_AMBER, 27, 9, 13, 2), MGC_R(MGC_TEXT, 4, 24, 26, 7, 3), MGC_L(MGC_TEXT, 14, 27, 6, 40, 4), MGC_L(MGC_TEXT, 14, 27, 6, 14, 4),
+                                        MGC_R(MGC_TEXT, 2, 20, 4, 8, 1), MGC_D(MGC_BLUE, 20, 25, 5), MGC_D(MGC_RED, 28, 26, 4), MGC_O(MGC_SURFACE, 3, 36, 8, 1)}},
++    /* The seven data packs (drawn by code in maipai_apps.cc before patch UX35). Accents are the wall's own. */
++    {"memory", 0x5B6CF0, MGC_REFLEX, 4, {MGC_R(MGC_RED, 0, 0, 23, 21, 6), MGC_R(MGC_GREEN, 25, 0, 23, 21, 6), MGC_R(MGC_BLUE, 0, 23, 23, 21, 6), MGC_R(MGC_AMBER, 25, 23, 23, 21, 6)}},
++    {"molepop", 0x46A83C, MGC_REFLEX, 6, {MGC_D(MGC_SURFACE, 13, 3, 22), MGC_D(MGC_TEXT, 18, 11, 4), MGC_D(MGC_TEXT, 27, 11, 4), MGC_R(MGC_RED, 21, 17, 6, 4, 2), MGC_R(MGC_GREEN, 0, 24, 48, 20, 10), MGC_R(MGC_SURFACE, 8, 36, 32, 4, 2)}},
++    {"tictactoe", 0x2FA8C8, MGC_BOARDS, 9, {MGC_L(MGC_TEXT, 16, 0, 16, 44, 3), MGC_L(MGC_TEXT, 31, 0, 31, 44, 3), MGC_L(MGC_TEXT, 0, 16, 48, 16, 3), MGC_L(MGC_TEXT, 0, 31, 48, 31, 3), MGC_L(MGC_RED, 3, 3, 12, 12, 3),
++                                           MGC_L(MGC_RED, 12, 3, 3, 12, 3), MGC_L(MGC_RED, 36, 33, 45, 42, 3), MGC_L(MGC_RED, 45, 33, 36, 42, 3), MGC_O(MGC_BLUE, 19, 19, 10, 3)}},
++    {"doit", 0x2F78F0, MGC_REFLEX, 4, {MGC_O(MGC_BLUE, 2, 0, 44, 3), MGC_L(MGC_TEXT, 12, 22, 36, 22, 5), MGC_L(MGC_TEXT, 26, 12, 37, 22, 5), MGC_L(MGC_TEXT, 26, 32, 37, 22, 5)}},
++    {"rps", 0xF09A32, MGC_TABLE, 11, {MGC_R(MGC_AMBER, 0, 18, 14, 14, 5), MGC_R(MGC_AMBER, 2, 30, 10, 6, 3), MGC_R(MGC_AMBER, 17, 24, 13, 10, 4), MGC_R(MGC_AMBER, 17, 8, 2, 18, 1), MGC_R(MGC_AMBER, 20, 8, 2, 18, 1),
++                                      MGC_R(MGC_AMBER, 23, 8, 2, 18, 1), MGC_R(MGC_AMBER, 26, 8, 2, 18, 1), MGC_L(MGC_TEXT, 36, 8, 46, 28, 3), MGC_L(MGC_TEXT, 46, 8, 36, 28, 3), MGC_O(MGC_AMBER, 33, 28, 8, 2),
++                                      MGC_O(MGC_AMBER, 41, 28, 7, 2)}},
++    {"askorb", 0x7A5AD8, MGC_TABLE, 7, {MGC_D(MGC_SURFACE, 2, 0, 44), MGC_D(MGC_TEXT, 14, 3, 20), MGC_O(MGC_SURFACE, 21, 6, 7, 2), MGC_O(MGC_SURFACE, 20, 12, 9, 2), MGC_L(MGC_TEXT, 24, 27, 34, 40, 2),
++                                           MGC_L(MGC_TEXT, 34, 40, 14, 40, 2), MGC_L(MGC_TEXT, 14, 40, 24, 27, 2)}},
++    {"dice", 0xD8505A, MGC_TABLE, 12, {MGC_D(MGC_AMBER, 15, 0, 18), MGC_O(MGC_SURFACE, 19, 4, 10, 2), MGC_R(MGC_TEXT, 0, 18, 24, 24, 5), MGC_D(MGC_SURFACE, 4, 22, 5), MGC_D(MGC_SURFACE, 10, 28, 5), MGC_D(MGC_SURFACE, 15, 34, 5),
++                                       MGC_R(MGC_TEXT, 24, 18, 24, 24, 5), MGC_D(MGC_SURFACE, 28, 22, 5), MGC_D(MGC_SURFACE, 38, 22, 5), MGC_D(MGC_SURFACE, 33, 28, 5), MGC_D(MGC_SURFACE, 28, 34, 5),
++                                       MGC_D(MGC_SURFACE, 38, 34, 5)}},
+     /* An installed pack this build knows nothing about: a gamepad */
+     {"pack", 0x8C96AA, MGC_REFLEX, 6, {MGC_R(MGC_TEXT, 2, 10, 44, 26, 12), MGC_R(MGC_SURFACE, 8, 21, 14, 4, 1), MGC_R(MGC_SURFACE, 13, 16, 4, 14, 1), MGC_D(MGC_RED, 29, 17, 6), MGC_D(MGC_GREEN, 36, 23, 6),
+                                        MGC_D(MGC_BLUE, 24, 24, 4)}},
+@@ -99,10 +113,7 @@
+ #define MGC_COUNT (sizeof(MGC_CARDS) / sizeof(MGC_CARDS[0]))
+ #define MGC_PACK_CARD (MGC_COUNT - 1)
+ 
+-/* The seven data packs are drawn by code in maipai_apps.cc (game_art); the table below only names them so a test can tell "has a picture" from "forgot". */
+-static const char* const MGC_OLD_ART[] = {"memory", "molepop", "tictactoe", "doit", "rps", "askorb", "dice"};
+-
+-/* The card of a game id, or NULL when the id is one of the seven old pictures or an unknown pack. */
++/* The card of a game id, or NULL for an id this build has no card for (an installed pack it has never heard of: the screen draws the gamepad). */
+ static inline const mgc_card_t* mgc_card(const char* id)
+ {
+     if (id == NULL) return NULL;
+@@ -112,20 +123,10 @@
+     return NULL;
+ }
+ 
+-/* The card the screen draws for an id without a card of its own and without an old picture: the gamepad. */
++/* The card the screen draws for an id without a card of its own: the gamepad. */
+ static inline const mgc_card_t* mgc_pack_card(void) { return &MGC_CARDS[MGC_PACK_CARD]; }
+ 
+-/* One of the seven pictures drawn by code? */
+-static inline int mgc_old_art(const char* id)
+-{
+-    if (id == NULL) return 0;
+-    for (unsigned i = 0; i < sizeof(MGC_OLD_ART) / sizeof(MGC_OLD_ART[0]); i++) {
+-        if (strcmp(MGC_OLD_ART[i], id) == 0) return 1;
+-    }
+-    return 0;
+-}
+-
+-/* The accent of a game with a card, or 0 for none (the caller keeps its own table for the old seven and the neutral gray for unknown packs). */
++/* The accent of a game with a card, or 0 for none (the neutral gray is the caller's for unknown packs). */
+ static inline uint32_t mgc_accent(const char* id)
+ {
+     const mgc_card_t* c = mgc_card(id);
+diff --git a/firmware/main/hal/maipai_apps.cc b/firmware/main/hal/maipai_apps.cc
+--- a/firmware/main/hal/maipai_apps.cc
++++ b/firmware/main/hal/maipai_apps.cc
+@@ -11,6 +11,7 @@
+ #include <cstdio>
+ #include <cstring>
+ #include <new>
++#include "maipai_game_cards_draw.h"  // patch UX35: the one card drawer every games list shares
+ #include "maipai_apps_core.h"
+ #include "maipai_face_core.h"
+ #include "maipai_screens.h"
+@@ -250,8 +251,8 @@
+ {
+     return shade(c, pct * night_pct() / 100);
+ }
+-lv_obj_t* disc(lv_obj_t* p, int x, int y, int d, lv_color_t c) { return box(p, x, y, d, d, c, LV_RADIUS_CIRCLE); }
+-lv_obj_t* hoop(lv_obj_t* p, int x, int y, int d, int bw, lv_color_t c)
++[[maybe_unused]] lv_obj_t* disc(lv_obj_t* p, int x, int y, int d, lv_color_t c) { return box(p, x, y, d, d, c, LV_RADIUS_CIRCLE); }
++[[maybe_unused]] lv_obj_t* hoop(lv_obj_t* p, int x, int y, int d, int bw, lv_color_t c)
+ {
+     lv_obj_t* o = box(p, x, y, d, d, c, LV_RADIUS_CIRCLE);
+     lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+@@ -270,105 +271,19 @@
+     return l;
+ }
+ 
+-// A card of the table (maipai_game_cards_core.h) drawn from rectangles, discs, rings and lines in the six color roles. An axis-aligned line is a thin rounded rectangle; a slanted one is an LVGL line
+-// whose points live in a small ring of static slots (an LVGL line keeps the pointer; four tiles show at once and a card has at most four slanted lines).
++// A card of the table (maipai_game_cards_core.h) drawn by the shared drawer (maipai_game_cards_draw.h), in the six color roles of this screen's palette.
+ void card_art(lv_obj_t* a, const mgc_card_t* c)
+ {
+     const lv_color_t col[MGC_ROLES] = {acc(maipai_ui_style::bad()), acc(maipai_ui_style::good()), acc(maipai_ui_style::accent()), acc(maipai_ui_style::warn()), acc(maipai_ui_style::text()),
+                                        acc(maipai_ui_style::surface())};
+-    static lv_point_precise_t pool[64][2];
+-    static int pool_n = 0;
+-    for (int i = 0; i < c->n; i++) {
+-        const mgc_shape_t& s = c->s[i];
+-        const lv_color_t k   = col[s.role < MGC_ROLES ? s.role : MGC_TEXT];
+-        switch (s.kind) {
+-            case MGC_RECT: box(a, s.p[0], s.p[1], s.p[2], s.p[3], k, s.p[4]); break;
+-            case MGC_DISC: disc(a, s.p[0], s.p[1], s.p[2], k); break;
+-            case MGC_RING: hoop(a, s.p[0], s.p[1], s.p[2], s.p[3], k); break;
+-            default: {
+-                const int w = s.p[4];
+-                if (s.p[0] == s.p[2]) {
+-                    box(a, s.p[0] - w / 2, s.p[1] < s.p[3] ? s.p[1] : s.p[3], w, s.p[1] < s.p[3] ? s.p[3] - s.p[1] : s.p[1] - s.p[3], k, w / 2);
+-                } else if (s.p[1] == s.p[3]) {
+-                    box(a, s.p[0] < s.p[2] ? s.p[0] : s.p[2], s.p[1] - w / 2, s.p[0] < s.p[2] ? s.p[2] - s.p[0] : s.p[0] - s.p[2], w, k, w / 2);
+-                } else {
+-                    if (pool_n >= 64) pool_n = 0;
+-                    pool[pool_n][0] = {s.p[0], s.p[1]};
+-                    pool[pool_n][1] = {s.p[2], s.p[3]};
+-                    stroke(a, pool[pool_n], 2, k, w);
+-                    pool_n++;
+-                }
+-            }
+-        }
+-    }
++    mgcd::draw(a, c, col);
+ }
+ 
+-// One game's picture in the 48 by 44 box `a` (bright colors are fixed per game; the night dim still applies).
++// One game's picture in the 48 by 44 box `a`: its card from the table, or the gamepad for an installed pack this build has no card for (patch UX35: the seven data packs are cards now too).
+ void game_art(lv_obj_t* a, const char* id, lv_color_t bg)
+ {
+-    if (strcmp(id, "memory") == 0) {  // its four colored quarters as a mini board
+-        box(a, 0, 0, 23, 21, acc(maipai_ui_style::bad()), 6);
+-        box(a, 25, 0, 23, 21, acc(maipai_ui_style::good()), 6);
+-        box(a, 0, 23, 23, 21, acc(maipai_ui_style::accent()), 6);
+-        box(a, 25, 23, 23, 21, acc(maipai_ui_style::warn()), 6);
+-    } else if (strcmp(id, "molepop") == 0) {  // a mound with the mole popping out
+-        disc(a, 13, 3, 22, acc(maipai_ui_style::surface()));
+-        disc(a, 18, 11, 4, acc(maipai_ui_style::surface()));
+-        disc(a, 27, 11, 4, acc(maipai_ui_style::surface()));
+-        box(a, 21, 17, 6, 4, acc(maipai_ui_style::bad()), 2);
+-        box(a, 0, 24, 48, 20, acc(maipai_ui_style::good()), 10);
+-        box(a, 8, 30, 32, 6, acc(maipai_ui_style::good()), 3);
+-    } else if (strcmp(id, "tictactoe") == 0) {  // a grid with an X and an O in two colors
+-        box(a, 15, 0, 3, 44, acc(maipai_ui_style::text()), 1);
+-        box(a, 30, 0, 3, 44, acc(maipai_ui_style::text()), 1);
+-        box(a, 0, 15, 48, 3, acc(maipai_ui_style::text()), 1);
+-        box(a, 0, 30, 48, 3, acc(maipai_ui_style::text()), 1);
+-        static const lv_point_precise_t x1[2] = {{3, 3}, {12, 12}}, x2[2] = {{12, 3}, {3, 12}}, x3[2] = {{36, 33}, {45, 42}}, x4[2] = {{45, 33}, {36, 42}};
+-        stroke(a, x1, 2, acc(maipai_ui_style::bad()), 3);
+-        stroke(a, x2, 2, acc(maipai_ui_style::bad()), 3);
+-        stroke(a, x3, 2, acc(maipai_ui_style::bad()), 3);
+-        stroke(a, x4, 2, acc(maipai_ui_style::bad()), 3);
+-        hoop(a, 19, 19, 10, 3, acc(maipai_ui_style::accent()));
+-    } else if (strcmp(id, "doit") == 0) {  // a pulse ring and a big arrow
+-        hoop(a, 2, 0, 44, 3, acc(maipai_ui_style::accent()));
+-        static const lv_point_precise_t sh[2] = {{12, 22}, {36, 22}}, hd[3] = {{26, 12}, {37, 22}, {26, 32}};
+-        stroke(a, sh, 2, acc(maipai_ui_style::text()), 5);
+-        stroke(a, hd, 3, acc(maipai_ui_style::text()), 5);
+-    } else if (strcmp(id, "rps") == 0) {  // a fist, an open hand and scissors side by side
+-        const lv_color_t sk = acc(maipai_ui_style::warn());
+-        box(a, 0, 18, 14, 14, sk, 5);
+-        box(a, 2, 30, 10, 6, sk, 3);
+-        box(a, 17, 24, 13, 10, sk, 4);
+-        for (int f = 0; f < 4; f++) box(a, 17 + f * 3, 8, 2, 18, sk, 1);
+-        static const lv_point_precise_t s1[2] = {{36, 8}, {46, 28}}, s2[2] = {{46, 8}, {36, 28}};
+-        stroke(a, s1, 2, acc(maipai_ui_style::text()), 3);
+-        stroke(a, s2, 2, acc(maipai_ui_style::text()), 3);
+-        hoop(a, 33, 28, 8, 2, sk);
+-        hoop(a, 41, 28, 7, 2, sk);
+-    } else if (strcmp(id, "askorb") == 0) {  // a dark ball with the white 8 circle and a triangle
+-        disc(a, 2, 0, 44, acc(maipai_ui_style::surface()));
+-        disc(a, 14, 3, 20, acc(maipai_ui_style::text()));
+-        lv_obj_t* n = text(a, "8", kBig, maipai_ui_style::bg());
+-        lv_obj_set_pos(n, 20, 5);
+-        static const lv_point_precise_t tri[4] = {{24, 27}, {34, 40}, {14, 40}, {24, 27}};
+-        stroke(a, tri, 4, acc(maipai_ui_style::text()), 2);
+-    } else if (strcmp(id, "dice") == 0) {  // two dice with pips and a coin
+-        disc(a, 15, 0, 18, acc(maipai_ui_style::warn()));
+-        hoop(a, 19, 4, 10, 2, acc(maipai_ui_style::warn()));
+-        box(a, 0, 18, 24, 24, acc(maipai_ui_style::text()), 5);
+-        disc(a, 4, 22, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 10, 28, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 15, 34, 5, acc(maipai_ui_style::surface()));
+-        box(a, 24, 18, 24, 24, acc(maipai_ui_style::text()), 5);
+-        disc(a, 28, 22, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 38, 22, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 33, 28, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 28, 34, 5, acc(maipai_ui_style::surface()));
+-        disc(a, 38, 34, 5, acc(maipai_ui_style::surface()));
+-    } else {  // patch UX32: the card of the game from the table (the grid games, the tilt games), or a gamepad for an installed pack this build does not know
+-        const mgc_card_t* c = mgc_card(id);
+-        card_art(a, c != nullptr ? c : mgc_pack_card());
+-    }
++    const mgc_card_t* c = mgc_card(id);
++    card_art(a, c != nullptr ? c : mgc_pack_card());
+     (void)bg;
+ }
+ 
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -17,6 +17,7 @@
+ #include "maipai_lock.h"
+ #include "maipai_apps.h"
+ #include "maipai_apps_core.h"
++#include "maipai_game_cards_draw.h"  // patch UX35: the games page draws the same card as the wall
+ #include "maipai_ui_style.h"  // the lock hint words (patch NX01)
+ #if CONFIG_MAIPAI_BANNER_ROW || defined(MAIPAI_HOST_RENDER)
+ #include "maipai_banner.h"
+@@ -684,24 +685,35 @@
+     for (int i = 0; i < total; i++) {
+         int x, y, w, h;
+         mpg_gscroll_tile(i, &x, &y, &w, &h);
+-        lv_obj_t* b = box(list, x, y, w, h, fg(16), 12, true);
+-        lv_obj_set_style_border_width(b, 1, 0);
+-        lv_obj_set_style_border_color(b, fg(40), 0);
+-        lv_obj_set_style_bg_color(b, fg(40), LV_STATE_PRESSED);
+-        lv_obj_set_flex_flow(b, LV_FLEX_FLOW_COLUMN);  // the lines are stacked and centered, so nothing overlaps whatever the language
+-        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+-        lv_obj_set_style_pad_all(b, 4, 0);
+-        lv_obj_set_style_pad_row(b, 0, 0);
+-        const char* gt = s_host->game_title(i);
+-        const bool long_name = text_w(gt, kBig) > w - 8;  // "Rock Paper Scissors": two 16 px lines and the best line under them, nothing is cut
+-        lv_obj_t* name = text(b, gt, long_name ? kSmall : kBig, fg(100));
++        // patch UX35: each tile has the game's own color (a quarter of its accent, as on the wall), its card at three quarters of the wall's size on the left, and the title and the best on the right
++        const char* gid      = s_host->game_id(i);
++        const lv_color_t ac  = lv_color_hex(mac_game_accent(gid));
++        const int night      = night_pct();
++        lv_obj_t* b = box(list, x, y, w, h, shade(ac, MAC_TILE_BG_PCT * night / 100), 12, true);
++        lv_obj_set_style_border_width(b, 2, 0);
++        lv_obj_set_style_border_color(b, shade(ac, MAC_TILE_BORDER_PCT * night / 100), 0);
++        lv_obj_set_style_bg_color(b, shade(ac, MAC_TILE_PRESSED_PCT * night / 100), LV_STATE_PRESSED);
++        const mgc_card_t* card = mgc_card(gid);
++        const lv_color_t roles[MGC_ROLES] = {shade(maipai_ui_style::bad(), night), shade(maipai_ui_style::good(), night), shade(maipai_ui_style::accent(), night),
++                                             shade(maipai_ui_style::warn(), night), shade(maipai_ui_style::text(), night), shade(maipai_ui_style::surface(), night)};
++        lv_obj_t* art = box(b, 5, 14, 36, 33, fg(0), 0);
++        lv_obj_set_style_bg_opa(art, LV_OPA_TRANSP, 0);
++        lv_obj_remove_flag(art, LV_OBJ_FLAG_CLICKABLE);
++        mgcd::draw(art, card != nullptr ? card : mgc_pack_card(), roles, 0, 0, 3, 4);
++        lv_obj_t* col = box(b, 44, 0, w - 48, h - 4, fg(0), 0);   // the words: stacked and centered in the space right of the card, so nothing overlaps whatever the language
++        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
++        lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
++        lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
++        lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
++        lv_obj_set_style_pad_row(col, 0, 0);
++        lv_obj_t* name = text(col, s_host->game_title(i), kSmall, fg(100));
+         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_set_width(name, w - 8);
++        lv_obj_set_width(name, w - 52);
+         lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
+         char best[24];
+         mpg_best_text(best, sizeof(best), s_host->game_best(i), es());
+-        lv_obj_t* bl = text(b, best, kSmall, fg(70));
+-        lv_obj_set_width(bl, w - 8);
++        lv_obj_t* bl = text(col, best, kSmall, fg(70));
++        lv_obj_set_width(bl, w - 52);
+         lv_obj_set_style_text_align(bl, LV_TEXT_ALIGN_CENTER, 0);
+         lv_obj_add_event_cb(b, on_game, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+     }
+diff --git a/firmware/main/hal/maipai_game_cards_draw.h b/firmware/main/hal/maipai_game_cards_draw.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_game_cards_draw.h
+@@ -0,0 +1,90 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Draws a game card (maipai_game_cards_core.h) with LVGL objects: the one drawer every games list shares, the Games wall (maipai_apps.cc) and the Games page of the pager (maipai_pages.cc),
++ * so no list can draw a game without its picture. The card is made of rectangles, discs, rings and lines in its 48 by 44 box; `num`/`den` scale it (the pager tile uses 3/4). An axis-aligned
++ * line is a thin rounded rectangle; a slanted one is an LVGL line whose two points live in a ring of 64 static slots (an LVGL line keeps the pointer; a screen shows at most eight cards at once
++ * and a card has at most four slanted lines). Header only, no heap; every object is a child of `parent` and goes away with it.
++ */
++#ifndef MAIPAI_GAME_CARDS_DRAW_H
++#define MAIPAI_GAME_CARDS_DRAW_H
++
++#include <lvgl.h>
++
++#include "maipai_game_cards_core.h"
++
++namespace mgcd {
++
++inline int sc(int v, int num, int den) { return (v * num + den / 2) / den; }
++inline int scmin1(int v, int num, int den)
++{
++    const int r = sc(v, num, den);
++    return r < 1 ? 1 : r;
++}
++
++inline lv_obj_t* part(lv_obj_t* p, int x, int y, int w, int h, lv_color_t c, int radius)
++{
++    lv_obj_t* o = lv_obj_create(p);
++    lv_obj_remove_style_all(o);
++    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_set_pos(o, x, y);
++    lv_obj_set_size(o, w, h);
++    lv_obj_set_style_radius(o, radius, 0);
++    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
++    lv_obj_set_style_bg_color(o, c, 0);
++    return o;
++}
++
++/* Draws `c` into `parent` with its origin at (ox, oy). roles: the six colors for MGC_RED to MGC_SURFACE, already shaded for the night mode by the caller. */
++inline void draw(lv_obj_t* parent, const mgc_card_t* c, const lv_color_t roles[MGC_ROLES], int ox = 0, int oy = 0, int num = 1, int den = 1)
++{
++    static lv_point_precise_t pool[64][2];
++    static int pool_n = 0;
++    for (int i = 0; i < c->n; i++) {
++        const mgc_shape_t& s = c->s[i];
++        const lv_color_t k   = roles[s.role < MGC_ROLES ? s.role : MGC_TEXT];
++        switch (s.kind) {
++            case MGC_RECT:
++                part(parent, ox + sc(s.p[0], num, den), oy + sc(s.p[1], num, den), scmin1(s.p[2], num, den), scmin1(s.p[3], num, den), k, sc(s.p[4], num, den));
++                break;
++            case MGC_DISC: {
++                const int d = scmin1(s.p[2], num, den);
++                part(parent, ox + sc(s.p[0], num, den), oy + sc(s.p[1], num, den), d, d, k, LV_RADIUS_CIRCLE);
++                break;
++            }
++            case MGC_RING: {
++                const int d = scmin1(s.p[2], num, den);
++                lv_obj_t* o = part(parent, ox + sc(s.p[0], num, den), oy + sc(s.p[1], num, den), d, d, k, LV_RADIUS_CIRCLE);
++                lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
++                lv_obj_set_style_border_width(o, scmin1(s.p[3], num, den), 0);
++                lv_obj_set_style_border_color(o, k, 0);
++                break;
++            }
++            default: {
++                const int w  = scmin1(s.p[4], num, den);
++                const int x1 = sc(s.p[0], num, den), y1 = sc(s.p[1], num, den), x2 = sc(s.p[2], num, den), y2 = sc(s.p[3], num, den);
++                if (s.p[0] == s.p[2]) {
++                    part(parent, ox + x1 - w / 2, oy + (y1 < y2 ? y1 : y2), w, y1 < y2 ? y2 - y1 : y1 - y2, k, w / 2);
++                } else if (s.p[1] == s.p[3]) {
++                    part(parent, ox + (x1 < x2 ? x1 : x2), oy + y1 - w / 2, x1 < x2 ? x2 - x1 : x1 - x2, w, k, w / 2);
++                } else {
++                    if (pool_n >= 64) pool_n = 0;
++                    pool[pool_n][0] = {static_cast<lv_value_precise_t>(ox + x1), static_cast<lv_value_precise_t>(oy + y1)};
++                    pool[pool_n][1] = {static_cast<lv_value_precise_t>(ox + x2), static_cast<lv_value_precise_t>(oy + y2)};
++                    lv_obj_t* l = lv_line_create(parent);
++                    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
++                    lv_line_set_points(l, pool[pool_n], 2);
++                    lv_obj_set_style_line_width(l, w, 0);
++                    lv_obj_set_style_line_color(l, k, 0);
++                    lv_obj_set_style_line_rounded(l, true, 0);
++                    pool_n++;
++                }
++            }
++        }
++    }
++}
++
++}  // namespace mgcd
++
++#endif

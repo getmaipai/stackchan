@@ -1,0 +1,81 @@
+# SF133: a rejected link proof stops the reconnect loop; self.version.get says link_proof too
+#
+# Intent: the host closes a connection whose proof it rejects (close code 1008), but the unit's socket layer does not give the unit the close code or reason, so it reconnected and sent the same proof every
+#   few seconds. The host now sends one text frame {"type":"proof_rejected"} (optionally "reason") just before it closes; the unit shows "The host did not accept this robot's pairing. Pair it again from the
+#   web app." and does not reconnect for 5 minutes (a restart clears the wait), still beating for the supervisor and watching for a stop. self.version.get also carries features.link_proof true when the unit
+#   holds the pairing key (the same word as the hello).
+# Placement: unit (body half); the host sends the frame (app track).
+# Upstream: xiaozhi-esp32/main/protocols/websocket_protocol.cc.
+# Check after a flash (nofont, paired): a host that rejects the proof sends proof_rejected and closes: the robot shows the line and stays off the link for 5 minutes (no reconnect lines in the console), then tries once again.
+# Kconfig: none.
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_version.cc b/firmware/main/hal/maipai_version.cc
+--- a/firmware/main/hal/maipai_version.cc
++++ b/firmware/main/hal/maipai_version.cc
+@@ -8,6 +8,7 @@
+ #if CONFIG_MAIPAI_VERSION
+ #include "maipai_version.h"
+ #include "maipai_image_kind_core.h"
++#include "maipai_linkpsk.h"
+ #include "maipai_updatehdr_core.h"
+ #include "maipai_super.h"
+ #include "maipai_heal.h"
+@@ -101,6 +102,16 @@ void maipai_version_register_tools()
+                     0));
+ #endif
+             }
++#if CONFIG_MAIPAI_LINK_PSK
++            {   // Patch SF133: the same feature word the hello announces: the unit holds the pairing key and sends the first-frame proof on every connection
++                uint8_t lk[32];
++                if (maipai_link_key_load(lk)) {
++                    cJSON* feats = cJSON_AddObjectToObject(root, "features");
++                    if (feats != nullptr) cJSON_AddBoolToObject(feats, "link_proof", true);
++                    memset(lk, 0, sizeof(lk));
++                }
++            }
++#endif
+             {   // Patch SF49: why the unit last restarted itself and what the supervisor did since boot
+                 int heal_count = 0;
+                 bool heal_hold = false;
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -26,6 +26,15 @@
+ #include <hal/maipai_tailnet.h>
+ #include <hal/maipai_super.h>
+ #include <hal/maipai_heal.h>
++#include <hal/maipai_banner.h>
++#include <hal/maipai_banner_core.h>
++#include <atomic>
++#include <esp_timer.h>
++
++// Patch SF133: the host said it rejected this unit's link proof (a text frame {"type":"proof_rejected"} just before it closes the socket: the unit cannot read a close code). The unit shows a plain
++// line and does not reconnect for 5 minutes, so it does not hammer the host with a proof that cannot pass; the owner pairs again (or the host policy changes) and a restart clears the wait.
++static std::atomic<int64_t> s_proof_rejected_until_us{0};
++static constexpr int64_t kProofRejectedWaitUs = 300LL * 1000 * 1000;
+ #include <hal/maipai_reconnect_core.h>
+ #include <esp_timer.h>
+ #include <esp_wifi.h>
+@@ -283,6 +292,10 @@ bool WebsocketProtocol::ConnectAudioChannel() {
+                     } else {
+                         ESP_LOGW(TAG, "Ignored a server hello that nobody was waiting for");
+                     }
++                } else if (strcmp(type->valuestring, "proof_rejected") == 0) {
++                    s_proof_rejected_until_us.store(esp_timer_get_time() + kProofRejectedWaitUs);
++                    maipai_banner_post("The host did not accept this robot's pairing. Pair it again from the web app.", MB_ICON_KEY, MB_PRIO_NOTICE, MB_TAG_NONE, 20000);
++                    ESP_LOGW(TAG, "The host rejected the link proof: waiting 5 minutes before the next try");
+                 } else {
+                     if (on_incoming_json_ != nullptr) {
+                         on_incoming_json_(root);
+@@ -402,6 +415,10 @@ void WebsocketProtocol::ReconnectTask(void* arg) {
+ 
+     while (!(xEventGroupGetBits(self->event_group_handle_) & WEBSOCKET_PROTOCOL_STOP_EVENT)) {
+         maipai_super_beat(self->supervisor_id_);  // patch SF49
++        if (esp_timer_get_time() < s_proof_rejected_until_us.load()) {   // patch SF133: the host rejected the link proof: wait, still beating for the supervisor and watching for a stop
++            vTaskDelay(pdMS_TO_TICKS(1000));
++            continue;
++        }
+         xEventGroupClearBits(self->event_group_handle_, WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT | WEBSOCKET_PROTOCOL_CONNECTED_EVENT);
+         attempt++;
+         const int64_t started_us = esp_timer_get_time();

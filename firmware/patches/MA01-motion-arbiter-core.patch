@@ -1,0 +1,153 @@
+# Intent: The motion arbiter rules as a pure core (foundation 10): nine sources in priority order, a higher priority takes the head at once and a lower one is refused busy, speak and idle only fill gaps, a hold that runs out or a release sends the safe center after 300 ms, the state gates (listening, open turn, speaking, carried, battery, servo rest, brownout, full quiet, night) with safe exempt only where the design says, per source budgets per minute, and a gate that closes stops a move under way. No device code yet: nothing calls it, so the robot behaves as before.
+# Placement: unit (pure rules; the robot's servo layer will call them in phase 3)
+# Upstream: none (new file)
+# Check after a flash: nothing runs yet; host/tests/firmware/marb_core_test.c passes on the PC.
+diff --git a/firmware/main/hal/maipai_marb_core.h b/firmware/main/hal/maipai_marb_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_marb_core.h
+@@ -0,0 +1,144 @@
++/* The motion arbiter as pure rules (patch MA01, foundation 10): who may move the head, in what order, under which gates, and
++ * how often. Plain C99, no clock of its own, no allocation. It decides; it never moves a servo. The device side asks
++ * marb_offer for every request and sends the result to the servo layer only on MV_MOVED or MV_SCALED. Yaw and pitch are tenths of a degree. */
++#ifndef MAIPAI_MARB_CORE_H
++#define MAIPAI_MARB_CORE_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++typedef enum { MSRC_SAFE = 0, MSRC_USER, MSRC_DANCE, MSRC_GAME, MSRC_SEEK, MSRC_PET, MSRC_GESTURE, MSRC_SPEAK, MSRC_IDLE, MSRC_COUNT } marb_src_t;
++typedef enum { MV_MOVED = 0, MV_SCALED, MV_HELD, MV_BUSY, MV_BUDGET, MV_GATED, MV_BAD } marb_verdict_t;
++
++#define MARB_G_LISTENING (1u << 0)   /* mic open: hold all, nothing exempt */
++#define MARB_G_OPEN_TURN (1u << 1)   /* wake to first reply audio: hold all */
++#define MARB_G_SPEAKING (1u << 2)    /* speaking with the mic closed: only user, dance, gesture, speak */
++#define MARB_G_CARRIED (1u << 3)     /* carried, on its side or upside down: hold all, safe included */
++#define MARB_G_BATTERY (1u << 4)     /* battery hold band: hold all but safe */
++#define MARB_G_SERVO_REST (1u << 5)  /* current or heat high: hold all but safe */
++#define MARB_G_BROWNOUT (1u << 6)    /* brownout at boot: user and safe only */
++#define MARB_G_FULL_QUIET (1u << 7)  /* full quiet: hold all, safe included */
++#define MARB_G_NIGHT (1u << 8)       /* quiet hours: idle and seek refused */
++
++#define MARB_HOLD_MAX_MS 60000u
++#define MARB_CENTER_DELAY_MS 300u
++#define MARB_WINDOW_MS 60000u
++#define MARB_CENTER_YAW 0
++#define MARB_CENTER_PITCH 450
++
++typedef struct {
++    uint8_t src;
++    int16_t yaw, pitch;
++    uint16_t speed;
++    uint16_t hold_ms;
++    uint8_t relative;
++} marb_req_t;
++
++typedef struct {
++    uint32_t gates;
++    uint8_t owner;            /* MSRC_COUNT when nobody holds the head */
++    uint32_t owner_until;
++    uint32_t center_at;       /* 0 or the time the safe center is sent */
++    uint16_t used[MSRC_COUNT];
++    uint32_t window_at[MSRC_COUNT];
++    uint32_t refused[MSRC_COUNT];
++    uint8_t last_why[MSRC_COUNT]; /* the verdict of the last refusal */
++} marb_t;
++
++/* Moves per minute; 0 means no budget. */
++static inline uint16_t marb_budget(uint8_t src)
++{
++    static const uint16_t kBudget[MSRC_COUNT] = {0, 40, 90, 30, 4, 60, 12, 0, 0};
++    return src < MSRC_COUNT ? kBudget[src] : 0;
++}
++
++static inline void marb_init(marb_t* a)
++{
++    *a = (marb_t){0};
++    a->owner = MSRC_COUNT;
++}
++
++/* True when the gates let this source move at all. */
++static inline bool marb_gate_allows(uint8_t src, uint32_t gates)
++{
++    if (gates & (MARB_G_CARRIED | MARB_G_FULL_QUIET | MARB_G_LISTENING | MARB_G_OPEN_TURN)) return false;
++    if (src == MSRC_SAFE) return true;
++    if (gates & (MARB_G_BATTERY | MARB_G_SERVO_REST)) return false;
++    if ((gates & MARB_G_BROWNOUT) && src != MSRC_USER) return false;
++    if ((gates & MARB_G_SPEAKING) && src != MSRC_USER && src != MSRC_DANCE && src != MSRC_GESTURE && src != MSRC_SPEAK) return false;
++    if ((gates & MARB_G_NIGHT) && (src == MSRC_IDLE || src == MSRC_SEEK)) return false;
++    return true;
++}
++
++static inline bool marb_owner_live(const marb_t* a, uint32_t now_ms)
++{
++    return a->owner < MSRC_COUNT && (int32_t)(a->owner_until - now_ms) > 0;
++}
++
++/* Decides one request; it does not move. MV_MOVED means the caller sends the request to the servo layer. */
++static inline marb_verdict_t marb_offer(marb_t* a, const marb_req_t* r, uint32_t now_ms)
++{
++    if (r->src >= MSRC_COUNT || r->pitch < 50 || r->pitch > 850 || r->yaw < -1280 || r->yaw > 1280) return MV_BAD;
++    const uint8_t s = r->src;
++    if (!marb_gate_allows(s, a->gates)) {
++        a->refused[s]++;
++        a->last_why[s] = MV_GATED;
++        return MV_GATED;
++    }
++    const bool live = marb_owner_live(a, now_ms);
++    if (live && a->owner != s && (s > a->owner || s == MSRC_SPEAK || s == MSRC_IDLE)) {
++        a->refused[s]++;
++        a->last_why[s] = MV_BUSY;
++        return MV_BUSY;
++    }
++    const uint16_t cap = marb_budget(s);
++    if (cap) {
++        if ((uint32_t)(now_ms - a->window_at[s]) >= MARB_WINDOW_MS) {
++            a->window_at[s] = now_ms;
++            a->used[s] = 0;
++        }
++        if (a->used[s] >= cap) {
++            a->refused[s]++;
++            a->last_why[s] = MV_BUDGET;
++            return MV_BUDGET;
++        }
++        a->used[s]++;
++    }
++    if (s != MSRC_SAFE) {
++        uint32_t hold = r->hold_ms > MARB_HOLD_MAX_MS ? MARB_HOLD_MAX_MS : r->hold_ms;
++        a->owner = s;
++        a->owner_until = now_ms + hold;
++        a->center_at = 0;
++    }
++    return MV_MOVED;
++}
++
++/* The owner is done: the safe center follows after 300 ms unless another source takes the head first. */
++static inline void marb_release(marb_t* a, uint8_t src, uint32_t now_ms)
++{
++    if (a->owner == src) {
++        a->owner = MSRC_COUNT;
++        a->center_at = now_ms + MARB_CENTER_DELAY_MS ? now_ms + MARB_CENTER_DELAY_MS : 1;
++    }
++}
++
++/* Call every servo step. Returns 0 (nothing), 1 (send *out now: the safe center) or 2 (a gate closed: stop the move at the
++ * current angle). A hold that ran out is a release. */
++static inline int marb_step(marb_t* a, uint32_t now_ms, uint32_t gates, marb_req_t* out)
++{
++    a->gates = gates;
++    if (a->owner < MSRC_COUNT && !marb_owner_live(a, now_ms)) {
++        marb_release(a, a->owner, now_ms);
++    }
++    if (a->owner < MSRC_COUNT && !marb_gate_allows(a->owner, gates)) {
++        return 2;
++    }
++    if (a->owner == MSRC_COUNT && a->center_at && (int32_t)(now_ms - a->center_at) >= 0 && marb_gate_allows(MSRC_SAFE, gates)) {
++        a->center_at = 0;
++        *out = (marb_req_t){MSRC_SAFE, MARB_CENTER_YAW, MARB_CENTER_PITCH, 300, 0, 0};
++        return 1;
++    }
++    return 0;
++}
++
++#endif

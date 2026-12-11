@@ -1,0 +1,158 @@
+# Intent: Play short table-defined emotion motions and cycle crying tear frames.
+# Placement: unit (kit face)
+# Upstream: the files of SF190 in this tree (MIT)
+# Check after a flash: show angry, laughing, and crying, then check that each motion ends at its base position.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -126,4 +126,19 @@
+     return 0;
+ }
+ 
++static inline void mkf_motion_offset(int kind, const int8_t* steps, int n, uint16_t ms, uint32_t elapsed_ms, int* dx, int* dy)
++{
++    *dx = 0; *dy = 0;
++    if (kind == 0 || steps == 0 || n <= 0 || ms == 0) return;
++    int at = (int)(elapsed_ms / ms);
++    if (at >= n) return;
++    if (kind == 1) *dx = steps[at];
++    else if (kind == 2) *dy = steps[at];
++}
++
++static inline int mkf_tear_frame(uint32_t elapsed_ms)
++{
++    return MEM_TEAR_FRAMES[(elapsed_ms / 250u) % 4u];
++}
++
+ #endif /* MAIPAI_KITFACE_CORE_H */
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -29,6 +29,7 @@
+ constexpr size_t kFrameBytes = 320u * 240u * 2u;
+ constexpr size_t kRleCapacity = RLE16_WORST_BYTES(320, 240);
+ constexpr uint32_t kTickMs = 100;
++constexpr uint32_t kMotionTickMs = 20;
+ const char* TAG = "MAIPAI-KITFACE";
+ std::atomic<uint8_t*> s_frames[MKF_FRAME_COUNT] = {};
+ std::atomic<size_t> s_frame_lengths[MKF_FRAME_COUNT] = {};
+@@ -47,6 +48,13 @@
+ std::atomic<int> s_emotion{0}, s_speaking{0}, s_listening{0}, s_thinking{0}, s_error{0};
+ std::atomic<int> s_named_frame{-1};
+ std::atomic<uint32_t> s_named_until{0};
++int s_motion_frame = -1;
++uint32_t s_motion_started = 0;
++std::atomic<uint32_t> s_motion_request{0};
++uint32_t s_motion_seen = 0;
++uint32_t s_cry_started = 0;
++bool s_cry_active = false;
++int s_motion_x = 0, s_motion_y = 0;
+ std::atomic<bool> s_clear_requested{false};
+ std::atomic<bool> s_cancelled{false};
+ uint16_t* s_canvas = nullptr;
+@@ -104,6 +112,9 @@
+     s_shown = -1;
+     s_shown_frame.store(-1);
+     s_hidden = true;
++    s_motion_frame = -1; s_motion_x = 0; s_motion_y = 0; s_cry_started = 0; s_cry_active = false;
++    if (s_image != nullptr) lv_obj_set_pos(s_image, 0, 0);
++    if (s_timer != nullptr) lv_timer_set_period(s_timer, kTickMs);
+     free_display();
+     set_parts_suppressed(false);
+ }
+@@ -196,6 +207,9 @@
+         s_hidden = hide;
+         if (hide) {
+             lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
++            s_motion_frame = -1; s_motion_x = 0; s_motion_y = 0; s_cry_active = false;
++            lv_obj_set_pos(s_image, 0, 0);
++            lv_timer_set_period(s_timer, kTickMs);
+             s_shown_frame.store(-1);
+             set_parts_suppressed(false);
+         } else {
+@@ -205,8 +219,52 @@
+         }
+     }
+     if (hide) return;
+-    const int frame = mkf_pick_available(force_active ? forced : mkf_choose(&state), ready);
+-    if (frame < 0 || frame == s_shown) return;
++    int wanted = force_active ? forced : mkf_choose(&state);
++    const bool crying = !force_active && wanted == mkf_frame_by_name("crying");
++    if (crying) {
++        if (!s_cry_active) s_cry_started = now;
++        wanted = mkf_tear_frame(now - s_cry_started);
++    } else {
++        s_cry_started = 0;
++    }
++    s_cry_active = crying;
++    const int frame = mkf_pick_available(wanted, ready);
++    if (frame < 0) return;
++    const uint32_t motion_request = s_motion_request.load();
++    if (motion_request != s_motion_seen) {
++        s_motion_seen = motion_request;
++        if (!force_active && frame == wanted && frame >= 12) {
++            const mem_frame_t* motion = &MEM_FRAMES[frame - 12];
++            if (motion->motion != 0) {
++                s_motion_frame = frame; s_motion_started = now; s_motion_x = 0; s_motion_y = 0;
++                lv_obj_set_pos(s_image, 0, 0);
++                lv_timer_set_period(s_timer, kMotionTickMs);
++            }
++        }
++    }
++    if (frame == s_shown) {
++        if (!force_active && s_motion_frame == frame) {
++            const mem_frame_t* motion = frame >= 12 ? &MEM_FRAMES[frame - 12] : nullptr;
++            if (motion != nullptr) {
++                int dx = 0, dy = 0;
++                mkf_motion_offset(motion->motion, motion->steps, motion->step_count, motion->step_ms, now - s_motion_started, &dx, &dy);
++                if (dx != s_motion_x || dy != s_motion_y) {
++                    s_motion_x = dx; s_motion_y = dy;
++                    lv_obj_set_pos(s_image, dx, dy);
++                }
++                if ((now - s_motion_started) >= (uint32_t)motion->step_count * motion->step_ms) {
++                    s_motion_frame = -1; s_motion_x = 0; s_motion_y = 0;
++                    lv_obj_set_pos(s_image, 0, 0);
++                    lv_timer_set_period(s_timer, kTickMs);
++                }
++            }
++        }
++        return;
++    }
++    s_motion_frame = -1; s_motion_x = 0; s_motion_y = 0;
++    lv_obj_set_pos(s_image, 0, 0);
++    lv_timer_set_period(s_timer, kTickMs);
++    s_motion_started = now;
+     uint8_t* blob = s_frames[frame].load();
+     const size_t length = s_frame_lengths[frame].load();
+     if (blob == nullptr || length == 0) return;
+@@ -225,6 +283,10 @@
+     s_display_index = next;
+     s_shown = frame;
+     s_shown_frame.store(frame);
++    if (!force_active && frame >= 12) {
++        const mem_frame_t* motion = &MEM_FRAMES[frame - 12];
++        if (motion->motion != 0) { s_motion_frame = frame; lv_timer_set_period(s_timer, kMotionTickMs); }
++    }
+     if (frame == MKF_BLINK && !force_active) s_blinks.fetch_add(1);
+     set_parts_suppressed(true);
+ }
+@@ -340,11 +402,12 @@
+ void maipai_kitface_show_named(const char* name, uint32_t hold_ms)
+ {
+     const int frame = mkf_frame_by_name(name);
+-    if (frame < 0 || hold_ms == 0) { s_named_frame.store(-1); return; }
++    if (frame < 0 || hold_ms == 0) { s_named_frame.store(-1); s_motion_request.fetch_add(1); return; }
+     s_named_until.store(now_ms() + hold_ms);
+     s_named_frame.store(frame);
+-}
+-void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); }
++    s_motion_request.fetch_add(1);
++}
++void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); s_motion_request.fetch_add(1); }
+ void maipai_kitface_set_speaking(bool on) { s_speaking.store(on ? 1 : 0); }
+ void maipai_kitface_set_listening(bool on) { s_listening.store(on ? 1 : 0); }
+ void maipai_kitface_set_thinking(bool on) { s_thinking.store(on ? 1 : 0); }
+

@@ -1,0 +1,296 @@
+# Intent: Development images (the developer update key built in) let the paired lab host read one camera picture in small pieces (self.camera.snap_begin, snap_piece, snap_end), so a session can see what the robot sees without asking for a look. Refused while a mute, vision-off or quiet look is on; the camera-on cue is shown first; the picture lives in PSRAM for at most 60 seconds and is never saved. Behind CONFIG_MAIPAI_DEV_LOOK, which only scripts/fw-build.sh sets with FW_DEV_PUBKEY: a release image has no tool and no buffer.
+# Placement: unit (development diagnostics only)
+# Upstream: main/hal/hal_mcp.cpp, main/hal/board/stackchan_camera.cc, main/Kconfig.projbuild; the frame comes from StackChanCamera::DetectGrab (patch FD02), whose compile guard also admits the dev option
+# Check after a flash: self.camera.snap_begin answers w 320, h 240, format rgb565le, bytes 153600, pieces 134 (or a plain refusal while privacy is on); the host joins the pieces into a picture of the room. The release build has no self.camera.snap_begin in tools/list.
+# Kconfig: MAIPAI_DEV_LOOK (default n).
+
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index 4ee5126..71d9383 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -392,6 +392,14 @@ config MAIPAI_DEV_LOGS
+         Dev builds only (set with the developer update key). Keeps the last 48 KB of log text in PSRAM and adds the tool
+         self.logs.read so the lab host can show the last lines without a cable. Off in every release: no ring, no tool, no memory.
+ 
++config MAIPAI_DEV_LOOK
++    bool "Development images: let the paired host read one camera picture (never in a release)"
++    default n
++    help
++        Dev builds only (set with the developer update key). Adds self.camera.snap_begin, snap_piece and snap_end: one
++        camera frame in small pieces for the lab host, refused while a privacy look is on, freed after 60 seconds. Off in
++        every release: no tool, no buffer.
++
+ config MAIPAI_DEV_TRIAL
+     bool "Development images: keep a wireless update only after the host answered (never in a release)"
+     default n
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+index 0f7ab5b..32d63e7 100644
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -55,7 +55,7 @@ int StackChanCamera::SeekGrab(uint8_t* gray)
+ }
+ 
+ // Patch FD02: the frame for the face detector (see the header). Same lock and the same two-read rule as SeekGrab. Experiment image only.
+-#if defined(CONFIG_MAIPAI_FACE_DETECT) && CONFIG_MAIPAI_FACE_DETECT
++#if (defined(CONFIG_MAIPAI_FACE_DETECT) && CONFIG_MAIPAI_FACE_DETECT) || (defined(CONFIG_MAIPAI_DEV_LOOK) && CONFIG_MAIPAI_DEV_LOOK)  // patch FM08: the dev camera snapshot reads its frame the same way
+ int StackChanCamera::DetectGrab(DetectSink sink, void* ctx)
+ {
+     if (maipai_vision_off()) {
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index f36c57c..669e382 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -38,6 +38,7 @@ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_se
+ #include "maipai_kit.h"
+ #include "maipai_capture.h"
+ #include "maipai_logring.h"
++#include "maipai_snap.h"
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
+ #include "maipai_listen.h"
+@@ -807,6 +808,9 @@ void Hal::xiaozhi_mcp_init()
+     // self.logs.read (patch FM07, development images only).
+     maipai_logring_register_tools();
+ 
++    // self.camera.snap_begin, snap_piece and snap_end (patch FM08, development images only).
++    maipai_snap_register_tools();
++
+     // self.tailnet.status and self.tailnet.set (patch TN01).
+     maipai_tailnet_register_tools();
+ 
+diff --git a/firmware/main/hal/maipai_snap.cc b/firmware/main/hal/maipai_snap.cc
+new file mode 100644
+index 0000000..f2511d6
+--- /dev/null
++++ b/firmware/main/hal/maipai_snap.cc
+@@ -0,0 +1,142 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_DEV_LOOK
++#include "maipai_snap.h"
++#include "maipai_snap_core.h"
++#include "maipai_privacy.h"
++#include "maipai_remote.h"
++#include "board/hal_bridge.h"
++#include "board/stackchan_camera.h"
++#include <mcp_server.h>
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <mbedtls/base64.h>
++#include <cstdio>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++namespace {
++uint8_t* s_snap = nullptr;
++int s_bytes = 0;
++esp_timer_handle_t s_expiry = nullptr;
++std::mutex s_mutex;
++
++void expire_snap(void*)
++{
++    std::lock_guard<std::mutex> lock(s_mutex);
++    heap_caps_free(s_snap);
++    s_snap = nullptr;
++    s_bytes = 0;
++}
++
++struct Sink {
++    uint8_t* dst = nullptr;
++    int w = 0, h = 0;
++};
++
++int sink_fn(void* ctx, const uint8_t* data, size_t len, int w, int h, int fmt)
++{
++    auto* s = static_cast<Sink*>(ctx);
++    if (msnap_bytes(w, h) > MSNAP_MAX_BYTES) return 1;
++    uint8_t* dst = static_cast<uint8_t*>(heap_caps_malloc(msnap_bytes(w, h), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    uint8_t* row = static_cast<uint8_t*>(heap_caps_malloc(static_cast<size_t>(w) * 3u, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (dst == nullptr || row == nullptr) {
++        heap_caps_free(dst);
++        heap_caps_free(row);
++        return 1;
++    }
++    const int rc = msnap_to_rgb565(data, len, w, h, fmt, dst, row);
++    heap_caps_free(row);
++    if (rc != 0) {
++        heap_caps_free(dst);
++        return 1;
++    }
++    s->dst = dst;
++    s->w = w;
++    s->h = h;
++    return 0;
++}
++
++std::string error_text(int code)
++{
++    return std::string("{\"ok\":false,\"error\":\"") + MSNAP_ERR_EN[code] + "\"}";
++}
++}  // namespace
++
++void maipai_snap_register_tools()
++{
++    auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.camera.snap_begin",
++        "Development images only. Take one camera picture for the paired host to read in pieces. Refused while a privacy look is on. Answers {ok,w,h,format,bytes,piece,pieces}.",
++        PropertyList({Property("source", kPropertyTypeString, std::string("")), Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("photo", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            if (maipai_privacy_bits() != 0) return error_text(MSNAP_E_PRIVACY);
++            StackChanCamera* cam = hal_bridge::board_get_camera();
++            if (cam == nullptr) return error_text(MSNAP_E_NO_PICTURE);
++            hal_bridge::monitor_cue_begin(1200);  // the camera-on cue is shown before every read, as for the face finder
++            Sink sink;
++            const int g = cam->DetectGrab(sink_fn, &sink);
++            if (g == 1) return error_text(MSNAP_E_BUSY);
++            if (g != 0 || sink.dst == nullptr) return error_text(MSNAP_E_NO_PICTURE);
++            const int bytes = msnap_bytes(sink.w, sink.h);
++            {
++                std::lock_guard<std::mutex> lock(s_mutex);
++                if (s_expiry == nullptr) {
++                    esp_timer_create_args_t args = {};
++                    args.callback = expire_snap;
++                    args.name = "snap_expiry";
++                    if (esp_timer_create(&args, &s_expiry) != ESP_OK) {
++                        heap_caps_free(sink.dst);
++                        return error_text(MSNAP_E_MEMORY);
++                    }
++                }
++                esp_timer_stop(s_expiry);
++                heap_caps_free(s_snap);
++                s_snap = sink.dst;
++                s_bytes = bytes;
++                if (esp_timer_start_once(s_expiry, 60000000) != ESP_OK) {
++                    heap_caps_free(s_snap);
++                    s_snap = nullptr;
++                    s_bytes = 0;
++                    return error_text(MSNAP_E_MEMORY);
++                }
++            }
++            char out[160];
++            std::snprintf(out, sizeof(out), "{\"ok\":true,\"w\":%d,\"h\":%d,\"format\":\"rgb565le\",\"bytes\":%d,\"piece\":%d,\"pieces\":%d}", sink.w, sink.h, bytes,
++                          MSNAP_PIECE, msnap_pieces(bytes));
++            return std::string(out);
++        });
++    mcp.AddTool("self.camera.snap_piece", "Development images only. Read one base64 piece of the active camera snapshot.",
++        PropertyList({Property("index", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            const int index = p["index"].value<int>();
++            std::lock_guard<std::mutex> lock(s_mutex);
++            if (s_snap == nullptr) return error_text(MSNAP_E_NO_SNAP);
++            if (!msnap_ok_index(index, s_bytes)) return error_text(MSNAP_E_INDEX);
++            char out[MSNAP_PIECE * 4 / 3 + 48];
++            const int prefix = std::snprintf(out, sizeof(out), "{\"ok\":true,\"index\":%d,\"b64\":\"", index);
++            if (prefix < 0 || static_cast<size_t>(prefix) >= sizeof(out)) return error_text(MSNAP_E_MEMORY);
++            size_t olen = 0;
++            if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(out + prefix), sizeof(out) - prefix - 2, &olen, s_snap + index * MSNAP_PIECE,
++                                      msnap_piece_len(index, s_bytes)) != 0)
++                return error_text(MSNAP_E_MEMORY);
++            out[prefix + olen] = '\"';
++            out[prefix + olen + 1] = '}';
++            out[prefix + olen + 2] = '\0';
++            return std::string(out);
++        });
++    mcp.AddTool("self.camera.snap_end", "Development images only. End and free the active camera snapshot.", PropertyList(), [](const PropertyList&) -> ReturnValue {
++        std::lock_guard<std::mutex> lock(s_mutex);
++        if (s_expiry != nullptr) esp_timer_stop(s_expiry);
++        heap_caps_free(s_snap);
++        s_snap = nullptr;
++        s_bytes = 0;
++        return std::string(R"({"ok":true})");
++    });
++}
++#endif
+diff --git a/firmware/main/hal/maipai_snap.h b/firmware/main/hal/maipai_snap.h
+new file mode 100644
+index 0000000..8ccacd8
+--- /dev/null
++++ b/firmware/main/hal/maipai_snap.h
+@@ -0,0 +1,16 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Development camera snapshot (patch FM08). Only in dev images (CONFIG_MAIPAI_DEV_LOOK, set with the developer update key). The paired host can read one
++ * camera frame in small pieces (the scheme of the screen capture), refused while a privacy look is on, never kept: it is freed after 60 seconds or at
++ * snap_end. A release image has no such tool.
++ */
++#pragma once
++
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_DEV_LOOK
++void maipai_snap_register_tools();
++#else
++inline void maipai_snap_register_tools() {}
++#endif
+diff --git a/firmware/main/hal/maipai_snap_core.h b/firmware/main/hal/maipai_snap_core.h
+new file mode 100644
+index 0000000..311ae49
+--- /dev/null
++++ b/firmware/main/hal/maipai_snap_core.h
+@@ -0,0 +1,60 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Development camera snapshot (patch FM08). Pure C99: the sizes of the piece scheme and the conversion of one camera frame
++ * (YUYV, UYVY, RGB565 little endian or gray) to the RGB565 little endian picture the host already reads for screen captures.
++ */
++#ifndef MAIPAI_SNAP_CORE_H
++#define MAIPAI_SNAP_CORE_H
++
++#include "maipai_facedet_core.h"
++
++#define MSNAP_PIECE 1152
++#define MSNAP_MAX_BYTES (1024 * 1024) /* a snapshot of at most 1 MB of RGB565 (a 640 by 400 picture) */
++
++#define MSNAP_E_NO_SNAP 0
++#define MSNAP_E_INDEX 1
++#define MSNAP_E_PRIVACY 2
++#define MSNAP_E_MEMORY 3
++#define MSNAP_E_BUSY 4
++#define MSNAP_E_NO_PICTURE 5
++#define MSNAP_E_COUNT 6
++
++static const char* const MSNAP_ERR_EN[MSNAP_E_COUNT] = {
++    "No camera snapshot is running. Start one with self.camera.snap_begin.",
++    "That snapshot piece is out of range. Choose an index from 0 to the pieces count that snap_begin gave.",
++    "The camera is not read while a mute, vision-off or quiet look is on. Turn it off and try again.",
++    "There is not enough memory for a camera snapshot. End the old snapshot and try again.",
++    "The camera is busy with a photo or the video stream. Try again in a moment.",
++    "The camera gave no picture. Check that vision is on and try again."};
++
++static inline int msnap_bytes(int w, int h) { return w * h * 2; }
++static inline int msnap_pieces(int bytes) { return (bytes + MSNAP_PIECE - 1) / MSNAP_PIECE; }
++static inline int msnap_ok_index(int index, int bytes) { return index >= 0 && index < msnap_pieces(bytes); }
++static inline int msnap_piece_len(int index, int bytes)
++{
++    if (!msnap_ok_index(index, bytes)) return 0;
++    {
++        const int left = bytes - index * MSNAP_PIECE;
++        return left < MSNAP_PIECE ? left : MSNAP_PIECE;
++    }
++}
++
++/* Convert a whole frame to RGB565 little endian into dst (w * h * 2 bytes). `row` is scratch for one row: w * 3 bytes. 0 ok, -1 bad input. */
++static inline int msnap_to_rgb565(const uint8_t* src, size_t len, int w, int h, int fmt, uint8_t* dst, uint8_t* row)
++{
++    int y, x;
++    if (dst == NULL || row == NULL || w <= 0 || h <= 0 || msnap_bytes(w, h) > MSNAP_MAX_BYTES) return -1;
++    for (y = 0; y < h; y++) {
++        if (fd_convert_rgb888(src, len, w, h, fmt, 0, y, w, 1, row, 0) != 0) return -1;
++        for (x = 0; x < w; x++) {
++            const uint8_t r = row[x * 3], g = row[x * 3 + 1], b = row[x * 3 + 2];
++            const uint16_t v = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
++            dst[((size_t)y * (size_t)w + (size_t)x) * 2u] = (uint8_t)(v & 0xff);
++            dst[((size_t)y * (size_t)w + (size_t)x) * 2u + 1u] = (uint8_t)(v >> 8);
++        }
++    }
++    return 0;
++}
++
++#endif

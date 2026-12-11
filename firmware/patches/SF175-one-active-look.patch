@@ -1,0 +1,223 @@
+# Intent: Only one look is active; while a picture or kit face shows, the stock eyes, mouth and decorations cannot be shown again by any caller such as a tap or shake; choosing a style clears the kit face and its saved recipe.
+# Placement: unit (picture faces, face kit, style)
+# Upstream: main/stackchan/avatar/skins/default, main/hal/maipai_picface.cc, maipai_kit.cc, maipai_face.cc of patches UXF01, H04, SF171, SF174 in this tree (MIT)
+# Check after a flash: with a kit face shown, tapping or shaking the robot keeps the kit face (no stock eyes or mouth appear); picking a style in Personalize switches to that style and forgets the kit face; after a restart the kit face returns only if no style was picked since.
+# Kconfig: none.
+
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.h b/firmware/main/stackchan/avatar/skins/default/default.h
+--- a/firmware/main/stackchan/avatar/skins/default/default.h
++++ b/firmware/main/stackchan/avatar/skins/default/default.h
+@@ -44,6 +44,7 @@
+     // The fixed decorations of the style (patch UXF01), drawn by one object that exists only while the style has any.
+     void drawExtras(lv_event_t* e);
+     void setExtrasHidden(bool hidden);
++    void setPartsSuppressed(bool suppressed);
+     // The low-battery look (patch X01): 0 none, 1 tired, 2 more droop. The emotion that shows it is Tired (the display picks it).
+     void setTiredLevel(int level);
+     // The gentle emotion tint (patch X01): on by default; off draws every emotion in the plain foreground colour.
+@@ -89,6 +90,7 @@
+     void setRotation(int rotation) override;
+     void setEmotion(const Emotion& emotion) override;
+     void setVisible(bool visible) override;
++    void setPictureHidden(bool hidden);
+     void setSize(int size) override;
+     // Vision off (patch 105): the eye stays shut whatever the emotion or the blink says; the stored weight stays real.
+     void setLowered(bool lowered);
+@@ -146,6 +148,7 @@
+     int _tired_level  = 0;
+     int _lid_cap      = 100;
+     bool _lowered     = false;
++    bool _picture_hidden = false;
+     bool _is_left_eye = false;
+     int _box          = 0;
+     // Fluid motion (patch H02): what is drawn now (_s*) and when it was last stepped.
+@@ -204,6 +207,7 @@
+     void setStyle(int style);
+     // While the thinking dots show, the mouth is not drawn (the dots take its place).
+     void setSuppressed(bool suppressed);
++    void setPictureHidden(bool hidden);
+     // Fluid motion (patch H02): the mouth opens and closes toward its weight, or toward the loudness of the unit's voice
+     // while it speaks.
+     void _update() override;
+@@ -224,6 +228,7 @@
+     int _px = 0x7fffffff, _py = 0x7fffffff;
+     bool _sealed     = false;
+     bool _suppressed = false;
++    bool _picture_hidden = false;   // patch SF175
+     int _style       = ML_STYLE_BIG_EYES;
+     int _emotion     = ML_NEUTRAL;
+     ml_mouth_t _cur;
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -193,6 +193,20 @@
+     lv_area_t a;
+     lv_obj_get_coords(_extras, &a);
+     ml_draw_shape_list(layer, sh, n, (a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2, shownColor(), secondaryColor);
++}
++
++void DefaultAvatar::setPartsSuppressed(bool suppressed)
++{
++    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.leftEye.get())) {
++        eye->setPictureHidden(suppressed);
++    }
++    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.rightEye.get())) {
++        eye->setPictureHidden(suppressed);
++    }
++    if (auto* mouth = dynamic_cast<DefaultMouth*>(_key_elements.mouth.get())) {
++        mouth->setPictureHidden(suppressed);
++    }
++    setExtrasHidden(suppressed);
+ }
+ 
+ void DefaultAvatar::setTiredLevel(int level)
+diff --git a/firmware/main/stackchan/avatar/skins/default/eyes.cpp b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/eyes.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/eyes.cpp
+@@ -517,12 +517,19 @@
+ 
+ void DefaultEyes::setVisible(bool visible)
+ {
++    if (_picture_hidden) visible = false;
+     Element::setVisible(visible);
+     _container->setHidden(!visible || _art_mode);
+     if (_art != nullptr && _art_mode) {
+         lv_obj_invalidate(_art);
+         lv_obj_invalidate(_brow);
+     }
++}
++
++void DefaultEyes::setPictureHidden(bool hidden)
++{
++    _picture_hidden = hidden;
++    setVisible(!hidden);
+ }
+ 
+ // The legacy size (-100 to 100) of the base skin is not used: a style gives the size.
+diff --git a/firmware/main/stackchan/avatar/skins/default/mouth.cpp b/firmware/main/stackchan/avatar/skins/default/mouth.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/mouth.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/mouth.cpp
+@@ -114,6 +114,13 @@
+     apply_visibility();
+ }
+ 
++// Patch SF175: while a picture or kit face shows, no caller can show the mouth again (a different reason from the thinking dots above).
++void DefaultMouth::setPictureHidden(bool hidden)
++{
++    _picture_hidden = hidden;
++    setVisible(!hidden);
++}
++
+ void DefaultMouth::setEmotion(const Emotion& emotion)
+ {
+     if (getIgnoreEmotion()) {
+@@ -183,6 +190,7 @@
+ 
+ void DefaultMouth::setVisible(bool visible)
+ {
++    if (_picture_hidden) visible = false;
+     Element::setVisible(visible);
+     apply_visibility();
+ }
+diff --git a/firmware/main/hal/maipai_picface.cc b/firmware/main/hal/maipai_picface.cc
+--- a/firmware/main/hal/maipai_picface.cc
++++ b/firmware/main/hal/maipai_picface.cc
+@@ -160,10 +160,7 @@
+     if (face == nullptr) {
+         return;
+     }
+-    face->leftEye().setVisible(visible);
+-    face->rightEye().setVisible(visible);
+-    face->mouth().setVisible(visible);
+-    face->setExtrasHidden(!visible);
++    face->setPartsSuppressed(!visible);
+ }
+ 
+ void teardown_ui()  // LVGL lock held
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -181,7 +181,25 @@
+     vTaskDelete(nullptr);
+ }
+ 
++void clear_kit_face()
++{
++    if (s_state != kReady && !s_saved) {
++        return;
++    }
++    const char* why = "";
++    maipai_picface_apply_look(nullptr, 0, &why);
++    s_state = kIdle;
++    s_error[0] = '\0';
++    s_saved = false;
++    Application::GetInstance().Schedule([]() { Settings st("mp_char", true); st.EraseAll(); });
++}
++
+ }  // namespace
++
++void maipai_kit_style_chosen()
++{
++    clear_kit_face();
++}
+ 
+ void maipai_kit_register_tools()
+ {
+@@ -255,16 +273,12 @@
+                     return std::string(out);
+                 });
+     mcp.AddTool("self.character.clear", "Go back to the drawn face and forget the saved character. Answers {ok}.", PropertyList(), [](const PropertyList&) -> ReturnValue {
+-        const char* why = "";
+-        maipai_picface_apply_look(nullptr, 0, &why);
+-        s_state = kIdle;
+-        s_error[0] = '\0';
+-        s_saved = false;
+-        Application::GetInstance().Schedule([]() { Settings st("mp_char", true); st.EraseAll(); });
++        clear_kit_face();
+         return std::string(R"({"ok":true})");
+     });
+ }
+ 
+ #else
+ void maipai_kit_register_tools() {}
++void maipai_kit_style_chosen() {}
+ #endif
+diff --git a/firmware/main/hal/maipai_kit.h b/firmware/main/hal/maipai_kit.h
+--- a/firmware/main/hal/maipai_kit.h
++++ b/firmware/main/hal/maipai_kit.h
+@@ -7,3 +7,4 @@
+ #pragma once
+ 
+ void maipai_kit_register_tools();
++void maipai_kit_style_chosen();
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -7,6 +7,7 @@
+ #if CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_face.h"
+ #include "maipai_style_assets.h"
++#include "maipai_kit.h"
+ #include "device_events.h"
+ #include <application.h>
+ #include "maipai_lang.h"
+@@ -796,6 +797,7 @@
+     if (next.style == style) {
+         return true;
+     }
++    maipai_kit_style_chosen();
+     next.style = static_cast<uint8_t>(style);
+     {
+         std::lock_guard<std::mutex> lock(s_mutex);
+@@ -879,7 +881,10 @@
+                         s_cfg = next;
+                     }
+                     save(next);
+-                    if (!style_name.empty()) maipai_style_assets_choose(style_name.c_str());
++                    if (!style_name.empty()) {
++                        maipai_style_assets_choose(style_name.c_str());
++                        maipai_kit_style_chosen();
++                    }
+                     {
+                         LvglLockGuard lock;
+                         apply(current_face(), next);

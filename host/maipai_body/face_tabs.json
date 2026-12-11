@@ -1,0 +1,182 @@
+{
+  "about": "Which face belongs to which tab on the Face page. A tab is just an entry here: id, label, pack name and the face ids it holds. A face in no list is in the first tab. Each tab is its own small face pack on the robot; a tab with no faces is not shown. See docs/design/face-tabs-and-packs-2026-12-01.md.",
+  "tabs": [
+    {
+      "id": "classic",
+      "label": "Classic",
+      "pack": "classic",
+      "faces": []
+    },
+    {
+      "id": "icons",
+      "label": "Icons",
+      "pack": "icons",
+      "faces": [
+        "cracked-bot",
+        "gold-droid",
+        "sky-cutie",
+        "night-glare",
+        "wise-elder",
+        "spark-cheeks",
+        "star-eyes",
+        "handlebar",
+        "swamp-pal",
+        "moon-alien",
+        "ember-newt",
+        "mask-hero"
+      ]
+    },
+    {
+      "id": "kawaii",
+      "label": "Kawaii",
+      "pack": "kawaii",
+      "faces": [
+        "mochi",
+        "bun",
+        "peach",
+        "pudding",
+        "sprinkle",
+        "bubble",
+        "cotton",
+        "mallow",
+        "dumpling",
+        "jelly",
+        "sunny",
+        "boba"
+      ]
+    },
+    {
+      "id": "cartoon",
+      "label": "Cartoon",
+      "pack": "cartoon",
+      "faces": [
+        "goofball",
+        "grump",
+        "sneaky",
+        "dizzy",
+        "startled",
+        "silly",
+        "tough",
+        "professor",
+        "sleepyhead",
+        "hothead",
+        "bubblegum",
+        "blockhead"
+      ]
+    },
+    {
+      "id": "animals",
+      "label": "Animals",
+      "pack": "animals",
+      "faces": [
+        "kitty",
+        "pup",
+        "bunny",
+        "piggy",
+        "froggy",
+        "owl",
+        "bear",
+        "fox",
+        "panda",
+        "monkey",
+        "chick",
+        "gator"
+      ]
+    },
+    {
+      "id": "anime",
+      "label": "Anime",
+      "pack": "anime",
+      "faces": [
+        "hero",
+        "rival",
+        "tsun",
+        "genki",
+        "shy",
+        "ninja",
+        "mage",
+        "brawler",
+        "idol",
+        "sensei",
+        "chibi",
+        "dazed"
+      ]
+    },
+    {
+      "id": "tech",
+      "label": "Tech",
+      "pack": "tech",
+      "faces": [
+        "circuit",
+        "pixel",
+        "servo",
+        "scanner",
+        "glitch",
+        "cyber",
+        "retro",
+        "nanny",
+        "drone",
+        "calc",
+        "laser",
+        "oldtv"
+      ]
+    },
+    {
+      "id": "monsters",
+      "label": "Monsters",
+      "pack": "monsters",
+      "faces": [
+        "fuzz",
+        "chomp",
+        "blob",
+        "ghoul",
+        "imp",
+        "cyclops",
+        "slime",
+        "grimlin",
+        "yeti",
+        "kraken",
+        "gloomy",
+        "mummy"
+      ]
+    },
+    {
+      "id": "romance",
+      "label": "Romance",
+      "pack": "romance",
+      "faces": [
+        "rose",
+        "charmer",
+        "sweetheart",
+        "poet",
+        "gentleman",
+        "swoon",
+        "sunset",
+        "moonlit",
+        "garden",
+        "velvet",
+        "tender",
+        "cupid"
+      ]
+    },
+    {
+      "id": "seasons",
+      "label": "Seasons",
+      "pack": "seasons",
+      "faces": [
+        "spring-bud",
+        "blossom",
+        "rainy",
+        "sunbeam",
+        "beach",
+        "firefly",
+        "harvest",
+        "acorn",
+        "scarecrow",
+        "snowy",
+        "frosty",
+        "cozy"
+      ]
+    }
+  ]
+}

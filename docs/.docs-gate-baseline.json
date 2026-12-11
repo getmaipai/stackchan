@@ -1,0 +1,102 @@
+{
+  "docs/user/about.md": [
+    "user-jargon",
+    "user-wording"
+  ],
+  "docs/user/camera.md": [
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/choose-a-brain.md": [
+    "user-wording",
+    "user-length"
+  ],
+  "docs/user/compare.md": [
+    "user-wording"
+  ],
+  "docs/user/faq.md": [
+    "user-jargon",
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/games-and-pet.md": [
+    "user-wording"
+  ],
+  "docs/user/getting-started.md": [
+    "user-length"
+  ],
+  "docs/user/hardware-and-models.md": [
+    "user-wording"
+  ],
+  "docs/user/home-assistant.md": [
+    "user-wording"
+  ],
+  "docs/user/languages.md": [
+    "summary-long"
+  ],
+  "docs/user/lights-and-sounds.md": [
+    "user-wording"
+  ],
+  "docs/user/local-stack.md": [
+    "user-jargon"
+  ],
+  "docs/user/local-vs-home.md": [
+    "user-wording"
+  ],
+  "docs/user/moves-and-moods.md": [
+    "summary-missing"
+  ],
+  "docs/user/mute-and-camera-off.md": [
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/offline-lines.md": [
+    "user-wording"
+  ],
+  "docs/user/personalize.md": [
+    "user-length"
+  ],
+  "docs/user/privacy.md": [
+    "user-wording",
+    "summary-long",
+    "user-length"
+  ],
+  "docs/user/release-notes.md": [
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/run-as-a-service.md": [
+    "user-wording"
+  ],
+  "docs/user/security.md": [
+    "user-wording"
+  ],
+  "docs/user/settings.md": [
+    "user-wording"
+  ],
+  "docs/user/timers-and-alarms.md": [
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/try-the-virtual-robot.md": [
+    "summary-missing"
+  ],
+  "docs/user/updates.md": [
+    "user-wording",
+    "summary-missing"
+  ],
+  "docs/user/use-it-anywhere.md": [
+    "user-wording",
+    "user-length"
+  ],
+  "docs/user/voice.md": [
+    "summary-missing",
+    "user-length"
+  ],
+  "docs/user/watch-and-alerts.md": [
+    "summary-missing"
+  ],
+  "docs/user/watch-the-room.md": [
+    "summary-missing"
+  ]
+}

@@ -1,0 +1,72 @@
+# Intent: The Adopting screen is drawn as early as the first screen: when the robot boots with an adoption in progress (mp_prov/adopting = 1) the ring is built at once after the display exists and pushed to the panel, with the log line "first frame at tick N ms, screen=adopting", instead of waiting for the first 500 ms timer tick. The Wi-Fi screen cannot be early: it needs the radio (hotspot) and appears only when an adopted robot's join fails. Also: the record applier opens the mp_prov namespace read-only first, so a robot with no record no longer creates it on every fresh boot.
+# Placement: unit (first-run; one early-draw path for the setup screens)
+# Upstream: maipai_setupqr.cc of SF152 and maipai_provision.cc of SF139 to SF143 in this tree (MIT)
+# Check after a flash: an image with an applied record and the adopting mark boots to the ring with a log line "first frame at tick N ms, screen=adopting" about as early as the USB screen; a fresh robot's NVS has no mp_prov namespace.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -91,6 +91,8 @@ void on_timer(lv_timer_t*)  // LVGL lock held
+     }
+ }
+ 
++void adopt_show();  // below
++
+ void adopt_hide()  // LVGL lock held
+ {
+     if (s_adopt) lv_obj_delete(s_adopt);
+@@ -103,6 +105,15 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held, every 500 ms
+     if (s_since == 0) s_since = lv_tick_get();
+     const bool want = s_adopting.load() && lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode() && s_root == nullptr;
+     if (want && !s_adopt) {
++        adopt_show();
++    } else if (!want && s_adopt) {
++        adopt_hide();
++    }
++}
++
++void adopt_show()  // LVGL lock held
++{
++    {
+         s_lang = language();
+         s_adopt = panel(0, 0, 320, 240);
+         lv_obj_t* ring = lv_spinner_create(s_adopt);  // gentle: a quarter arc, one turn in 2 seconds
+@@ -116,8 +127,6 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held, every 500 ms
+         lv_obj_t* l = label(s_adopt, msq_text(s_lang, 3), &lv_font_montserrat_20, 300);
+         lv_obj_align(l, LV_ALIGN_CENTER, 0, 60);
+         ESP_LOGW(kTag, "Adopting screen shown");
+-    } else if (!want && s_adopt) {
+-        adopt_hide();
+     }
+ }
+ }  // namespace
+@@ -223,6 +232,11 @@ extern "C" void maipai_adopting_start(void)
+         return;
+     }
+     s_adopt_timer = lv_timer_create(on_adopt_timer, 500, nullptr);
++    if (!WifiManager::GetInstance().IsConfigMode()) {  // draw it now, like the first screen, not at the first timer tick
++        adopt_show();
++        lv_refr_now(nullptr);
++        ESP_LOGW(kTag, "first frame at tick %u ms, screen=adopting", static_cast<unsigned>(esp_timer_get_time() / 1000));
++    }
+     lvgl_port_unlock();
+ }
+ 
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -33,7 +33,12 @@ void get_str(nvs_handle_t h, const char* key, char* out, size_t cap)
+ extern "C" void maipai_provision_apply(void)
+ {
+     nvs_handle_t h;
+-    if (nvs_open(MPV_NS, NVS_READWRITE, &h) != ESP_OK) return;  // no record: the normal first run
++    {  // read-only first: a robot with no record must not create the namespace (no flash write on a fresh boot)
++        nvs_handle_t ro;
++        if (nvs_open(MPV_NS, NVS_READONLY, &ro) != ESP_OK) return;  // no record: the normal first run
++        nvs_close(ro);
++    }
++    if (nvs_open(MPV_NS, NVS_READWRITE, &h) != ESP_OK) return;
+     mpv_rec_t* r = new (std::nothrow) mpv_rec_t;
+     if (!r) {
+         nvs_close(h);

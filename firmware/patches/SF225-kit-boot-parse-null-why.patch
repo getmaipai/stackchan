@@ -1,0 +1,19 @@
+# Intent: SF213's boot first-frame hash parsed the saved recipe with mk_parse_recipe(..., nullptr); that function always writes its reason through the last pointer, so a robot with a saved recipe panicked at every second boot (StoreProhibited at maipai_kit_core.h:96, task main, found by the SF200 crash report on build 12240). The caller now passes a real pointer.
+# Placement: unit (kit boot).
+# Upstream: firmware/main/hal/maipai_kit.cc of SF213 in this tree (MIT).
+# Check after a flash: with a saved recipe a restart reaches the kit face with no crash (crash_info null) and shows the recipe's first frame.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -139,7 +139,8 @@
+ 
+ bool parse_saved_fields(const std::string& ids, const std::string& pal, mk_recipe_t* recipe, char out_ids[96], char out_pal[160])
+ {
+-    if (ids.empty() || pal.empty() || ids.size() >= 96 || pal.size() >= 160 || mk_parse_recipe(ids.c_str(), pal.c_str(), recipe, nullptr) != 0) return false;
++    const char* why = "";   // patch SF225: mk_parse_recipe always writes its reason, so it must never get a null pointer (SF213 passed nullptr: a StoreProhibited panic at boot with a saved recipe)
++    if (ids.empty() || pal.empty() || ids.size() >= 96 || pal.size() >= 160 || mk_parse_recipe(ids.c_str(), pal.c_str(), recipe, &why) != 0) return false;
+     format_recipe(*recipe, out_ids, out_pal);
+     return out_ids[0] != '\0' && out_pal[0] != '\0';
+ }

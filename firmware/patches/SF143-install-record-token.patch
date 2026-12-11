@@ -1,0 +1,64 @@
+# Intent: The provisioning record gains the pairing token the host issued (key token, letters, digits, - _ and ., at most 131 characters): applied to websocket/token with the other connection settings and erased from the record after applying. With SF142 the record now carries every value a cable install needs to pre-pair a robot: link key K (mp_link/k, so the proof works from the first connection), pairing token, host address, route, name, language, face words, Wi-Fi and the travel key. Not carried, and why: voice speed and pitch (the robot has no such setting; the voice is made by the host) and the face recipe asset (a signed asset in the asset store; the host installs it over the paired link with the existing asset install, which needs no new firmware).
+# Placement: unit (first-run; one record shared with the host-side installer)
+# Upstream: portal/maipai_prov_core.h and maipai_provision.cc of SF139 and SF142 (MIT)
+# Check after a flash: a record with token: websocket/token holds it after boot and mp_prov holds no token afterwards.
+# Kconfig: none.
+
+diff --git a/firmware/portal/maipai_prov_core.h b/firmware/portal/maipai_prov_core.h
+--- a/firmware/portal/maipai_prov_core.h
++++ b/firmware/portal/maipai_prov_core.h
+@@ -41,6 +41,7 @@ typedef struct {
+     char face_style[24];                  /* keys "face_style", "face_color", "face_bg": the face, as the face settings accept them */
+     char face_color[16];
+     char face_bg[16];
++    char token[132];                      /* key "token": the pairing token the host issued (saved as websocket/token), optional */
+ } mpv_rec_t;
+ 
+ enum { MPV_OK = 0, MPV_NONE, MPV_DONE, MPV_BAD };
+@@ -116,6 +117,11 @@ static inline int mpv_check(const mpv_rec_t* r, char* host_url, size_t host_cap,
+         MPV_FAIL("Setup record brain route %d is not 0 to 3 (0 Home, 1 own servers, 2 set one up for me, 3 hosted).", r->mode);
+     if (!mpv_face_word_ok(r->face_style) || !mpv_face_word_ok(r->face_color) || !mpv_face_word_ok(r->face_bg))
+         MPV_FAIL("Setup record face words may hold only letters, digits, _, - and #. Fix them and write the record again.");
++    for (const char* p = r->token; *p; p++) {
++        char c = *p;
++        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'))
++            MPV_FAIL("Setup record token may hold only letters, digits, -, _ and . Fix it and write the record again.");
++    }
+     if (r->finish > 1)
+         MPV_FAIL("Setup record finish must be 0 or 1.");
+     if (r->finish == 1 && (r->name < 0 || r->lang < 0 || r->mode < 0))
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -72,6 +72,7 @@ extern "C" void maipai_provision_apply(void)
+         get_str(h, "face_style", r->face_style, sizeof(r->face_style));
+         get_str(h, "face_color", r->face_color, sizeof(r->face_color));
+         get_str(h, "face_bg", r->face_bg, sizeof(r->face_bg));
++        get_str(h, "token", r->token, sizeof(r->token));
+     }
+     char url[MPV_HOST_MAX + 16], err[200];
+     int rc = mpv_check(r, url, sizeof(url), err, sizeof(err));
+@@ -93,9 +94,12 @@ extern "C" void maipai_provision_apply(void)
+     if (rc == MPV_OK) {
+         for (int i = 0; i < r->nets; i++) SsidManager::GetInstance().AddSsid(r->ssid[i], r->pass[i]);
+         nvs_handle_t w;
+-        if (url[0] && nvs_open("websocket", NVS_READWRITE, &w) == ESP_OK) {
+-            nvs_set_str(w, "url", url);
+-            nvs_erase_key(w, "url_found");  // typed in the record: it wins over host-find
++        if ((url[0] || r->token[0]) && nvs_open("websocket", NVS_READWRITE, &w) == ESP_OK) {
++            if (url[0]) {
++                nvs_set_str(w, "url", url);
++                nvs_erase_key(w, "url_found");  // typed in the record: it wins over host-find
++            }
++            if (r->token[0]) nvs_set_str(w, "token", r->token);  // the pairing token the host issued
+             nvs_commit(w);
+             nvs_close(w);
+         }
+@@ -135,6 +139,7 @@ extern "C" void maipai_provision_apply(void)
+         // The secrets now live where the firmware reads them; the second copy in the record is erased.
+         nvs_erase_key(h, "pairkey");
+         nvs_erase_key(h, "tskey");
++        nvs_erase_key(h, "token");
+         for (int i = 0; i < MPV_MAX_NETS; i++) {
+             char key[8];
+             snprintf(key, sizeof(key), "pass%d", i);

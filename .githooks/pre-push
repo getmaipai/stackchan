@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Intent: a push to main never carries stale generated indexes (they fail check.sh on main). Runs after the final rebase, on the tree being pushed.
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT" || exit 0
+python3 scripts/make-script-index.py --check >/dev/null 2>&1 && python3 scripts/repo-map.py --check >/dev/null 2>&1 || {
+  echo "pre-push: the script or repo index is stale. Run: python3 scripts/make-script-index.py && python3 scripts/repo-map.py, commit the changed index files by name, then push again." >&2
+  exit 1
+}

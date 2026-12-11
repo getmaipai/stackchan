@@ -1,0 +1,2648 @@
+{
+ "layers": [
+  {
+   "n": 0,
+   "id": "base",
+   "title": "Base"
+  },
+  {
+   "n": 1,
+   "id": "foundation",
+   "title": "Foundation"
+  },
+  {
+   "n": 2,
+   "id": "voice",
+   "title": "Voice"
+  },
+  {
+   "n": 3,
+   "id": "body",
+   "title": "Body"
+  },
+  {
+   "n": 4,
+   "id": "face",
+   "title": "Face and character"
+  },
+  {
+   "n": 5,
+   "id": "extras",
+   "title": "Extras"
+  }
+ ],
+ "systems": [
+  {
+   "id": "bus",
+   "title": "Events and logging",
+   "layer": 1,
+   "state": "designed",
+   "purpose": "The one way facts move up and out: the event table, the queue, the dev log ring and the heap marks. Systems publish, the host drains.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 4 KB, dma 0 KB, psram 16 KB, flash 30 KB, cpu 3% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "bus.events",
+     "title": "Event table and queue",
+     "state": "built",
+     "tools": [
+      "self.robot.get_events"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_boot_diagnostic_lines.py",
+      "host/tests/test_pickup_events_host.py"
+     ]
+    },
+    {
+     "id": "bus.logring",
+     "title": "Dev log ring",
+     "state": "built",
+     "tools": [
+      "self.logs.read"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/logring_core_test.c",
+      "host/tests/test_dev_logs.py"
+     ]
+    },
+    {
+     "id": "bus.heapmarks",
+     "title": "Heap marks and heap bench",
+     "state": "built",
+     "tools": [
+      "self.bench.heap_info",
+      "self.bench.heap_trace"
+     ],
+     "events": [
+      "heap_mark",
+      "task_stacks"
+     ],
+     "tests": [
+      "host/tests/test_heap_marks.py",
+      "host/tests/test_heap_mark_log.py",
+      "host/tests/test_mcp_heap_logs.py"
+     ]
+    },
+    {
+     "id": "bus.memreport",
+     "title": "Memory floor events",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "mem"
+     ],
+     "tests": []
+    },
+    {
+     "id": "bus.host_logs",
+     "title": "Host log setup and dev log reader",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_log_noise.py",
+      "host/tests/test_dev_logs.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "guard",
+   "title": "Safeguards",
+   "layer": 1,
+   "state": "designed",
+   "purpose": "Keeps the robot alive and reachable: restart guard, crash dumps, the busy list, memory pressure and task beats. A feature that cannot start safely is refused, never tried.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 1 KB, dma 0 KB, psram 0 KB, flash 30 KB, cpu 1% (cap)",
+   "coverage": {
+    "tested": 3,
+    "built": 3
+   },
+   "components": [
+    {
+     "id": "guard.heal",
+     "title": "Restart guard and boot reason",
+     "state": "built",
+     "tools": [
+      "self.system.restart"
+     ],
+     "events": [
+      "boot"
+     ],
+     "tests": [
+      "host/tests/firmware/heal_core_test.c",
+      "host/tests/test_restart_safe.py"
+     ]
+    },
+    {
+     "id": "guard.crash",
+     "title": "Crash dump and crash info",
+     "state": "built",
+     "tools": [
+      "self.system.crash_info",
+      "self.system.crash_ack"
+     ],
+     "events": [
+      "boot_core"
+     ],
+     "tests": [
+      "host/tests/firmware/crash_core_test.c",
+      "host/tests/test_crash_dump_any_reset.py",
+      "host/tests/test_fw_coredump_summary.py",
+      "host/tests/test_crash_lint.py"
+     ]
+    },
+    {
+     "id": "guard.safemode",
+     "title": "Device mode and safe mode",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "safe_mode"
+     ],
+     "tests": []
+    },
+    {
+     "id": "guard.busy",
+     "title": "Busy list",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "guard.pressure",
+     "title": "Memory pressure and admission",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "pressure"
+     ],
+     "tests": []
+    },
+    {
+     "id": "guard.beat",
+     "title": "Task beats",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "guard.supervisor",
+     "title": "Host worker watchdog and health page",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_service_and_health.py",
+      "host/tests/test_plain_health.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "store",
+   "title": "Storage",
+   "layer": 1,
+   "state": "designed",
+   "purpose": "Owns flash and settings: the settings store, the on-robot preference table, the signed asset store and the write queue. No other system writes flash.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 5 KB, dma 4 KB, psram 16 KB, flash 20 KB, cpu 2% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "store.worker",
+     "title": "Storage worker and settings store",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "storage_saved",
+      "storage_failed"
+     ],
+     "tests": []
+    },
+    {
+     "id": "store.prefs",
+     "title": "Preference table",
+     "state": "built",
+     "tools": [
+      "self.prefs.get",
+      "self.prefs.set"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/prefs_core_test.c",
+      "host/tests/test_firmware_fx_cores.py"
+     ]
+    },
+    {
+     "id": "store.assets",
+     "title": "Asset store",
+     "state": "built",
+     "tools": [
+      "self.assets.install",
+      "self.assets.data",
+      "self.assets.commit",
+      "self.assets.abort",
+      "self.assets.list",
+      "self.assets.remove",
+      "self.assets.swap",
+      "self.bench.asset_use"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/assets_core_test.c",
+      "host/tests/test_asset_transport.py",
+      "host/tests/test_virtual_unit_assets.py"
+     ]
+    },
+    {
+     "id": "store.assets_host",
+     "title": "Host asset delivery and signing",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_assets.py",
+      "host/tests/test_asset_transport.py",
+      "host/tests/test_assets_sim_ed25519.py"
+     ]
+    },
+    {
+     "id": "store.prefs_host",
+     "title": "Host preference table",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_settings_p_system.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "power",
+   "title": "Power",
+   "layer": 1,
+   "state": "built",
+   "purpose": "Reads the battery and the cable, runs the low battery ladder and the keep-awake rule. It reports; the limiter and Display decide what moves or dims.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 1 KB, dma 0 KB, psram 0 KB, flash 10 KB, cpu 1% (cap)",
+   "coverage": {
+    "tested": 6,
+    "built": 6
+   },
+   "components": [
+    {
+     "id": "power.battery",
+     "title": "Battery and cable reader",
+     "state": "built",
+     "tools": [
+      "self.battery.get_status"
+     ],
+     "events": [
+      "power"
+     ],
+     "tests": [
+      "host/tests/firmware/power_core_test.c",
+      "host/tests/test_measure_battery.py"
+     ]
+    },
+    {
+     "id": "power.ladder",
+     "title": "Low battery ladder",
+     "state": "built",
+     "tools": [
+      "self.battery.simulate"
+     ],
+     "events": [
+      "low_battery"
+     ],
+     "tests": [
+      "host/tests/test_power_ladder.py"
+     ]
+    },
+    {
+     "id": "power.keepawake",
+     "title": "Keep awake",
+     "state": "built",
+     "tools": [
+      "self.power.keep_awake"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_power_idle.py"
+     ]
+    },
+    {
+     "id": "power.probe",
+     "title": "Bench power probe and log",
+     "state": "built",
+     "tools": [
+      "self.bench.power_probe",
+      "self.bench.power_log"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_fw_power_run.py"
+     ]
+    },
+    {
+     "id": "power.model",
+     "title": "Power model table",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_power_model.py"
+     ]
+    },
+    {
+     "id": "power.cycle",
+     "title": "Robot power cycle script",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_power_cycle.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "net",
+   "title": "Network",
+   "layer": 1,
+   "state": "designed",
+   "purpose": "Gets the robot onto a network and keeps it there. Link rides on top and never touches the radio.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "not measured yet",
+   "coverage": {
+    "tested": 4,
+    "built": 5
+   },
+   "components": [
+    {
+     "id": "net.wifi",
+     "title": "Wi-Fi station",
+     "state": "built",
+     "tools": [
+      "self.wifi.switch",
+      "self.network.test"
+     ],
+     "events": [
+      "net_up",
+      "net_down"
+     ],
+     "tests": [
+      "host/tests/test_measure_wifi_cycle.py"
+     ]
+    },
+    {
+     "id": "net.saved",
+     "title": "Saved networks",
+     "state": "built",
+     "tools": [
+      "self.wifi.add",
+      "self.wifi.forget",
+      "self.wifi.list_saved"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_settings_p_network.py"
+     ]
+    },
+    {
+     "id": "net.reconnect",
+     "title": "Reconnect policy",
+     "state": "designed",
+     "tools": [
+      "self.network.prefer_tailnet"
+     ],
+     "events": [
+      "net_path"
+     ],
+     "tests": [
+      "host/tests/firmware/netpath_core_test.c"
+     ]
+    },
+    {
+     "id": "net.portal",
+     "title": "Setup hotspot and page",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "net_setup"
+     ],
+     "tests": []
+    },
+    {
+     "id": "net.travel",
+     "title": "Travel path (private network)",
+     "state": "built",
+     "tools": [
+      "self.tailnet.set",
+      "self.tailnet.status",
+      "self.tailnet.seal_challenge",
+      "self.tailnet.set_sealed"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_network_tabs.py"
+     ]
+    },
+    {
+     "id": "net.wifidiag",
+     "title": "Wi-Fi join failure screen",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_firmware_wifidiag_patch.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "link",
+   "title": "Link to the host",
+   "layer": 1,
+   "state": "built",
+   "purpose": "Owns the socket, the session, the reconnect schedule and the tool table between the robot and its paired host. It reads the key; it does not hold the pairing record.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION and CONFIG_MAIPAI_LINK_PSK",
+   "load": "always",
+   "budget": "internal 18 KB, dma 0 KB, psram 64 KB, flash 80 KB, cpu 10% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 6
+   },
+   "components": [
+    {
+     "id": "link.session",
+     "title": "Socket, session and reconnect",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "link_up",
+      "link_down"
+     ],
+     "tests": [
+      "host/tests/firmware/linkurl_core_test.c",
+      "host/tests/test_fw_link_mode.py"
+     ]
+    },
+    {
+     "id": "link.tools",
+     "title": "Tool table",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_vu_tools_link.py"
+     ]
+    },
+    {
+     "id": "link.psk",
+     "title": "Encrypted link (TLS-PSK)",
+     "state": "built",
+     "tools": [
+      "self.link.set_encrypted",
+      "self.bench.link_selftest"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/linkkey_core_test.c",
+      "host/tests/test_stackchan_link_psk.py",
+      "host/tests/test_link_key_vector.py"
+     ]
+    },
+    {
+     "id": "link.proof",
+     "title": "First-frame link proof",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "proof_rejected"
+     ],
+     "tests": [
+      "host/tests/firmware/link_proof_core_test.c",
+      "host/tests/test_link_proof.py",
+      "host/tests/test_link_proof_vector.py",
+      "host/tests/test_plain_link_proof_gate.py"
+     ]
+    },
+    {
+     "id": "link.host_state",
+     "title": "Host link client and state machine",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "link.host_discovery",
+     "title": "Host discovery and address walk",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "ident",
+   "title": "Identity and pairing",
+   "layer": 1,
+   "state": "built",
+   "purpose": "Who the robot is (serial, name, install record) and who it trusts (the pairing record). Link reads the key; no other system writes the pairing record.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 1 KB, dma 0 KB, psram 0 KB, flash 20 KB, cpu 0% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "ident.pairing",
+     "title": "Pairing record and trusted host",
+     "state": "built",
+     "tools": [
+      "self.link.forget"
+     ],
+     "events": [
+      "paired",
+      "unpaired"
+     ],
+     "tests": [
+      "host/tests/firmware/pairx_core_test.c",
+      "host/tests/test_pairing_expect.py",
+      "host/tests/test_pair_truth.py",
+      "host/tests/test_ident_pairing_owner.py"
+     ]
+    },
+    {
+     "id": "ident.install",
+     "title": "Install record",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/prov_core_test.c",
+      "host/tests/firmware/improv_core_test.c",
+      "host/tests/test_provision_nvs.py",
+      "host/tests/test_vu_provisioning.py"
+     ]
+    },
+    {
+     "id": "ident.name",
+     "title": "Serial and robot name",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_first_run_name.py"
+     ]
+    },
+    {
+     "id": "ident.install_host",
+     "title": "Host install records",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_install_flash.py",
+      "host/tests/test_prov_kit_record.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "update",
+   "title": "Updater",
+   "layer": 1,
+   "state": "built",
+   "purpose": "Takes a signed image from the paired host, writes it to the other slot, and rolls back if the new image does not prove itself. Never keeps an image that cannot reach the host.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "on_demand",
+   "budget": "internal 6 KB, dma 0 KB, psram 64 KB, flash 40 KB, cpu 30% (cap)",
+   "coverage": {
+    "tested": 6,
+    "built": 8
+   },
+   "components": [
+    {
+     "id": "update.header",
+     "title": "Signed header check",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_update_header.py",
+      "host/tests/test_update_header_core.py",
+      "host/tests/test_firmware_update_signature.py",
+      "host/tests/test_update_path_rejections.py"
+     ]
+    },
+    {
+     "id": "update.flash",
+     "title": "Fetch and write to the other slot",
+     "state": "built",
+     "tools": [
+      "self.firmware.update"
+     ],
+     "events": [
+      "firmware_update_started",
+      "firmware_update_progress",
+      "firmware_update_done",
+      "firmware_update_failed"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_ota_unit.py",
+      "host/tests/test_unit_update_check.py"
+     ]
+    },
+    {
+     "id": "update.trial",
+     "title": "First boot trial and rollback",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "firmware_update_validated"
+     ],
+     "tests": [
+      "host/tests/test_ota_trial_loop_alive.py"
+     ]
+    },
+    {
+     "id": "update.cover",
+     "title": "Update cover on the screen",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "update.version",
+     "title": "Version identity",
+     "state": "built",
+     "tools": [
+      "self.version.get"
+     ],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "update.host_sender",
+     "title": "Host-side release check and sender",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_updater.py",
+      "host/tests/test_stackchan_firmware_update.py",
+      "host/tests/test_release_and_update_vectors.py"
+     ]
+    },
+    {
+     "id": "update.dev_ota",
+     "title": "Lab dev over-the-air update",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_dev_ota.py",
+      "host/tests/test_dev_ota_script.py",
+      "host/tests/test_dev_ota_sign.py"
+     ]
+    },
+    {
+     "id": "update.host_self",
+     "title": "Host program self-update with automatic go back",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_host_update_channel.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "diag",
+   "title": "Diagnostics",
+   "layer": 1,
+   "state": "built",
+   "purpose": "Holds the list of self-checks, builds the health report and the support bundle. Each system registers its own checks, so this never calls up a layer.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 0 KB, dma 0 KB, psram 0 KB, flash 20 KB, cpu 1% (cap)",
+   "coverage": {
+    "tested": 3,
+    "built": 3
+   },
+   "components": [
+    {
+     "id": "diag.checks",
+     "title": "Self-check list",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "health"
+     ],
+     "tests": [
+      "host/tests/firmware/diag_core_test.c"
+     ]
+    },
+    {
+     "id": "diag.bundle",
+     "title": "Support bundle",
+     "state": "built",
+     "tools": [
+      "self.diag.run"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/diag_bundle_test.c"
+     ]
+    },
+    {
+     "id": "diag.host_health",
+     "title": "Host health document",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_plain_health.py",
+      "host/tests/test_service_and_health.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "screen",
+   "title": "Display and touch",
+   "layer": 1,
+   "state": "built",
+   "purpose": "The one task that draws. Draws covers and a still face itself, so setup, update and safe mode show with layer 4 off. Reports touch.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 13 KB, dma 4 KB, psram 160 KB, flash 60 KB, cpu 15% (cap)",
+   "coverage": {
+    "tested": 9,
+    "built": 9
+   },
+   "components": [
+    {
+     "id": "screen.owner",
+     "title": "Screen task, bus and draw buffer",
+     "state": "built",
+     "tools": [
+      "self.screen.get_level"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_screen_wake.py",
+      "host/tests/test_stackchan_brightness.py",
+      "host/tests/test_screen_audit.py"
+     ]
+    },
+    {
+     "id": "screen.touch",
+     "title": "Raw touch points",
+     "state": "built",
+     "tools": [
+      "self.screen.bench_touch"
+     ],
+     "events": [
+      "touch_down",
+      "touch_up",
+      "touch_path"
+     ],
+     "tests": [
+      "host/tests/test_touch_wiring.py",
+      "host/tests/test_touch_hint.py"
+     ]
+    },
+    {
+     "id": "screen.covers",
+     "title": "Covers: boot, adoption, update, notice",
+     "state": "built",
+     "tools": [
+      "self.system.show_cover"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_boot_ui.py"
+     ]
+    },
+    {
+     "id": "screen.banner",
+     "title": "Banner row",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_banner_preview_parity.py",
+      "host/tests/test_vu_tools_banner_screen.py"
+     ]
+    },
+    {
+     "id": "screen.degraded_notice",
+     "title": "Degraded part line on the robot screen",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_degraded_banner.py"
+     ]
+    },
+    {
+     "id": "screen.router",
+     "title": "Body-neutral display router",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_display_router.py"
+     ]
+    },
+    {
+     "id": "screen.fonts",
+     "title": "Fonts, palette and type ladder",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_text_font_glyph_coverage.py"
+     ]
+    },
+    {
+     "id": "screen.capture",
+     "title": "Dev screen capture",
+     "state": "built",
+     "tools": [
+      "self.screen.capture_begin",
+      "self.screen.capture_piece",
+      "self.screen.capture_end"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_screen_capture.py",
+      "host/tests/test_dev_capture_off_in_release.py"
+     ]
+    },
+    {
+     "id": "screen.record",
+     "title": "Dev frame recorder",
+     "state": "built",
+     "tools": [
+      "self.screen.record_begin",
+      "self.screen.record_piece",
+      "self.screen.record_end",
+      "self.screen.record_status"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_screen_record.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lights",
+   "title": "Lights",
+   "layer": 1,
+   "state": "designed",
+   "purpose": "The ring shows state when the screen cannot. One writer for the 12 pixels, and a claim table so a lower claim never covers the privacy or listening cue.",
+   "switch": "CONFIG_MAIPAI_L1_FOUNDATION",
+   "load": "always",
+   "budget": "internal 1 KB, dma 0 KB, psram 0 KB, flash 10 KB, cpu 2% (cap)",
+   "coverage": {
+    "tested": 3,
+    "built": 3
+   },
+   "components": [
+    {
+     "id": "lights.ring",
+     "title": "12 pixel ring",
+     "state": "built",
+     "tools": [
+      "self.robot.set_led_colors"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_leds.py",
+      "host/tests/test_ui_lights_core.py"
+     ]
+    },
+    {
+     "id": "lights.claims",
+     "title": "Claim table",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_ui_lights.py"
+     ]
+    },
+    {
+     "id": "lights.host_service",
+     "title": "Ring look service",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_light_service.py",
+      "host/tests/test_stackchan_light_wiring.py"
+     ]
+    },
+    {
+     "id": "lights.host_renderer",
+     "title": "Ring color renderer and indicator",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_ring.py",
+      "host/tests/test_stackchan_ring_indicator.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "baselink",
+   "title": "Base link",
+   "layer": 1,
+   "state": "reserved",
+   "purpose": "Reserved slot for a wheeled base with its own processor. Not built and not designed; it keeps room in the budget and a name for the frames.",
+   "switch": "CONFIG_MAIPAI_BASE_LINK",
+   "load": "reserved",
+   "budget": "internal 4 KB, dma 0 KB, psram 8 KB, flash 30 KB, cpu 2% (cap)",
+   "coverage": {
+    "tested": 0,
+    "built": 0
+   },
+   "components": [
+    {
+     "id": "baselink.transport",
+     "title": "Transport (send, on_frame, state)",
+     "state": "reserved",
+     "tools": [],
+     "events": [
+      "base_state"
+     ],
+     "tests": []
+    },
+    {
+     "id": "baselink.frames",
+     "title": "Base frames and stop report",
+     "state": "reserved",
+     "tools": [],
+     "events": [
+      "base_stop"
+     ],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "hear",
+   "title": "Hearing",
+   "layer": 2,
+   "state": "designed",
+   "purpose": "The one reader of the mics. Hears the wake word, opens a listening window and honors mute.",
+   "switch": "CONFIG_MAIPAI_L2_VOICE",
+   "load": "always",
+   "budget": "internal 10 KB, dma 4 KB, psram 224 KB, flash 50 KB, cpu 35% (cap)",
+   "coverage": {
+    "tested": 1,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "hear.mics",
+     "title": "Mic capture and taps",
+     "state": "built",
+     "tools": [
+      "self.bench.inject",
+      "self.bench.noise",
+      "self.bench.mic3_check"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_measure_wake_doa.py"
+     ]
+    },
+    {
+     "id": "hear.wake",
+     "title": "Wake word engine",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "wake_seen",
+      "wake_selftest"
+     ],
+     "tests": []
+    },
+    {
+     "id": "hear.wake_model",
+     "title": "Wake word model",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "hear.window",
+     "title": "Listening window and pre-roll",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "listen_ended"
+     ],
+     "tests": []
+    },
+    {
+     "id": "hear.mute",
+     "title": "Mute",
+     "state": "built",
+     "tools": [
+      "self.privacy.set",
+      "self.privacy.get",
+      "self.privacy.set_policy"
+     ],
+     "events": [
+      "mute"
+     ],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "speech",
+   "title": "Speech",
+   "layer": 2,
+   "state": "built",
+   "purpose": "Owns the speaker, the play queue, volume and the sound policy. Plays replies and sounds, and keeps quiet when asked.",
+   "switch": "CONFIG_MAIPAI_L2_VOICE",
+   "load": "always",
+   "budget": "internal 9 KB, dma 4 KB, psram 128 KB, flash 50 KB, cpu 15% (cap)",
+   "coverage": {
+    "tested": 9,
+    "built": 9
+   },
+   "components": [
+    {
+     "id": "speech.player",
+     "title": "Speaker and play queue",
+     "state": "built",
+     "tools": [
+      "self.audio.play_sound",
+      "self.audio.notify",
+      "self.bench.say_test"
+     ],
+     "events": [
+      "playback",
+      "sound_played"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_sounds.py",
+      "host/tests/test_vu_tools_audio.py"
+     ]
+    },
+    {
+     "id": "speech.volume",
+     "title": "Volume",
+     "state": "built",
+     "tools": [
+      "self.audio_speaker.set_volume"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_volume.py",
+      "host/tests/test_volume_hint.py"
+     ]
+    },
+    {
+     "id": "speech.policy",
+     "title": "Sound and quiet policy",
+     "state": "built",
+     "tools": [
+      "self.audio.set_sound_policy",
+      "self.audio.sound_info",
+      "self.audio.quiet_now",
+      "self.audio.hourly_chime"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_sounds.py"
+     ]
+    },
+    {
+     "id": "speech.earcons",
+     "title": "Earcon family",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_render_unit_sounds.py"
+     ]
+    },
+    {
+     "id": "speech.offline",
+     "title": "Offline phrases and lines",
+     "state": "built",
+     "tools": [
+      "self.audio.offline_phrase",
+      "self.lines.say"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_offline_lines.py",
+      "host/tests/test_offline_clips.py",
+      "host/tests/test_offline_clips_unit.py"
+     ]
+    },
+    {
+     "id": "speech.filler",
+     "title": "Filler sound while thinking",
+     "state": "built",
+     "tools": [
+      "self.filler.play",
+      "self.filler.status"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_vu_tools_pages_filler_mood.py"
+     ]
+    },
+    {
+     "id": "speech.captions",
+     "title": "Caption text for the subtitle strip",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_captions.py"
+     ]
+    },
+    {
+     "id": "speech.host_voice",
+     "title": "Host reply playback and speech clients",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_speech_playback.py",
+      "host/tests/test_tts_playback.py",
+      "host/tests/test_speech_backend.py"
+     ]
+    },
+    {
+     "id": "speech.host_reply_stream",
+     "title": "Streamed reply to speakable sentences",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_reply_streaming.py",
+      "host/tests/test_reply_tags.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "turn",
+   "title": "Turn state",
+   "layer": 2,
+   "state": "designed",
+   "purpose": "The one state of a conversation turn (idle, listening, thinking, speaking), its id and who opened it. No second copy anywhere.",
+   "switch": "CONFIG_MAIPAI_L2_VOICE",
+   "load": "always",
+   "budget": "internal 1 KB, dma 0 KB, psram 0 KB, flash 10 KB, cpu 0% (cap)",
+   "coverage": {
+    "tested": 2,
+    "built": 2
+   },
+   "components": [
+    {
+     "id": "turn.state",
+     "title": "Turn state and id",
+     "state": "designed",
+     "tools": [],
+     "events": [
+      "turn_state"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_listen_guard.py"
+     ]
+    },
+    {
+     "id": "turn.bridge",
+     "title": "Host voice turn bridge",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_turn.py",
+      "host/tests/test_turn_client.py",
+      "host/tests/test_speaker_evidence_turn.py",
+      "host/tests/test_turn_caption_only.py"
+     ]
+    },
+    {
+     "id": "turn.follow_up",
+     "title": "Follow-up window without the wake word",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_followup.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "motion",
+   "title": "Motion",
+   "layer": 3,
+   "state": "reserved",
+   "purpose": "The one door to anything that moves.",
+   "switch": "CONFIG_MAIPAI_L3_BODY",
+   "load": "always",
+   "budget": "internal 4 KB, dma 0 KB, psram 0 KB, flash 50 KB, cpu 5% (cap)",
+   "coverage": {
+    "tested": 2,
+    "built": 2
+   },
+   "components": [
+    {
+     "id": "motion.arbiter",
+     "title": "Gates and arbiter",
+     "state": "designed",
+     "tools": [
+      "self.robot.set_head_angles",
+      "self.motion.status",
+      "self.bench.door_test"
+     ],
+     "events": [
+      "motion_refused"
+     ],
+     "tests": [
+      "host/tests/test_motion_state.py",
+      "host/tests/test_motion_state_hold.py"
+     ]
+    },
+    {
+     "id": "motion.limiter",
+     "title": "Limiter",
+     "state": "built",
+     "tools": [
+      "self.motion.set"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_motion_limit_usb_env.py",
+      "host/tests/test_motion_state_carry.py"
+     ]
+    },
+    {
+     "id": "motion.servo",
+     "title": "Servo driver and clock",
+     "state": "built",
+     "tools": [
+      "self.robot.get_head_angles",
+      "self.bench.head_read",
+      "self.bench.servo_rate",
+      "self.bench.set_head"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_motion_worker.py"
+     ]
+    },
+    {
+     "id": "motion.actuator2",
+     "title": "Second actuator slot",
+     "state": "reserved",
+     "tools": [],
+     "events": [],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "sense",
+   "title": "Body sense",
+   "layer": 3,
+   "state": "reserved",
+   "purpose": "Reads the IMU and the head touch and says what happened to the body: tilted, lifted, carried, shaken, touched. It reports; others decide the reaction.",
+   "switch": "CONFIG_MAIPAI_L3_BODY",
+   "load": "always",
+   "budget": "internal 4 KB, dma 0 KB, psram 8 KB, flash 30 KB, cpu 3% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "sense.imu",
+     "title": "IMU reader and shake",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "shake"
+     ],
+     "tests": [
+      "host/tests/test_firmware_c_cores_final.py"
+     ]
+    },
+    {
+     "id": "sense.orient",
+     "title": "Orientation band",
+     "state": "built",
+     "tools": [
+      "self.motion.calibrate_level"
+     ],
+     "events": [
+      "orientation"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_orientation.py"
+     ]
+    },
+    {
+     "id": "sense.pickup",
+     "title": "Pickup, carried and set-down",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "lifted",
+      "carried",
+      "set_down"
+     ],
+     "tests": [
+      "host/tests/test_pickup_events_host.py",
+      "host/tests/test_motion_state_carry.py"
+     ]
+    },
+    {
+     "id": "sense.head_touch",
+     "title": "Head touch reader and filter",
+     "state": "built",
+     "tools": [],
+     "events": [
+      "head_touch"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_head_touch_filter.py",
+      "host/tests/test_touch_wiring.py"
+     ]
+    },
+    {
+     "id": "sense.knock",
+     "title": "Double knock from the IMU",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_knock.py"
+     ]
+    },
+    {
+     "id": "sense.source2",
+     "title": "Extra sensor source slot",
+     "state": "reserved",
+     "tools": [],
+     "events": [],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "timers",
+   "title": "Timers",
+   "layer": 3,
+   "state": "built",
+   "purpose": "Keeps the timer and alarm list on the robot and saved to storage, so a ring fires with the host off.",
+   "switch": "CONFIG_MAIPAI_L3_BODY",
+   "load": "always",
+   "budget": "internal 2 KB, dma 0 KB, psram 0 KB, flash 40 KB, cpu 1% (cap)",
+   "coverage": {
+    "tested": 3,
+    "built": 3
+   },
+   "components": [
+    {
+     "id": "timers.list",
+     "title": "Timer and alarm list",
+     "state": "built",
+     "tools": [
+      "self.timer.set",
+      "self.timer.alarm",
+      "self.timer.cancel",
+      "self.timer.list",
+      "self.timer.snooze",
+      "self.robot.create_reminder",
+      "self.robot.get_reminders"
+     ],
+     "events": [
+      "timer_fired",
+      "timer_ended",
+      "timer_missed"
+     ],
+     "tests": [
+      "host/tests/test_stackchan_timers.py",
+      "host/tests/test_other_unit_timers.py"
+     ]
+    },
+    {
+     "id": "timers.ring",
+     "title": "Ring and stop",
+     "state": "built",
+     "tools": [
+      "self.timer.stop",
+      "self.robot.stop_reminder"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_timers.py"
+     ]
+    },
+    {
+     "id": "timers.voice",
+     "title": "Voice alarms and timers with no model",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_alarm_wiring.py",
+      "host/tests/test_stackchan_alarm_commands.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "anim",
+   "title": "Animation",
+   "layer": 4,
+   "state": "designed",
+   "purpose": "Draws the face and the screen around it. One owner (the kit face) picks one of three draw paths each tick: live shapes, part sprites or a whole-frame picture. The stock drawn face is deleted.",
+   "switch": "CONFIG_MAIPAI_L4_FACE",
+   "load": "always",
+   "budget": "internal 2 KB, dma 0 KB, psram 400 KB, flash 250 KB, cpu 15% (cap)",
+   "coverage": {
+    "tested": 18,
+    "built": 18
+   },
+   "components": [
+    {
+     "id": "anim.engine",
+     "title": "Engine: clock, tracks, timelines, channels",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_kit_animation_spec.py",
+      "host/tests/test_kit_anim_const.py"
+     ]
+    },
+    {
+     "id": "anim.kit_face",
+     "title": "Kit face owner: reads the state, picks the draw path",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/kitface_core_test.c",
+      "host/tests/test_kit_face_preview.py",
+      "host/tests/test_kit_first_frame.py",
+      "host/tests/test_kit_frame_rows.py",
+      "host/tests/test_kit_pose_tool.py",
+      "host/tests/test_vu_kit_animation.py"
+     ]
+    },
+    {
+     "id": "anim.bigeye",
+     "title": "Live Big eyes face: shapes drawn on each refresh",
+     "state": "built",
+     "tools": [
+      "self.face.set"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/twineyes_core_test.c",
+      "host/tests/test_twineyes_core.py",
+      "host/tests/test_sf249_internal_ram.py",
+      "host/tests/test_face_options.py",
+      "host/tests/test_bigeyes_classic.py",
+      "host/tests/firmware/bigeye_core_test.c",
+      "host/tests/test_bigeye_core.py",
+      "host/tests/test_face_live_part_ids.py",
+      "host/tests/firmware/kitface_core_test.c",
+      "host/tests/test_firmware_sf248_patch.py"
+     ]
+    },
+    {
+     "id": "anim.kit_sprites",
+     "title": "Sprite layers moved by springs (every other recipe)",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/firmware/kitmotion_core_test.c",
+      "host/tests/firmware/kitlayer_core_test.c",
+      "host/tests/test_vu_kit_animation.py"
+     ]
+    },
+    {
+     "id": "anim.kit_frames",
+     "title": "Whole-frame pictures, one per state",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_kit_frame_rows.py",
+      "host/tests/test_kit_first_frame.py",
+      "host/tests/test_emotions_table.py"
+     ]
+    },
+    {
+     "id": "anim.named_faces",
+     "title": "Reaction and dance face words (a code table)",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_firmware_sf248_patch.py",
+      "host/tests/test_emotions_table.py"
+     ]
+    },
+    {
+     "id": "anim.avatar_shell",
+     "title": "Stock avatar shell: state only, speech bubble",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_headless_avatar_objects.py"
+     ]
+    },
+    {
+     "id": "anim.privacy_frames",
+     "title": "Privacy and error frames",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_kit_privacy_frames.py",
+      "host/tests/test_kit_error_source.py"
+     ]
+    },
+    {
+     "id": "anim.config",
+     "title": "Face settings and time of day",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_faces.py",
+      "host/tests/test_stackchan_face_set.py"
+     ]
+    },
+    {
+     "id": "anim.mouth",
+     "title": "Mouth cues",
+     "state": "built",
+     "tools": [
+      "self.face.mouth_cues",
+      "self.face.mouth_test"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_mouth_cues.py",
+      "host/tests/test_mouth_cues_wiring.py",
+      "host/tests/test_vu_tools_mouth_cues.py"
+     ]
+    },
+    {
+     "id": "anim.gaze",
+     "title": "Gaze",
+     "state": "built",
+     "tools": [
+      "self.face.gaze"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_gaze.py",
+      "host/tests/test_speaker_gaze.py"
+     ]
+    },
+    {
+     "id": "anim.thinking",
+     "title": "Thinking and listening faces",
+     "state": "built",
+     "tools": [
+      "self.face.thinking"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_listening_thinking_faces.py"
+     ]
+    },
+    {
+     "id": "anim.idle",
+     "title": "Idle life: blink, drift, breathing",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_idle_faces.py",
+      "host/tests/test_stackchan_idle_sleep.py"
+     ]
+    },
+    {
+     "id": "anim.clock_face",
+     "title": "Clock face and timer countdown",
+     "state": "built",
+     "tools": [
+      "self.face.show_clock"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_clock_styles.py"
+     ]
+    },
+    {
+     "id": "anim.text_zone",
+     "title": "Captions and text zone",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_captions.py",
+      "host/tests/test_turn_caption_only.py"
+     ]
+    },
+    {
+     "id": "anim.banner",
+     "title": "Banner strip and glyphs",
+     "state": "built",
+     "tools": [
+      "self.banner.set",
+      "self.banner.face_seen",
+      "self.bench.show_away_notice",
+      "self.speech.health",
+      "self.brain.state"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_banner_preview_parity.py",
+      "host/tests/test_degraded_banner.py",
+      "host/tests/test_away_page.py",
+      "host/tests/test_firmware_hearspeak.py",
+      "host/tests/test_firmware_hs02.py",
+      "host/tests/test_firmware_hs03.py",
+      "host/tests/test_palette_match.py",
+      "host/tests/test_firmware_hs05.py",
+      "host/tests/test_firmware_hs06.py",
+      "host/tests/test_firmware_hs07.py",
+      "host/tests/test_brain_state_push.py",
+      "host/tests/test_speech_health_push.py"
+     ]
+    },
+    {
+     "id": "anim.pages",
+     "title": "Swipe pages and control sheet",
+     "state": "built",
+     "tools": [
+      "self.page.clock_style",
+      "self.page.show",
+      "self.page.tiles",
+      "self.shortcuts.set",
+      "self.page.bench_swipe",
+      "self.page.bench_tap",
+      "self.pages.get",
+      "self.pages.set",
+      "self.pages.status"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_swipe_pages.py",
+      "host/tests/test_firmware_pages_patches.py",
+      "host/tests/test_unknown_page.py"
+     ]
+    },
+    {
+     "id": "anim.bench",
+     "title": "Face bench and snapshot tools",
+     "state": "built",
+     "tools": [
+      "self.face.bench_caption",
+      "self.face.bench_emotion",
+      "self.face.bench_fps",
+      "self.face.bench_mode",
+      "self.face.bench_run",
+      "self.face.bench_speak",
+      "self.face.snapshot"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_vu_tools_face.py",
+      "host/tests/test_vu_tools_face2.py"
+     ]
+    },
+    {
+     "id": "anim.expression",
+     "title": "Expression cue engine for any body",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_expression_engine.py",
+      "host/tests/test_expression_cue_mapping.py",
+      "host/tests/test_expression_renderer.py",
+      "host/tests/test_stackchan_expression.py"
+     ]
+    },
+    {
+     "id": "anim.twin_eyes",
+     "title": "Twin Eyes face: generic parts and motion presets (design, 42 animation cards)",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": []
+    },
+    {
+     "id": "anim.rubber_hose",
+     "title": "Rubber hose face: yellow field, shiny eyes, freckles, 22 animation cards (design)",
+     "state": "designed",
+     "tools": [],
+     "events": [],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "character",
+   "title": "Character",
+   "layer": 4,
+   "state": "idea",
+   "purpose": "Who the robot is: identity, personality, look, behavior and memory. One model for every bot; a body fills in the facets it can.",
+   "switch": "CONFIG_MAIPAI_L4_FACE",
+   "load": "always",
+   "budget": "not measured yet",
+   "coverage": {
+    "tested": 3,
+    "built": 3
+   },
+   "components": [
+    {
+     "id": "character.identity",
+     "title": "Identity: id, name, language, wake phrase",
+     "state": "built",
+     "tools": [
+      "self.character.set",
+      "self.character.clear",
+      "self.character.status"
+     ],
+     "events": [
+      "character_changed"
+     ],
+     "tests": [
+      "host/tests/test_characters.py",
+      "host/tests/test_character_store.py"
+     ]
+    },
+    {
+     "id": "character.personality",
+     "title": "Personality: persona text and voice",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_character_voice.py"
+     ]
+    },
+    {
+     "id": "character.look",
+     "title": "Look: face recipe, colors, pack",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_character_pack.py"
+     ]
+    },
+    {
+     "id": "character.behavior",
+     "title": "Behavior: moods, idle habits, reactions",
+     "state": "designed",
+     "tools": [
+      "self.character.pose",
+      "self.mood.get",
+      "self.mood.test",
+      "self.reaction.get_table",
+      "self.reaction.set_table",
+      "self.reaction.reset",
+      "self.reaction.test"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_emotions_table.py",
+      "host/tests/firmware/reaction_core_test.c"
+     ]
+    },
+    {
+     "id": "character.memory",
+     "title": "Memory: what this character remembers",
+     "state": "idea",
+     "tools": [],
+     "events": [],
+     "tests": []
+    }
+   ]
+  },
+  {
+   "id": "vision",
+   "title": "Vision",
+   "layer": 5,
+   "state": "built",
+   "purpose": "The camera, the shared frame, face detect and face seek. Nothing is captured with the privacy switch on or the cue off, and no frame leaves except to the paired host.",
+   "switch": "CONFIG_MAIPAI_SYS_VISION",
+   "load": "on_demand",
+   "budget": "internal 8 KB, dma 0 KB, psram 384 KB, flash 110 KB, cpu 20% (cap)",
+   "coverage": {
+    "tested": 7,
+    "built": 7
+   },
+   "components": [
+    {
+     "id": "vision.camera",
+     "title": "Camera and frame lease",
+     "state": "built",
+     "tools": [
+      "self.camera.snap_begin",
+      "self.camera.snap_piece",
+      "self.camera.snap_end",
+      "self.system.park_camera",
+      "self.avatar.status"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_camera_frame.py",
+      "host/tests/test_park_camera.py",
+      "host/tests/test_camera_sweep_table.py",
+      "host/tests/test_stackchan_camera_stream.py",
+      "host/tests/test_firmware_avatar_patch.py"
+     ]
+    },
+    {
+     "id": "vision.cue",
+     "title": "Camera-on cue",
+     "state": "built",
+     "tools": [
+      "self.camera.cue_test"
+     ],
+     "events": [
+      "camera"
+     ],
+     "tests": [
+      "host/tests/test_kit_privacy_frames.py"
+     ]
+    },
+    {
+     "id": "vision.detect",
+     "title": "Face detect model",
+     "state": "built",
+     "tools": [
+      "self.look.detect_status",
+      "self.look.detect_test",
+      "self.look.detect_track"
+     ],
+     "events": [
+      "face_seen"
+     ],
+     "tests": [
+      "host/tests/test_firmware_face_detect.py",
+      "host/tests/test_stackchan_face_seen.py"
+     ]
+    },
+    {
+     "id": "vision.seek",
+     "title": "Face seek and look owner",
+     "state": "built",
+     "tools": [
+      "self.look.status",
+      "self.look.claim",
+      "self.look.release",
+      "self.look.calibrate",
+      "self.look.bench_address"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_firmware_seek_core.py",
+      "host/tests/test_firmware_seek_wire.py",
+      "host/tests/test_look_owner.py",
+      "host/tests/test_stackchan_look_settings.py"
+     ]
+    },
+    {
+     "id": "vision.recognize",
+     "title": "Consent-gated face recognition",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_vision_detect.py",
+      "host/tests/test_vision_yunet.py"
+     ]
+    },
+    {
+     "id": "vision.track",
+     "title": "Find the person, then the face, then follow",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_vision.py",
+      "host/tests/test_stackchan_person_then_face.py",
+      "host/tests/test_stackchan_wake_look.py",
+      "host/tests/test_stackchan_face_watch.py"
+     ]
+    },
+    {
+     "id": "vision.describe",
+     "title": "Scene description and ambient notes",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_vision_post.py",
+      "host/tests/test_ambient_vision.py",
+      "host/tests/test_vision_look_fast.py",
+      "host/tests/test_vision_capture.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "games",
+   "title": "Games",
+   "layer": 5,
+   "state": "built",
+   "purpose": "On-unit games and question games run from one engine, one folder per game, on a 256 KB shared arena. No game moves the head.",
+   "switch": "CONFIG_MAIPAI_GAMES",
+   "load": "on_demand",
+   "budget": "internal 4 KB, dma 0 KB, psram 256 KB, flash 170 KB, cpu 10% (cap)",
+   "coverage": {
+    "tested": 12,
+    "built": 12
+   },
+   "components": [
+    {
+     "id": "games.engine",
+     "title": "Game player and engine",
+     "state": "built",
+     "tools": [
+      "self.game.start",
+      "self.game.stop",
+      "self.game.status",
+      "self.game.list",
+      "self.game.scores"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_games.py",
+      "host/tests/test_games_registered.py",
+      "host/tests/test_games_no_head_motion.py",
+      "host/tests/test_games_audit.py"
+     ]
+    },
+    {
+     "id": "games.grid",
+     "title": "Grid games: four in a row, match, hangman, mines, slide, snake",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_more_games_cores.py",
+      "host/tests/test_stackchan_games_v2.py"
+     ]
+    },
+    {
+     "id": "games.arcade",
+     "title": "Arcade and board games: paddleball, flyer, racing, balance, maze, reversi, fleet hunt, dice poker",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_more_games_cores.py",
+      "host/tests/test_dice_poker.py",
+      "host/tests/test_stackchan_games_gm04.py"
+     ]
+    },
+    {
+     "id": "games.packs",
+     "title": "Installed game packs",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_game_lists_have_cards.py",
+      "host/tests/test_game_cards.py",
+      "host/tests/test_game_rename_marks.py"
+     ]
+    },
+    {
+     "id": "games.input",
+     "title": "Touch, swipe, tilt and shake inputs",
+     "state": "built",
+     "tools": [
+      "self.game.bench_tap",
+      "self.game.bench_swipe",
+      "self.game.bench_event",
+      "self.game.bench_tilt"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_accel_games_design.py"
+     ]
+    },
+    {
+     "id": "games.over",
+     "title": "Game over screen and art",
+     "state": "built",
+     "tools": [
+      "self.game.bench_over",
+      "self.game.bench_look"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_game_over_screen.py",
+      "host/tests/test_game_over_art.py",
+      "host/tests/test_game_over_look.py",
+      "host/tests/test_richer_look_bench.py"
+     ]
+    },
+    {
+     "id": "games.sound",
+     "title": "Game sounds",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_game_sounds.py"
+     ]
+    },
+    {
+     "id": "games.qa",
+     "title": "Question games on the unit",
+     "state": "built",
+     "tools": [
+      "self.qa.start",
+      "self.qa.question",
+      "self.qa.verdict",
+      "self.qa.end",
+      "self.qa.stop",
+      "self.pantry.tell"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_qa_screens.py"
+     ]
+    },
+    {
+     "id": "games.bench",
+     "title": "Game bench and recorder tools",
+     "state": "built",
+     "tools": [
+      "self.game.bench_box",
+      "self.game.bench_frames",
+      "self.game.bench_gaps",
+      "self.game.bench_install",
+      "self.game.bench_record",
+      "self.game.bench_request_stop"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_games_budget_revisions.py"
+     ]
+    },
+    {
+     "id": "games.scores",
+     "title": "Best scores per person",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_game_scores.py",
+      "host/tests/test_game_score_aliases.py"
+     ]
+    },
+    {
+     "id": "games.voice",
+     "title": "Voice games with no model",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_game_voice.py"
+     ]
+    },
+    {
+     "id": "games.talk",
+     "title": "Talk games the model plays",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_talk_games.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dance",
+   "title": "Dance and music",
+   "layer": 5,
+   "state": "built",
+   "purpose": "A little dance on request, and a music dance that listens, shows it likes the beat and dances along. Every head move goes through the motion door.",
+   "switch": "CONFIG_MAIPAI_MUSIC_DANCE",
+   "load": "on_demand",
+   "budget": "internal 2 KB, dma 0 KB, psram 16 KB, flash 50 KB, cpu 3% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "dance.routine",
+     "title": "Little dance and extras",
+     "state": "built",
+     "tools": [
+      "self.robot.dance",
+      "self.robot.dance_list",
+      "self.robot.stop_dance"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_dance.py",
+      "host/tests/test_virtual_unit_dance.py",
+      "host/tests/test_dance_ladder_refused.py"
+     ]
+    },
+    {
+     "id": "dance.beat",
+     "title": "Music feature and beat dance ladder",
+     "state": "built",
+     "tools": [
+      "self.music.get_status",
+      "self.music.set",
+      "self.music.stage"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_stackchan_dance_ladder.py",
+      "host/tests/test_stackchan_music_dance.py"
+     ]
+    },
+    {
+     "id": "dance.session",
+     "title": "Dance session on a synthetic beat",
+     "state": "built",
+     "tools": [
+      "self.dance.session"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_dance_session.py"
+     ]
+    },
+    {
+     "id": "dance.host_music",
+     "title": "Music dance and song naming",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_music_dance.py",
+      "host/tests/test_stackchan_dance_to_music.py"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "looks",
+   "title": "Extra faces and overlays",
+   "layer": 5,
+   "state": "built",
+   "purpose": "Extra kit faces and screen overlays (rain, snow, confetti). One active look at a time; overlays stay out of the eyes and the text zone.",
+   "switch": "CONFIG_MAIPAI_FX",
+   "load": "on_demand",
+   "budget": "internal 2 KB, dma 0 KB, psram 256 KB, flash 60 KB, cpu 5% (cap)",
+   "coverage": {
+    "tested": 4,
+    "built": 4
+   },
+   "components": [
+    {
+     "id": "looks.overlay",
+     "title": "Overlay engine",
+     "state": "built",
+     "tools": [
+      "self.overlay.set",
+      "self.overlay.clear",
+      "self.overlay.status"
+     ],
+     "events": [],
+     "tests": [
+      "host/tests/test_firmware_fx_cores.py",
+      "host/tests/test_overlay_preview_parity.py",
+      "host/tests/test_vu_tools_page_overlay.py"
+     ]
+    },
+    {
+     "id": "looks.overlay_host",
+     "title": "Overlay director and settings",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_overlay_preview_parity.py"
+     ]
+    },
+    {
+     "id": "looks.kit_faces",
+     "title": "Extra kit faces",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_kit_faces.py",
+      "host/tests/test_kit_assets.py",
+      "host/tests/test_face_kit_pack.py",
+      "host/tests/test_kit_pack_versions.py"
+     ]
+    },
+    {
+     "id": "looks.active",
+     "title": "One active look",
+     "state": "built",
+     "tools": [],
+     "events": [],
+     "tests": [
+      "host/tests/test_one_active_look.py"
+     ]
+    }
+   ]
+  }
+ ],
+ "areas": [
+  {
+   "id": "wake-and-audio",
+   "title": "Wake word and audio front end",
+   "status": "partial",
+   "patches": 31,
+   "unproven": 5,
+   "reads": [
+    {
+     "tool": "self.privacy.get",
+     "fields": [
+      "muted",
+      "mic_off",
+      "mic_off_verified",
+      "mute_source",
+      "local_unmute"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "voice-turn",
+   "title": "Voice turn pipeline",
+   "status": "partial",
+   "patches": 9,
+   "unproven": 3,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "dance",
+   "title": "Dance and music",
+   "status": "partial",
+   "patches": 14,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.motion.status",
+     "fields": [
+      "dance_max"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "head-motion",
+   "title": "Head and servo motion",
+   "status": "partial",
+   "patches": 19,
+   "unproven": 2,
+   "reads": [
+    {
+     "tool": "self.motion.status",
+     "fields": [
+      "state",
+      "reasons",
+      "usb",
+      "carried",
+      "orientation",
+      "scale",
+      "speed_cap",
+      "refused_count",
+      "limited_count"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "face-and-animation",
+   "title": "Face and animation",
+   "status": "partial",
+   "patches": 121,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.character.status",
+     "fields": [
+      "state",
+      "mode",
+      "recipe",
+      "ids",
+      "source",
+      "emotion",
+      "pose",
+      "layers_live",
+      "layers_on",
+      "layers_bytes",
+      "frames_ready",
+      "frames_total",
+      "kit_version",
+      "motion_level",
+      "motion_ticks",
+      "error"
+     ]
+    }
+   ],
+   "probes": [
+    {
+     "tool": "self.character.status",
+     "field": "layers_live",
+     "patch": "SF246"
+    },
+    {
+     "tool": "self.character.status",
+     "field": "motion_ticks",
+     "patch": "SF229"
+    }
+   ]
+  },
+  {
+   "id": "touch-and-sensors",
+   "title": "Touch and sensors",
+   "status": "partial",
+   "patches": 37,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.privacy.get",
+     "fields": [
+      "vision_off"
+     ]
+    },
+    {
+     "tool": "self.motion.status",
+     "fields": [
+      "carried",
+      "orientation",
+      "tilt_deg"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "lights-and-notices",
+   "title": "Lights and screen notices",
+   "status": "partial",
+   "patches": 40,
+   "unproven": 3,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "battery-and-charging",
+   "title": "Battery and charging",
+   "status": "shipped",
+   "patches": 6,
+   "unproven": 2,
+   "reads": [
+    {
+     "tool": "self.motion.status",
+     "fields": [
+      "battery",
+      "battery_band",
+      "usb",
+      "usb_limit"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "power-and-boot",
+   "title": "Power and boot",
+   "status": "partial",
+   "patches": 23,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.version.get",
+     "fields": [
+      "reset_reason",
+      "uptime_s",
+      "self_restarts_this_hour",
+      "self_restart_held",
+      "heal_boot_why"
+     ]
+    },
+    {
+     "tool": "self.system.crash_info",
+     "fields": [
+      "crash"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "network-and-pairing",
+   "title": "Networking and pairing",
+   "status": "partial",
+   "patches": 96,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.version.get",
+     "fields": [
+      "watchdog"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "diagnostics",
+   "title": "Diagnostics and logs",
+   "status": "partial",
+   "patches": 11,
+   "unproven": 3,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "firmware-build",
+   "title": "Firmware build and patch order",
+   "status": "shipped",
+   "patches": 10,
+   "unproven": 2,
+   "reads": [
+    {
+     "tool": "self.version.get",
+     "fields": [
+      "fw_build",
+      "version",
+      "image_kind",
+      "built",
+      "elf"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "ota-and-flashing",
+   "title": "Updates and flashing rules",
+   "status": "shipped",
+   "patches": 22,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.version.get",
+     "fields": [
+      "image",
+      "slot",
+      "tag"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "host",
+   "title": "Host program, lab host and dashboard",
+   "status": "shipped",
+   "patches": 0,
+   "unproven": 2,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "packages-and-memory",
+   "title": "Packages and the memory gate",
+   "status": "partial",
+   "patches": 27,
+   "unproven": 3,
+   "reads": [
+    {
+     "tool": "self.version.get",
+     "fields": [
+      "internal_free",
+      "internal_min",
+      "internal_big",
+      "psram_free",
+      "psram_min"
+     ]
+    }
+   ],
+   "probes": []
+  },
+  {
+   "id": "tests-and-proof",
+   "title": "Tests and how to prove a change",
+   "status": "partial",
+   "patches": 18,
+   "unproven": 3,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "games-and-pages",
+   "title": "Games and swipe pages",
+   "status": "shipped",
+   "patches": 94,
+   "unproven": 2,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "character-and-behavior",
+   "title": "Character and behavior",
+   "status": "partial",
+   "patches": 20,
+   "unproven": 2,
+   "reads": [],
+   "probes": []
+  },
+  {
+   "id": "timers-and-sounds",
+   "title": "Timers, clock and sounds",
+   "status": "shipped",
+   "patches": 37,
+   "unproven": 2,
+   "reads": [
+    {
+     "tool": "self.audio.sound_info",
+     "fields": [
+      "enabled",
+      "volume_now",
+      "quiet_now",
+      "clips_present",
+      "clips_total",
+      "refused"
+     ]
+    }
+   ],
+   "probes": []
+  }
+ ]
+}

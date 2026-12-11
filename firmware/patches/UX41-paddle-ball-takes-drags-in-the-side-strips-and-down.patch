@@ -1,0 +1,121 @@
+# Intent: Paddle Ball's paddle really moves under a finger. Three faults kept it still on the robot: (0) the Paddle Ball screen was a clickable object on the top layer, so LVGL gave every touch to it and the face panel (which hands touches to games) never saw one, proved with an injected finger: no game press was logged; the screen is now not clickable. (1) the paddle stands in the left 20 px strip, which the unit keeps for itself, so a touch that began on the paddle was never handed to the game; Paddle Ball now takes a touch that began in a side strip when it is below the top strip and above the bottom strip (maipai_grid_paddle_takes). (2) Paddle Ball did not tell the gesture machine that it swipes vertically, so a drag down read as the stop swipe and ended the game; it now sets the vertical flag like Slide and Snake (only a swipe that begins in the bottom strip stops it, and the grabber at the top still dismisses it). The one tap rule and the game-over screen are untouched.
+# Placement: unit (touch routing in the face display and the grid games); the own-LLM and Home halves are unchanged
+# Upstream: firmware/main/hal/maipai_grid.cc, maipai_grid.h, maipai_paddleball.h, board/stackchan_display.cc (ours; the display file is the upstream avatar display with MaiPai touch patches)
+# Check after a flash: Games, Paddle Ball: put a finger on the paddle (the left edge) and drag up and down: the paddle follows; drag a long way down in the middle of the court: the game keeps running; a swipe down from the very bottom edge still stops it; Quit and Play again on the game-over screen still work.
+# Kconfig: none
+# Memory cost: none
+
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -1011,7 +1011,7 @@
+         else if (kind == kReversi) rv_init(&g->reversi);
+         else if (kind == kDicePoker) dp_init(&g->dicepoker, g->seed);
+         else if (kind == kFleetHunt) bs_init(&g->fleethunt, g->seed);
+-        else if (kind == kPaddleBall) pg_init(&g->paddleball, g->seed);
++        else if (kind == kPaddleBall) { pg_init(&g->paddleball, g->seed); s_vertical.store(true); }  // patch UX41: a drag down is the paddle, not the stop swipe
+         else if (kind == kFlyer) fl_init(&g->flyer, g->seed);
+         else if (kind == kBalance) bl_init(&g->balance, g->seed);
+         else if (kind == kMaze) mz_init(&g->maze, g->seed);
+@@ -1087,6 +1087,9 @@
+     g->last_input_ms = now_ms();
+     pgs::invalidate_dirty(g->root, before, g->paddleball);
+     pgs::hide_hint(g->root, g->paddleball);
++#if CONFIG_MAIPAI_DEV_LOGS
++    ESP_LOGW("paddle", "paddle follows y=%d (py=%d)", y, static_cast<int>(g->paddleball.py));  // patch UX41: a bench with a finger can see the paddle move
++#endif
+ }
+ 
+ void maipai_grid_touch(int x, int y)
+@@ -1271,6 +1274,13 @@
+ }
+ 
+ bool maipai_grid_wants_vertical() { return s_vertical.load(); }
++
++// Patch UX41: Paddle Ball takes a touch that began in a side strip (its paddle stands there) as long as it is below the top strip and above the bottom one.
++bool maipai_grid_paddle_takes(int y)
++{
++    const Grid* g = s_grid;
++    return g != nullptr && g->kind == kPaddleBall && !g->over_shown && y >= 28 && y < 220;
++}
+ 
+ int maipai_grid_count() { return kKinds; }
+ const char* maipai_grid_id(int index) { return index >= 0 && index < kKinds ? kInfo[index].id : ""; }
+diff --git a/firmware/main/hal/maipai_grid.h b/firmware/main/hal/maipai_grid.h
+--- a/firmware/main/hal/maipai_grid.h
++++ b/firmware/main/hal/maipai_grid.h
+@@ -18,6 +18,7 @@
+ bool maipai_grid_active();
+ // Patch SF76: the running grid game takes vertical swipes inside its play area (the gesture layer then stops a game only from the bottom edge). Safe from the touch hook.
+ bool maipai_grid_wants_vertical();
++bool maipai_grid_paddle_takes(int y);  // patch UX41
+ // The caller holds the LVGL lock and has checked lock, update and that no other game runs. Returns "" or a plain sentence saying what is wrong.
+ const char* maipai_grid_start_locked(const char* name, const char* source);
+ bool maipai_grid_stop_locked(const char* how);
+@@ -45,6 +46,7 @@
+ inline bool maipai_grid_known(const char*) { return false; }
+ inline bool maipai_grid_active() { return false; }
+ inline bool maipai_grid_wants_vertical() { return false; }
++inline bool maipai_grid_paddle_takes(int) { return false; }
+ inline const char* maipai_grid_start_locked(const char*, const char*) { return ""; }
+ inline bool maipai_grid_stop_locked(const char*) { return false; }
+ inline bool maipai_grid_request_stop(const char*) { return false; }
+diff --git a/firmware/main/hal/maipai_paddleball.h b/firmware/main/hal/maipai_paddleball.h
+--- a/firmware/main/hal/maipai_paddleball.h
++++ b/firmware/main/hal/maipai_paddleball.h
+@@ -55,6 +55,7 @@
+     lv_obj_t* r = lv_obj_create(parent);
+     lv_obj_remove_style_all(r);
+     lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(r, LV_OBJ_FLAG_CLICKABLE);  // patch UX41: the screen takes no touch of its own; the face panel under it hands the finger to the game
+     lv_obj_set_size(r, 320, 240);
+     lv_obj_set_style_bg_color(r, lv_color_black(), 0);
+     lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -49,6 +49,7 @@
+ #include <hal/maipai_more.h>
+ #include <hal/maipai_mood.h>
+ #include <hal/maipai_games.h>
++#include <hal/maipai_grid.h>
+ #include <hal/maipai_facebench.h>
+ #include <hal/maipai_fx.h>
+ #include <hal/maipai_lines.h>
+@@ -86,6 +87,8 @@
+ bool s_press_in_game = false;     // patch SF02: the press began while a game was running (the game may end on this very touch)
+ // The touch being followed (patch 105): which toggle it can start is decided by maipai_touch_core.h.
+ mtc_trace_t s_trace;
++// Patch UX41: a running game keeps a touch that began outside the screen edges; Paddle Ball also keeps one that began in a side strip, where its paddle stands.
++static bool game_takes_touch() { return maipai_games_active() && (s_trace.region0 != MTC_REGION_EDGE || maipai_grid_paddle_takes(s_trace.y0)); }
+ bool s_trace_live = false;
+ mtc_region_t s_last_region = MTC_REGION_REST;
+ constexpr int kTapEdgeDeadZonePx = 24;
+@@ -466,13 +469,16 @@
+         }
+         // A running game takes a touch that began outside the screen edges (patch G01). The edges stay the unit's:
+         // the swipes that open quick settings, change the volume and stop start there.
+-        if (maipai_games_active() && s_trace.region0 != MTC_REGION_EDGE) {
++#if CONFIG_MAIPAI_DEV_LOGS
++        if (maipai_games_active()) ESP_LOGW(TAG, "game press %d,%d region0=%d takes=%d woke=%d", point.x, point.y, static_cast<int>(s_trace.region0), game_takes_touch() ? 1 : 0, s_press_woke_clock ? 1 : 0);  // patch UX41: a bench with a finger can see where a game press went
++#endif
++        if (game_takes_touch()) {
+             maipai_games_touch(point.x, point.y);
+         }
+     }, LV_EVENT_PRESSED, nullptr);
+     // Patch UX39: while the finger is down on a running game that is not in the screen edges, it is handed on (Paddle Ball's paddle follows it).
+     lv_obj_add_event_cb(avatar_panel, [](lv_event_t*) {
+-        if (!maipai_games_active() || s_trace.region0 == MTC_REGION_EDGE) return;
++        if (!game_takes_touch()) return;
+         lv_point_t p;
+         if (lv_indev_t* indev = lv_indev_active()) {
+             lv_indev_get_point(indev, &p);
+@@ -2215,7 +2221,7 @@
+     s_trace_live = false;
+     if (maipai_games_active() || s_press_in_game) {  // while a game runs, no touch toggles mute, vision or quiet (patch G01)
+         // Patch UI13: a game that takes its taps on release (Do It) learns here whether the touch was a swipe or a tap.
+-        if (maipai_games_active() && s_trace.region0 != MTC_REGION_EDGE) {
++        if (game_takes_touch()) {
+             lv_point_t end = {s_trace.x, s_trace.y};
+             if (lv_indev_t* indev = lv_indev_active()) {
+                 lv_indev_get_point(indev, &end);

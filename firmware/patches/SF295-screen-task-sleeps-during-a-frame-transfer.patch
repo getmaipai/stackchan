@@ -1,0 +1,92 @@
+# Intent: The screen task no longer spins while the display takes a frame (bench 2026-12-02). The screen library waited for each 10 line piece of a frame with `while (flushing);`, a busy wait at the screen task's priority (4) on core 1. With a face that redraws often the task was busy all the time: the idle task of that core never ran, the face composer (priority 3) starved, and audio tasks that landed on that core lost it; the same busy time is the likely reply stutter (decode held off for 100 to 1700 ms with data waiting). Now a transfer-done interrupt hook (the same call the display port made, plus a semaphore give) wakes the sleeping screen task, and the library's wait callback blocks on that semaphore (20 ms timeout, flag re-read after every wake, so a stale give never ends the wait early). A lost confirmation is released by the guard of patch SF294. Display plumbing only: no safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_flushwait.cc, maipai_flushwait.h (ours), firmware/main/hal/board/stackchan_display.cc
+# Check after a flash: the log shows "screen task sleeps while the display takes a frame"; frames look the same (no tearing, no stripes); the governor's worst frame is not worse; with the face on a reply plays with no audible gap and the guard's task watchdog line never names the idle tasks.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_flushwait.h b/firmware/main/hal/maipai_flushwait.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_flushwait.h
+@@ -0,0 +1,9 @@
++// Patch SF295: the screen task sleeps while the display takes a frame, instead of spinning.
++#pragma once
++
++#include <esp_lcd_panel_io.h>
++#include <lvgl.h>
++
++// Call once after the display exists. Replaces the display's transfer-done hook with one that also wakes the screen task, and gives the library a wait that blocks (a semaphore with a 20 ms
++// timeout) instead of its default `while (flushing);`. Returns false and changes nothing when something is missing.
++bool maipai_flushwait_install(esp_lcd_panel_io_handle_t io, lv_display_t* disp);
+diff --git a/firmware/main/hal/maipai_flushwait.cc b/firmware/main/hal/maipai_flushwait.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_flushwait.cc
+@@ -0,0 +1,48 @@
++// Patch SF295: see maipai_flushwait.h. Before: the library waited for each 10 line piece of a frame with `while (flushing);`, a spin at the screen task's priority (4). With a face
++// that redraws often the task was busy 100 percent of the time: the idle task of its core never ran (the task watchdog warned), the tasks below it on that core (the face composer, 3)
++// starved, and the audio tasks lost the core when they landed on it (reply stutter, bench 2026-12-02). Now the task sleeps until the transfer-done interrupt wakes it.
++#include "maipai_flushwait.h"
++
++#include <esp_attr.h>
++#include <esp_log.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/semphr.h>
++
++#include "src/display/lv_display_private.h"
++
++namespace {
++const char* const TAG = "MAIPAI-FLUSH";
++SemaphoreHandle_t s_sem = nullptr;
++
++// Interrupt: the same call the display port makes (it marks the frame piece sent), plus waking the screen task.
++bool IRAM_ATTR on_transfer_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx)
++{
++    BaseType_t woken = pdFALSE;
++    lv_display_flush_ready(static_cast<lv_display_t*>(ctx));
++    xSemaphoreGiveFromISR(s_sem, &woken);
++    return woken == pdTRUE;
++}
++
++// Screen task: sleep until the piece is sent. The flag is read again after every wake, so a stale give or a timeout never ends the wait early.
++void wait_done(lv_display_t* disp)
++{
++    while (disp->flushing) {
++        xSemaphoreTake(s_sem, pdMS_TO_TICKS(20));
++    }
++}
++}  // namespace
++
++bool maipai_flushwait_install(esp_lcd_panel_io_handle_t io, lv_display_t* disp)
++{
++    if (io == nullptr || disp == nullptr || s_sem != nullptr) return false;
++    s_sem = xSemaphoreCreateBinary();
++    if (s_sem == nullptr) return false;
++    const esp_lcd_panel_io_callbacks_t callbacks = {.on_color_trans_done = on_transfer_done};
++    if (esp_lcd_panel_io_register_event_callbacks(io, &callbacks, disp) != ESP_OK) {
++        ESP_LOGE(TAG, "the display did not take the transfer-done hook: the screen task keeps spinning while a frame is sent");
++        return false;
++    }
++    lv_display_set_flush_wait_cb(disp, wait_done);
++    ESP_LOGW(TAG, "screen task sleeps while the display takes a frame");
++    return true;
++}
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -36,6 +36,7 @@
+ #include <lvgl.h>
+ #include <lvgl_theme.h>
+ #include "../maipai_guard.h"  // patch SF293
++#include "../maipai_flushwait.h"  // patch SF295
+ #include <stackchan/stackchan.h>
+ #include <stackchan/avatar/skins/default/default.h>
+ #include <assets/lang_config.h>
+@@ -304,6 +305,7 @@
+         maipai_guard_start();
+         lvgl_port_unlock();
+     }
++    if (display_ != nullptr) maipai_flushwait_install(panel_io_, display_);  // patch SF295
+     if (display_ == nullptr) {
+         ESP_LOGE(TAG, "Failed to add display");
+         return;

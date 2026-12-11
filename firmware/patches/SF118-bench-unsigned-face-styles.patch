@@ -1,0 +1,44 @@
+# SF118: bench images install a face style without the release signature
+#
+# Intent: the face style recipes (UXF01) are a signed asset kind, so the bench could not try them without the release key. A bench-only switch (MAIPAI_BENCH_UNSIGNED_STYLES, set in
+#   sdkconfig.bench.defaults, never in a shipped image) lets self.assets.install take a style asset with an empty signature. Every other kind still needs its signature.
+# Placement: unit (bench build only).
+# Upstream: none (MaiPai code only).
+# Check after a flash: on a nofontbench image, scripts/bench-install-asset.py installs firmware/styles/hose.rcp and the face draws it; a plain image has no such switch and refuses an unsigned style.
+# Kconfig: MAIPAI_BENCH_UNSIGNED_STYLES (bool, default n).
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -281,7 +281,12 @@ void maipai_assets_register_tools()
+                     if (r != MAS_OK) return fail(r);
+                     if (MAS_KIND[m.kind].owner_trust == 2)   // the unit writes these itself (the heard list)
+                         return fail_text("unit_kind", "The unit writes this kind itself. Do not install it from the host.", "La unidad escribe este tipo ella misma. No lo instales desde el equipo.");
+-                    if (!MAS_KIND[m.kind].owner_trust) {   // the release key signs every kind but the owner's own
++#if CONFIG_MAIPAI_BENCH_UNSIGNED_STYLES
++                    const bool bench_unsigned = m.kind == 2;   // patch SF118: bench images take an unsigned style (kind style) so the face recipes can be tried without the release key
++#else
++                    const bool bench_unsigned = false;
++#endif
++                    if (!MAS_KIND[m.kind].owner_trust && !bench_unsigned) {   // the release key signs every kind but the owner's own
+                         uint8_t sig[MAS_SIG_LEN + 4];
+                         size_t sn = 0;
+                         if (!b64(properties["sig_b64"].value<std::string>(), sig, sizeof(sig), &sn) || sn != MAS_SIG_LEN)
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -250,6 +250,13 @@ config MAIPAI_ASSET_STORE
+         below: the build fails when it does not. The plain image is too large for it (4,463,226 bytes against 0x320000);
+         the nofont and lean images fit.
+ 
++config MAIPAI_BENCH_UNSIGNED_STYLES
++    bool "Bench only: install a face style (asset kind style) without the release signature"
++    default n
++    depends on MAIPAI_ASSET_STORE
++    help
++        Lets the bench try the face recipes in firmware/styles without the release key. Never on in a shipped image.
++
+ config MAIPAI_PANTRY
+     bool "Content pantry (jokes, riddles, trivia the unit keeps; patch SF93)"
+     default y

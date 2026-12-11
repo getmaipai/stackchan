@@ -1,0 +1,21 @@
+# Perl regexes, matched case-insensitively. Owner rule 2026-11-19: no copyrighted or trademarked game names anywhere.
+# Plain replacements: schema/game-names.json. The rule is explained in docs/design/game-names.md.
+battleship
+batalla naval
+(?<!ping[- ])(?<!ping)\bpong\b
+magic[ -]?8[ -]?ball
+\b8[ -]ball\b
+eightball
+whack[ -]?a[ -]?mole
+\bwhack\b
+bop[ -]?it
+connect ?(4|four)\b
+\bsimon( says)?\b
+flappy
+mine ?sweeper
+buscaminas
+othello
+\btetris\b
+\bwordle\b
+\bdoom\b
+cuphead

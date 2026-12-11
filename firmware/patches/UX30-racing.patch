@@ -1,0 +1,368 @@
+# Intent: Racing (spec docs/design/racing.md, rank 9 of docs/plan/more-games.md; input docs/design/accelerometer-games.md): a road of three lanes seen from behind; the car follows the roll of the unit (the analog reading of SF107, maipai_games_tilt_analog, permille) and slides between the lane centers, cars come down the road and speed up with the distance, touching one ends the game on Game over with the distance in meters (score-only, owner decision 33). Two new header-only files: the pure core (it takes the two lean values as arguments, so a host test drives it) with the event flags, an autopilot and the dirty rectangles, and the screen (road, edges, dashes, cars and the distance chip in ONE draw callback, only what a tick changed invalidated). Registering the game, reading the lean, the 33 ms tick, the sounds (a tone for each event flag: passed, speedup, hit; the road edges flash for each as well, so nothing depends on sound), the best score and the game-over call are the firmware track's.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_racing_core.h, maipai_racing.h (new, ours); reads maipai_games_tilt_analog (SF107)
+# Check after a flash: Games, Racing: a blue road of three lanes with a pale car at the bottom; leaning the unit slides the car right and left (small leans move it), amber cars come down and the road speeds up; the road edges flash when a car is passed or the road speeds up; touching a car turns the car red-orange and ends on Game over with the distance; flat on the desk the car stays in the middle lane and is hit within about 20 seconds; the head does not move.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_racing_core.h b/firmware/main/hal/maipai_racing_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_racing_core.h
+@@ -0,0 +1,234 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Racing (patch UX30; spec docs/design/racing.md; input design docs/design/accelerometer-games.md): a road of three lanes seen from behind. The car follows the roll of the unit continuously (it slides
++ * between the lane centers, at most 6 px a tick); cars come down the road and speed up with the distance; touching one ends the game. A score-only game: it ends on Game over with the distance in
++ * meters (owner decision 33). The lean comes in as two permille values (roll right and pitch forward positive, 1000 is a full lean) from maipai_games_tilt_analog (patch SF107); Racing ignores the pitch.
++ * This core only takes them as arguments, so a host test and the renderer drive it with made-up values. Seeded, deterministic, 30 ticks a second, no clock of its own, no heap, no float. Silent-capable:
++ * a step sets event flags (passed, hit, speedup) that the firmware track may map to tones, and every event also leaves a visible cue (cue_t, the road edges flash). The game never moves the head.
++ * Pure C99, no ESP and no LVGL call.
++ */
++#ifndef MAIPAI_RACING_CORE_H
++#define MAIPAI_RACING_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define RC_X0 104            /* the road's left edge on the glass; the chip sits to its left */
++#define RC_LANE 52           /* a lane's width, px */
++#define RC_X1 (RC_X0 + 3 * RC_LANE)
++#define RC_CARW 26           /* the player's car and the cars to dodge */
++#define RC_CARH 40
++#define RC_CAR_Y 172         /* top of the player's car */
++#define RC_CARS 4            /* slots for cars to dodge (3 at most are ever on the road) */
++#define RC_SLIDE 6           /* the car's sideways speed limit, px a tick */
++#define RC_TICK_MS 33
++#define RC_V0 64             /* the road's speed at the start, 1/16 px a tick (4 px) */
++#define RC_VMAX 160          /* 10 px a tick */
++#define RC_GAP_MIN 200       /* px of road between two cars to dodge: a two lane move fits */
++#define RC_DASH_P 64         /* the lane dashes: period, length and width, px */
++#define RC_DASH_L 28
++#define RC_DASH_W 4
++#define RC_CUE_TICKS 6
++enum { RC_PLAY = 0, RC_OVER };
++enum { RC_E_PASSED = 1, RC_E_HIT = 2, RC_E_SPEEDUP = 4 };   /* bit flags of rc_t.events */
++enum { RC_CUE_PASSED = 0, RC_CUE_HIT, RC_CUE_SPEEDUP };      /* indexes of rc_t.cue_t */
++enum { RC_EDGE_NONE = 0, RC_EDGE_PASSED, RC_EDGE_SPEEDUP, RC_EDGE_HIT };
++
++typedef struct {
++    int32_t x;                    /* the car's center, 1/256 px */
++    uint32_t dist16;              /* the road travelled, 1/16 px */
++    uint32_t ticks, rng;
++    int16_t oy[RC_CARS];          /* the top of each car to dodge, px (it grows down the glass) */
++    int8_t ol[RC_CARS];           /* its lane 0 to 2, or -1 for a free slot */
++    int16_t since, gap;           /* px of road since the last car came, and how many until the next */
++    uint16_t v16, passed;
++    uint8_t phase, events, last_lane, d;   /* d: the px the road moved this tick */
++    uint8_t cue_t[3];             /* ticks a cue still shows, one per event kind */
++} rc_t;
++
++static inline uint32_t rc_rand(rc_t* g)
++{
++    g->rng = g->rng * 1664525u + 1013904223u;
++    return g->rng >> 8;
++}
++
++static inline int rc_lane_cx(int lane) { return RC_X0 + lane * RC_LANE + RC_LANE / 2; }
++static inline int rc_car_px(const rc_t* g) { return (int)(g->x >> 8); }
++static inline int rc_meters(const rc_t* g) { return (int)(g->dist16 >> 8); }   /* 16 px of road is a meter */
++static inline int rc_seconds(const rc_t* g) { return (int)(g->ticks * RC_TICK_MS / 1000u); }
++static inline int rc_scroll(const rc_t* g) { return (int)(g->dist16 >> 4); }   /* px of road travelled */
++
++static inline void rc_init(rc_t* g, uint32_t seed)
++{
++    memset(g, 0, sizeof(*g));
++    g->rng = seed != 0 ? seed : 1u;
++    g->x = (int32_t)rc_lane_cx(1) * 256;
++    g->v16 = RC_V0;
++    g->gap = 120;                  /* the first car comes after about a second */
++    g->last_lane = (uint8_t)(rc_rand(g) % 3u);
++    for (int i = 0; i < RC_CARS; i++) g->ol[i] = -1;
++    g->phase = RC_PLAY;
++}
++
++/* The edge flash that shows: the road's two edges change color for a few ticks after an event (hit first, then speedup, then passed). */
++static inline int rc_edge(const rc_t* g)
++{
++    if (g->cue_t[RC_CUE_HIT]) return RC_EDGE_HIT;
++    if (g->cue_t[RC_CUE_SPEEDUP]) return RC_EDGE_SPEEDUP;
++    if (g->cue_t[RC_CUE_PASSED]) return RC_EDGE_PASSED;
++    return RC_EDGE_NONE;
++}
++
++static inline void rc_cue(rc_t* g, int kind) { g->cue_t[kind] = RC_CUE_TICKS; }
++
++/* One tick. roll_pm is permille of a full lean, right positive: a full lean puts the car on the center of the outer lane. pitch_pm is not used. */
++static inline void rc_step(rc_t* g, int roll_pm, int pitch_pm)
++{
++    (void)pitch_pm;
++    if (g->phase != RC_PLAY) return;
++    g->events = 0;
++    g->ticks++;
++    for (int i = 0; i < 3; i++) if (g->cue_t[i]) g->cue_t[i]--;
++    if (roll_pm > 1000) roll_pm = 1000;
++    if (roll_pm < -1000) roll_pm = -1000;
++    /* the car slides toward the lean: a third of the way each tick, never faster than RC_SLIDE px */
++    const int32_t target = (int32_t)rc_lane_cx(1) * 256 + roll_pm * (RC_LANE * 256) / 1000;
++    int32_t diff = target - g->x, move = diff / 3;
++    if (move == 0) move = diff;
++    if (move > RC_SLIDE * 256) move = RC_SLIDE * 256;
++    if (move < -RC_SLIDE * 256) move = -RC_SLIDE * 256;
++    g->x += move;
++    /* the road runs */
++    const uint32_t before = g->dist16;
++    g->dist16 += g->v16;
++    g->d = (uint8_t)((g->dist16 >> 4) - (before >> 4));
++    for (int i = 0; i < RC_CARS; i++) {
++        if (g->ol[i] < 0) continue;
++        g->oy[i] = (int16_t)(g->oy[i] + g->d);
++        if (g->oy[i] >= 240) {   /* gone past the bottom: dodged */
++            g->ol[i] = -1;
++            g->passed++;
++            g->events |= RC_E_PASSED;
++        }
++    }
++    g->since = (int16_t)(g->since + g->d);
++    if (g->since >= g->gap) {
++        for (int i = 0; i < RC_CARS; i++) {
++            if (g->ol[i] >= 0) continue;
++            const int lane = (g->last_lane + 1 + (int)(rc_rand(g) % 2u)) % 3;   /* never the same lane twice in a row */
++            g->ol[i] = (int8_t)lane;
++            g->oy[i] = (int16_t)-RC_CARH;
++            g->last_lane = (uint8_t)lane;
++            g->since = 0;
++            g->gap = (int16_t)(RC_GAP_MIN + (int)(rc_rand(g) % 120u));
++            break;
++        }
++    }
++    const uint16_t v_old = g->v16;
++    int v = RC_V0 + rc_meters(g) / 8;
++    if (v > RC_VMAX) v = RC_VMAX;
++    g->v16 = (uint16_t)v;
++    if ((g->v16 >> 4) > (v_old >> 4)) g->events |= RC_E_SPEEDUP;
++    const int cx = rc_car_px(g);
++    for (int i = 0; i < RC_CARS; i++) {
++        if (g->ol[i] < 0) continue;
++        const int dx = rc_lane_cx(g->ol[i]) - cx;
++        if ((dx < 22 && dx > -22) && g->oy[i] + RC_CARH > RC_CAR_Y + 4 && g->oy[i] < RC_CAR_Y + RC_CARH - 4) {
++            g->phase = RC_OVER;
++            g->events |= RC_E_HIT;
++        }
++    }
++    if (g->events & RC_E_PASSED) rc_cue(g, RC_CUE_PASSED);
++    if (g->events & RC_E_SPEEDUP) rc_cue(g, RC_CUE_SPEEDUP);
++    if (g->events & RC_E_HIT) rc_cue(g, RC_CUE_HIT);
++}
++
++/* A plain autopilot (for the tests, the renderer and the playground's fake lean): it reads how far each lane is from its next car, and goes for the lane with the most room that it can reach in time. */
++static inline void rc_autopilot(const rc_t* g, int* roll_pm, int* pitch_pm)
++{
++    int gap[3] = {400, 400, 400};   /* px of road until the next car in the lane reaches the player's car (negative: it is on it) */
++    for (int i = 0; i < RC_CARS; i++) {
++        if (g->ol[i] < 0 || g->oy[i] >= RC_CAR_Y + RC_CARH) continue;
++        const int v = RC_CAR_Y - (g->oy[i] + RC_CARH);
++        if (v < gap[g->ol[i]]) gap[g->ol[i]] = v;
++    }
++    const int cx = rc_car_px(g);
++    int cur = (cx - RC_X0) / RC_LANE;
++    if (cur < 0) cur = 0;
++    if (cur > 2) cur = 2;
++    int best = cur, best_score = -100000;
++    for (int t = 0; t < 3; t++) {
++        int m = gap[t];
++        const int step = t > cur ? 1 : -1;
++        for (int l = cur; l != t; l += step) if (gap[l + step] < m) m = gap[l + step];   /* the lanes on the way, and the one it ends in */
++        const int dx = rc_lane_cx(t) - cx;
++        const int travel = (dx < 0 ? -dx : dx) * g->v16 / (RC_SLIDE * 16);   /* px of road that run past while it slides over */
++        int score = m - travel;
++        if (t == cur) score = gap[cur] + 40;                                   /* staying costs nothing */
++        if (score > best_score) { best_score = score; best = t; }
++    }
++    int r = (rc_lane_cx(best) - rc_lane_cx(1)) * 1000 / RC_LANE;
++    if (r > 1000) r = 1000;
++    if (r < -1000) r = -1000;
++    *roll_pm = r;
++    *pitch_pm = 0;
++}
++
++/* ---- dirty rectangles (SF78 pattern): what a tick changed on the glass. Thin strips only: the edges of the lane dashes (a dash that moves d px changes d rows at each end), the two rows of a car to
++ * dodge that came or left, the car's own box when it slid, the road's two edges when their flash starts or stops, and the distance number when it changes. ---- */
++#define RC_MAXRECT 40
++typedef struct { int16_t x, y, w, h; } rc_rect_t;
++static inline int rc_add(rc_rect_t* out, int n, int x, int y, int w, int h)
++{
++    if (y < 0) { h += y; y = 0; }
++    if (y + h > 240) h = 240 - y;
++    if (h <= 0 || w <= 0 || n >= RC_MAXRECT) return n;
++    out[n].x = (int16_t)x; out[n].y = (int16_t)y; out[n].w = (int16_t)w; out[n].h = (int16_t)h;
++    return n + 1;
++}
++static inline int rc_dash_x(int line) { return RC_X0 + RC_LANE * (line + 1) - RC_DASH_W / 2; }   /* the two lines between the lanes */
++
++static inline int rc_dirty(const rc_t* a, const rc_t* b, rc_rect_t* out)
++{
++    int n = 0;
++    const int d = rc_scroll(b) - rc_scroll(a);
++    if (d > 0) {
++        const int s = rc_scroll(b) % RC_DASH_P;
++        for (int line = 0; line < 2; line++) {
++            for (int k = -1; k < 5; k++) {
++                const int y = s + k * RC_DASH_P;            /* the top of a dash after the move */
++                if (y - d >= 240 || y + RC_DASH_L < 0) continue;
++                n = rc_add(out, n, rc_dash_x(line) - 1, y - d, RC_DASH_W + 2, d);                 /* the rows it left */
++                n = rc_add(out, n, rc_dash_x(line) - 1, y + RC_DASH_L - d, RC_DASH_W + 2, d);     /* the rows it took */
++            }
++        }
++    }
++    for (int i = 0; i < RC_CARS; i++) {   /* a car to dodge: its first and last rows (the corners are rounded, 4 px) */
++        const int in_a = a->ol[i] >= 0, in_b = b->ol[i] >= 0;
++        const int same = in_a && in_b && a->ol[i] == b->ol[i] && b->oy[i] >= a->oy[i] && b->oy[i] - a->oy[i] <= 12;
++        if (same) {
++            const int dd = b->oy[i] - a->oy[i];
++            if (dd == 0) continue;
++            const int x = rc_lane_cx(b->ol[i]) - RC_CARW / 2 - 1;
++            n = rc_add(out, n, x, a->oy[i], RC_CARW + 2, dd + 4);
++            n = rc_add(out, n, x, a->oy[i] + RC_CARH - 4, RC_CARW + 2, dd + 4);
++            continue;
++        }
++        if (in_a) n = rc_add(out, n, rc_lane_cx(a->ol[i]) - RC_CARW / 2 - 1, a->oy[i], RC_CARW + 2, RC_CARH);
++        if (in_b) n = rc_add(out, n, rc_lane_cx(b->ol[i]) - RC_CARW / 2 - 1, b->oy[i], RC_CARW + 2, RC_CARH);
++    }
++    if (a->x != b->x || a->phase != b->phase) {   /* the player's car: the box round its old and new place (wheels stick out 2 px) */
++        const int xa = rc_car_px(a), xb = rc_car_px(b);
++        const int lo = (xa < xb ? xa : xb) - RC_CARW / 2 - 4, hi = (xa > xb ? xa : xb) + RC_CARW / 2 + 4;
++        n = rc_add(out, n, lo, RC_CAR_Y - 2, hi - lo, RC_CARH + 4);
++    }
++    if (rc_edge(a) != rc_edge(b)) {
++        n = rc_add(out, n, RC_X0 - 6, 0, 6, 240);
++        n = rc_add(out, n, RC_X1, 0, 6, 240);
++    }
++    if (rc_meters(a) != rc_meters(b)) n = rc_add(out, n, 8, 60, 92, 28);
++    return n;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_racing.h b/firmware/main/hal/maipai_racing.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_racing.h
+@@ -0,0 +1,118 @@
++// SPDX-License-Identifier: MIT
++// The Racing screen (patch UX30; spec docs/design/racing.md). Header only, so the host renderer compiles the very same drawing code. The road, its edges and dashes, the cars and the distance chip are
++// drawn by ONE object and one draw callback (3 objects with the root and the grabber the firmware adds); only what a tick changed is invalidated (rc_dirty). Everything is flat rectangles: no bitmap,
++// no gradient, no shadow on anything that moves. The firmware track wires the lean (maipai_games_tilt_analog, SF107), the 33 ms tick, the sounds and the game-over call (Game over with the distance).
++// No ESP call here.
++#ifndef MAIPAI_RACING_H
++#define MAIPAI_RACING_H
++
++#include <lvgl.h>
++#include <stdio.h>
++#include "maipai_racing_core.h"
++
++namespace rcs {
++
++// The Tilt family: deep blue backdrop, pale blue surface, pale white is yours, amber is the unit's and the goal, red-orange only for the hit.
++constexpr uint32_t kBackdrop = 0x0A1F3C, kRoad = 0x35618F, kEdge = 0x8FB4DE, kDash = 0xD6E4F5, kYours = 0xEAF2FF, kAmber = 0xF2B24A, kHit = 0xE8512F, kInk = 0x0A1F3C, kLabel = 0xA9C4E8;
++
++inline void rect(lv_layer_t* layer, int x, int y, int w, int h, uint32_t color, int radius = 0)
++{
++    lv_draw_rect_dsc_t d;
++    lv_draw_rect_dsc_init(&d);
++    d.bg_color = lv_color_hex(color);
++    d.bg_opa = LV_OPA_COVER;
++    d.radius = radius;
++    lv_area_t a = {static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y), static_cast<lv_coord_t>(x + w - 1), static_cast<lv_coord_t>(y + h - 1)};
++    lv_draw_rect(layer, &d, &a);
++}
++
++inline void text(lv_layer_t* layer, const char* t, const lv_font_t* font, uint32_t rgb, int x, int y, int w)
++{
++    lv_draw_label_dsc_t d;
++    lv_draw_label_dsc_init(&d);
++    d.color = lv_color_hex(rgb);
++    d.font = font;
++    d.text = t;   // the string outlives the draw: it lives in the view or is static
++    d.align = LV_TEXT_ALIGN_LEFT;
++    lv_area_t a = {static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y), static_cast<lv_coord_t>(x + w - 1), static_cast<lv_coord_t>(y + lv_font_get_line_height(font) + 2)};
++    lv_draw_label(layer, &d, &a);
++}
++
++struct View {
++    const rc_t* g;
++    bool es;
++};
++
++inline void draw_road(lv_event_t* e)
++{
++    const View* v = static_cast<const View*>(lv_event_get_user_data(e));
++    if (v == nullptr || v->g == nullptr) return;
++    const rc_t* g = v->g;
++    lv_layer_t* layer = lv_event_get_layer(e);
++    static const uint32_t kFlash[4] = {kEdge, kYours, kAmber, kHit};   // the road's edges: none, passed, speedup, hit
++    const uint32_t edge = kFlash[rc_edge(g)];
++    rect(layer, RC_X0, 0, 3 * RC_LANE, 240, kRoad);
++    rect(layer, RC_X0 - 4, 0, 4, 240, edge);
++    rect(layer, RC_X1, 0, 4, 240, edge);
++    const int s = rc_scroll(g) % RC_DASH_P;
++    for (int line = 0; line < 2; line++)
++        for (int k = -1; k < 5; k++) rect(layer, rc_dash_x(line), s + k * RC_DASH_P, RC_DASH_W, RC_DASH_L, kDash);
++    for (int i = 0; i < RC_CARS; i++)
++        if (g->ol[i] >= 0) rect(layer, rc_lane_cx(g->ol[i]) - RC_CARW / 2, g->oy[i], RC_CARW, RC_CARH, kAmber, 5);
++    const int cx = rc_car_px(g) - RC_CARW / 2;                                    // the player's car: pale white, red-orange after the hit
++    const uint32_t body = g->phase == RC_PLAY ? kYours : kHit;
++    rect(layer, cx - 2, RC_CAR_Y + 3, 4, 10, kInk, 1);                            // wheels
++    rect(layer, cx + RC_CARW - 2, RC_CAR_Y + 3, 4, 10, kInk, 1);
++    rect(layer, cx - 2, RC_CAR_Y + 27, 4, 10, kInk, 1);
++    rect(layer, cx + RC_CARW - 2, RC_CAR_Y + 27, 4, 10, kInk, 1);
++    rect(layer, cx, RC_CAR_Y, RC_CARW, RC_CARH, body, 6);
++    rect(layer, cx + 4, RC_CAR_Y + 9, RC_CARW - 8, 10, kInk, 2);                  // the rear window
++    char t[16];
++    snprintf(t, sizeof(t), "%d m", rc_meters(g));
++    text(layer, v->es ? "Distancia" : "Distance", &lv_font_montserrat_16, kLabel, 8, 38, 92);   // the distance chip, drawn here so the screen has no label object
++    text(layer, t, &lv_font_montserrat_20, kYours, 8, 60, 92);
++}
++
++inline void free_view(lv_event_t* e)
++{
++    lv_free(lv_event_get_user_data(e));
++}
++
++// `g` must outlive the screen. The distance chip is at the left of the road.
++inline lv_obj_t* screen(lv_obj_t* parent, const rc_t* g, bool es)
++{
++    lv_obj_t* r = lv_obj_create(parent);
++    lv_obj_remove_style_all(r);
++    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(r, 320, 240);
++    lv_obj_set_style_bg_color(r, lv_color_hex(kBackdrop), 0);
++    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
++    lv_obj_t* road = lv_obj_create(r);
++    lv_obj_remove_style_all(road);
++    lv_obj_remove_flag(road, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_remove_flag(road, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(road, 320, 240);
++    lv_obj_set_pos(road, 0, 0);
++    View* v = static_cast<View*>(lv_malloc(sizeof(View)));
++    v->g = g;
++    v->es = es;
++    lv_obj_add_event_cb(road, draw_road, LV_EVENT_DRAW_MAIN, v);
++    lv_obj_add_event_cb(road, free_view, LV_EVENT_DELETE, v);
++    return r;
++}
++
++// Invalidate only what a tick changed (rc_dirty): the road object is the first child of the screen root.
++inline void invalidate_dirty(lv_obj_t* root, const rc_t& before, const rc_t& after)
++{
++    lv_obj_t* road = lv_obj_get_child(root, 0);
++    rc_rect_t r[RC_MAXRECT];
++    const int n = rc_dirty(&before, &after, r);
++    for (int i = 0; i < n; i++) {
++        lv_area_t a = {static_cast<lv_coord_t>(r[i].x), static_cast<lv_coord_t>(r[i].y), static_cast<lv_coord_t>(r[i].x + r[i].w - 1), static_cast<lv_coord_t>(r[i].y + r[i].h - 1)};
++        lv_obj_invalidate_area(road, &a);
++    }
++}
++
++}  // namespace rcs
++
++#endif

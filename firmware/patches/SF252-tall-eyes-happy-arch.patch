@@ -1,0 +1,132 @@
+# Intent: REBUILD: the happy face of the tall eyes can no longer be mistaken for a closed eye (owner, build 12534: "your happy on the bot just looks like closed eyes"). A closed eye is a flat bar, so the happy arch is now a clear arch (^) as wide as the eye, feet below the eye centre line and a crown about 38 px above them at the final size (it was 28 px at the old size), stroke 14 px with round caps (it was 24), springing up on entry (the arch key may overshoot by 6 to 8 percent), with a soft rose blush oval under each arch (the highlight slot of the palette, pale and not red, dimmed with the face and at night), the sparkle stars near the upper corners, and a gentle bounce of 2 px at 1.4 Hz. Laugh, excited, proud and groove share the arch and the blush. Sleeping and a blink stay flat bars, so closed and happy differ in shape (flat against curved), height (10 px against about 70 px), blush and stars. The eyes are 20 percent smaller (owner, 2026-11-26: "definitely smaller"): 80 by 138 px (was 100 by 172, aspect 1.72), on a 154 px pitch, a 74 px gap (the gap of the Board and a little under SF250's 86), the closed bar 10 px thick (was 11), the arch, its blush and the happy numbers scaled with them (feet 19 px, crown about 38 px above them, stroke 14 px); the old Big eyes are untouched.
+# Placement: unit (firmware/main/hal/maipai_twineyes_core.h, maipai_kitface.cc; applied after SF251). No new internal RAM object; the blush is one more shape in the PSRAM eye list (the list holds at most 48 shapes).
+# Upstream: none (MaiPai own code).
+# Check after a flash: emotion happy shows two clear arches with pale rose ovals under them and two sparkles, bouncing gently; sleeping shows two flat grey bars with a z; a blink is a quick flat bar; the eyes are 80 by 138 px and 74 px apart.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -727,7 +727,8 @@ bool twin_step(uint32_t now)
+     twe_step(&tw, static_cast<float>(dt) / 1000.0f, speaking ? 1 : 0, voice, lk.wink);
+     mbe_palette_t cur;
+     twe_fg(&tw, s_layers->eye_rgb, cur.fg);
+-    for (int i = 0; i < 3; ++i) { cur.hl[i] = cur.fg[i]; cur.bg[i] = s_layers->screen_rgb[i]; }
++    twe_blush(&tw, s_layers->eye_rgb, cur.hl);   // the highlight slot is the blush of a happy face
++    for (int i = 0; i < 3; ++i) cur.bg[i] = s_layers->screen_rgb[i];
+     bool changed = false;
+     for (int i = 0; i < 2; ++i) {
+         const int side = i == 0 ? -1 : 1;
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+--- a/firmware/main/hal/maipai_twineyes_core.h
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -22,10 +22,9 @@
+ #include "maipai_bigeye_core.h"
+ 
+ /* ---------------------------------------------------------------- the one place for every number */
+-#define TWE_EW 100          /* eye width, pixels (a little narrower so the gap can grow) */
+-#define TWE_EH 172          /* eye height: aspect 1.54, never round */
+-#define TWE_SEP 186         /* distance between the two eye centres: an 86 px gap. The old Big eyes were liked: Board 96 wide on a 170 pitch (74 px gap, 23 percent of the screen),
+-                             * the unit 79 wide on a 140 pitch (61 px, 19 percent); the tall eyes keep that airy feel with 86 px (27 percent) */
++#define TWE_EW 80           /* eye width, pixels (owner, 2026-11-26: "definitely smaller": 20 percent under the first 100 by 172) */
++#define TWE_EH 138          /* eye height: aspect 1.72, never round */
++#define TWE_SEP 154         /* distance between the two eye centres: a 74 px gap, the same airy gap as before (the old Big eyes were liked: Board 74 px, the unit 61 px) */
+ #define TWE_CX 160          /* the middle of the face area */
+ #define TWE_CY 132          /* eye centre line: the face area is the screen below the 20 px status row */
+ #define TWE_RADIUS_PCT 62   /* corner radius, percent of half the short side (soft rounded box, never a stadium or a circle) */
+@@ -80,10 +79,18 @@
+ #define TWE_X_K 0.34f               /* X eyes: arm length as a share of the eye width */
+ #define TWE_X_STROKE 13.0f
+ #define TWE_SLANT_K 0.30f           /* lid slant: this share of the eye width is the drop at the inner corner at slant 1 */
+-#define TWE_ARC_W 0.95f             /* the happy arch (happy and laugh only): width as a share of the eye width */
+-#define TWE_BAR_PX 11.0f            /* a closed eye (sleeping, the end of a blink) is a flat bar: this thick, as wide as the eye */
+-#define TWE_BAR_RADIUS 5.5f         /* the bar's cap radius: half its thickness, a pill */
+-#define TWE_ARC_HAPPY_PX 24.0f      /* stroke of the happy arch: thick and round, it reads as a smile of the eye */
++#define TWE_ARC_W 1.0f              /* the happy arch (happy, laugh and their kin only): width as a share of the eye width */
++#define TWE_ARCH_END_Y 19.0f        /* the arch's feet are this far below the eye's centre line, its control point this far above: the crown rises about 48 px, so it can never be taken for a closed eye (a flat bar) */
++#define TWE_ARCH_CTRL_Y -58.0f
++#define TWE_BLUSH_W 36.0f           /* the cheek blush under each arch: a soft oval */
++#define TWE_BLUSH_H 16.0f
++#define TWE_BLUSH_Y 34.0f
++#define TWE_BLUSH_OPA 0.9f
++#define TWE_HAPPY_BOUNCE_PX 2.0f    /* the gentle bounce of a happy face */
++#define TWE_HAPPY_BOUNCE_HZ 1.4f
++#define TWE_BAR_PX 10.0f            /* a closed eye (sleeping, the end of a blink) is a flat bar: this thick, as wide as the eye */
++#define TWE_BAR_RADIUS 5.0f         /* the bar's cap radius: half its thickness, a pill */
++#define TWE_ARC_HAPPY_PX 14.0f      /* stroke of the happy arch: round caps */
+ #define TWE_BROW_STROKE 8.0f        /* brows (an option, off by default): one soft arc per eye */
+ #define TWE_BROW_GAP 16.0f          /* from the eye top to the brow centre at rest */
+ #define TWE_BROW_LEN 0.78f          /* brow length as a share of the eye width */
+@@ -125,7 +132,7 @@ static inline twe_spec_t twe_spec(int state)
+     memset(&s, 0, sizeof(s));
+     s.sw = 1.0f; s.sh = 1.0f; s.rscale = 1.0f; s.dr = 1.0f; s.speed = 1.0f; s.dim = 1.0f;
+     switch (state) {
+-        case TWE_HAPPY: s.dy = -2; s.cheek = 1; s.deco = TWE_D_SPARK; break;
++        case TWE_HAPPY: s.dy = -4; s.cheek = 1; s.osc_amp = TWE_HAPPY_BOUNCE_PX; s.osc_hz = TWE_HAPPY_BOUNCE_HZ; s.deco = TWE_D_SPARK; break;
+         case TWE_SAD: s.sh = 0.95f; s.lid = 0.16f; s.slant = -0.55f; s.gy = 5; s.deco = TWE_D_TEAR; s.brow = 1; s.blift = -3; s.btilt = -1; break;
+         case TWE_ANGRY: s.lid = 0.30f; s.slant = 0.85f; s.deco = TWE_D_ANGER; s.brow = 1; s.blift = -2; s.btilt = 1; break;
+         case TWE_DOUBT: s.rscale = 0.62f; s.rlift = -12; s.lid = 0.20f; s.slant = 0.15f; s.gx = 6; s.gy = -3; s.deco = TWE_D_Q; s.brow = 1; s.blift = 12; break;
+@@ -175,7 +182,7 @@ enum {
+ 
+ static inline int twe_key_is_unit(int k)
+ {
+-    return k == TWE_K_LID || k == TWE_K_CHEEK || k == TWE_K_HEART || k == TWE_K_SPIRAL || k == TWE_K_CLOSED || k == TWE_K_STAR || k == TWE_K_X || k == TWE_K_BROW;
++    return k == TWE_K_LID || k == TWE_K_HEART || k == TWE_K_SPIRAL || k == TWE_K_CLOSED || k == TWE_K_STAR || k == TWE_K_X || k == TWE_K_BROW;
+ }
+ 
+ /* ---------------------------------------------------------------- timed sequences (the small preset player): wake and yawn */
+@@ -356,6 +363,7 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+             e->V[k] += (TWE_SPRING_K * (Tuse[k] - x) - cz * e->V[k]) * h;
+             e->P[k] = x + e->V[k] * h;
+             if (twe_key_is_unit(k)) e->P[k] = twe_clampf(e->P[k], 0.0f, 1.0f);
++            else if (k == TWE_K_CHEEK) e->P[k] = twe_clampf(e->P[k], 0.0f, 1.25f);   /* the arch may overshoot: it springs up when happy starts */
+         }
+     }
+     /* the voice: opens fast, closes slower */
+@@ -471,6 +479,16 @@ static inline void twe_fg(const twe_t* e, const uint8_t eye[3], uint8_t out[3])
+     for (int i = 0; i < 3; i++) out[i] = (uint8_t)lroundf(twe_clampf((float)eye[i] * k * m[i], 0.0f, 255.0f));
+ }
+ 
++/* The blush colour (the highlight slot of the palette): the face colour, half way to a soft rose, dimmed like the face. Pale, not red. */
++static inline void twe_blush(const twe_t* e, const uint8_t eye[3], uint8_t out[3])
++{
++    uint8_t fg[3];
++    twe_fg(e, eye, fg);
++    const float lum = (0.30f * (float)fg[0] + 0.59f * (float)fg[1] + 0.11f * (float)fg[2]) / 255.0f;
++    const float rose[3] = {255.0f, 176.0f, 184.0f};
++    for (int i = 0; i < 3; i++) out[i] = (uint8_t)lroundf(twe_clampf(0.3f * (float)fg[i] + 0.7f * rose[i] * lum, 0.0f, 255.0f));
++}
++
+ /* breathing: the bob in pixels and the scale */
+ static inline void twe_breath(const twe_t* e, float* bob, float* scale)
+ {
+@@ -523,12 +541,13 @@ static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int
+     const float heart = twe_clampf(P[TWE_K_HEART], 0.0f, 1.0f), spiral = twe_clampf(P[TWE_K_SPIRAL], 0.0f, 1.0f), closed = twe_clampf(P[TWE_K_CLOSED], 0.0f, 1.0f);
+     const float star = twe_clampf(P[TWE_K_STAR], 0.0f, 1.0f), xeye = twe_clampf(P[TWE_K_X], 0.0f, 1.0f);
+     const float lid = twe_clampf(P[TWE_K_LID], 0.0f, 1.0f), slant = P[TWE_K_SLANT];
+-    float cheek = twe_clampf(P[TWE_K_CHEEK], 0.0f, 1.0f);
+-    cheek *= 1.0f - e->wink * (side < 0 ? 1.0f : 1.0f);      /* a wink: the left eye opens, the right eye is the bar */
++    float cheek = twe_clampf(P[TWE_K_CHEEK], 0.0f, 1.25f);
++    cheek *= 1.0f - e->wink;                                  /* a wink: the left eye opens, the right eye is the bar */
++    const float cheek1 = cheek > 1.0f ? 1.0f : cheek;         /* the share of the arch that shows (the overshoot only lifts it) */
+     float fx = heart > spiral ? heart : spiral;
+     if (star > fx) fx = star;
+     if (xeye > fx) fx = xeye;
+-    if (cheek > fx) fx = cheek;
++    if (cheek1 * 2.2f > fx) fx = cheek1 * 2.2f > 1.0f ? 1.0f : cheek1 * 2.2f;   /* the box gives way to the arch quickly, so no ghost box shows under it */
+     const float eyeA = 1.0f - fx;
+     if (eyeA > 0.02f) {
+         /* a blink and a closed eye are the same squash: the tall box comes down to the flat bar (TWE_BAR_PX thick, as wide as the eye), its corners going from soft to a pill */
+@@ -555,7 +574,11 @@ static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int
+             }
+         }
+     }
+-    if (cheek > 0.02f) twe_arc(out, &n, max, TWE_EW * TWE_ARC_W, 14.0f, -42.0f, TWE_ARC_HAPPY_PX, cheek);   /* a happy eye: an arch turned up (^) */
++    if (cheek1 > 0.02f) {   /* a happy eye: a clear arch (^) that rises about 48 px, with a soft blush oval under it */
++        twe_arc(out, &n, max, (float)TWE_EW * TWE_ARC_W, TWE_ARCH_END_Y, TWE_ARCH_END_Y + (TWE_ARCH_CTRL_Y - TWE_ARCH_END_Y) * cheek, TWE_ARC_HAPPY_PX, twe_clampf(cheek1 * 3.0f, 0.0f, 1.0f));
++        mbe_shape_t* b = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_HL, cheek1 * TWE_BLUSH_OPA);
++        if (b) { b->v[0] = 0; b->v[1] = TWE_BLUSH_Y; b->v[2] = TWE_BLUSH_W; b->v[3] = TWE_BLUSH_H; b->v[4] = TWE_BLUSH_H * 0.5f; }
++    }
+     if (heart > 0.02f) {
+         mbe_shape_t* h = mbe_sh(out, &n, max, MBE_SH_HEART, MBE_COL_FG, heart);
+         if (h) { h->v[0] = 0; h->v[1] = 2; h->v[2] = TWE_EW * TWE_HEART_K * beat; }

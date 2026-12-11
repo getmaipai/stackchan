@@ -1,0 +1,210 @@
+# SF117: installed face-style assets (kind style) drive the face
+#
+# Intent: a recipe installed with self.assets.install kind style (44 bytes, patch UXF01) is read by the new glue (maipai_style_assets.cc), checked by ml_recipe_parse and applied with ml_recipe_apply;
+#   the face then selects the recipe row (ML_STYLE_RECIPE) and draws that look in every emotion. The lowest installed slot that parses wins. The refresh runs on the main task after a style install
+#   commit, a remove, a swap and once at face boot. A recipe of the wrong size or with bad numbers changes nothing and answers a plain sentence (what is wrong and how to make it again with
+#   scripts/face-recipe.py). Removing the last recipe restores the saved face style; the saved style preference is never overwritten.
+# Placement: unit (body half); the host or dashboard installs the recipe.
+# Upstream: none (MaiPai code only).
+# Check after a flash: install firmware/styles/hose.rcp and firmware/styles/pixel.rcp (kind style) one at a time: the face draws each look; remove it: the saved style returns; a damaged recipe answers a sentence and nothing changes; self.memory with no recipe installed equals the numbers before.
+# Kconfig: none (under the asset store and face config switches).
+# Memory cost: none with no style installed (the glue reads 44 bytes into stack and keeps nothing); the recipe row and its decoration object are UXF01's.
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -7,9 +7,11 @@
+  * sector at a time with a pause between sectors (the animation and the audio go first).
+  */
+ #include "maipai_assets.h"
++#include "maipai_style_assets.h"
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE
+ #include "maipai_assets_core.h"
++#include "maipai_look_core.h"
+ #include "maipai_games.h"
+ #include "maipai_lock.h"
+ #include "maipai_update.h"
+@@ -347,6 +349,24 @@ void maipai_assets_register_tools()
+                         event("asset_failed", s_mem->kind_name, s_mem->plan.h.name, "");
+                         return fail(r);
+                     }
++                    if (s_mem->plan.h.kind == 2) {
++                        const int i = mas_find(&s_mem->dir, 2, s_mem->plan.index);
++                        uint8_t recipe[ML_RECIPE_BYTES];
++                        ml_style_t parsed;
++                        char recipe_name[13];
++                        const char* recipe_why = nullptr;
++                        if (i >= 0 && s_mem->dir.e[i].size == ML_RECIPE_BYTES &&
++                            f_read(nullptr, (MAS_RING + s_mem->dir.e[i].first) * MAS_SECTOR, recipe, sizeof(recipe)) == 0 &&
++                            ml_recipe_parse(recipe, sizeof(recipe), &parsed, recipe_name, &recipe_why) != 0) {
++                            maipai_style_assets_refresh();
++                            return std::string(recipe_why != nullptr ? recipe_why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
++                        }
++                        if (i >= 0 && s_mem->dir.e[i].size != ML_RECIPE_BYTES) {
++                            maipai_style_assets_refresh();
++                            return std::string("This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.");
++                        }
++                    }
++                    if (s_mem->plan.h.kind == 2) maipai_style_assets_refresh();
+                     event("asset_done", s_mem->kind_name, s_mem->plan.h.name, "");
+                     return std::string("{\"ok\":true,\"slot\":") + std::to_string(s_mem->plan.index) + "}";
+                 });
+@@ -369,6 +389,7 @@ void maipai_assets_register_tools()
+                     const int r = mas_remove(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, properties["slot"].value<int>());
+                     s_scanned = false;
+                     s_generation++;
++                    if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+                 });
+     mcp.AddTool("self.assets.swap", "Make an installed asset the active one of its kind: kind and slot. One directory write, nothing else is written. Answers {ok} or a plain error.",
+@@ -384,6 +405,7 @@ void maipai_assets_register_tools()
+                     const int r = mas_swap(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, properties["slot"].value<int>());
+                     s_scanned = false;
+                     s_generation++;
++                    if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+                 });
+ }
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -6,6 +6,7 @@
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_face.h"
++#include "maipai_style_assets.h"
+ #include "device_events.h"
+ #include <application.h>
+ #include "maipai_lang.h"
+@@ -62,6 +63,7 @@ namespace {
+ std::mutex s_mutex;  // a leaf lock: nothing else is taken while it is held
+ mf_config_t s_cfg;
+ bool s_loaded = false;
++bool s_recipe_active = false;
+ 
+ void load_locked()
+ {
+@@ -127,7 +129,7 @@ void apply(DefaultAvatar* face, const mf_config_t& c)
+     uint8_t br, bg, bb;
+     mf_background(&c, &br, &bg, &bb);
+     face->setColors(lv_color_make(r, g, b), lv_color_make(br, bg, bb));
+-    face->setLook(mf_look_id(c.style));
++    face->setLook(s_recipe_active ? ML_STYLE_RECIPE : mf_look_id(c.style));
+     face->setEmotionTint(c.emotion_tint != 0);
+     face->setEyeLidCap(cap);
+     maipai_fx_style_changed();  // patch TA02: the glow and the Stock bubble rule follow the style
+@@ -759,6 +761,15 @@ void maipai_face_attach(DefaultAvatar* face)
+     lv_timer_create(face_tick, 1000, nullptr);
+ #endif
+     ESP_LOGI(TAG, "face: style %s, colour mode %d", MF_STYLE_NAMES[c.style] != nullptr ? MF_STYLE_NAMES[c.style] : "?", c.colour_mode);
++    maipai_style_assets_refresh();
++}
++
++void maipai_face_set_recipe_active(bool active)
++{
++    LvglLockGuard lock;
++    if (s_recipe_active == active && !active) return;
++    s_recipe_active = active;
++    apply(current_face(), maipai_face_config());
+ }
+ 
+ bool maipai_face_set_style(int style)
+diff --git a/firmware/main/hal/maipai_face.h b/firmware/main/hal/maipai_face.h
+--- a/firmware/main/hal/maipai_face.h
++++ b/firmware/main/hal/maipai_face.h
+@@ -25,6 +25,8 @@ mf_config_t maipai_face_config();
+ // main task (never from the screen task) and tells the host (device event face_style_changed) so the settings page follows.
+ // False for a style the unit does not draw (see mf_style_ok).
+ bool maipai_face_set_style(int style);
++// Selects the currently parsed installed recipe without changing the saved style preference.
++void maipai_face_set_recipe_active(bool active);
+ // Patch SF09: the screen language (0 en, 1 es, 2 fr, 3 de, 4 pt, 5 it), saved. The caller holds the LVGL lock.
+ bool maipai_face_set_lang(int lang);
+ // Patch SF81: the clock style (0 digits, 1 ring, 2 date and time) in memory, and the save (from the main task) the clock page arms 700 ms after the last tap.
+@@ -33,6 +35,7 @@ void maipai_face_save_config();
+ #else
+ inline void maipai_face_register_tools() {}
+ inline bool maipai_face_set_style(int) { return false; }
++inline void maipai_face_set_recipe_active(bool) {}
+ inline bool maipai_face_set_lang(int) { return false; }
+ inline void maipai_face_set_clock_style(int) {}
+ inline void maipai_face_save_config() {}
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -0,0 +1,59 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Connects installed style assets to the face. Recipe bytes are read into a fixed stack buffer.
++ */
++#include "maipai_style_assets.h"
++
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
++#include "maipai_assets.h"
++#include "maipai_face.h"
++#include "maipai_look_core.h"
++#include <application.h>
++#include <esp_log.h>
++#include <cstring>
++
++namespace {
++constexpr int kStyleKind = 2;  // schema/asset-kinds.json: style
++constexpr size_t kRecipeBytes = ML_RECIPE_BYTES;
++const char* TAG = "MAIPAI-STYLES";
++
++void refresh_on_main()
++{
++    uint8_t slots[8] = {};
++    const int count = maipai_assets_slots(kStyleKind, slots);
++    for (int i = 0; i < count; ++i) {
++        uint32_t size = 0;
++        uint8_t recipe[kRecipeBytes];
++        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr)) continue;
++        if (size != kRecipeBytes) {
++            ESP_LOGW(TAG, "This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.");
++            continue;
++        }
++        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, sizeof(recipe))) continue;
++        const char* why = nullptr;
++        ml_style_t parsed;
++        char name[13];
++        if (ml_recipe_parse(recipe, sizeof(recipe), &parsed, name, &why) != 0) {
++            ESP_LOGW(TAG, "%s", why != nullptr ? why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
++            continue;
++        }
++        if (ml_recipe_apply(recipe, sizeof(recipe), &why) != 0) {
++            ESP_LOGW(TAG, "%s", why != nullptr ? why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
++            continue;
++        }
++        maipai_face_set_recipe_active(true);
++        return;
++    }
++    maipai_face_set_recipe_active(false);
++}
++}  // namespace
++
++void maipai_style_assets_refresh()
++{
++    Application::GetInstance().Schedule([]() { refresh_on_main(); });
++}
++#else
++void maipai_style_assets_refresh() {}
++#endif
+diff --git a/firmware/main/hal/maipai_style_assets.h b/firmware/main/hal/maipai_style_assets.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_style_assets.h
+@@ -0,0 +1,9 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Installed face recipe wiring. Reads only the fixed 44-byte recipe body.
++ */
++#pragma once
++
++// Queue a refresh on the main task. The refresh reads the store and updates the face under its LVGL lock.
++void maipai_style_assets_refresh();

@@ -1,0 +1,45 @@
+# Intent: The setup screen lines are logged at warning level, because the shipped console prints warning and up only (the info lines of SF150 and SF151 were compiled out and never showed). These are the lines a timing run reads: "early screen: ... at T ms", "first frame at tick T ms, screen=usb", "Connect to Wi-Fi screen shown", "Adopting screen shown". One line each per boot or per screen, so the console stays quiet.
+# Placement: unit (first-run timing evidence)
+# Upstream: maipai_setupqr.cc of SF151 in this tree (MIT)
+# Check after a flash: the console shows "early screen: ..." and "first frame at tick ..." on a fresh robot.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -115,7 +115,7 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held, every 500 ms
+         lv_obj_set_style_arc_color(ring, lv_color_white(), LV_PART_INDICATOR);
+         lv_obj_t* l = label(s_adopt, msq_text(s_lang, 3), &lv_font_montserrat_20, 300);
+         lv_obj_align(l, LV_ALIGN_CENTER, 0, 60);
+-        ESP_LOGI(kTag, "Adopting screen shown");
++        ESP_LOGW(kTag, "Adopting screen shown");
+     } else if (!want && s_adopt) {
+         adopt_hide();
+     }
+@@ -163,7 +163,7 @@ void maipai_setupqr_show(const char* ssid, const char* password)
+     }
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lvgl_port_unlock();
+-    ESP_LOGI(kTag, "Connect to Wi-Fi screen shown for %s", ssid);
++    ESP_LOGW(kTag, "Connect to Wi-Fi screen shown for %s", ssid);
+ }
+ 
+ void maipai_setupqr_computer(bool finish)
+@@ -208,7 +208,7 @@ void maipai_setupqr_computer(bool finish)
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lv_refr_now(nullptr);  // push the frame now, under the lock, so the log below is the time the first frame went to the panel
+     lvgl_port_unlock();
+-    ESP_LOGI(kTag, "first frame at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
++    ESP_LOGW(kTag, "first frame at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
+ }
+ 
+ extern "C" void maipai_adopting_start(void)
+@@ -269,7 +269,7 @@ extern "C" void maipai_setup_early(void)
+     const int wifi_ok = SsidManager::GetInstance().GetSsidList().empty() ? 0 : 1;
+     const int screen = msq_boot_screen(1, maipai_adopted(), wifi_ok, ver, done, adopting);
+     // One line, always: what the early path decided and when (ms since reset), so a timing run can see it.
+-    ESP_LOGI(kTag, "early screen: saved networks %d, adopted %d, record %d/%d, adopting %d -> screen %d at %u ms", wifi_ok, maipai_adopted(), ver, done, adopting, screen,
++    ESP_LOGW(kTag, "early screen: saved networks %d, adopted %d, record %d/%d, adopting %d -> screen %d at %u ms", wifi_ok, maipai_adopted(), ver, done, adopting, screen,
+              static_cast<unsigned>(esp_timer_get_time() / 1000));
+     if (screen == MSQ_SCREEN_COMPUTER_START || screen == MSQ_SCREEN_COMPUTER_FINISH) {
+         maipai_setupqr_computer(screen == MSQ_SCREEN_COMPUTER_FINISH);

@@ -1,0 +1,69 @@
+flowchart TB
+  subgraph L5["L5 Extras: one switch each, loaded on demand"]
+    direction TB
+    VIS["Vision<br/>camera, photo,<br/>face detect and seek"]
+    GAMES["Games"]
+    DANCE["Dance<br/>and music"]
+    LOOKS["Extra kit faces,<br/>picture faces,<br/>overlays"]
+    TRAVEL["Travel<br/>network"]
+  end
+  subgraph L4["L4 Face and screen"]
+    direction TB
+    ANIM["Animation engine<br/>tracks, timelines,<br/>layers, text zone"]
+    SCREENS["Kit face, banner,<br/>control sheet, pages<br/>(data for the engine)"]
+    CHAR["Character<br/>name, wake phrase, voice,<br/>look, behavior"]
+  end
+  subgraph L3["L3 Body"]
+    direction TB
+    subgraph MOTION["Motion: the one door to anything that moves"]
+      direction LR
+      SRC["Sources<br/>safe, user, dance, game,<br/>seek, pet, gesture,<br/>speak, idle"]
+      ARB["Arbiter<br/>gates, one owner"]
+      LIM["Limiter<br/>scale, hold, refuse"]
+      SERVO["Servo driver"]
+      ACT2["Reserved:<br/>a second actuator"]
+      SRC --> ARB --> LIM --> SERVO
+      LIM -.-> ACT2
+    end
+    SENSE["Body sense<br/>IMU, head touch, pickup,<br/>sensor sources"]
+    TIMERS["Timers<br/>and alarms"]
+  end
+  subgraph L2["L2 Voice"]
+    direction TB
+    HEAR["Hearing<br/>mics, wake word, mute"]
+    SPEECH["Speech<br/>speaker, reply audio,<br/>sounds"]
+    TURN["Turn state<br/>idle, listening,<br/>thinking, speaking"]
+  end
+  subgraph L1["L1 Foundation: events from every layer go up on the bus"]
+    direction TB
+    BUS["Logging and<br/>event bus"]
+    SAFE["Safeguards<br/>watchdogs, restart guard,<br/>safe mode, memory pressure"]
+    STORE["Storage worker<br/>flash and settings"]
+    POWER["Power<br/>battery, cable"]
+    LIGHTS["Lights<br/>the ring"]
+    DISP["Display and touch<br/>screen owner, covers,<br/>still face"]
+    LINK["Link to the host"]
+    UPD["Updater<br/>USB and wireless,<br/>trial, rollback"]
+    NET["Network<br/>Wi-Fi, setup hotspot,<br/>travel path"]
+    IDENT["Identity and pairing<br/>who I am, who I trust"]
+    DIAG["Diagnostics<br/>self-checks, health,<br/>support bundle"]
+    BLINK["Base link<br/>(reserved slot, off)"]
+    BUS ~~~ DISP
+    SAFE ~~~ LINK
+    STORE ~~~ UPD
+    POWER ~~~ NET
+    NET ~~~ IDENT
+    IDENT ~~~ DIAG
+    LIGHTS ~~~ BLINK
+  end
+  subgraph L0["L0 Base: stock tree with the off list applied"]
+    direction TB
+    STOCK["Radio, network, audio and screen drivers, boot loader, two app slots"]
+  end
+  HOST(["Host program<br/>brain, settings, update source"])
+  L5 -->|"timelines, head and light requests"| L4
+  L4 -->|"motion::request, never a servo"| L3
+  L3 -->|"reads the turn state, plays the ring"| L2
+  L2 -->|"frames, cues, events"| L1
+  L1 -->|"seam calls only"| L0
+  L1 <-->|"frames and tool calls"| HOST

@@ -1,0 +1,498 @@
+# Intent: The motion door. Every servo command now carries the source that asked (safe, user, dance, seek, pet, speak, idle), set at the call sites with MP_MOVE_AS, and the movement limiter asks the arbiter rules (MA01, marb_allow) once per command: gates (listening or connecting, speaking, carried, battery) and ownership by priority, so a dance or a spoken head command is no longer overridden by idle motion, and a refused host head command (set_head_angles) answers ok false with a plain reason instead of silence. Untagged commands behave as before. Budgets stay with the older per-source limiters (038, MD01, NX06). The arbiter core loses its pitch range check and centers at 0,0: the servo layer owns the range.
+# Placement: unit (the robot's servo layer and tools)
+# Upstream: firmware/xiaozhi-esp32/main stackchan motion and modifiers (MIT); patches ML01, ML02, MA01 carry the code around it
+# Check after a flash: self.robot.set_head_angles with source user while the robot listens answers ok false with the reason 'The head holds still while the robot listens'; a dance still moves the head and idle motion stays still during it.
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index e489746..fd88fa0 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -3,6 +3,8 @@
+  *
+  * SPDX-License-Identifier: MIT
+  */
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include <hal/maipai_setupqr_core.h>
+ #include <hal/maipai_cover_core.h>  // patch SF235
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+@@ -1972,7 +1974,7 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+ 
+         // Return to default pose
+         auto& motion = GetStackChan().motion();
+-        motion.pitchServo().moveWithSpeed(0, 80);
++        MP_MOVE_AS(MSRC_SAFE, motion.pitchServo().moveWithSpeed(0, 80));
+ 
+     } else if (strcmp(emotion, "closing") == 0) {
+         // The lids lower in about 1.5 s and stay shut (patch X01); the sleep look follows. No "Zzz" bubble, no head motion.
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 669e382..f9d0bc2 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_setupqr.cc)
++#include <hal/maipai_marb_core.h>
+ #include "hal.h"
+ #include "device_events.h"
+ #include "maipai_privacy.h"
+@@ -235,7 +236,7 @@ static void music_stage_locked(int stage)
+             GetStackChan().avatar().rightEye().setPosition(uitk::Vector2i(0, 0));
+             maipai_kitface_set_gaze(0, 0, 0);  // patch SF248: the live eyes look ahead again
+             if (was >= 2) {
+-                GetStackChan().motion().moveWithSpeed(0, 0, 200);
++                MP_MOVE_AS(MSRC_SAFE, GetStackChan().motion().moveWithSpeed(0, 0, 200));
+             }
+         }
+         return;
+@@ -392,9 +393,18 @@ void Hal::xiaozhi_mcp_init()
+ 
+                            mclog::tagInfo(_tag, "motion set_angles: yaw: {}, pitch: {}, speed: {}", yaw, pitch, speed);
+ 
++                           // Patch MA02: the command carries its source into the motion door; a refusal says why and the host sees it.
++                           const std::string src_name = properties["source"].value<std::string>();
++                           const uint8_t door_src = (src_name == "user" || src_name == "remote") ? MSRC_USER : MSRC_IDLE;
++                           if (const char* why = maipai_motion_probe(door_src)) {
++                               mclog::tagWarn(_tag, "set_head_angles refused: {}", why);
++                               return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
++                           }
++
+                            LvglLockGuard lock;
+ 
+                            auto& motion = GetStackChan().motion();
++                           MotionSource door_scope(door_src);
+                            if (pitch != -9999) {
+                                motion.pitchServo().moveWithSpeed(pitch * 10, speed);
+                            }
+diff --git a/firmware/main/hal/maipai_marb_core.h b/firmware/main/hal/maipai_marb_core.h
+index 845be92..33a3716 100644
+--- a/firmware/main/hal/maipai_marb_core.h
++++ b/firmware/main/hal/maipai_marb_core.h
+@@ -24,7 +24,7 @@ typedef enum { MV_MOVED = 0, MV_SCALED, MV_HELD, MV_BUSY, MV_BUDGET, MV_GATED, M
+ #define MARB_CENTER_DELAY_MS 300u
+ #define MARB_WINDOW_MS 60000u
+ #define MARB_CENTER_YAW 0
+-#define MARB_CENTER_PITCH 450
++#define MARB_CENTER_PITCH 0 /* the servo layer owns the range; 0,0 is the stock home pose */
+ 
+ typedef struct {
+     uint8_t src;
+@@ -75,10 +75,33 @@ static inline bool marb_owner_live(const marb_t* a, uint32_t now_ms)
+     return a->owner < MSRC_COUNT && (int32_t)(a->owner_until - now_ms) > 0;
+ }
+ 
++/* The ownership and gate check without a budget or a range (the device calls it once per servo command; yaw and pitch are two commands).
++ * MV_MOVED means this source may move now and holds the head for hold_ms. */
++static inline marb_verdict_t marb_allow(marb_t* a, uint8_t s, uint16_t hold_ms, uint32_t now_ms)
++{
++    if (s >= MSRC_COUNT) return MV_BAD;
++    if (!marb_gate_allows(s, a->gates)) {
++        a->refused[s]++;
++        a->last_why[s] = MV_GATED;
++        return MV_GATED;
++    }
++    if (marb_owner_live(a, now_ms) && a->owner != s && (s > a->owner || s == MSRC_SPEAK || s == MSRC_IDLE)) {
++        a->refused[s]++;
++        a->last_why[s] = MV_BUSY;
++        return MV_BUSY;
++    }
++    if (s != MSRC_SAFE) {
++        a->owner = s;
++        a->owner_until = now_ms + (hold_ms > MARB_HOLD_MAX_MS ? MARB_HOLD_MAX_MS : hold_ms);
++        a->center_at = 0;
++    }
++    return MV_MOVED;
++}
++
+ /* Decides one request; it does not move. MV_MOVED means the caller sends the request to the servo layer. */
+ static inline marb_verdict_t marb_offer(marb_t* a, const marb_req_t* r, uint32_t now_ms)
+ {
+-    if (r->src >= MSRC_COUNT || r->pitch < 50 || r->pitch > 850 || r->yaw < -1280 || r->yaw > 1280) return MV_BAD;
++    if (r->src >= MSRC_COUNT) return MV_BAD;
+     const uint8_t s = r->src;
+     if (!marb_gate_allows(s, a->gates)) {
+         a->refused[s]++;
+diff --git a/firmware/main/hal/maipai_motion_limit.cc b/firmware/main/hal/maipai_motion_limit.cc
+index dc44874..6ec74fe 100644
+--- a/firmware/main/hal/maipai_motion_limit.cc
++++ b/firmware/main/hal/maipai_motion_limit.cc
+@@ -7,6 +7,7 @@
+ #include <sdkconfig.h>
+ #include "maipai_motion_limit.h"
+ #include "maipai_motion_limit_core.h"
++#include "maipai_marb_core.h"
+ #include "maipai_pickup.h"
+ #include "board/hal_bridge.h"
+ #include <stackchan/stackchan.h>
+@@ -25,6 +26,9 @@ static const char* TAG = "MAIPAI-MOTION";
+ 
+ namespace {
+ mml_t s_mml;
++marb_t s_marb;  // patch MA02: who holds the head
++thread_local uint8_t t_src = MSRC_COUNT;  // the source of the command being issued on this task; MSRC_COUNT is untagged
++char s_why[96] = "";
+ bool s_ready = false;
+ uint32_t s_power_at = 0;
+ int s_level = -1;
+@@ -45,6 +49,7 @@ void ensure()
+ {
+     if (!s_ready) {
+         mml_init(&s_mml);
++        marb_init(&s_marb);
+         s_ready = true;
+     }
+ }
+@@ -94,14 +99,80 @@ int maipai_motion_state()
+     return mml_state(&s_mml);
+ }
+ 
++namespace {
++const char* const kSrcName[MSRC_COUNT + 1] = {"safe", "user", "dance", "game", "seek", "pet", "gesture", "speak", "idle", "untagged"};
++
++uint32_t gates_now()
++{
++    uint32_t g = 0;
++    const auto st = Application::GetInstance().GetDeviceState();
++    if (st == kDeviceStateListening || st == kDeviceStateConnecting) g |= MARB_G_LISTENING;  // wake to the first reply audio
++    if (st == kDeviceStateSpeaking) g |= MARB_G_SPEAKING;
++    if (mml_state(&s_mml) == MML_CARRIED) g |= MARB_G_CARRIED;
++    else if (mml_scale(&s_mml) == 0) g |= MARB_G_BATTERY;
++    return g;
++}
++
++uint16_t hold_for(uint8_t src)
++{
++    static const uint16_t kHold[MSRC_COUNT] = {0, 3000, 1500, 1500, 1500, 1000, 1000, 400, 800};
++    return src < MSRC_COUNT ? kHold[src] : 0;
++}
++
++void say_why(char* out, size_t n, uint8_t src, marb_verdict_t v)
++{
++    if (v == MV_BUSY) {
++        snprintf(out, n, "The head is busy with %s, so %s has to wait. Try again when that ends.", kSrcName[s_marb.owner < MSRC_COUNT ? s_marb.owner : MSRC_COUNT], kSrcName[src]);
++    } else if (s_marb.gates & MARB_G_LISTENING) {
++        snprintf(out, n, "The head holds still while the robot listens. Try again after the turn.");
++    } else if (s_marb.gates & MARB_G_CARRIED) {
++        snprintf(out, n, "The robot is being carried or is not upright, so the head will not move. Set it down upright.");
++    } else if (s_marb.gates & MARB_G_BATTERY) {
++        snprintf(out, n, "The battery is low, so the head will not move. Plug in the charger.");
++    } else {
++        snprintf(out, n, "The head may not move for %s right now. Try again in a moment.", kSrcName[src]);
++    }
++}
++}  // namespace
++
++MotionSource::MotionSource(uint8_t src) : _prev(t_src) { t_src = src; }
++MotionSource::~MotionSource() { t_src = _prev; }
++
++const char* maipai_motion_last_refusal() { return s_why; }
++
++const char* maipai_motion_probe(uint8_t src)
++{
++    ensure();
++    static char why[96];
++    marb_t copy = s_marb;
++    copy.gates = gates_now();
++    const marb_verdict_t v = marb_allow(&copy, src, 0, now_ms());
++    if (v == MV_MOVED) return nullptr;
++    s_marb.gates = copy.gates;
++    say_why(why, sizeof(why), src, v);
++    return why;
++}
++
+ bool maipai_motion_hold()
+ {
+     ensure();
+     // Patch ML02: no movement at all while the unit is listening.
+     const bool listening = Application::GetInstance().GetDeviceState() == kDeviceStateListening;
+     if (!listening && mml_scale(&s_mml) > 0) {
+-        return false;
++        if (t_src >= MSRC_COUNT) {
++            return false;  // untagged: gated and limited as before, no ownership
++        }
++        s_marb.gates = gates_now();
++        const marb_verdict_t v = marb_allow(&s_marb, t_src, hold_for(t_src), now_ms());
++        if (v == MV_MOVED) {
++            return false;
++        }
++        say_why(s_why, sizeof(s_why), t_src, v);
++        s_mml.refused++;
++        return true;
+     }
++    s_marb.gates = gates_now();
++    say_why(s_why, sizeof(s_why), t_src < MSRC_COUNT ? t_src : MSRC_COUNT, MV_GATED);
+     s_mml.refused++;
+     return true;
+ }
+diff --git a/firmware/main/hal/maipai_motion_limit.h b/firmware/main/hal/maipai_motion_limit.h
+index bb41f5d..d78fc1a 100644
+--- a/firmware/main/hal/maipai_motion_limit.h
++++ b/firmware/main/hal/maipai_motion_limit.h
+@@ -29,3 +29,27 @@ int maipai_motion_dance_max();
+ bool maipai_motion_dances_ok();
+ // Loads the saved USB choice and registers self.motion.status and self.motion.set (and self.motion.force in bench builds).
+ void maipai_motion_register_tools();
++
++// Patch MA02, the motion door: every servo command is tagged with the source that asked (MS_* of maipai_marb_core.h). The tag lives for the
++// scope of the object; an untagged command (MS_COUNT) is gated and limited as before but does not take part in ownership.
++#ifdef __cplusplus
++struct MotionSource {
++    explicit MotionSource(uint8_t src);
++    ~MotionSource();
++    MotionSource(const MotionSource&) = delete;
++    MotionSource& operator=(const MotionSource&) = delete;
++
++private:
++    uint8_t _prev;
++};
++// One statement that moves the head, run as this source.
++#define MP_MOVE_AS(src, stmt) \
++    do {                      \
++        MotionSource mp_src_scope((src)); \
++        stmt;                 \
++    } while (0)
++#endif
++// Null when this source may move the head now, else the plain reason (what is in the way and what to do). No side effects.
++const char* maipai_motion_probe(uint8_t src);
++// The reason of the last refusal of any command, for the status and the logs.
++const char* maipai_motion_last_refusal();
+diff --git a/firmware/main/hal/maipai_seek.cc b/firmware/main/hal/maipai_seek.cc
+index 3632503..ee1b8cb 100644
+--- a/firmware/main/hal/maipai_seek.cc
++++ b/firmware/main/hal/maipai_seek.cc
+@@ -12,6 +12,8 @@
+  * read and the head move touch no flash. Priority 1 on core 0: below the face loop (3, core 1), the servo task (3, core 1) and the
+  * audio tasks.
+  */
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "maipai_seek.h"
+ #include "maipai_seek_wire_core.h"
+ #include "maipai_privacy.h"
+@@ -108,7 +110,7 @@ void op_env(void*, mw_env_t* e)
+     e->now_ms          = now;
+     // At rest in "talk" nothing needs the head's angle: the bus is not read (and the face loop not made to wait) until a wake word,
+     // a run, a calibration or the "always" watch needs it.
+-    const bool need_pan = s_w->seek.state != MS_IDLE || s_w->addr_latched || s_w->pending > 0 || s_w->cal.state == MW_CAL_RUN ||
++    const bool need_pan = s_w->seek.state != MSRC_IDLE || s_w->addr_latched || s_w->pending > 0 || s_w->cal.state == MW_CAL_RUN ||
+                           s_mode.load() == MS_MODE_ALWAYS || s_addr.load()
+ #if MAIPAI_TRACK
+                           || s_track_active.load()
+@@ -215,7 +217,7 @@ void op_head(void*, float pan_deg, uint8_t speed_pct, uint8_t reason)
+     s_goal_at = ms_now();
+     (void)reason;
+     LvglLockGuard lock;
+-    GetStackChan().motion().yawServo().moveWithSpeed(yaw * 10, speed);
++    MP_MOVE_AS(MSRC_SEEK, GetStackChan().motion().yawServo().moveWithSpeed(yaw * 10, speed));
+ }
+ 
+ float op_pan(void*) { return s_w != nullptr ? read_pan() : 0.0f; }
+@@ -252,7 +254,7 @@ void track_move(const ft_out_t& o)
+         if (speed < 100) speed = 100;
+         const int tilt = static_cast<int>(o.tilt_deg >= 0 ? o.tilt_deg + 0.5f : o.tilt_deg - 0.5f);
+         LvglLockGuard lock;
+-        GetStackChan().motion().pitchServo().moveWithSpeed(tilt * 10, speed);
++        MP_MOVE_AS(MSRC_SEEK, GetStackChan().motion().pitchServo().moveWithSpeed(tilt * 10, speed));
+     }
+ #endif
+ }
+@@ -278,7 +280,7 @@ void track_step()
+     in.blob_recent = (s_w->seek.seen_any && ms_dt(now, s_w->seek.last_seen) < 3000) ? 1 : 0;
+     // The seek core is mid run (a look, a sweep, a turn) or a calibration pans the head: the tracker waits for it.
+     const uint8_t cs = s_w->seek.state;
+-    in.remote_busy   = (s_w->cal.state == MW_CAL_RUN || (!s_track_own.load() && cs != MS_IDLE && cs != MS_HOLD && cs != MS_COOL)) ? 1 : 0;
++    in.remote_busy   = (s_w->cal.state == MW_CAL_RUN || (!s_track_own.load() && cs != MSRC_IDLE && cs != MS_HOLD && cs != MS_COOL)) ? 1 : 0;
+     s_ft->cfg.x_sign    = s_w->seek.x_sign;
+     s_ft->cfg.fov_h_deg = s_w->seek.fov_deg;
+     xSemaphoreGive(s_mu);
+@@ -527,7 +529,7 @@ void maipai_seek_register_tools()
+                     int started = 1;
+                     if (ms_lease_active(&s_w->seek.lease, ms_now())) {
+                         started = -1;
+-                    } else if (s_w->seek.state != MS_IDLE) {
++                    } else if (s_w->seek.state != MSRC_IDLE) {
+                         started = -2;
+                     } else {
+                         started = mw_cal_start(s_w, p0, properties["apply"].value<bool>() ? 1 : 0, ms_now());
+diff --git a/firmware/main/stackchan/modifiers/beat_dance.h b/firmware/main/stackchan/modifiers/beat_dance.h
+index 672fc91..2c95f61 100644
+--- a/firmware/main/stackchan/modifiers/beat_dance.h
++++ b/firmware/main/stackchan/modifiers/beat_dance.h
+@@ -9,6 +9,8 @@
+  * inside the running modifier; the one that sets it (maipai_music_stage_set) adds and removes the modifier.
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include "../../hal/maipai_dance_ladder_core.h"
+ #include "../../hal/maipai_kitface.h"
+@@ -78,7 +80,7 @@ public:
+             gaze(stackchan, pose.eye_x, pose.eye_y, mdl_gaze_hold_ms(period));
+             if (eff == 1 && _head_moved) {
+                 // Back to the eyes only: the head goes level once.
+-                stackchan.motion().moveWithSpeed(0, 0, 200);
++                MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(0, 0, 200));
+                 _head_moved = false;
+             }
+             if (pose.head && (eb % step == 0) && !(_have_hb && hb == _last_hb)) {
+@@ -87,7 +89,7 @@ public:
+                 const int hside = (hb & 1) ? 1 : -1;
+                 const mdl_pose_t hp = mdl_pose(eff, hside, static_cast<int>(hb), period * static_cast<uint32_t>(step), maipai_music_level() >= MDL_LEVEL_HIGH);
+                 if (mdl_budget_take(&_budget, now)) {
+-                    stackchan.motion().moveWithSpeed(hp.yaw, hp.pitch, hp.speed);
++                    MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(hp.yaw, hp.pitch, hp.speed));
+                     _head_moved = true;
+                 }
+             }
+diff --git a/firmware/main/stackchan/modifiers/beat_sway.h b/firmware/main/stackchan/modifiers/beat_sway.h
+index d2e9997..ed84305 100644
+--- a/firmware/main/stackchan/modifiers/beat_sway.h
++++ b/firmware/main/stackchan/modifiers/beat_sway.h
+@@ -6,6 +6,8 @@
+  * stands still while music plays. It never ends by itself: the dance code removes it.
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include "../animation/animation.h"
+ #include "dance.h"
+@@ -73,12 +75,12 @@ public:
+         speed                  = speed < 220 ? 220 : (speed > 600 ? 600 : speed);
+         if (_bob_only) {
+             // Up and down only: the head nods on every beat (0.1 degree units, level is about -100).
+-            stackchan.motion().moveWithSpeed(0, side > 0 ? -170 : -40, speed);
++            MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(0, side > 0 ? -170 : -40, speed));
+             return;
+         }
+         const int swing = span_ms < 600 ? 200 : 300;  // smaller swings for quick songs
+         // The Happy dance's own yaw and pitch (0.1 degree units): side to side, the head a little down, a small bob.
+-        stackchan.motion().moveWithSpeed(side * swing, side > 0 ? -120 : -80, speed);
++        MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(side * swing, side > 0 ? -120 : -80, speed));
+         // The Happy squint: eyes at weight 50 shifted with the sway, the mouth open at weight 50, sizes neutral.
+         auto squint = [](avatar::Feature& feat, int x) {
+             feat.setPosition(uitk::Vector2i(x, 0));
+diff --git a/firmware/main/stackchan/modifiers/head_pet.h b/firmware/main/stackchan/modifiers/head_pet.h
+index ef31a34..0d5bbba 100644
+--- a/firmware/main/stackchan/modifiers/head_pet.h
++++ b/firmware/main/stackchan/modifiers/head_pet.h
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include "../avatar/decorators/decorators.h"
+ #include "../utils/random.h"
+@@ -107,7 +109,7 @@ private:
+         }
+ 
+         stackchan.avatar().setEmotion(_prev_emotion);
+-        stackchan.motion().moveWithSpeed(_prev_yaw, _prev_pitch, 200);
++        MP_MOVE_AS(MSRC_PET, stackchan.motion().moveWithSpeed(_prev_yaw, _prev_pitch, 200));
+ 
+         _in_happy_state = false;
+     }
+@@ -143,7 +145,7 @@ private:
+         target_pitch = uitk::clamp(target_pitch, 0, 540);
+         target_yaw   = uitk::clamp(target_yaw, -512, 512);
+ 
+-        motion.moveWithSpeed(target_yaw, target_pitch, speed);
++        MP_MOVE_AS(MSRC_PET, motion.moveWithSpeed(target_yaw, target_pitch, speed));
+     }
+ 
+     // 信号相关
+diff --git a/firmware/main/stackchan/modifiers/idle_motion.h b/firmware/main/stackchan/modifiers/idle_motion.h
+index e756fa6..60765f8 100644
+--- a/firmware/main/stackchan/modifiers/idle_motion.h
++++ b/firmware/main/stackchan/modifiers/idle_motion.h
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include "../utils/random.h"
+ #include <smooth_ui_toolkit.hpp>
+@@ -80,7 +82,7 @@ private:
+             int speed      = Random::getInstance().getInt(150, 300);
+ 
+             // mclog::info("action 1: look at normalized ({}, {}) in speed {}", target_x, target_y, speed);
+-            motion.lookAtNormalized(target_x, target_y, speed);
++            MP_MOVE_AS(MSRC_IDLE, motion.lookAtNormalized(target_x, target_y, speed));
+         } else if (action < 80) {
+             // 【动作 2：微小的观察动作】基于当前位置的小偏移
+             auto current = motion.getCurrentAngles();  // Vector2i(yaw, pitch)
+@@ -93,7 +95,7 @@ private:
+             int speed        = Random::getInstance().getInt(100, 250);
+ 
+             // mclog::info("action 2: small move to ({}, {}) in speed {}", target_yaw, target_pitch, speed);
+-            motion.moveWithSpeed(target_yaw, target_pitch, speed);
++            MP_MOVE_AS(MSRC_IDLE, motion.moveWithSpeed(target_yaw, target_pitch, speed));
+         } else if (action < 90) {
+             // 【动作 3：快速撇一眼】速度快，跨度中等
+             int target_yaw   = Random::getInstance().getInt(-500, 500);
+@@ -101,14 +103,14 @@ private:
+             int speed        = Random::getInstance().getInt(250, 400);
+ 
+             // mclog::info("action 3: quick glance to ({}, {}) in speed {}", target_yaw, target_pitch, speed);
+-            motion.moveWithSpeed(target_yaw, target_pitch, speed);
++            MP_MOVE_AS(MSRC_IDLE, motion.moveWithSpeed(target_yaw, target_pitch, speed));
+         } else {
+             // 【动作 4：yaw 回正】
+             int target_pitch = Random::getInstance().getInt(50, 400);
+             int speed        = Random::getInstance().getInt(100, 300);
+ 
+             // mclog::info("action 4: go home to (0, {}) in speed {}", target_pitch, speed);
+-            motion.moveWithSpeed(0, target_pitch, speed);
++            MP_MOVE_AS(MSRC_IDLE, motion.moveWithSpeed(0, target_pitch, speed));
+         }
+     }
+ 
+diff --git a/firmware/main/stackchan/modifiers/imu.h b/firmware/main/stackchan/modifiers/imu.h
+index 52715e3..750d8ad 100644
+--- a/firmware/main/stackchan/modifiers/imu.h
++++ b/firmware/main/stackchan/modifiers/imu.h
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include <hal/hal.h>
+ #include <cstdint>
+@@ -57,7 +59,7 @@ public:
+             auto& motion = stackchan.motion();
+             if (!motion.isModifyLocked()) {
+                 motion.setModifyLock(true);
+-                motion.goHome(300);
++                MP_MOVE_AS(MSRC_SAFE, motion.goHome(300));
+             }
+ 
+             // 检查是否结束反应
+diff --git a/firmware/main/stackchan/modifiers/speaking.h b/firmware/main/stackchan/modifiers/speaking.h
+index 08c4545..646e71e 100644
+--- a/firmware/main/stackchan/modifiers/speaking.h
++++ b/firmware/main/stackchan/modifiers/speaking.h
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #pragma once
++#include <hal/maipai_motion_limit.h>
++#include <hal/maipai_marb_core.h>
+ #include "../modifiable.h"
+ #include "../utils/random.h"
+ #include <smooth_ui_toolkit.hpp>
+@@ -121,7 +123,7 @@ private:
+             target_pitch += Random::getInstance().getInt(-20, 20);
+         }
+ 
+-        motion.moveWithSpeed(target_yaw, target_pitch, speed);
++        MP_MOVE_AS(MSRC_SPEAK, motion.moveWithSpeed(target_yaw, target_pitch, speed));
+     }
+ 
+     // 配置常量

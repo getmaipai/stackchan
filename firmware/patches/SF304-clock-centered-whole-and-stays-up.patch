@@ -1,0 +1,97 @@
+# Intent: Owner report 2026-12-03: centre the clock on the glass in every style, keep every label whole inside the screen (and inside the seconds ring), and keep the clock up: it must never switch itself to the face. Layout: classic digits start at zone row 12, date and time digits are 46 by 98 with the AM/PM mark counted in the block (32 px at each side; 24 hour time centres the digits alone), the ring is 166 px with digits 30 by 60 and the AM/PM mark centered above them instead of beside the ring's edge. Behaviour: while the clock page is up, the page idle time, the wake word, speech and a head tap no longer bring the face back (maipai_pages_step drops those events and skips the idle tick); only a swipe leaves the clock page. A ringing timer and a running game still step aside, since the ring must be seen and a game needs the touches.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, firmware/main/hal/maipai_pages.cc (ours)
+# Check after a flash: open the clock page and leave it 60 s, say the wake word, tap the head: it stays; swipe: it leaves. Each style is centered with nothing cut off.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -909,35 +909,37 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+     mpg_clock_layout_t l;
+     memset(&l, 0, sizeof(l));
+     style = mpg_clock_style_clamp(style);
+-    if (style == 1) {   /* patch SF303: a 176 px ring (it was 134) centered low in the 212 px zone, digits 32 by 64 (they were 22 by 45) */
+-        l.digit_w = 32; l.digit_h = 64; l.bar = 7; l.gap = 6; l.colon_w = 14;  /* h = 3 bar + 2 L: 21 + 43 */
+-        l.ring = 176;
++    /* Patch SF304: every style is centered on the 320 by 240 glass (the zone starts at glass row 28, so glass row 120 is zone row 92), and every label sits whole inside the screen
++     * and inside the ring: the ring is 166 px (its top at glass row 39, under the grabber, its bottom at 205, over the page dots), the AM/PM mark sits centered above the ring's digits. */
++    if (style == 1) {
++        l.digit_w = 30; l.digit_h = 60; l.bar = 6; l.gap = 5; l.colon_w = 13;  /* h = 3 bar + 2 L: 18 + 42 */
++        l.ring = 166;
+         l.ring_cx = MPG_ZONE_W / 2;
+-        l.ring_cy = 108;
++        l.ring_cy = 94;
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 108 - l.digit_h / 2 - 8;
+-        l.date_y = l.y0 + l.digit_h + 12;
+-        l.ampm_x = l.x0 + w - 36;
+-        l.ampm_y = l.y0 - 26;
++        l.y0 = 62;                    /* AM/PM 38, digits 62 to 122, date 130 to 152: the block's middle is the ring's */
++        l.date_y = l.y0 + l.digit_h + 8;
++        l.ampm_x = MPG_ZONE_W / 2 - 14;
++        l.ampm_y = l.y0 - 24;
+         l.icon_x = 10;
+         l.icon_y = 12;
+-    } else if (style == 2) {   /* patch SF303: digits 50 by 98 (they were 40 by 76), the block starts at y 30 (it was 14) */
+-        l.digit_w = 50; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 22;  /* h = 3 bar + 2 L: 30 + 68 */
++    } else if (style == 2) {   /* the digits and the AM/PM mark (about 30 px) are one block, centered: 32 px at each side */
++        l.digit_w = 46; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 20;  /* h = 3 bar + 2 L: 30 + 68 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+-        l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 34;
++        l.x0 = (MPG_ZONE_W - (w + 36)) / 2;
++        l.y0 = 21;                    /* digits 21 to 119, date 139 to 163: the block's middle is zone row 92 */
+         l.date_y = l.y0 + l.digit_h + 20;
+         l.date_big = 1;
+         l.ampm_x = l.x0 + w + 6;
+         l.ampm_y = l.y0 + l.digit_h - 20;
+         l.icon_x = 10;
+         l.icon_y = 14;
+-    } else {   /* patch SF303: digits 62 by 128 (they were 56 by 108), top at y 26 (it was 10), date at y 164 */
++    } else {   /* digits 62 by 128; the block of digits and date (12 to 173) has its middle on zone row 92 */
+         l.digit_w = 62; l.digit_h = 128; l.bar = 14; l.gap = 10; l.colon_w = 28;  /* h = 3 bar + 2 L: 42 + 86 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 26;
++        l.y0 = 12;
+         l.date_y = l.y0 + l.digit_h + 10;
+         l.ampm_x = l.x0 + w - 34;
+         l.ampm_y = l.date_y + 3;
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -495,7 +495,8 @@ void clock_paint()
+ 
+ void build_clock(lv_obj_t* root)
+ {
+-    const mpg_clock_layout_t l = mpg_clock_layout(s_host->clock_style());
++    mpg_clock_layout_t l = mpg_clock_layout(s_host->clock_style());
++    if (s_host->clock_style() == 2 && s_host->clock24()) l.x0 += 18;  // patch SF304: no AM/PM mark in 24 hour time, so the digits alone are centered
+     const lv_color_t c         = fg(100);
+     if (l.ring) {
+         s_ui->arc = lv_arc_create(root);
+@@ -1461,13 +1462,21 @@ void maipai_pages_step()
+     } else if (s_host->game_running()) {
+         ev = MGS_EV_SPEECH;  // a game (started by voice or the host) plays on the top layer and needs the touches: the page steps aside
+     }
++    // Patch SF304: the clock page stays up. The idle time, the wake word, speech and a head tap no longer bring the face back from it; only a swipe (a finger on the glass) leaves it.
++    // A ringing timer and a running game still step aside: the ring must be seen and a game needs the touches.
++    const bool hold_clock = s_page != nullptr && s_sheet == nullptr && s_page_type == MPG_P_CLOCK && !s_host->ringing() && !s_host->game_running();
++    if (hold_clock) {
++        ev = 0;
++    }
+     if (ev != 0) {
+         apply(mgs_event(&s_g, ev, now_ms()));
+         if (s_page == nullptr && s_sheet == nullptr) {
+             return;
+         }
+     }
+-    apply(mgs_tick(&s_g, now_ms()));
++    if (!hold_clock) {
++        apply(mgs_tick(&s_g, now_ms()));
++    }
+     if (s_page == nullptr && s_sheet == nullptr) {
+         return;
+     }

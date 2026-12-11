@@ -1,0 +1,26 @@
+# Intent: A tap on Quit on the game-over screen did nothing on the bench (owner report 2026-12-02: the game had to be closed with a swipe down). The code path is plain (`game_over_tap` hit-tests the two buttons, ends the game, shows the games page) and the button geometry matches the drawing, so the cause is not visible from the source. This patch makes the next press name itself: one log line per tap on the game-over screen (where, and which button it hit: 1 play again, 2 quit, 0 none), and a line when the games page did not open after Quit. Behaviour is unchanged. No safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_games.cc (ours)
+# Check after a flash: finish a Tic-Tac-Toe game, tap Quit: the log (self.logs.read) shows "game-over tap at X,Y: button 2"; if it shows button 0 the tap landed off the button (the hit area is 148 by 56 at x 156 to 304, y 176 to 232); if no line appears the tap never reached the game.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -791,6 +791,7 @@
+ void game_over_tap(Game* g, int x, int y)
+ {
+     const int b = mgo_hit(x, y);
++    ESP_LOGW(TAG, "game-over tap at %d,%d: button %d (1 play again, 2 quit, 0 none)", x, y, b);  // patch SF297
+     mgo::set_pressed(g->over, b);   // patch SF115: the pressed look on touch down
+     if (b == MGO_BTN_NONE) return;
+     char id[12], src[8];
+@@ -798,7 +799,7 @@
+     snprintf(src, sizeof(src), "%s", g->source);
+     end_locked(b == MGO_BTN_AGAIN ? "again" : "quit");
+     if (b == MGO_BTN_AGAIN) (void)maipai_games_start_locked(id, src);
+-    else (void)maipai_pages_show(MPG_P_GAMES);
++    else if (!maipai_pages_show(MPG_P_GAMES)) ESP_LOGW(TAG, "quit: the games page did not open");  // patch SF297
+ }
+ 
+ void after_event(Game* g)

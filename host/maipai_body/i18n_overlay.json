@@ -1,0 +1,119 @@
+{
+ "cs": {
+  "Confirm": "Potvrdit",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Konverzace opouštějí domov: váš hlas jde do cloudové služby výrobce robota.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan tak, jak se dodává: služba výrobce zpracovává hlas.",
+  "Stock": "Původní",
+  "Switch to Stock?": "Přepnout na Původní?",
+  "The StackChan robot with big friendly eyes.": "Robot StackChan s velkýma přátelskýma očima.",
+  "update.wrong_chip": "Toto vydání je pro {found}, ne pro ESP32-S3. Použij vydání StackChan."
+ },
+ "da": {
+  "Confirm": "Bekræft",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Samtaler forlader hjemmet: din stemme går til robotproducentens cloudtjeneste.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan, som den leveres: producentens tjeneste håndterer stemmen.",
+  "Stock": "Original",
+  "Switch to Stock?": "Skift til Original?",
+  "The StackChan robot with big friendly eyes.": "StackChan-robotten med store, venlige øjne.",
+  "update.wrong_chip": "Denne udgivelse er til {found}, ikke ESP32-S3. Brug StackChan-udgivelsen."
+ },
+ "de": {
+  "Confirm": "Bestätigen",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Gespräche verlassen das Zuhause: Deine Stimme geht an den Cloud-Dienst des Roboterherstellers.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan, wie ausgeliefert: Der Dienst des Herstellers verarbeitet die Stimme.",
+  "Stock": "Original",
+  "Switch to Stock?": "Zu Original wechseln?",
+  "The StackChan robot with big friendly eyes.": "Der StackChan-Roboter mit großen, freundlichen Augen.",
+  "update.wrong_chip": "Dieses Release ist für {found}, nicht für ESP32-S3. Verwenden Sie das StackChan-Release."
+ },
+ "en": {
+  "Confirm": "Confirm",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Conversations leave the home: your voice goes to the robot maker's cloud service.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan as shipped: the maker's service handles voice.",
+  "Stock": "Stock",
+  "Switch to Stock?": "Switch to Stock?",
+  "The StackChan robot with big friendly eyes.": "The StackChan robot with big friendly eyes.",
+  "update.wrong_chip": "This release is for {found}, not ESP32-S3. Use the StackChan release."
+ },
+ "es": {
+  "Confirm": "Confirmar",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Las conversaciones salen de casa: tu voz va al servicio en la nube del fabricante del robot.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan tal como se entrega: el servicio del fabricante gestiona la voz.",
+  "Stock": "De serie",
+  "Switch to Stock?": "¿Cambiar a De serie?",
+  "The StackChan robot with big friendly eyes.": "El robot StackChan con unos ojos grandes y simpáticos.",
+  "update.wrong_chip": "Esta version es para {found}, no para ESP32-S3. Usa la version de StackChan."
+ },
+ "fr": {
+  "Confirm": "Confirmer",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Les conversations quittent la maison : votre voix part vers le service cloud du fabricant du robot.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan tel que livré : le service du fabricant traite la voix.",
+  "Stock": "D'origine",
+  "Switch to Stock?": "Passer à D'origine ?",
+  "The StackChan robot with big friendly eyes.": "Le robot StackChan avec de grands yeux souriants.",
+  "update.wrong_chip": "Cette publication est prévue pour {found}, pas pour ESP32-S3. Utilisez la publication StackChan."
+ },
+ "it": {
+  "Confirm": "Conferma",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Le conversazioni escono da casa: la tua voce va al servizio cloud del produttore del robot.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan come fornito: il servizio del produttore gestisce la voce.",
+  "Stock": "Originale",
+  "Switch to Stock?": "Passare a Originale?",
+  "The StackChan robot with big friendly eyes.": "Il robot StackChan con grandi occhi simpatici.",
+  "update.wrong_chip": "Questo rilascio è per {found}, non per ESP32-S3. Usa il rilascio StackChan."
+ },
+ "nb": {
+  "Confirm": "Bekreft",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Samtaler forlater hjemmet: stemmen din går til robotprodusentens skytjeneste.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan slik den leveres: produsentens tjeneste håndterer stemmen.",
+  "Stock": "Original",
+  "Switch to Stock?": "Bytte til Original?",
+  "The StackChan robot with big friendly eyes.": "StackChan-roboten med store, vennlige øyne.",
+  "update.wrong_chip": "Denne utgivelsen er for {found}, ikke ESP32-S3. Bruk StackChan-utgivelsen."
+ },
+ "nl": {
+  "Confirm": "Bevestigen",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Gesprekken verlaten het huis: je stem gaat naar de clouddienst van de robotmaker.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan zoals geleverd: de dienst van de maker verwerkt de stem.",
+  "Stock": "Origineel",
+  "Switch to Stock?": "Overschakelen naar Origineel?",
+  "The StackChan robot with big friendly eyes.": "De StackChan-robot met grote, vriendelijke ogen.",
+  "update.wrong_chip": "Deze release is voor {found}, niet voor ESP32-S3. Gebruik de StackChan-release."
+ },
+ "pl": {
+  "Confirm": "Potwierdź",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Rozmowy opuszczają dom: Twój głos trafia do usługi chmurowej producenta robota.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan w wersji fabrycznej: usługa producenta obsługuje głos.",
+  "Stock": "Fabryczne",
+  "Switch to Stock?": "Przełączyć na Fabryczne?",
+  "The StackChan robot with big friendly eyes.": "Robot StackChan z dużymi, przyjaznymi oczami.",
+  "update.wrong_chip": "To wydanie jest dla {found}, a nie dla ESP32-S3. Użyj wydania StackChan."
+ },
+ "pt": {
+  "Confirm": "Confirmar",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "As conversas saem de casa: a sua voz vai para o serviço na nuvem do fabricante do robô.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan como é fornecido: o serviço do fabricante cuida da voz.",
+  "Stock": "Original",
+  "Switch to Stock?": "Mudar para Original?",
+  "The StackChan robot with big friendly eyes.": "O robô StackChan com olhos grandes e simpáticos.",
+  "update.wrong_chip": "Esta versão é para {found}, não para ESP32-S3. Use a versão do StackChan."
+ },
+ "sv": {
+  "Confirm": "Bekräfta",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Samtal lämnar hemmet: din röst går till robottillverkarens molntjänst.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan som den levereras: tillverkarens tjänst hanterar rösten.",
+  "Stock": "Original",
+  "Switch to Stock?": "Byta till Original?",
+  "The StackChan robot with big friendly eyes.": "StackChan-roboten med stora, vänliga ögon.",
+  "update.wrong_chip": "Den här versionen är för {found}, inte ESP32-S3. Använd StackChan-versionen."
+ },
+ "tr": {
+  "Confirm": "Onayla",
+  "Conversations leave the home: your voice goes to the robot maker's cloud service.": "Görüşmeler evden çıkar: sesiniz robot üreticisinin bulut hizmetine gider.",
+  "StackChan as shipped: the maker's service handles voice.": "StackChan, gönderildiği haliyle: üreticinin hizmeti sesi işler.",
+  "Stock": "Orijinal",
+  "Switch to Stock?": "Orijinal'e geçilsin mi?",
+  "The StackChan robot with big friendly eyes.": "Büyük ve sevimli gözlü StackChan robotu.",
+  "update.wrong_chip": "Bu sürüm {found} içindir, ESP32-S3 için değil. StackChan sürümünü kullan."
+ }
+}

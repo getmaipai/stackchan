@@ -1,0 +1,529 @@
+{
+ "id": "memory",
+ "counters": [
+  "score",
+  "lit"
+ ],
+ "score": "score",
+ "seq_range": 4,
+ "seed": 0,
+ "title": "title",
+ "description": "hint",
+ "start": "intro",
+ "states": {
+  "intro": {
+   "timer": [
+    1800,
+    1800
+   ]
+  },
+  "show": {
+   "timer": [
+    450,
+    450
+   ]
+  },
+  "gap": {
+   "timer": [
+    250,
+    250
+   ]
+  },
+  "input": {
+   "timer": [
+    8000,
+    8000
+   ]
+  },
+  "echo": {
+   "timer": [
+    450,
+    450
+   ]
+  },
+  "correct": {
+   "timer": [
+    450,
+    450
+   ]
+  },
+  "over": {
+   "timer": [
+    3500,
+    3500
+   ]
+  }
+ },
+ "regions": [
+  {
+   "name": "tl",
+   "x": 20,
+   "y": 28,
+   "w": 138,
+   "h": 96
+  },
+  {
+   "name": "tr",
+   "x": 162,
+   "y": 28,
+   "w": 138,
+   "h": 96
+  },
+  {
+   "name": "bl",
+   "x": 20,
+   "y": 128,
+   "w": 138,
+   "h": 96
+  },
+  {
+   "name": "br",
+   "x": 162,
+   "y": 128,
+   "w": 138,
+   "h": 96
+  }
+ ],
+ "shapes": [
+  {
+   "type": "fill",
+   "color": "#000000"
+  },
+  {
+   "type": "box",
+   "x": 20,
+   "y": 28,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#7a1f1f",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 162,
+   "y": 28,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#1f6a2a",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 20,
+   "y": 128,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#1f3a7a",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 162,
+   "y": 128,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#7a6a1f",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 20,
+   "y": 28,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#ff4545",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ],
+   "when": [
+    "lit",
+    0
+   ]
+  },
+  {
+   "type": "box",
+   "x": 162,
+   "y": 28,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#45ff5a",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ],
+   "when": [
+    "lit",
+    1
+   ]
+  },
+  {
+   "type": "box",
+   "x": 20,
+   "y": 128,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#4585ff",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ],
+   "when": [
+    "lit",
+    2
+   ]
+  },
+  {
+   "type": "box",
+   "x": 162,
+   "y": 128,
+   "w": 138,
+   "h": 96,
+   "radius": 12,
+   "color": "#ffe045",
+   "states": [
+    "show",
+    "gap",
+    "input",
+    "echo",
+    "correct"
+   ],
+   "when": [
+    "lit",
+    3
+   ]
+  },
+  {
+   "type": "text",
+   "text": "title",
+   "x": 160,
+   "y": 80,
+   "w": 280,
+   "size": "large",
+   "color": "#ffffff",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "hint",
+   "x": 160,
+   "y": 140,
+   "w": 260,
+   "size": "medium",
+   "color": "#c8c8c8",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "over",
+   "x": 160,
+   "y": 90,
+   "w": 280,
+   "size": "large",
+   "color": "#ffffff",
+   "states": [
+    "over"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "score",
+   "x": 160,
+   "y": 140,
+   "w": 280,
+   "size": "large",
+   "color": "#ffe045",
+   "states": [
+    "over"
+   ]
+  }
+ ],
+ "texts": {
+  "title": {
+   "en": "Color Memory",
+   "es": "Memoria de colores"
+  },
+  "hint": {
+   "en": "Watch, then tap the colors in order",
+   "es": "Mira y toca los colores en orden"
+  },
+  "over": {
+   "en": "Game over",
+   "es": "Fin del juego"
+  },
+  "score": {
+   "en": "Score %0",
+   "es": "Puntos %0"
+  }
+ },
+ "rules": [
+  {
+   "state": "intro",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "seq_reset"
+    ],
+    [
+     "set",
+     "score",
+     0
+    ],
+    [
+     "set",
+     "lit",
+     -1
+    ],
+    [
+     "seq_add"
+    ]
+   ]
+  },
+  {
+   "state": "intro",
+   "on": "timer",
+   "go": "show",
+   "do": [
+    [
+     "seq_rewind"
+    ]
+   ]
+  },
+  {
+   "state": "intro",
+   "on": "tap",
+   "go": "show",
+   "do": [
+    [
+     "seq_rewind"
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "seq_to_ctr",
+     "lit"
+    ],
+    [
+     "tone_ctr",
+     "lit"
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "timer",
+   "go": "gap",
+   "do": [
+    [
+     "set",
+     "lit",
+     -1
+    ]
+   ]
+  },
+  {
+   "state": "gap",
+   "on": "timer",
+   "if": [
+    "seq_more"
+   ],
+   "go": "show",
+   "do": [
+    [
+     "seq_next"
+    ]
+   ]
+  },
+  {
+   "state": "gap",
+   "on": "timer",
+   "go": "input",
+   "do": [
+    [
+     "seq_rewind"
+    ]
+   ]
+  },
+  {
+   "state": "input",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "set",
+     "lit",
+     -1
+    ]
+   ]
+  },
+  {
+   "state": [
+    "input",
+    "echo"
+   ],
+   "on": "tap",
+   "region": "any_region",
+   "if": [
+    "seq_miss"
+   ],
+   "go": "over",
+   "do": [
+    [
+     "set_reg",
+     "lit"
+    ]
+   ]
+  },
+  {
+   "state": [
+    "input",
+    "echo"
+   ],
+   "on": "tap",
+   "region": "any_region",
+   "if": [
+    "seq_more"
+   ],
+   "go": "echo",
+   "do": [
+    [
+     "set_reg",
+     "lit"
+    ],
+    [
+     "tone_ctr",
+     "lit"
+    ],
+    [
+     "seq_next"
+    ]
+   ]
+  },
+  {
+   "state": [
+    "input",
+    "echo"
+   ],
+   "on": "tap",
+   "region": "any_region",
+   "go": "correct",
+   "do": [
+    [
+     "set_reg",
+     "lit"
+    ],
+    [
+     "tone_ctr",
+     "lit"
+    ],
+    [
+     "add",
+     "score",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "echo",
+   "on": "timer",
+   "go": "input"
+  },
+  {
+   "state": "input",
+   "on": "timer",
+   "go": "over"
+  },
+  {
+   "state": "correct",
+   "on": "timer",
+   "go": "show",
+   "do": [
+    [
+     "set",
+     "lit",
+     -1
+    ],
+    [
+     "seq_add"
+    ],
+    [
+     "seq_rewind"
+    ]
+   ]
+  },
+  {
+   "state": "over",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "tone",
+     "exclamation"
+    ],
+    [
+     "save"
+    ]
+   ]
+  },
+  {
+   "state": "over",
+   "on": "timer",
+   "go": "end"
+  },
+  {
+   "state": "over",
+   "on": "tap",
+   "go": "end"
+  }
+ ]
+}

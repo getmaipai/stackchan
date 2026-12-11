@@ -1,0 +1,138 @@
+# Intent: Show mute, camera-off and quiet states with kit frames while timer and clock screens keep their existing ownership.
+# Placement: unit (kit face, body half)
+# Upstream: SF201 full tree in ~/esp/stackchan-rebuild/b205
+# Check after a flash: verify muted, camera_off and quiet kit frames; confirm a ringing timer and visible clock still cover them.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -42,6 +42,14 @@
+     uint32_t until_ms;
+     uint32_t seed;
+ } mkf_blink_t;
++
++/* Privacy bits from maipai_privacy.h: mute=1, vision off=2, full quiet=4. */
++static inline void mkf_privacy_state(int bits, int* muted, int* quiet, int* camera_off)
++{
++    if (muted != 0) *muted = (bits & 1) != 0;
++    if (quiet != 0) *quiet = (bits & 4) != 0;
++    if (camera_off != 0) *camera_off = (bits & 2) != 0;
++}
+ 
+ /* Enum 8 (Closing) shows the sleepy frame since emotion table v2; camera_off belongs to the privacy state only. */
+ static inline int mkf_emotion_frame(int emotion)
+diff --git a/firmware/main/hal/maipai_faceprov_core.h b/firmware/main/hal/maipai_faceprov_core.h
+--- a/firmware/main/hal/maipai_faceprov_core.h
++++ b/firmware/main/hal/maipai_faceprov_core.h
+@@ -2,7 +2,7 @@
+ /*
+  * Which face provider owns the screen: the stock face parts (eyes, brows, mouth, extras) or the kit face (one picture).
+  * Pure C99, no LVGL. The kit face owns the screen as soon as its neutral frame is ready and until it is cleared, except
+- * while a privacy state, a ringing timer or the clock covers it (the stock face is the fallback then).
++ * while a ringing timer or the clock covers it (the stock face is the fallback then). Privacy states use kit frames.
+  */
+ #ifndef MAIPAI_FACEPROV_CORE_H
+ #define MAIPAI_FACEPROV_CORE_H
+@@ -12,8 +12,8 @@
+     MFP_KIT = 1
+ } mfp_mode_t;
+ 
+-/* Ticks (100 ms each) a stock face must have been up before the kit may take the screen back: a privacy toggle that
+- * flaps costs no more than one rebuild of the stock parts per half second. */
++/* Ticks (100 ms each) a stock face must have been up before the kit may take the screen back: a timer or clock cover
++ * that flaps costs no more than one rebuild of the stock parts per half second. */
+ #define MFP_HOLD_TICKS 5
+ 
+ typedef struct {
+@@ -23,10 +23,11 @@
+ } mfp_state_t;
+ 
+ /* The mode the inputs ask for. kit_ready: the neutral frame is composed and no clear is pending. kit_failed: the compose
+- * failed. hidden: privacy bits, a ringing timer or the clock cover the face. */
+-static inline mfp_mode_t mfp_decide(int kit_ready, int kit_failed, int hidden)
++ * failed. privacy_bits select kit frames; screen_cover is a ringing timer or the clock. */
++static inline mfp_mode_t mfp_decide(int kit_ready, int kit_failed, int privacy_bits, int screen_cover)
+ {
+-    return (kit_ready && !kit_failed && !hidden) ? MFP_KIT : MFP_STOCK;
++    (void)privacy_bits;
++    return (kit_ready && !kit_failed && !screen_cover) ? MFP_KIT : MFP_STOCK;
+ }
+ 
+ static inline void mfp_init(mfp_state_t* st)
+@@ -36,7 +37,7 @@
+     st->changes = 0;
+ }
+ 
+-/* One tick. Leaving the kit is at once (a privacy cover must never wait); coming back waits for the hold. Returns the mode. */
++/* One tick. Leaving the kit is at once; coming back waits for the hold. Returns the mode. */
+ static inline mfp_mode_t mfp_step(mfp_state_t* st, mfp_mode_t want)
+ {
+     if (st->held_ticks < MFP_HOLD_TICKS) st->held_ticks++;
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -10,6 +10,7 @@
+ bool maipai_kitface_frame_store(int id);
+ uint32_t maipai_kitface_frames_bytes();
+ int maipai_kitface_shown_frame();
++bool maipai_kitface_ready();
+ void maipai_kitface_show_named(const char* name, uint32_t hold_ms);
+ unsigned maipai_kitface_blinks();
+ int maipai_kitface_want_frame();
+@@ -32,6 +33,7 @@
+ inline bool maipai_kitface_frame_store(int) { return false; }
+ inline uint32_t maipai_kitface_frames_bytes() { return 0; }
+ inline int maipai_kitface_shown_frame() { return -1; }
++inline bool maipai_kitface_ready() { return false; }
+ inline void maipai_kitface_show_named(const char*, uint32_t) {}
+ inline unsigned maipai_kitface_blinks() { return 0; }
+ inline int maipai_kitface_want_frame() { return -1; }
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -195,9 +195,8 @@
+         state.named_frame = -1;
+         s_named_frame.store(-1);
+     }
+-    state.muted = 0;
+-    state.vision_off = 0;
+-    state.quiet = 0;
++    const int privacy_bits = maipai_privacy_bits();
++    mkf_privacy_state(privacy_bits, &state.muted, &state.quiet, &state.vision_off);
+     const uint32_t now = now_ms();
+     const int forced = s_forced_frame.load();
+     const bool force_active = forced >= 0 && !mkf_time_reached(now, s_force_until.load());
+@@ -217,8 +216,8 @@
+         ESP_LOGI(TAG, "force ended: frame=%s hold_ms=%u", MK_ALL_FRAME_NAME[forced >= 0 ? forced : MKF_NEUTRAL], static_cast<unsigned>(s_force_ms.load()));
+     }
+ 
+-    const bool covered = maipai_privacy_bits() != 0 || maipai_timers_ringing() || maipai_face_clock_visible();
+-    const bool hide = mfp_step(&s_mode, mfp_decide(1, 0, covered)) != MFP_KIT;
++    const bool screen_cover = maipai_timers_ringing() || maipai_face_clock_visible();
++    const bool hide = mfp_step(&s_mode, mfp_decide(1, 0, privacy_bits, screen_cover)) != MFP_KIT;
+     if (hide != s_hidden) {
+         s_hidden = hide;
+         if (hide) {
+@@ -366,6 +365,7 @@
+ 
+ uint32_t maipai_kitface_frames_bytes() { return s_frames_bytes.load(); }
+ int maipai_kitface_shown_frame() { return s_shown_frame.load(); }
++bool maipai_kitface_ready() { return (s_ready.load() & (UINT64_C(1) << MKF_NEUTRAL)) != 0 && !s_clear_requested.load(); }
+ unsigned maipai_kitface_blinks() { return s_blinks.load(); }
+ int maipai_kitface_want_frame() { return s_want.load(); }
+ int maipai_kitface_emotion() { return s_emotion.load(); }
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -2044,6 +2044,10 @@
+ 
+ void StackChanAvatarDisplay::ApplyPrivacyFace(int bits, bool animate)
+ {
++    if (maipai_kitface_ready()) {
++        privacy_bits_ = bits;
++        return;
++    }
+     auto& stackchan = GetStackChan();
+     if (!stackchan.hasAvatar()) {
+         return;

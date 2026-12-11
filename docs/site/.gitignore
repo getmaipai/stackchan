@@ -1,0 +1,10 @@
+/node_modules
+/.next/
+/out/
+*.tsbuildinfo
+next-env.d.ts
+# generated from ../ by scripts/sync-docs.ts
+/content/
+# the pinned kit, copied by scripts/sync-kit.ts
+/.kit/
+/public/docs-images/

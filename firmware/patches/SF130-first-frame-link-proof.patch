@@ -1,0 +1,158 @@
+# SF130: a paired unit proves it holds the link key in the first frame of the plain link (pairing trust B)
+#
+# Intent: until now the host recognized a paired unit by its Device-Id and Client-Id, which anyone who copied them could present. Right after the host's hello, a unit that holds the link key K sends one
+#   text frame {"type":"proof","session_id":...,"device_id":...,"mac":...}: a 16 byte MAC, keyed with a key derived from K, over the session id the host issued for this connection (HKDF-SHA256 with
+#   info "maipai-stackchan-link-proof-v1" || 0 || device_id, then HMAC-SHA256 over "mp-link-proof-v1" || 0 || device_id || 0 || session_id). A recorded proof is useless on a later connection (the session id is
+#   fresh), a unit that is not paired or was given a session id under 16 characters sends nothing, and the host verifies with its own copy of K. It proves key possession per connection; it does not encrypt the
+#   link (the encrypted link, self.link.set_encrypted, does, and also stops an active relay of the live connection). A pure core (maipai_linkproof_core.h) has known answers from scripts/link-proof-vector.py.
+# Placement: unit (body half); the host verifies (app track).
+# Upstream: xiaozhi-esp32/main/protocols/websocket_protocol.cc (ParseServerHello).
+# Check after a flash (nofont, paired): the host's log shows a proof for the connection and accepts it; an unpaired unit sends none; the console never prints the key or the mac.
+# Kconfig: none (under MAIPAI_LINK_PSK).
+# Memory cost: under 400 bytes of stack for a moment per connection; nothing at rest.
+
+diff --git a/firmware/main/hal/maipai_linkpsk.cc b/firmware/main/hal/maipai_linkpsk.cc
+--- a/firmware/main/hal/maipai_linkpsk.cc
++++ b/firmware/main/hal/maipai_linkpsk.cc
+@@ -13,6 +13,8 @@
+ #include <system_info.h>
+ #include <algorithm>
+ #include <atomic>
++#include <mbedtls/base64.h>
++#include "maipai_linkproof_core.h"
+ #include <psa/crypto.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
+@@ -136,6 +138,23 @@ std::string maipai_link_secure_url(const std::string& url)
+     return std::string(out);
+ }
+ 
++std::string maipai_link_proof_json(const std::string& session_id)
++{
++    uint8_t k[32];
++    if (!maipai_link_key_load(k)) return std::string();
++    std::string id = SystemInfo::GetMacAddress();
++    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
++    uint8_t mac[MLP_MAC];
++    const int ok = mlp_mac(k, id.c_str(), session_id.c_str(), mac);
++    lk_wipe(k, sizeof(k));
++    if (!ok) return std::string();
++    char b64[32];
++    size_t olen = 0;
++    mbedtls_base64_encode(reinterpret_cast<unsigned char*>(b64), sizeof(b64), &olen, mac, MLP_MAC);
++    b64[olen] = 0;
++    return std::string("{\"type\":\"proof\",\"session_id\":\"") + session_id + "\",\"device_id\":\"" + id + "\",\"mac\":\"" + b64 + "\"}";
++}
++
+ bool maipai_link_psk_for_tls(int port, psk_hint_key_t* out)
+ {
+     // The key and identity live in static storage for the length of one connection (esp-tls keeps the pointers); one TLS connection is made at a time.
+diff --git a/firmware/main/hal/maipai_linkpsk.h b/firmware/main/hal/maipai_linkpsk.h
+--- a/firmware/main/hal/maipai_linkpsk.h
++++ b/firmware/main/hal/maipai_linkpsk.h
+@@ -2,6 +2,7 @@
+ // Patch SF21 (CONFIG_MAIPAI_LINK_PSK): the unit's half of the link key exchange, the curve calls and the key in flash.
+ #include <sdkconfig.h>
+ #include <stdint.h>
++#include <string>
+ 
+ // Patch SF35: self.link.pair (pairing with the host, six digits on the screen). A stub when the switch is off.
+ void maipai_linkpair_register_tools();
+@@ -19,6 +20,9 @@ bool maipai_link_key_load(uint8_t k[32]);
+ // Patch SF128: whether the unit connects to the host only over the encrypted listener (SF33). Off by default: pairing gives the key (for the sealed tailnet key) without changing the link.
+ bool maipai_link_encrypted();
+ bool maipai_link_set_encrypted(bool on);
++// Patch SF130 (pairing trust B): the first frame the unit sends on the plain link after the host's hello, proving it holds the link key for this connection's session id (docs/design/link-proof.md).
++// Returns the JSON text, or an empty string when the unit is not paired, the session id is not a fresh one (under 16 characters), or the key cannot be read.
++std::string maipai_link_proof_json(const std::string& session_id);
+ void maipai_link_key_erase();
+ void maipai_linkpsk_register_tools();
+ #include <string>
+diff --git a/firmware/main/hal/maipai_linkproof_core.h b/firmware/main/hal/maipai_linkproof_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_linkproof_core.h
+@@ -0,0 +1,60 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The first-frame proof of the link key on the plain link (patch SF130, pairing trust B; wire shape in firmware-state.md and docs/design/link-proof.md): the paired unit proves, once per
++ * connection, that it holds the pairing key K, by a MAC over the session id the host issued for that connection.
++ *   kp  = HKDF-SHA256(K, salt empty, info = "maipai-stackchan-link-proof-v1" || 0x00 || device_id, 32)
++ *   mac = first 16 bytes of HMAC-SHA256(kp, "mp-link-proof-v1" || 0x00 || device_id || 0x00 || session_id)
++ * Pure C99, no heap. Hashing comes from maipai_linkkey_core.h. Known answers: scripts/link-proof-vector.py.
++ */
++#ifndef MAIPAI_LINKPROOF_CORE_H
++#define MAIPAI_LINKPROOF_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include "maipai_linkkey_core.h"
++
++#define MLP_MAC 16
++#define MLP_ID_MAX 24
++#define MLP_SESSION_MIN 16
++#define MLP_SESSION_MAX 64
++
++static const char MLP_INFO[] = "maipai-stackchan-link-proof-v1";
++static const char MLP_LABEL[] = "mp-link-proof-v1";
++
++/* The proof of one connection. Returns 0 and leaves mac untouched when the device id or the session id does not fit (a session id under 16 characters is refused: it could not be fresh). */
++static inline int mlp_mac(const uint8_t k[32], const char* device_id, const char* session_id, uint8_t mac[MLP_MAC])
++{
++    const size_t dn = device_id == 0 ? 0 : strlen(device_id), sn = session_id == 0 ? 0 : strlen(session_id);
++    if (dn == 0 || dn > MLP_ID_MAX || sn < MLP_SESSION_MIN || sn > MLP_SESSION_MAX) return 0;
++    /* the session id goes into a JSON string as it is: only A-Z a-z 0-9 - _ . are taken (no quote, backslash or control character can break or extend the frame) */
++    for (size_t i = 0; i < sn; i++) {
++        const char ch = session_id[i];
++        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return 0;
++    }
++    uint8_t info[sizeof(MLP_INFO) + MLP_ID_MAX], kp[32], msg[sizeof(MLP_LABEL) + MLP_ID_MAX + MLP_SESSION_MAX + 2], full[32];
++    size_t at = 0;
++    memcpy(info, MLP_INFO, sizeof(MLP_INFO) - 1);
++    at = sizeof(MLP_INFO) - 1;
++    info[at++] = 0;
++    memcpy(info + at, device_id, dn);
++    at += dn;
++    mly_hkdf(k, 32, 0, 0, info, at, kp, 32);
++    at = 0;
++    memcpy(msg, MLP_LABEL, sizeof(MLP_LABEL) - 1);
++    at = sizeof(MLP_LABEL) - 1;
++    msg[at++] = 0;
++    memcpy(msg + at, device_id, dn);
++    at += dn;
++    msg[at++] = 0;
++    memcpy(msg + at, session_id, sn);
++    at += sn;
++    mly_hmac(kp, 32, msg, at, full);
++    memcpy(mac, full, MLP_MAC);
++    memset(kp, 0, sizeof(kp));
++    memset(full, 0, sizeof(full));
++    return 1;
++}
++
++#endif
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -566,6 +566,7 @@ std::string WebsocketProtocol::GetHelloMessage() {
+ }
+ 
+ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
++    session_id_.clear();   // patch SF130: a hello with no session id must not leave the previous connection's id for the link proof
+     auto transport = cJSON_GetObjectItem(root, "transport");
+     if (!cJSON_IsString(transport) || strcmp(transport->valuestring, "websocket") != 0) {
+         ESP_LOGE(TAG, "Server hello has a missing or unsupported transport");
+@@ -615,5 +616,11 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
+         }
+     }
+ 
++#if CONFIG_MAIPAI_LINK_PSK
++    {   // patch SF130 (pairing trust B): a paired unit proves it holds the link key, once per connection, before anything else goes out on the link
++        const std::string proof = maipai_link_proof_json(session_id_);
++        if (!proof.empty()) (void)SendText(proof);
++    }
++#endif
+     xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
+ }

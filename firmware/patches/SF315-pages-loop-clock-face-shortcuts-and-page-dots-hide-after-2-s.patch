@@ -1,0 +1,96 @@
+# Intent: the page strip loops (a swipe past the last page comes round to the first) and the page dots hide 2 s after the last swipe
+# Placement: unit
+# Upstream: none (ours)
+# Check after a flash: swipe left three times on the clock: clock, face, games, clock again; dots vanish after about 2 s and return on the next swipe
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_gesture_core.h b/firmware/main/hal/maipai_gesture_core.h
+index 2e32ebc..efce685 100644
+--- a/firmware/main/hal/maipai_gesture_core.h
++++ b/firmware/main/hal/maipai_gesture_core.h
+@@ -270,10 +270,15 @@ static inline mgs_out_t mgs_up(mgs_t* g, int x, int y, uint32_t now_ms)
+         if (game) {
+             return o; /* the game keeps its touches; the swipe does nothing */
+         }
+-        const int next = g->pos + (sw == MGS_SW_RIGHT ? -1 : 1);
++        int next = g->pos + (sw == MGS_SW_RIGHT ? -1 : 1);
+         if (next < -g->n_left || next > g->n_right) {
+-            o.act = MGS_ACT_BUMP;
+-            return o;
++            /* patch SF315: with a page on both sides the pages and the face form a loop (clock, face, shortcuts): the swipe past one end comes round to the other */
++            if (g->n_left > 0 && g->n_right > 0) {
++                next = next < 0 ? g->n_right : -g->n_left;
++            } else {
++                o.act = MGS_ACT_BUMP;
++                return o;
++            }
+         }
+         g->pos = (int8_t)next;
+         if (next == 0) {
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 93e467f..49830df 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -43,6 +43,9 @@ lv_obj_t* s_sheet   = nullptr;
+ lv_timer_t* s_timer = nullptr;
+ int s_page_type     = -1;
+ int s_page_pos      = 99;
++lv_obj_t* s_dot[8];  // patch SF315: the page dots, hidden about 2 s after a swipe
++int s_dot_n = 0;
++uint32_t s_dots_until = 0;
+ int s_extra_type    = -1;  // the page showing at position 0 when it is not in the strip
+ bool s_night_seen   = false;
+ bool s_asleep_seen  = false;
+@@ -224,6 +227,7 @@ void drop_page()
+     }
+     s_page_type = -1;
+     s_page_pos  = 99;
++    s_dot_n     = 0;
+     free_ui();
+     maipai_screen_closed(MSCR_PAGE);  // patch NX03
+ }
+@@ -280,9 +284,22 @@ void pager(lv_obj_t* parent, int y = MPG_PAGER_Y)
+         return;  // a page outside the strip has no place among the dots
+     }
+     const int cur = s_page_pos + s_cfg.n_left;
+-    for (int i = 0; i < n; i++) {
++    s_dot_n = 0;
++    for (int i = 0; i < n && s_dot_n < 8; i++) {
+         const bool on = i == cur;
+-        box(parent, mpg_pager_x(n, i) - (on ? 4 : 3), y - (on ? 4 : 3), on ? 8 : 6, on ? 8 : 6, fg(on ? 100 : 32), LV_RADIUS_CIRCLE);
++        s_dot[s_dot_n++] = box(parent, mpg_pager_x(n, i) - (on ? 4 : 3), y - (on ? 4 : 3), on ? 8 : 6, on ? 8 : 6, fg(on ? 100 : 32), LV_RADIUS_CIRCLE);
++    }
++    s_dots_until = now_ms() + MPG_DOTS_SHOW_MS;  // patch SF315: the dots show after a swipe and go about 2 s later
++}
++
++// Patch SF315: hides the page dots once their time is up; the next swipe builds the page again and the dots come back.
++void dots_tick()
++{
++    if (s_dot_n > 0 && static_cast<int32_t>(now_ms() - s_dots_until) >= 0) {
++        for (int i = 0; i < s_dot_n; i++) {
++            lv_obj_add_flag(s_dot[i], LV_OBJ_FLAG_HIDDEN);
++        }
++        s_dot_n = 0;
+     }
+ }
+ 
+@@ -1529,6 +1546,7 @@ void maipai_pages_step()
+     if (s_page == nullptr && s_sheet == nullptr) {
+         return;
+     }
++    dots_tick();
+     // a day to night change repaints the page in the dimmer color
+     const bool night = s_host->night();
+     const bool asleep = s_host->asleep();
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+index 122dcb8..df08e27 100644
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -1068,6 +1068,7 @@ static inline void mpg_cell(int i, int n, int area_x, int area_y, int area_w, in
+ 
+ /* The pager dots: where each of n dots sits for the strip (left pages, the face, right pages), in zone coordinates. */
+ static inline int mpg_pager_x(int n, int index) { return MPG_ZONE_W / 2 + (index * 2 - (n - 1)) * 7; }
++#define MPG_DOTS_SHOW_MS 2000  /* patch SF315: how long the page dots stay after a swipe */
+ #define MPG_PAGER_Y 150  /* the bottom row of the zone (zone height 156): dots 146 to 154 */
+ /* Patch SF303: the clock page owns the whole glass under the banner row (y 28 to 239, 212 high), so the digits sit lower and larger; its page dots sit in the last row. */
+ #define MPG_CLOCK_ZONE_H 212

@@ -1,0 +1,791 @@
+{
+ "colors": {
+  "basis": "assumed",
+  "note": "the plastics (shell, core, neck, servo, base, button) were measured in the owner's daylight photos against the white label paper, good to about 15 percent; the rest is by eye",
+  "value": {
+   "base": [
+    0.09,
+    0.09,
+    0.105,
+    1.0
+   ],
+   "battery": [
+    0.02,
+    0.09,
+    0.42,
+    1.0
+   ],
+   "button": [
+    0.525,
+    0.54,
+    0.54,
+    1.0
+   ],
+   "cable": [
+    0.45,
+    0.45,
+    0.47,
+    1.0
+   ],
+   "camera": [
+    0.8,
+    0.27,
+    0.07,
+    1.0
+   ],
+   "cap_tan": [
+    0.42,
+    0.3,
+    0.2,
+    1.0
+   ],
+   "chip": [
+    0.015,
+    0.015,
+    0.018,
+    1.0
+   ],
+   "conn": [
+    0.74,
+    0.71,
+    0.62,
+    1.0
+   ],
+   "conn_green": [
+    0.25,
+    0.55,
+    0.85,
+    1.0
+   ],
+   "core": [
+    0.525,
+    0.54,
+    0.54,
+    1.0
+   ],
+   "emboss": [
+    0.46,
+    0.48,
+    0.48,
+    1.0
+   ],
+   "flex": [
+    0.85,
+    0.86,
+    0.88,
+    1.0
+   ],
+   "flex_ink": [
+    0.08,
+    0.22,
+    0.75,
+    1.0
+   ],
+   "glass": [
+    0.004,
+    0.004,
+    0.005,
+    1.0
+   ],
+   "led_bottom": [
+    0.1,
+    0.012,
+    0.01,
+    1.0
+   ],
+   "led_charge": [
+    0.1,
+    0.012,
+    0.01,
+    1.0
+   ],
+   "light_bar": [
+    0.42,
+    0.7,
+    0.72,
+    1.0
+   ],
+   "light_off": [
+    0.42,
+    0.7,
+    0.72,
+    1.0
+   ],
+   "neck": [
+    0.42,
+    0.44,
+    0.44,
+    1.0
+   ],
+   "pcb": [
+    0.028,
+    0.03,
+    0.034,
+    1.0
+   ],
+   "pin_gold": [
+    0.8,
+    0.58,
+    0.18,
+    1.0
+   ],
+   "port": [
+    0.012,
+    0.012,
+    0.014,
+    1.0
+   ],
+   "port_metal": [
+    0.42,
+    0.43,
+    0.46,
+    1.0
+   ],
+   "port_red": [
+    0.45,
+    0.03,
+    0.02,
+    1.0
+   ],
+   "port_teal": [
+    0.22,
+    0.5,
+    0.8,
+    1.0
+   ],
+   "print": [
+    0.3,
+    0.3,
+    0.31,
+    1.0
+   ],
+   "ribbon": [
+    0.06,
+    0.06,
+    0.066,
+    1.0
+   ],
+   "ring_led": [
+    0.75,
+    0.75,
+    0.72,
+    1.0
+   ],
+   "screen": [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "screw": [
+    0.55,
+    0.55,
+    0.57,
+    1.0
+   ],
+   "screw_dark": [
+    0.02,
+    0.02,
+    0.022,
+    1.0
+   ],
+   "servo": [
+    0.085,
+    0.087,
+    0.1,
+    1.0
+   ],
+   "servo_case": [
+    0.012,
+    0.014,
+    0.02,
+    1.0
+   ],
+   "shell": [
+    0.48,
+    0.5,
+    0.505,
+    1.0
+   ],
+   "silk": [
+    0.8,
+    0.8,
+    0.78,
+    1.0
+   ],
+   "sticker": [
+    0.8,
+    0.8,
+    0.79,
+    1.0
+   ],
+   "sticker_dark": [
+    0.06,
+    0.06,
+    0.065,
+    1.0
+   ],
+   "sticker_gray": [
+    0.45,
+    0.45,
+    0.46,
+    1.0
+   ],
+   "sticker_ink": [
+    0.012,
+    0.012,
+    0.014,
+    1.0
+   ],
+   "sticker_orange": [
+    0.75,
+    0.13,
+    0.02,
+    1.0
+   ],
+   "tongue": [
+    0.2,
+    0.2,
+    0.21,
+    1.0
+   ],
+   "touch_pad": [
+    0.5,
+    0.53,
+    0.58,
+    1.0
+   ],
+   "trace": [
+    0.075,
+    0.08,
+    0.085,
+    1.0
+   ],
+   "wire_red": [
+    0.5,
+    0.02,
+    0.02,
+    1.0
+   ]
+  }
+ },
+ "dimensions": {
+  "back_charge_led_position": {
+   "basis": "assumed",
+   "note": "product photo of the back: a red part between the two screws",
+   "value": [
+    0.0,
+    0.0168,
+    -0.021813
+   ]
+  },
+  "base_center_from_axis": {
+   "basis": "measured",
+   "note": "the turntable sits 4 mm behind the base footprint center",
+   "value": [
+    0.0,
+    0.0,
+    0.004002
+   ]
+  },
+  "base_depth": {
+   "basis": "measured",
+   "value": 0.056
+  },
+  "base_drop": {
+   "basis": "assumed",
+   "note": "the base sits this much lower than in the files so the height reaches the published 70.5 mm; the drawing shows the same gap",
+   "value": 0.00145
+  },
+  "base_height": {
+   "basis": "measured",
+   "note": "table to the top of the turntable ring: 0.15 mm plate, 8.0 mm body, 3.1 mm ring",
+   "value": 0.01125
+  },
+  "base_mount_hole_diameter": {
+   "basis": "measured",
+   "value": 0.00486
+  },
+  "base_mount_holes": {
+   "basis": "measured",
+   "note": "corner hole spacing across and front to back",
+   "value": [
+    0.032,
+    0.048
+   ]
+  },
+  "base_width": {
+   "basis": "measured",
+   "value": 0.048
+  },
+  "battery_capacity_mah": {
+   "basis": "measured",
+   "note": "product page",
+   "value": 550
+  },
+  "battery_size": {
+   "basis": "assumed",
+   "note": "no size is published; a common 550 mAh cell, placed behind the holder back cover",
+   "value": [
+    0.03,
+    0.02,
+    0.008
+   ]
+  },
+  "boards": {
+   "basis": "assumed",
+   "note": "only the schematics of the adapter, power, ring and touch boards are published",
+   "value": "flat plates"
+  },
+  "bottom_plate_below_base": {
+   "basis": "measured",
+   "note": "the plate seats on the four screw posts",
+   "value": 0.00015
+  },
+  "cable": {
+   "basis": "assumed",
+   "value": "flat strip"
+  },
+  "controller_depth": {
+   "basis": "assumed",
+   "note": "61.5 published depth minus the 46.7 shell; the controller is not in the files",
+   "value": 0.0148
+  },
+  "head_depth": {
+   "basis": "measured",
+   "note": "published drawing; shell file 46.7 mm plus the controller unit",
+   "value": 0.0615
+  },
+  "head_front_from_axis": {
+   "basis": "measured",
+   "note": "the head pockets center on the servo stub; the glass ends 1.26 mm ahead of the base front (drawing: about 1.3)",
+   "value": 0.03325
+  },
+  "head_height": {
+   "basis": "measured",
+   "value": 0.054
+  },
+  "head_touch_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "in a row under the head top behind the two connector openings, zone 0 at the front; not visible from outside",
+   "value": [
+    [
+     0.0,
+     0.0262,
+     0.00295
+    ],
+    [
+     0.0,
+     0.0262,
+     -0.00625
+    ],
+    [
+     0.0,
+     0.0262,
+     -0.01545
+    ]
+   ]
+  },
+  "head_touch_pad_size": {
+   "basis": "assumed",
+   "note": "the pads are under the shell and cannot be seen; only the touch board schematic is published",
+   "value": [
+    0.016,
+    0.008
+   ]
+  },
+  "head_touch_zones": {
+   "basis": "measured",
+   "note": "firmware head touch code reads three intensities in a row and reports press, release, swipe forward and swipe backward",
+   "value": 3
+  },
+  "head_width": {
+   "basis": "measured",
+   "note": "shell file and published drawing",
+   "value": 0.054
+  },
+  "labels": {
+   "basis": "assumed",
+   "note": "placed from the product photos; print is a stand-in",
+   "value": [
+    "sticker_side_left",
+    "sticker_side_right",
+    "sticker_top",
+    "sticker_bottom"
+   ]
+  },
+  "light_bar": {
+   "basis": "measured",
+   "note": "light guide file; each bar sits in the slanted slot of a top corner of the shell, stem tip flush",
+   "value": [
+    0.005,
+    0.031,
+    0.0053
+   ]
+  },
+  "overall_depth": {
+   "basis": "measured",
+   "note": "61.5 mm published",
+   "value": 0.06156
+  },
+  "overall_height": {
+   "basis": "measured",
+   "note": "70.5 mm published; the files stack to 69.05, see base_drop",
+   "value": 0.07051
+  },
+  "port_a_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "side photo",
+   "value": [
+    -0.027,
+    -0.0147,
+    0.02465
+   ]
+  },
+  "power_button_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "read off the published drawing, about 1 mm",
+   "value": [
+    -0.027,
+    0.013,
+    0.02525
+   ]
+  },
+  "reset_button_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "underside photo: 15.0 mm left of the middle, 6.6 mm behind the glass, a white key 7.6 x 5.4 mm in a dark gap; press restarts, hold 3 s enters download mode (product page)",
+   "value": [
+    0.015,
+    -0.027,
+    0.02665
+   ]
+  },
+  "ring_light_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "on the bars (measured); order and spacing along each bar assumed",
+   "value": [
+    [
+     0.025864,
+     0.025864,
+     0.011237
+    ],
+    [
+     0.025864,
+     0.025864,
+     0.006237
+    ],
+    [
+     0.025864,
+     0.025864,
+     0.001237
+    ],
+    [
+     0.025864,
+     0.025864,
+     -0.003763
+    ],
+    [
+     0.025864,
+     0.025864,
+     -0.008763
+    ],
+    [
+     0.025864,
+     0.025864,
+     -0.013763
+    ],
+    [
+     -0.025864,
+     0.025864,
+     -0.013763
+    ],
+    [
+     -0.025864,
+     0.025864,
+     -0.008763
+    ],
+    [
+     -0.025864,
+     0.025864,
+     -0.003763
+    ],
+    [
+     -0.025864,
+     0.025864,
+     0.001237
+    ],
+    [
+     -0.025864,
+     0.025864,
+     0.006237
+    ],
+    [
+     -0.025864,
+     0.025864,
+     0.011237
+    ]
+   ]
+  },
+  "ring_light_spacing": {
+   "basis": "assumed",
+   "value": 0.005
+  },
+  "screen_active_area": {
+   "basis": "measured",
+   "note": "drawing front view; 2.0 inch 320x240",
+   "value": [
+    0.0415,
+    0.0316
+   ]
+  },
+  "screen_bottom_led_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "underside photo: the pinhole between the card slot and the reset button, 6.6 mm behind the glass",
+   "value": [
+    0.0068,
+    -0.02702,
+    0.02665
+   ]
+  },
+  "screen_center_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "read off the published drawing, about 1 mm",
+   "value": [
+    0.0,
+    -0.0003,
+    0.03328
+   ]
+  },
+  "screws": {
+   "basis": "measured",
+   "note": "hole centers fitted in the cover, plate and shell files (holder and head: across, height; plate: across, front to back); head sizes are stand-ins",
+   "value": {
+    "base_plate": [
+     [
+      -0.009,
+      0.02602
+     ],
+     [
+      0.009,
+      0.02602
+     ],
+     [
+      0.009,
+      -0.01799
+     ],
+     [
+      -0.009,
+      -0.01799
+     ]
+    ],
+    "head_lower": [
+     [
+      -0.02185,
+      0.02188
+     ],
+     [
+      0.02185,
+      0.02188
+     ]
+    ],
+    "holder_back": [
+     [
+      -0.011,
+      0.0151
+     ],
+     [
+      0.011,
+      0.0151
+     ]
+    ]
+   }
+  },
+  "sd_slot_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "underside photo: 6.8 mm right of the middle, 7.0 mm behind the glass, 12.9 x 1.3 mm",
+   "value": [
+    -0.0068,
+    -0.027,
+    0.02625
+   ]
+  },
+  "servo_positions": {
+   "basis": "assumed",
+   "note": "the shaft axes are measured; where each case ends is not published",
+   "value": "pan servo upright on the turn axis with its shaft in the base socket; tilt servo lying on top of it with its shaft on the nod axis"
+  },
+  "servo_shaft_diameter": {
+   "basis": "measured",
+   "note": "servo data sheet: 20 teeth, 3.95 mm; the base socket and the arm socket measure the same",
+   "value": 0.00395
+  },
+  "servo_size": {
+   "basis": "measured",
+   "note": "servo data sheet: 23.2 x 12.1 x 25.25 mm, both servos",
+   "value": [
+    0.0232,
+    0.0121,
+    0.02525
+   ]
+  },
+  "shell_depth": {
+   "basis": "measured",
+   "value": 0.0467
+  },
+  "side_label": {
+   "basis": "assumed",
+   "note": "side photos: 0.9 mm behind the shell front edge, 7.2 mm below the head top",
+   "value": [
+    0.0063,
+    0.043
+   ]
+  },
+  "side_openings": {
+   "basis": "assumed",
+   "note": "side photo, about 0.3 mm: width front to back, then height; centers 14.0, 27.5 and 41.7 mm below the head top",
+   "value": {
+    "port_a": [
+     0.0053,
+     0.0105
+    ],
+    "power_button": [
+     0.0087,
+     0.0061
+    ],
+    "usb_c_otg": [
+     0.0033,
+     0.0092
+    ]
+   }
+  },
+  "usb_c_opening": {
+   "basis": "assumed",
+   "note": "a standard socket (8.3 x 2.6 mm inside) set in the 12 x 5 mm opening of the base file",
+   "value": [
+    0.0083,
+    0.0026,
+    0.005
+   ]
+  },
+  "usb_c_otg_from_pitch_axis": {
+   "basis": "assumed",
+   "note": "read off the published drawing, about 1 mm",
+   "value": [
+    -0.027,
+    -0.0005,
+    0.02545
+   ]
+  },
+  "usb_c_port_position": {
+   "basis": "measured",
+   "note": "the opening in the back of the base",
+   "value": [
+    0.0,
+    0.0081,
+    -0.023183
+   ]
+  }
+ },
+ "frame": {
+  "front": "+Z",
+  "left": "+X",
+  "origin": "yaw axis on the table plane",
+  "up": "+Y"
+ },
+ "joints": {
+  "pitch_axis_height": {
+   "basis": "measured",
+   "note": "servo holder stub, arm spline and head pocket centers; equals the head's vertical center",
+   "value": 0.0435
+  },
+  "pitch_joint": {
+   "axis": [
+    -1,
+    0,
+    0
+   ],
+   "basis": "measured",
+   "direction_basis": "assumed",
+   "direction_note": "positive tilts the face up; 0 is the level pose in the drawing",
+   "geometry_basis": "measured: collision sweep of the assembled files",
+   "geometry_free_range_deg": [
+    0.0,
+    90.0
+   ],
+   "limit_deg": [
+    3.0,
+    87.0
+   ],
+   "origin": [
+    0.0,
+    0.0435,
+    0.0
+   ],
+   "published_basis": "product page text, recommended range",
+   "published_limit_deg": [
+    5,
+    85
+   ],
+   "source": "firmware/main/hal/hal_servo.cpp (upstream tree pinned in firmware/BASE), Hal::servo_init angleLimit, tenths of a degree"
+  },
+  "yaw_joint": {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "basis": "measured",
+   "direction_basis": "assumed",
+   "direction_note": "positive turns toward the robot's right, as the virtual unit view draws it",
+   "limit_deg": [
+    -128.0,
+    128.0
+   ],
+   "origin": [
+    0.0,
+    0.0119,
+    0.0
+   ],
+   "published_range": "360 degree servo, no angle restriction (product page)",
+   "source": "firmware/main/hal/hal_servo.cpp (upstream tree pinned in firmware/BASE), Hal::servo_init angleLimit, tenths of a degree"
+  }
+ },
+ "mass_kg": {
+  "base": {
+   "basis": "assumed",
+   "value": 0.0352
+  },
+  "head": {
+   "basis": "assumed",
+   "note": "shell, controller unit, board",
+   "value": 0.105
+  },
+  "neck": {
+   "basis": "assumed",
+   "note": "servo holder, two servos, battery",
+   "value": 0.047
+  },
+  "total": {
+   "basis": "measured",
+   "note": "product page: 187.2 g",
+   "value": 0.1872
+  }
+ },
+ "source": {
+  "files": "source/ (official structure files, see SOURCE.md)",
+  "sha256": {
+   "StackChan-Base.stl": "46990c8941eca02082eca9b11b7dfdefd03d435142c52daee3dc95e1196271c8",
+   "StackChan-BaseCover.stl": "938ff6547f93ae7f20b26e253e0ee6221d9418c4ce2ea07bce52f8cee0a61495",
+   "StackChan-BearingFixture.stl": "04f511c46afb82db49657daa8ec624e91d4d26d29712290e26d32084af6bc2f7",
+   "StackChan-LightGuideBar-A.stl": "05313220a4c3734dd0c412a9de04349e4f9b55024ff3a382ea0d85c1d297d2a3",
+   "StackChan-LightGuideBar-B.stl": "ba640a41fde8b197a20579814fd8ca94eba44e7b4cbcae3096d6a1e556dd7db2",
+   "StackChan-MainBody.stl": "5495cd313847c2c135fa0309ee64747b93794e3d464a08e76d518b73b13a3107",
+   "StackChan-ServoArm.stl": "e530ade0873df01ed5b8bf9275358ccf9ffddb494025f64465bf5efde886c9db",
+   "StackChan-ServoBody.stl": "c21e35ad812b71aa44933055d3873090ae8c184479edf8e66e1fe595df598e1b",
+   "StackChan-ServoCover.stl": "f79ff641201fdbde78767cd08b29381ebb0146fa929bdd5e1aa41406e5c6280c",
+   "StackChan-ServoSideCover.stl": "b4e7906d2f4c5b4d5950c9421b8eadc9ba74b6073f5cee0a67835207d55135ce"
+  }
+ },
+ "triangles": 54506,
+ "units": "meters and degrees"
+}

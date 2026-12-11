@@ -1,0 +1,70 @@
+# Intent: Record idle speech that lasts at least 300 ms without a WakeNet hit, plus one idle microphone level mark per minute, so a missed “Hi, Stack Chan” leaves a host log trace.
+# Placement: unit (the AFE fetch loop owns wake detection and microphone readings)
+# Upstream: firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc of the xiaozhi-esp32 tree (MIT)
+# Check after a flash: follow WD01; speak for at least 300 ms without the wake phrase and confirm a `unit wake missed?` line, then wait a minute for `unit mic mark`.
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -27,4 +27,56 @@
+ 
+ static constexpr bool kStopWordProbe = false;  // patch L09
++
++// WM01: bounded event ring. Wake mode is the only caller, so the disabled path
++// keeps no task, timer, or heap allocation.
++namespace {
++struct WakeMissEntry { bool mark; unsigned speech_ms; int peak_rms; long since_wake_ms; };
++static WakeMissEntry s_miss_ring[24];
++static unsigned s_miss_head = 0, s_miss_tail = 0, s_miss_count = 0;
++static int s_speech_peak = -120, s_minute_peak = -120;
++static int64_t s_speech_start = 0, s_last_flush = 0, s_last_mark = 0, s_last_wake = 0;
++static bool s_wake_in_speech = false;  // a wake fired inside this speech: not a miss
++
++static void wake_miss_sample(const afe_fetch_result_t* r, bool wake_on) {
++    const int64_t now = esp_timer_get_time();
++    int db = 0;  // rms of the cleaned frame (r->data_volume is not filled in this setup)
++    if (r->data != nullptr && r->data_size >= 2) {
++        const size_t n = r->data_size / sizeof(int16_t);
++        int64_t sq = 0;
++        for (size_t i = 0; i < n; ++i) sq += static_cast<int64_t>(r->data[i]) * r->data[i];
++        db = static_cast<int>(__builtin_sqrt(static_cast<double>(sq) / static_cast<double>(n)));
++    }
++    if (db > s_minute_peak) s_minute_peak = db;
++    if (s_last_mark == 0) s_last_mark = now;
++    if (r->wakeup_state == WAKENET_DETECTED) { s_last_wake = now; if (s_speech_start != 0) s_wake_in_speech = true; }
++    if (wake_on && r->vad_state == VAD_SPEECH) {
++        if (s_speech_start == 0) s_speech_start = now;
++        if (db > s_speech_peak) s_speech_peak = db;
++    } else if (s_speech_start != 0) {
++        const unsigned ms = static_cast<unsigned>((now - s_speech_start) / 1000);
++        if (ms >= 300 && s_speech_peak >= 400 && wake_on && !s_wake_in_speech && s_miss_count < 24) {
++            s_miss_ring[s_miss_head] = {false, ms, s_speech_peak,
++                s_last_wake == 0 ? -1L : static_cast<long>((now - s_last_wake) / 1000)};
++            s_miss_head = (s_miss_head + 1) % 24; ++s_miss_count;
++        }
++        s_speech_start = 0; s_speech_peak = -120; s_wake_in_speech = false;
++    }
++    if (now - s_last_mark >= 60000000) {
++        if (s_miss_count < 24) {
++            s_miss_ring[s_miss_head] = {true, 0, s_minute_peak, 0};
++            s_miss_head = (s_miss_head + 1) % 24; ++s_miss_count;
++        }
++        s_last_mark = now; s_minute_peak = -120;
++    }
++    if (s_miss_count && (s_last_flush == 0 || now - s_last_flush >= 1000000)) {
++        const WakeMissEntry e = s_miss_ring[s_miss_tail];
++        char extra[144];
++        snprintf(extra, sizeof(extra), "\"what\":\"%s\",\"speech_ms\":%u,\"peak_rms\":%d,\"since_wake_ms\":%ld,\"aec\":1",
++                 e.mark ? "mark" : "speech", e.speech_ms, e.peak_rms, e.since_wake_ms);
++        device_events_push("wake_miss", extra);
++        s_miss_tail = (s_miss_tail + 1) % 24; --s_miss_count; s_last_flush = now;
++    }
++}
++}  // namespace
+ 
+ AfeAudioEngine::AfeAudioEngine() { event_group_ = xEventGroupCreate(); }
+@@ -483,3 +529,4 @@
+         s_mp_fetched++;
+         EventBits_t bits = xEventGroupGetBits(event_group_);
++        wake_miss_sample(result, (bits & kWakeWordEnabled) != 0);  // every fetched frame, so the minute mark never depends on the wake handler
+         if (bits & kWakeWordEnabled) {

@@ -1,0 +1,91 @@
+# Intent: The self-check list of Diagnostics (component diag.checks): a fixed table where each system adds its own checks, a run that is refused during a turn, and the worst result as the report. The core only; no system registers a check yet, so nothing changes on the unit.
+# Placement: unit (the robot's diagnostics layer; pure code, tested on the host)
+# Upstream: none (new file)
+# Check after a flash: none yet (not wired); host test diag_core_test.c
+diff --git a/firmware/main/hal/maipai_diag_core.h b/firmware/main/hal/maipai_diag_core.h
+new file mode 100644
+index 00000000..23811336
+--- /dev/null
++++ b/firmware/main/hal/maipai_diag_core.h
+@@ -0,0 +1,81 @@
++/*
++ * The self-check list of Diagnostics (component diag.checks). Each system adds its own checks at start;
++ * Diagnostics never calls up a layer. A run is refused while a turn is going, and the report is the worst result.
++ * No allocation: the list is a fixed table. Pure code so the host can test it.
++ */
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MDG_MAX_CHECKS 24
++#define MDG_DETAIL_MAX 48
++
++typedef enum { MDG_OK = 0, MDG_WARN = 1, MDG_FAIL = 2 } mdg_level_t;
++
++/* A check fills `detail` with a short plain sentence and returns its level. */
++typedef mdg_level_t (*mdg_check_fn)(char *detail, size_t size);
++
++typedef struct {
++    const char *system;  /* owner id, for example "net" */
++    const char *name;    /* unique inside the owner */
++    mdg_check_fn fn;
++} mdg_entry_t;
++
++typedef struct {
++    mdg_entry_t entries[MDG_MAX_CHECKS];
++    int count;
++} mdg_list_t;
++
++typedef struct {
++    const char *system;
++    const char *name;
++    mdg_level_t level;
++    char detail[MDG_DETAIL_MAX];
++} mdg_result_t;
++
++#define MDG_ADDED 0
++#define MDG_ERR_BAD (-1)
++#define MDG_ERR_FULL (-2)
++#define MDG_ERR_DUPLICATE (-3)
++#define MDG_ERR_BUSY (-4)
++
++static inline void mdg_init(mdg_list_t *l) { memset(l, 0, sizeof *l); }
++
++static inline int mdg_add(mdg_list_t *l, const char *system, const char *name, mdg_check_fn fn)
++{
++    if (!l || !system || !name || !fn || !system[0] || !name[0]) return MDG_ERR_BAD;
++    for (int i = 0; i < l->count; i++)
++        if (!strcmp(l->entries[i].system, system) && !strcmp(l->entries[i].name, name)) return MDG_ERR_DUPLICATE;
++    if (l->count >= MDG_MAX_CHECKS) return MDG_ERR_FULL;
++    l->entries[l->count].system = system;
++    l->entries[l->count].name = name;
++    l->entries[l->count].fn = fn;
++    l->count++;
++    return MDG_ADDED;
++}
++
++/* Runs every check in the order added. Returns the number of results (at most `max`), or MDG_ERR_BUSY while a turn is going. */
++static inline int mdg_run(const mdg_list_t *l, int turn_active, mdg_result_t *out, int max)
++{
++    if (!l || !out || max < 0) return MDG_ERR_BAD;
++    if (turn_active) return MDG_ERR_BUSY;
++    int n = l->count < max ? l->count : max;
++    for (int i = 0; i < n; i++) {
++        out[i].system = l->entries[i].system;
++        out[i].name = l->entries[i].name;
++        out[i].detail[0] = 0;
++        mdg_level_t lv = l->entries[i].fn(out[i].detail, sizeof out[i].detail);
++        out[i].detail[sizeof out[i].detail - 1] = 0;
++        out[i].level = (lv < MDG_OK || lv > MDG_FAIL) ? MDG_FAIL : lv; /* an unknown level counts as a failure */
++    }
++    return n;
++}
++
++static inline mdg_level_t mdg_worst(const mdg_result_t *r, int n)
++{
++    mdg_level_t w = MDG_OK;
++    for (int i = 0; i < n; i++)
++        if (r[i].level > w) w = r[i].level;
++    return w;
++}

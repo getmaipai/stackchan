@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twin Eyes preview</title>
+<style>
+:root{--bg:#f6f4f0;--fg:#1d1a22;--mut:#6a6472;--card:#fff;--line:#e0dbe4;--accent:#9a6a00}
+@media (prefers-color-scheme:dark){:root{--bg:#121016;--fg:#efeaf4;--mut:#a59fb0;--card:#1b1822;--line:#2e2938;--accent:#f2c14e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:20px 16px 8px;max-width:1280px;margin:0 auto}
+h1{margin:0 0 4px;font-size:22px}
+h2{margin:28px 0 8px;font-size:17px}
+h3{margin:18px 0 8px;font-size:14px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+p.lead{margin:0;color:var(--mut)}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px 16px;max-width:1280px;margin:0 auto}
+.bar label{display:flex;gap:6px;align-items:center;color:var(--mut)}
+button,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px}
+main{max-width:1280px;margin:0 auto;padding:0 16px 40px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 8px 10px}
+.tile canvas{width:100%;height:auto;display:block;border-radius:8px;background:#000;aspect-ratio:4/3}
+.name{margin:8px 4px 0;font-weight:600}
+.meta{margin:2px 4px 0;color:var(--mut);font-size:13px}
+.clock{font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);margin-left:6px;color:var(--mut);font-weight:400}
+a{color:var(--accent)}
+body.shots{background:#222;color:#ddd}
+body.shots .tile{background:#222;border:0;padding:0}
+body.shots .grid{gap:10px}
+body.shots .name{font-size:12px;color:#ddd;margin:2px 0 0}
+body.shots main{max-width:none;padding:8px}
+body.shots .tile canvas{border-radius:0}
+</style>
+</head>
+<body>
+<header id="hd">
+<h1>Twin Eyes preview</h1>
+<p class="lead">Every animation card, running its own timeline. Design only: nothing here runs on the robot yet. Cards and parts: <a href="../README.md">README</a>, <a href="parts-and-presets.md">parts and presets</a>, <a href="engine-needs.md">engine needs</a>.</p>
+</header>
+<div class="bar" id="bar">
+<button id="pp">Pause</button>
+<label>Speed <select id="spd"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select></label>
+<label><input type="checkbox" id="xb"> brows</label>
+<label><input type="checkbox" id="xc"> blush</label>
+<label><input type="checkbox" id="xm"> mouth</label>
+<span class="meta">The three boxes add the optional parts to the Twin Eyes tiles. Bramble always has them.</span>
+</div>
+<main>
+<div id="s1"><h2>Twin Eyes (palette dusk)</h2><div id="g1"></div></div>
+<div id="s2"><h2>Second face from the same parts: Bramble (palette moss)</h2>
+<p class="lead" style="margin-bottom:10px">Same eye, lid and effect parts and the same presets. Different eye parameters and palette, plus three optional parts: arc brows, blush, curve mouth.</p>
+<div class="grid" id="g2"></div></div>
+</main>
+<script id="data" type="application/json">{"channels":{"o":"open, 0 shut to 1 open (both lids)","sx":"width, permille","sy":"height, permille","gx":"gaze x, -100 to 100","gy":"gaze y, -100 to 100","la":"upper lid angle, degrees (+ drops the inner corner)","lo":"lower lid lift, 0 to 1","gl":"inner effect kind (none, heart, star, swirl, x)","js":"inner effect size, permille","jx":"inner effect x, -1 to 1 of the half width","jy":"inner effect y, -1 to 1 of the half height","ek":"outer effect kind (none, question, z, bubble, tear, sweat, sparkle)","es":"outer effect size, permille","ea":"outer effect alpha, 0 to 1","c":"color token","bl":"brow lift, -1 to 1","bt":"brow tilt, degrees (+ drops the inner end)","ba":"brow arch, -1 flat-down to 1 high arch","ck":"blush strength, 0 to 1","mb":"mouth bend, -1 frown to 1 smile","mo":"mouth open, 0 to 1","mr":"mouth roundness, 0 wide to 1 round O","mw":"mouth width, permille"},"defaults":{"o":1,"sx":1000,"sy":1000,"gx":0,"gy":0,"la":0,"lo":0,"c":"eye","gl":"none","js":1000,"jx":0,"jy":0,"ek":"none","es":1000,"ea":1,"bl":0,"bt":0,"ba":0.3,"ck":0,"mb":0.25,"mo":0,"mr":0,"mw":1000},"parts":[{"id":"eye.pebble","title":"Pebble eye","params":{"w":64,"h":84,"n":3.0,"egg":0.08,"reach_px":16,"spacing":124,"rim_px":1.5}},{"id":"lid.upper","title":"Upper lid","params":{"travel":0.7,"angle_max":30}},{"id":"lid.lower","title":"Lower lid","params":{"travel":0.3,"bow":0.55}},{"id":"brow.arc","title":"Arc brow","params":{"w":42,"stroke":6,"gap":18,"arch_px":7,"gaze_follow":0.4}},{"id":"cheek.blush","title":"Blush","params":{"rx":16,"ry":8,"max_alpha":0.55}},{"id":"mouth.curve","title":"Curve mouth","params":{"w":54,"stroke":6,"y":190,"open_h":18}},{"id":"fxin.heart","title":"Heart (inner effect)","params":{"r":0.5}},{"id":"fxin.star","title":"Star (inner effect)","params":{"r":0.55,"points":5}},{"id":"fxin.swirl","title":"Swirl (inner effect)","params":{"r":0.55,"turns":1.5}},{"id":"fxin.x","title":"X (inner effect)","params":{"r":0.5,"stroke":7}},{"id":"fxout.question","title":"Question mark (outer effect)","params":{"h":34,"bob_ms":1400}},{"id":"fxout.z","title":"Z marks (outer effect)","params":{"count":3,"rise_ms":2400}},{"id":"fxout.bubble","title":"Sleep bubble (outer effect)","params":{"grow_ms":2000}},{"id":"fxout.tear","title":"Tear (outer effect)","params":{"fall_ms":1600}},{"id":"fxout.sweat","title":"Sweat drop (outer effect)","params":{}},{"id":"fxout.sparkle","title":"Sparkles (outer effect)","params":{"count":3,"twinkle_ms":900}}],"animations":[{"id":"idle","title":"Idle","kind":"loop","overlays":["drift","breathe","blink"],"state":"neutral, nothing else set","purpose":"Alive but quiet. The face seen most of the day: round pebble eyes, a soft arch brow, a small smile.","intro":[],"loop":[{"t":0,"e":"glide"},{"t":3200,"e":"hush","gx":22,"gy":-6,"sy":1012},{"t":6400,"e":"hush","gx":0,"gy":0,"sy":1000}],"period":6400,"blend":"From any state the outgoing values ease to the first key over 280 ms (glide).","support":"existing","group":"Idle and blink","presets":["eye.idle"]},{"id":"idle_tall","title":"Idle, tall bars","kind":"loop","overlays":["drift","breathe","blink"],"state":"idle pose variant (poses rotate about every 30 s)","purpose":"The same eye part stretched into tall bars (width 82 percent, height 116 percent). Shows that a pose is only parameters.","intro":[],"loop":[{"t":0,"e":"glide","sx":820,"sy":1160,"mb":0.2,"mw":800},{"t":3500,"e":"hush","sy":1175,"gx":18},{"t":7000,"e":"hush","sy":1160,"gx":0}],"period":7000,"blend":"Eases in over 400 ms (hush).","support":"new","group":"Idle and blink","presets":["eye.idle_tall","mouth.idle_tall"]},{"id":"idle_wide","title":"Idle, wide","kind":"loop","overlays":["drift","breathe","blink"],"state":"idle pose variant","purpose":"Wide, low eyes (width 118 percent, height 84 percent): a calm, content look.","intro":[],"loop":[{"t":0,"e":"glide","sx":1180,"sy":840,"mb":0.4,"ba":0.2},{"t":3800,"e":"hush","sx":1190,"gx":-16},{"t":7600,"e":"hush","sx":1180,"gx":0}],"period":7600,"blend":"Eases in over 400 ms (hush).","support":"new","group":"Idle and blink","presets":["eye.idle_wide","brow.idle_wide","mouth.idle_wide"]},{"id":"blink","title":"Blink","kind":"once","overlays":[],"state":"the blink scheduler; a one-shot on a pat","purpose":"A single asymmetric blink: quick close, short hold, slower settle open. The upper lid does 70 percent of the travel and the lower lid 30 percent.","intro":[{"t":0,"e":"glide"},{"t":70,"e":"snap","o":0,"sx":1040},{"t":110,"e":"hush"},{"t":240,"e":"settle","o":1,"sx":1000}],"loop":[],"period":0,"blend":"Layered on top of the running state (acts on `o` and `sx` only).","support":"existing","group":"Idle and blink","presets":["eye.blink","lid.blink"]},{"id":"blink_double","title":"Double blink","kind":"once","overlays":[],"state":"about 1 blink in 6; on wake-word accept","purpose":"Two quick blinks. Reads as \"yes?\" with no other movement.","intro":[{"t":0,"e":"glide"},{"t":60,"e":"snap","o":0},{"t":100,"e":"hush"},{"t":170,"e":"glide","o":0.9},{"t":230,"e":"hush"},{"t":285,"e":"snap","o":0},{"t":320,"e":"hush"},{"t":440,"e":"settle","o":1}],"loop":[],"period":0,"blend":"Same layering as Blink.","support":"new","group":"Idle and blink","presets":["lid.blink_double"]},{"id":"look_left","title":"Look left","kind":"once","overlays":["breathe","blink"],"state":"a sound or a person on the left; also the host gaze command","purpose":"A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.","intro":[{"t":0,"e":"glide"},{"t":220,"e":"snap","gx":-100},{"t":1220,"e":"hush"},{"t":1580,"e":"settle","gx":0}],"loop":[],"period":0,"blend":"Starts from the current gaze, returns with a small overshoot (settle).","support":"partial","group":"Looking","presets":["eye.look_left"]},{"id":"look_right","title":"Look right","kind":"once","overlays":["breathe","blink"],"state":"a sound or a person on the right; also the host gaze command","purpose":"A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.","intro":[{"t":0,"e":"glide"},{"t":220,"e":"snap","gx":100},{"t":1220,"e":"hush"},{"t":1580,"e":"settle","gx":0}],"loop":[],"period":0,"blend":"Starts from the current gaze, returns with a small overshoot (settle).","support":"partial","group":"Looking","presets":["eye.look_right"]},{"id":"look_up","title":"Look up","kind":"once","overlays":["breathe","blink"],"state":"a tap on the head, or a person taller than the camera view; also the host gaze command","purpose":"A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.","intro":[{"t":0,"e":"glide"},{"t":220,"e":"snap","gx":0,"gy":-100},{"t":1220,"e":"hush"},{"t":1580,"e":"settle","gx":0,"gy":0}],"loop":[],"period":0,"blend":"Starts from the current gaze, returns with a small overshoot (settle).","support":"partial","group":"Looking","presets":["eye.look_up"]},{"id":"look_down","title":"Look down","kind":"once","overlays":["breathe","blink"],"state":"an object on the desk, or a person seated low; also the host gaze command","purpose":"A quick glance, a short hold, and back. The eye on the side of travel leads by 40 ms.","intro":[{"t":0,"e":"glide"},{"t":220,"e":"snap","gx":0,"gy":100},{"t":1220,"e":"hush"},{"t":1580,"e":"settle","gx":0,"gy":0}],"loop":[],"period":0,"blend":"Starts from the current gaze, returns with a small overshoot (settle).","support":"partial","group":"Looking","presets":["eye.look_down"]},{"id":"look_around","title":"Look around","kind":"loop","overlays":["breathe","blink"],"state":"idle for more than 20 s with nobody seen","purpose":"A slow scan: left, right, down, home.","intro":[],"loop":[{"t":0,"e":"glide"},{"t":500,"e":"snap","gx":-100,"gy":-8},{"t":1500,"e":"hush"},{"t":2100,"e":"glide","gx":100,"gy":-20},{"t":3100,"e":"hush"},{"t":3550,"e":"glide","gx":0,"gy":80},{"t":4300,"e":"hush"},{"t":4900,"e":"settle","gx":0,"gy":0},{"t":6000,"e":"hush"}],"period":6000,"blend":"Starts from the current gaze.","support":"partial","group":"Looking","presets":["eye.look_around"]},{"id":"side_look","title":"Side look","kind":"hold","overlays":["blink"],"state":"a question the brain doubts; a person who stands too long","purpose":"Suspicious side glance: gaze hard to one side, both upper lids half, one brow up, flat mouth.","intro":[{"t":0,"e":"glide"},{"t":260,"e":"settle","gx":100,"gy":-6,"o":0.72,"la":6,"L":{"bl":-0.3,"bt":8},"R":{"bl":0.7,"ba":0.6},"mb":-0.1,"mw":700}],"loop":[{"t":0,"e":"glide"},{"t":1500,"e":"hush","gx":92},{"t":3000,"e":"hush","gx":100}],"period":3000,"blend":"In 260 ms (settle).","support":"new","group":"Looking","presets":["eye.side_look","lid.side_look","brow.side_look","mouth.side_look"]},{"id":"happy","title":"Happy arcs","kind":"hold","overlays":["drift","breathe","blink"],"state":"emotion happy (1), reaction happy","purpose":"The lower lid lifts into a crescent (the eyes smile: ^ ^), warm tint, blush fades in, brows lift with a soft arch, wide smile.","intro":[{"t":0,"e":"glide"},{"t":240,"e":"settle","lo":0.88,"sy":1000,"sx":1030,"c":"eye_warm","ck":0.8,"mb":0.9,"mw":1100,"bl":0.35,"ba":0.6,"gy":-4}],"loop":[{"t":0,"e":"glide"},{"t":900,"e":"hush","sy":1015,"ck":1},{"t":1800,"e":"hush","sy":1000,"ck":0.8}],"period":1800,"blend":"In 240 ms (settle).","support":"partial","group":"Happy and love","presets":["eye.happy","lid.happy","brow.happy","cheek.happy","mouth.happy"]},{"id":"laugh","title":"Laugh","kind":"hold","overlays":["blink"],"state":"emotion laughing, reaction laughing","purpose":"Happy crescent plus a 2.5 Hz shake in height and a 2 px bounce; the mouth opens into a wide D.","intro":[{"t":0,"e":"glide"},{"t":180,"e":"snap","lo":0.92,"sy":1000,"sx":1040,"c":"eye_warm","ck":1,"mb":1,"mo":0.8,"mw":1100,"bl":0.5,"ba":0.7}],"loop":[{"t":0,"e":"glide"},{"t":100,"e":"hush","sy":960,"gy":-8,"mo":0.55},{"t":200,"e":"hush","sy":1010,"gy":2,"mo":0.85},{"t":300,"e":"hush","sy":960,"gy":-8,"mo":0.55},{"t":400,"e":"hush","sy":1010,"gy":2,"mo":0.85}],"period":400,"blend":"In 180 ms (snap).","support":"partial","group":"Happy and love","presets":["eye.laugh","lid.laugh","brow.laugh","cheek.laugh","mouth.laugh"]},{"id":"love","title":"Love (heart eyes)","kind":"hold","overlays":["breathe"],"state":"emotion love, reaction love","purpose":"Special effect: each eye shows a heart that beats at 1.5 Hz; warm tint, blush on, a soft smile.","intro":[{"t":0,"e":"glide"},{"t":300,"e":"settle","gl":"heart","js":1900,"sy":970,"c":"eye","ck":1,"mb":0.9,"mw":900,"bl":0.3,"ba":0.6}],"loop":[{"t":0,"e":"glide"},{"t":330,"e":"hush","js":2150},{"t":660,"e":"hush","js":1900}],"period":660,"blend":"In 300 ms (settle). The inner effect swaps at the midpoint of the blend.","support":"partial","group":"Happy and love","presets":["eye.love","fxin.love","brow.love","cheek.love","mouth.love"]},{"id":"starstruck","title":"Star-struck","kind":"hold","overlays":["blink"],"state":"a new person recognized, a gift, a game won","purpose":"Special effect: each eye holds a rounded star that pulses; outer sparkles twinkle; wide open smile.","intro":[{"t":0,"e":"glide"},{"t":200,"e":"snap","gl":"star","js":1500,"sx":1100,"sy":1100,"c":"eye_warm","ek":"sparkle","es":900,"mb":0.9,"mo":0.5,"mw":1000,"bl":0.7,"ba":0.8}],"loop":[{"t":0,"e":"glide"},{"t":450,"e":"hush","js":1720},{"t":900,"e":"hush","js":1500}],"period":900,"blend":"In 200 ms (snap).","support":"new","group":"Happy and love","presets":["eye.starstruck","fxin.starstruck","fxout.starstruck","brow.starstruck","mouth.starstruck"]},{"id":"wink","title":"Wink","kind":"once","overlays":["drift","breathe"],"state":"reaction wink, dance wink flag, a long press","purpose":"The right eye closes into a crescent for 600 ms with a blush lift; the left eye widens slightly.","intro":[{"t":0,"e":"glide"},{"t":130,"e":"snap","R":{"o":0.04,"lo":0.9,"ck":1,"bl":-0.3},"L":{"sy":1040,"bl":0.4},"mb":0.8,"mw":1000},{"t":750,"e":"hush"},{"t":950,"e":"settle","R":{"o":1,"lo":0,"ck":0,"bl":0},"L":{"sy":1000,"bl":0},"mb":0.25}],"loop":[],"period":0,"blend":"Layered over the current state for 950 ms, then it hands back.","support":"existing","group":"Happy and love","presets":["eye.wink","lid.wink","brow.wink","cheek.wink","mouth.wink"]},{"id":"proud","title":"Proud","kind":"hold","overlays":["breathe","blink"],"state":"a task finished, a game won against the robot","purpose":"Chin up: gaze lifts, upper lids half, lower lid up a little, brows lifted, a wide smile.","intro":[{"t":0,"e":"glide"},{"t":320,"e":"settle","gy":-30,"o":0.78,"lo":0.2,"c":"eye_warm","ck":0.6,"bl":0.5,"ba":0.7,"R":{"bl":0.7},"mb":0.65,"mw":950}],"loop":[{"t":0,"e":"glide"},{"t":1500,"e":"hush","gy":-26},{"t":3000,"e":"hush","gy":-30}],"period":3000,"blend":"In 320 ms (settle).","support":"new","group":"Happy and love","presets":["eye.proud","lid.proud","brow.proud","cheek.proud","mouth.proud"]},{"id":"shy","title":"Shy","kind":"hold","overlays":["blink"],"state":"a compliment, a stranger looks long","purpose":"Gaze drops to one side, eyes a little smaller, strong blush, brows tilt up at the inner end, a small smile.","intro":[{"t":0,"e":"glide"},{"t":360,"e":"settle","gx":-60,"gy":50,"sx":930,"sy":940,"c":"eye_warm","ck":1,"bl":0.3,"bt":-8,"mb":0.4,"mw":450}],"loop":[{"t":0,"e":"glide"},{"t":900,"e":"hush","gx":-20,"gy":40},{"t":1800,"e":"hush","gx":-60,"gy":50}],"period":1800,"blend":"In 360 ms (settle).","support":"new","group":"Happy and love","presets":["eye.shy","brow.shy","cheek.shy","mouth.shy"]},{"id":"excited","title":"Excited (dance face)","kind":"hold","overlays":["blink"],"state":"dance word excited","purpose":"Wide eyes, a 3 Hz bounce, outer sparkles, a big open smile.","intro":[{"t":0,"e":"glide"},{"t":120,"e":"snap","sx":1100,"sy":1120,"c":"eye_warm","lo":0.15,"ek":"sparkle","es":800,"mb":0.9,"mo":0.5,"mw":1050,"bl":0.6,"ba":0.7}],"loop":[{"t":0,"e":"glide"},{"t":160,"e":"hush","gy":-10},{"t":330,"e":"hush","gy":2}],"period":330,"blend":"In 120 ms (snap).","support":"partial","group":"Happy and love","presets":["eye.excited","lid.excited","fxout.excited","brow.excited","mouth.excited"]},{"id":"thinking","title":"Thinking (question mark)","kind":"hold","overlays":["breathe","blink"],"state":"thinking (brain turn running)","purpose":"Gaze up and to the side, the right lid half, the right brow up; a question mark floats beside the eye.","intro":[{"t":0,"e":"glide","ea":0},{"t":320,"e":"settle","gx":-70,"gy":-70,"sx":980,"R":{"la":-8,"o":0.9,"bl":0.8,"ba":0.6},"L":{"bl":-0.1,"bt":4},"mb":0.0,"mw":600,"ek":"question","ea":1,"es":1000}],"loop":[{"t":0,"e":"glide"},{"t":900,"e":"hush","gx":-58,"gy":-66},{"t":1800,"e":"hush","gx":-70,"gy":-70}],"period":1800,"blend":"In 320 ms (settle); the question mark fades in over the same time.","support":"partial","group":"Thinking and surprise","presets":["eye.thinking","lid.thinking","fxout.thinking","brow.thinking","mouth.thinking"]},{"id":"confused","title":"Confused","kind":"hold","overlays":["blink"],"state":"a request the brain could not parse","purpose":"Mismatched eyes (left small and low, right big), brows opposed, a flat off-center mouth, a small question mark.","intro":[{"t":0,"e":"glide","ea":0},{"t":300,"e":"settle","gx":-30,"gy":-30,"L":{"sx":940,"sy":880,"la":6,"bl":-0.4,"bt":12},"R":{"sx":1080,"sy":1100,"la":-6,"bl":0.8,"bt":-6,"ba":0.6},"mb":-0.15,"mw":520,"ek":"question","es":800,"ea":1}],"loop":[{"t":0,"e":"glide"},{"t":800,"e":"hush","gx":-36},{"t":1600,"e":"hush","gx":-30}],"period":1600,"blend":"In 300 ms (settle).","support":"new","group":"Thinking and surprise","presets":["eye.confused","lid.confused","fxout.confused","brow.confused","mouth.confused"]},{"id":"surprised","title":"Surprised","kind":"hold","overlays":["blink"],"state":"emotion surprised, shocked; a sudden touch or loud sound","purpose":"Eyes pop wide and tall in 90 ms and settle back 6 percent with overshoot; brows jump; mouth becomes a small round O.","intro":[{"t":0,"e":"glide"},{"t":90,"e":"snap","sx":1160,"sy":1200,"gy":-12,"bl":1,"ba":0.8,"mb":0,"mo":0.7,"mr":0.9,"mw":520},{"t":300,"e":"settle","sx":1110,"sy":1140}],"loop":[{"t":0,"e":"glide"},{"t":1400,"e":"hush","sy":1150},{"t":2800,"e":"hush","sy":1140}],"period":2800,"blend":"A hard cut: 90 ms snap, the shortest blend in the set.","support":"partial","group":"Thinking and surprise","presets":["eye.surprised","brow.surprised","mouth.surprised"]},{"id":"scared","title":"Scared","kind":"hold","overlays":["blink"],"state":"a loud bang, being picked up fast, a fall","purpose":"Narrow tall eyes, cool tint, brows high with the inner ends up, a trembling gaze, a sweat drop, a small wavering mouth.","intro":[{"t":0,"e":"glide","ea":0},{"t":110,"e":"snap","sx":900,"sy":1120,"gy":-10,"c":"eye_cool","bl":0.9,"bt":-12,"ba":0.3,"mb":-0.4,"mo":0.3,"mr":0.2,"mw":800,"ek":"sweat","ea":1}],"loop":[{"t":0,"e":"glide"},{"t":60,"e":"hush","gx":7},{"t":120,"e":"hush","gx":-7},{"t":180,"e":"hush","gx":7},{"t":240,"e":"hush","gx":0}],"period":240,"blend":"In 110 ms (snap).","support":"new","group":"Thinking and surprise","presets":["eye.scared","fxout.scared","brow.scared","mouth.scared"]},{"id":"angry","title":"Angry","kind":"hold","overlays":["blink"],"state":"emotion angry (4)","purpose":"Inner lid corners drop hard, eyes narrow, warm red tint, brows slant down to the middle, a flat frown.","intro":[{"t":0,"e":"glide"},{"t":150,"e":"snap","la":22,"o":0.7,"sy":900,"sx":1050,"c":"eye_hot","gx":0,"gy":6,"bl":-0.5,"bt":16,"ba":-0.1,"mb":-0.5,"mw":850}],"loop":[{"t":0,"e":"glide"},{"t":1500,"e":"hush","sx":1060},{"t":3000,"e":"hush","sx":1050}],"period":3000,"blend":"In 150 ms (snap).","support":"partial","group":"Anger and sadness","presets":["eye.angry","lid.angry","brow.angry","mouth.angry"]},{"id":"grumpy","title":"Grumpy","kind":"hold","overlays":["blink"],"state":"a repeated request, low mood setting","purpose":"A mild anger: both upper lids half down and slightly slanted, brows low and flat, gaze slightly down, a small frown.","intro":[{"t":0,"e":"glide"},{"t":420,"e":"glide","la":10,"o":0.6,"sy":940,"gy":14,"bl":-0.4,"bt":8,"ba":0,"mb":-0.35,"mw":700}],"loop":[{"t":0,"e":"glide"},{"t":2200,"e":"hush","gx":14},{"t":4400,"e":"hush","gx":0}],"period":4400,"blend":"In 420 ms (glide).","support":"new","group":"Anger and sadness","presets":["eye.grumpy","lid.grumpy","brow.grumpy","mouth.grumpy"]},{"id":"sad","title":"Sad","kind":"hold","overlays":["breathe","blink"],"state":"emotion sad (3)","purpose":"Upper lids slant outward-down, eyes droop and shrink, gaze falls, tint cools, brows tilt up at the inner end, a downturned mouth.","intro":[{"t":0,"e":"glide"},{"t":420,"e":"glide","la":-14,"o":0.78,"sy":960,"gy":40,"c":"eye_cool","bl":0.5,"bt":-14,"ba":0.1,"mb":-0.7,"mw":800}],"loop":[{"t":0,"e":"glide"},{"t":1600,"e":"hush","gy":44},{"t":3200,"e":"hush","gy":40}],"period":3200,"blend":"In 420 ms (glide), slower than the happy ones on purpose.","support":"partial","group":"Anger and sadness","presets":["eye.sad","lid.sad","brow.sad","mouth.sad"]},{"id":"crying","title":"Crying (tear)","kind":"hold","overlays":["blink"],"state":"emotion sad held for more than 20 s; a dropped game","purpose":"Sad plus a tear that forms under the eye, falls and starts again; eyes squint a little; the mouth trembles.","intro":[{"t":0,"e":"glide","ea":0},{"t":420,"e":"glide","la":-14,"o":0.6,"lo":0.2,"sy":940,"gy":36,"c":"eye_cool","bl":0.5,"bt":-14,"ba":0.1,"mb":-0.8,"mo":0.3,"mw":800,"ek":"tear","ea":1}],"loop":[{"t":0,"e":"glide"},{"t":350,"e":"hush","mo":0.15,"sy":930},{"t":700,"e":"hush","mo":0.3,"sy":940}],"period":700,"blend":"In 420 ms (glide); the tear starts when the eyes have settled.","support":"new","group":"Anger and sadness","presets":["eye.crying","lid.crying","fxout.crying","brow.crying","mouth.crying"]},{"id":"sick","title":"Sick","kind":"hold","overlays":["breathe"],"state":"low-power fault state, overheating","purpose":"Cool tint, droopy eyes, brows tilt up at the inner end, a wavering mouth, one sweat drop, a slow sway.","intro":[{"t":0,"e":"glide","ea":0},{"t":500,"e":"glide","o":0.65,"la":-6,"gy":30,"sy":950,"c":"eye_cool","bl":0.3,"bt":-10,"mb":-0.5,"mw":650,"ek":"sweat","ea":0.85}],"loop":[{"t":0,"e":"glide"},{"t":700,"e":"hush","gx":12,"mb":-0.2},{"t":1400,"e":"hush","gx":0,"mb":-0.5},{"t":2100,"e":"hush","gx":-12,"mb":-0.2},{"t":2800,"e":"hush","gx":0,"mb":-0.5}],"period":2800,"blend":"In 500 ms (glide).","support":"new","group":"Anger and sadness","presets":["eye.sick","lid.sick","fxout.sick","brow.sick","mouth.sick"]},{"id":"low_battery","title":"Low battery","kind":"hold","overlays":["breathe"],"state":"battery low (host or unit power report)","purpose":"Lids half down, tint dims, gaze to the floor, one slow blink every 8 s. Cheaper than idle because nothing else moves.","intro":[{"t":0,"e":"glide"},{"t":900,"e":"hush","o":0.6,"gy":36,"c":"eye_dim","sy":980,"mb":-0.3,"mw":800,"bl":-0.2,"bt":-8}],"loop":[{"t":0,"e":"glide"},{"t":4000,"e":"hush","sy":990},{"t":7200,"e":"snap","o":0.0},{"t":7350,"e":"hush"},{"t":7700,"e":"settle","o":0.6},{"t":8000,"e":"hush","sy":980}],"period":8000,"blend":"In 900 ms (hush), slow on purpose.","support":"partial","group":"Anger and sadness","presets":["eye.low_battery","lid.low_battery","brow.low_battery","mouth.low_battery"]},{"id":"sleepy","title":"Sleepy (zz marks)","kind":"loop","overlays":["breathe"],"state":"emotion sleepy (5), tired (7)","purpose":"The nod-off loop: lids sink, rise with a jerk, sink again; small z marks beside the face; the mouth is a tiny flat line and yawns once per loop.","intro":[],"loop":[{"t":0,"e":"glide","o":0.55,"sy":980,"gy":24,"c":"eye_dim","bl":-0.3,"ba":0.1,"mb":0,"mw":500,"ek":"z","es":700,"ea":0.75},{"t":1500,"e":"hush","o":0.3,"gy":34},{"t":1900,"e":"snap","o":0.7,"gy":18},{"t":2300,"e":"hush","o":0.5,"gy":26},{"t":3300,"e":"hush","o":0.25,"gy":36},{"t":3700,"e":"hush","o":0.3,"mo":0.8,"mr":0.7,"mw":650},{"t":4300,"e":"hush","o":0.5,"mo":0,"mr":0,"mw":500},{"t":5000,"e":"hush","o":0.55,"gy":24}],"period":5000,"blend":"In from awake over 500 ms (hush).","support":"existing","group":"Sleep","presets":["eye.sleepy","lid.sleepy","fxout.sleepy","brow.sleepy","mouth.sleepy"]},{"id":"sleeping","title":"Sleeping (floating z)","kind":"hold","overlays":["breathe"],"state":"emotion sleeping (9), closing (8)","purpose":"Lids shut as two soft arcs, dim tint, slow breathing; a z floats up and fades, three at a time.","intro":[{"t":0,"e":"glide","ea":0},{"t":700,"e":"hush","o":0,"sy":1000,"c":"eye_dim","gy":20,"bl":0,"ba":0.3,"mb":0.1,"mw":500,"ek":"z","es":1000,"ea":1}],"loop":[{"t":0,"e":"glide"},{"t":2200,"e":"hush","sy":1040},{"t":4400,"e":"hush","sy":1000}],"period":4400,"blend":"In 700 ms (hush).","support":"existing","group":"Sleep","presets":["eye.sleeping","lid.sleeping","fxout.sleeping","brow.sleeping","mouth.sleeping"]},{"id":"snooze","title":"Snooze (bubble)","kind":"hold","overlays":["breathe"],"state":"sleeping for more than 10 minutes","purpose":"Closed arcs with a sleep bubble that grows and pops, again and again.","intro":[{"t":0,"e":"glide","ea":0},{"t":700,"e":"hush","o":0,"c":"eye_dim","gy":20,"bl":0,"ba":0.3,"mb":0.05,"mw":450,"ek":"bubble","es":1000,"ea":1}],"loop":[{"t":0,"e":"glide"},{"t":2500,"e":"hush","sy":1040},{"t":5000,"e":"hush","sy":1000}],"period":5000,"blend":"In 700 ms (hush).","support":"partial","group":"Sleep","presets":["eye.snooze","lid.snooze","fxout.snooze","brow.snooze","mouth.snooze"]},{"id":"yawn","title":"Yawn","kind":"once","overlays":[],"state":"tired state, every few minutes","purpose":"Lids squeeze into arcs while the mouth opens wide and round, then both release.","intro":[{"t":0,"e":"glide"},{"t":500,"e":"hush","o":0.3,"lo":0.3,"sy":960,"mo":0.9,"mr":0.7,"mw":650,"bl":0.3,"ba":0.6},{"t":1500,"e":"hush"},{"t":2100,"e":"settle","o":1,"lo":0,"sy":1000,"mo":0,"mr":0,"mw":1000,"bl":0,"ba":0.3}],"loop":[],"period":0,"blend":"Layered over tired or idle; returns to the state under it.","support":"partial","group":"Sleep","presets":["eye.yawn","lid.yawn","brow.yawn","mouth.yawn"]},{"id":"wake","title":"Wake","kind":"once","overlays":[],"state":"wake word while sleeping or sleepy; first screen after boot","purpose":"A waking stretch: one slow rise to half, a stretch (eyes widen, a small yawn), a blink, full open.","intro":[{"t":0,"e":"glide","o":0,"c":"eye_dim","sy":1000,"mb":0.1,"mw":500,"bl":-0.5,"ba":0},{"t":500,"e":"hush","o":0.35,"gy":26,"mo":0.7,"mr":0.7,"mw":650},{"t":900,"e":"hush","o":0.3},{"t":1100,"e":"glide","o":1,"sx":1050,"sy":1090,"gy":-8,"c":"eye","mo":0,"mr":0,"mw":1000,"mb":0.25,"bl":0.3,"ba":0.4},{"t":1350,"e":"settle","sx":1000,"sy":1000,"gy":0,"bl":0,"ba":0.3},{"t":1500,"e":"hush"},{"t":1580,"e":"snap","o":0},{"t":1700,"e":"settle","o":1}],"loop":[],"period":0,"blend":"Starts from the shut pose; ends on idle values, so idle takes over with no blend.","support":"existing","group":"Sleep","presets":["eye.wake","lid.wake","brow.wake","mouth.wake"]},{"id":"listening","title":"Listening","kind":"hold","overlays":["drift","breathe","blink"],"state":"listen detect (wake word heard), until the person stops","purpose":"Lean in: eyes grow 6 percent wide and 8 percent tall, gaze lifts a little, brows lift, the mouth stays a small smile.","intro":[{"t":0,"e":"glide"},{"t":260,"e":"settle","sx":1060,"sy":1080,"gy":-14,"bl":0.35,"ba":0.5,"mb":0.2,"mw":800}],"loop":[{"t":0,"e":"glide"},{"t":1800,"e":"hush","sy":1092},{"t":3600,"e":"hush","sy":1080}],"period":3600,"blend":"In 260 ms (settle) from whatever was showing.","support":"new","group":"States","presets":["eye.listening","brow.listening","mouth.listening"]},{"id":"speaking","title":"Speaking","kind":"loop","overlays":["drift","breathe","blink","voice"],"state":"speaking (voice level from the host)","purpose":"The emotion stays. The mouth runs through five shapes (closed, small, mid, wide, round) with the voice level; the eyes pulse up to 3 percent in height; brows bob slightly.","intro":[],"loop":[{"t":0,"e":"glide"},{"t":400,"e":"hush","gy":-4,"bl":0.12},{"t":800,"e":"hush","gy":0,"bl":0}],"period":800,"blend":"A layer over the current emotion preset: the `voice` overlay adds to `sy`, `mo`, `mr` and `mw`.","support":"partial","group":"States","presets":["eye.speaking","brow.speaking"]},{"id":"quiet","title":"Quiet (muted or camera off)","kind":"hold","overlays":["breathe"],"state":"microphone muted, camera off, quiet hours","purpose":"Lowered lids and a sealed flat mouth: a calm \"not listening\" look that people can read from across the room.","intro":[{"t":0,"e":"glide"},{"t":500,"e":"hush","o":0.3,"gy":30,"c":"eye_dim","bl":-0.4,"ba":0,"mb":0,"mw":500}],"loop":[{"t":0,"e":"glide"},{"t":3000,"e":"hush","sy":1015},{"t":6000,"e":"hush","sy":1000}],"period":6000,"blend":"In 500 ms (hush).","support":"existing","group":"States","presets":["eye.quiet","lid.quiet","brow.quiet","mouth.quiet"]},{"id":"bored","title":"Bored (flat lines)","kind":"hold","overlays":["breathe"],"state":"nothing happened for 10 minutes while awake","purpose":"Eyes thin to flat lines, brows low, a flat mouth, the gaze rolls slowly side to side.","intro":[{"t":0,"e":"glide"},{"t":500,"e":"hush","o":0.14,"sx":1100,"gy":6,"bl":-0.3,"ba":0,"mb":-0.05,"mw":500}],"loop":[{"t":0,"e":"glide"},{"t":2000,"e":"hush","gx":30},{"t":4000,"e":"hush","gx":-30},{"t":6000,"e":"hush","gx":0}],"period":6000,"blend":"In 500 ms (hush).","support":"new","group":"States","presets":["eye.bored","lid.bored","brow.bored","mouth.bored"]},{"id":"groove","title":"Dance groove","kind":"loop","overlays":["blink"],"state":"a dance is playing (beat clock from the dance session)","purpose":"On each beat both eyes squash down 6 percent and the gaze steps to the other side; the smile widens on the beat.","intro":[],"loop":[{"t":0,"e":"snap","sy":940,"gx":-60,"mb":0.7},{"t":250,"e":"settle","sy":1000,"mb":0.4},{"t":500,"e":"snap","sy":940,"gx":60,"mb":0.7},{"t":750,"e":"settle","sy":1000,"mb":0.4},{"t":1000,"e":"snap","sy":940,"gx":-60,"mb":0.7}],"period":1000,"blend":"Beat-locked: the period scales to the beat (shown at 120 bpm).","support":"partial","group":"States","presets":["eye.groove","mouth.groove"]},{"id":"silly","title":"Silly (dance face)","kind":"hold","overlays":["blink"],"state":"dance word silly","purpose":"Eyes drift toward each other (cross-eyed) with a wobble, one lid half, a wide open mouth.","intro":[{"t":0,"e":"glide"},{"t":240,"e":"settle","L":{"gx":70},"R":{"gx":-70,"o":0.7},"sx":1040,"mb":0.6,"mo":0.5,"mw":900}],"loop":[{"t":0,"e":"glide"},{"t":300,"e":"hush","gy":-6,"L":{"gx":60},"R":{"gx":-60}},{"t":600,"e":"hush","gy":4,"L":{"gx":70},"R":{"gx":-70}}],"period":600,"blend":"In 240 ms (settle).","support":"partial","group":"States","presets":["eye.silly","lid.silly","mouth.silly"]},{"id":"dizzy","title":"Dizzy (spirals)","kind":"hold","overlays":[],"state":"picked up and shaken, bumped in the accelerometer game","purpose":"Special effect: spirals turn in opposite directions inside the eyes; the eyes drift in small circles and wobble in height.","intro":[{"t":0,"e":"glide"},{"t":260,"e":"glide","gl":"swirl","js":2400,"c":"eye_cool","mb":-0.2,"mo":0.25,"mr":0.6,"mw":700,"bt":-6}],"loop":[{"t":0,"e":"glide"},{"t":500,"e":"hush","gx":40,"gy":-20,"sy":1050},{"t":1000,"e":"hush","gx":0,"gy":-40,"sy":980},{"t":1500,"e":"hush","gx":-40,"gy":-20,"sy":1050},{"t":2000,"e":"hush","gx":0,"gy":0,"sy":980}],"period":2000,"blend":"In 260 ms (glide). The spin angle is a procedural overlay of the inner effect part, not a key.","support":"new","group":"Special effects","presets":["eye.dizzy","fxin.dizzy","brow.dizzy","mouth.dizzy"]},{"id":"x_eyes","title":"X eyes","kind":"hold","overlays":[],"state":"tipped over, hardware fault, a crash","purpose":"Special effect: a bold X in each eye, dim tint, brows slightly tilted, a small wavy mouth, a slow sway.","intro":[{"t":0,"e":"glide"},{"t":160,"e":"snap","gl":"x","js":1300,"c":"eye_dim","bl":-0.2,"bt":-8,"mb":-0.3,"mo":0.2,"mr":0.4,"mw":650}],"loop":[{"t":0,"e":"glide"},{"t":1000,"e":"hush","gx":10},{"t":2000,"e":"hush","gx":0}],"period":2000,"blend":"In 160 ms (snap).","support":"new","group":"Special effects","presets":["eye.x_eyes","fxin.x_eyes","brow.x_eyes","mouth.x_eyes"]}],"recipes":{"twin-eyes":{"name":"twin-eyes","title":"Twin Eyes","palette":"dusk","ids":{"eyes":"eye.pebble","brows":"none","mouth":"none","nose":"none","top":"none","glasses":"none","cheeks":"none","hat":"none","facial":"none","ears":"none","neck":"none","phones":"none","head":"none (full-screen)","props":"none"},"eye_params":{"w":64,"h":84,"n":3.0,"egg":0.08,"spacing":124},"extras_default":{"brows":false,"cheeks":false,"mouth":false},"sublayers":{"lid_upper":"lid.upper","lid_lower":"lid.lower"}},"bramble":{"name":"bramble","title":"Bramble (second face from the same parts)","palette":"moss","ids":{"eyes":"eye.pebble","brows":"brow.arc","mouth":"mouth.curve","nose":"none","top":"none","glasses":"none","cheeks":"cheek.blush","hat":"none","facial":"none","ears":"none","neck":"none","phones":"none","head":"none (full-screen)","props":"none"},"eye_params":{"w":58,"h":70,"n":2.4,"egg":0.02,"spacing":108},"extras_default":{"brows":true,"cheeks":true,"mouth":true},"sublayers":{"lid_upper":"lid.upper","lid_lower":"lid.lower"}}},"palettes":{"dusk":{"names":["bg","band","eye","eye_dim","eye_warm","eye_cool","eye_hot","rim","glint","glint_soft","brow","cheek","mouth","mouth_in","prop","prop_alt","ink"],"hex":["14101f","1d1730","f2c14e","8a6b2a","ff9a5c","8fb7ff","ff6b4a","ffe9a8","fff7e0","ffe2a0","e9d9ff","ff7a90","ffcf8a","3a1f2e","8fb7ff","ff5d73","0a0812"],"rgb565":[4227,6310,62985,35653,64715,36287,64329,65365,65468,65300,61151,64466,65137,14565,36287,64238,2114]},"moss":{"names":["bg","band","eye","eye_dim","eye_warm","eye_cool","eye_hot","rim","glint","glint_soft","brow","cheek","mouth","mouth_in","prop","prop_alt","ink"],"hex":["0f1a14","15261c","b8e07a","5d7a3a","f0d86a","7fd1b9","ff8a5a","e6f5b8","f6ffe0","d9f0a8","cfe8c0","ff9a8a","f0c88a","2a1a1a","7fd1b9","ff8a5a","08100b"],"rgb565":[2242,4387,48911,23495,63181,32407,64587,59319,63484,57237,53080,64721,63057,10435,32407,64587,2177]}}}</script>
+<script>
+(function(){
+var D=JSON.parse(document.getElementById('data').textContent);
+var DEF=D.defaults;
+var Q=new URLSearchParams(location.search);
+var SHOTS=Q.get('view')==='shots',ZOOM=parseInt(Q.get('zoom')||(SHOTS?'1':'2'),10)||1;
+var NUM=['o','sx','sy','gx','gy','la','lo','js','jx','jy','es','ea','bl','bt','ba','ck','mb','mo','mr','mw'];
+var DISC=['c','gl','ek'];
+function cl(x,a,b){return x<a?a:(x>b?b:x)}
+var EASE={
+ glide:function(u){return u*u*u*(u*(u*6-15)+10)},
+ hush:function(u){return (1-Math.cos(Math.PI*u))/2},
+ snap:function(u){return u>=1?1:(1-Math.pow(2,-10*u))/(1-Math.pow(2,-10))},
+ settle:function(u){return u>=1?1:1-Math.exp(-5*u)*(Math.cos(8*u)+0.625*Math.sin(8*u))},
+ tick:function(u){return u>=1?1:0}
+};
+function hex(h){return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]}
+function palFor(name){var p=D.palettes[name],o={};p.names.forEach(function(n,i){o[n]=hex(p.hex[i])});return o}
+function rgb(c,a){return 'rgba('+Math.round(c[0])+','+Math.round(c[1])+','+Math.round(c[2])+','+(a==null?1:a)+')'}
+function mix(a,b,u){return [a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u]}
+
+function expand(keys,start,eye){
+ var st=Object.assign({},start),out=[];
+ keys.forEach(function(k){
+  Object.keys(k).forEach(function(c){ if(c==='t'||c==='e'||c==='L'||c==='R')return; st[c]=k[c]; });
+  if(k[eye])Object.keys(k[eye]).forEach(function(c){st[c]=k[eye][c]});
+  out.push({t:k.t,e:k.e,v:Object.assign({},st)});
+ });
+ return out;
+}
+// blend two full value sets. eu: eased progress, u: linear progress of the segment. Discrete kinds swap at the middle
+// and their size or alpha shrinks to 0 before and grows from 0 after the swap, so an effect never pops.
+function blend(a,b,u,eu){
+ var v={};
+ NUM.forEach(function(c){v[c]=a[c]+(b[c]-a[c])*eu});
+ v.c={a:a.c.a!==undefined?(a.c.u>=0.5?a.c.b:a.c.a):a.c,b:b.c.a!==undefined?(b.c.u>=0.5?b.c.b:b.c.a):b.c,u:eu};
+ var ak=a.gl,bk=b.gl;
+ if(ak!==bk){
+  if(u<0.5){v.gl=ak;v.gk=ak==='none'?0:cl(1-u*2,0,1)}else{v.gl=bk;v.gk=bk==='none'?0:cl((u-0.5)*2,0,1)}
+ }else{v.gl=ak;v.gk=ak==='none'?0:1}
+ var ek=a.ek,fk=b.ek;
+ if(ek!==fk){
+  if(u<0.5){v.ek=ek;v.ea=a.ea*(ek==='none'?0:cl(1-u*2,0,1))}else{v.ek=fk;v.ea=b.ea*(fk==='none'?0:cl((u-0.5)*2,0,1))}
+ }else{v.ek=ek;v.ea=ek==='none'?0:a.ea+(b.ea-a.ea)*eu}
+ return v;
+}
+function norm(v){var o=Object.assign({},v);if(typeof o.c==='string')o.c={a:o.c,b:o.c,u:0};return o}
+function stat(v){ // a value set that is not mid-blend
+ var o=Object.assign({},v);if(typeof o.c==='string')o.c={a:o.c,b:o.c,u:0};
+ o.gk=o.gl==='none'?0:1;if(o.ek==='none')o.ea=0;return o;
+}
+function sampleSeg(fr,t,fallback){
+ if(!fr.length)return stat(fallback);
+ if(t<=fr[0].t)return stat(fr[0].v);
+ for(var i=1;i<fr.length;i++){
+  if(t<=fr[i].t){
+   var a=fr[i-1],b=fr[i],u=(t-a.t)/Math.max(1,b.t-a.t),f=EASE[b.e]||EASE.glide;
+   return blend(a.v,b.v,u,f(u));
+  }
+ }
+ return stat(fr[fr.length-1].v);
+}
+
+function Anim(a){
+ this.a=a;var self=this;this.eyes={};
+ ['L','R'].forEach(function(eye){
+  var intro=expand(a.intro||[],DEF,eye);
+  var endv=intro.length?intro[intro.length-1].v:Object.assign({},DEF);
+  var loop=expand(a.loop||[],endv,eye);
+  self.eyes[eye]={intro:intro,loop:loop,endv:endv};
+ });
+ this.introDur=(a.intro&&a.intro.length)?a.intro[a.intro.length-1].t:0;
+ this.period=a.period||0;
+ var hasLoop=a.loop&&a.loop.length;
+ this.pure=!this.introDur&&hasLoop&&a.kind==='loop';
+ if(this.pure){this.cycle=this.period}
+ else{
+  this.hold=hasLoop?Math.max(this.period*2,1600):900;
+  this.back=400;this.gap=350;
+  this.cycle=this.introDur+this.hold+this.back+this.gap;
+ }
+}
+Anim.prototype.sampleEye=function(eye,t){
+ var E=this.eyes[eye];
+ if(this.pure){return sampleSeg(E.loop,((t%this.period)+this.period)%this.period,E.endv)}
+ var d=this.introDur,h=this.hold;
+ if(t<d)return sampleSeg(E.intro,t,E.endv);
+ var held;
+ if(E.loop.length){var lt=(Math.min(t,d+h)-d)%this.period;held=sampleSeg(E.loop,lt,E.endv)}
+ else held=stat(E.endv);
+ if(t<d+h)return held;
+ var u=(t-d-h)/this.back;
+ if(u>=1)return stat(DEF);
+ var from=Object.assign({},held);
+ return blend(from,stat(DEF),u,EASE.glide(u));
+};
+
+function hash(n){var x=Math.sin(n*127.1)*43758.5453;return x-Math.floor(x)}
+function noise(t,seed){var i=Math.floor(t),f=t-i;f=f*f*(3-2*f);return (hash(i+seed)*2-1)*(1-f)+(hash(i+1+seed)*2-1)*f}
+function blinkAt(t,seed){
+ var tt=0,i=0,start=-1;
+ while(i<4000){tt+=2600+hash(i+seed)*2600;if(tt>t)break;start=tt;i++}
+ if(start<0)return 0;
+ var el=t-start;
+ if(el<70)return EASE.snap(el/70);
+ if(el<110)return 1;
+ if(el<240)return 1-EASE.settle((el-110)/130);
+ return 0;
+}
+function sampleFace(an,t,seed,overlays){
+ var L=an.sampleEye('L',t),R=an.sampleEye('R',t);
+ var Lp=an.sampleEye('L',t-40),Rp=an.sampleEye('R',t-40);
+ var mvx=L.gx-Lp.gx,l=Object.assign({},L),r=Object.assign({},R);
+ if(mvx>0.01){l.gx=Lp.gx;l.gy=Lp.gy}else if(mvx<-0.01){r.gx=Rp.gx;r.gy=Rp.gy}
+ var ts=t/1000;
+ if(overlays.indexOf('drift')>=0){var dx=noise(ts/5,seed)*10,dy=noise(ts/6.5,seed+9)*6;l.gx+=dx;r.gx+=dx;l.gy+=dy;r.gy+=dy}
+ if(overlays.indexOf('breathe')>=0){var br=Math.sin(2*Math.PI*t/3600)*12;l.sy+=br;r.sy+=br}
+ if(overlays.indexOf('blink')>=0){var b=blinkAt(t,seed);if(b>0){l.o*=1-b;r.o*=1-b;l.sx+=40*b;r.sx+=40*b}}
+ if(overlays.indexOf('voice')>=0){
+  var s1=Math.sin(t/95)*0.5+0.5,s2=Math.sin(t/410+seed)*0.6+0.4;
+  var v=cl(Math.max(0,s1*s2)*1.3,0,1); // smooth level, no jumps
+  var rr=cl(0.5+0.5*Math.sin(t/530+seed),0,1)*v*0.7;
+  [l,r].forEach(function(e){e.sy+=30*v;e.mo=Math.max(e.mo,v*0.9);e.mr=Math.max(e.mr,rr);e.mw=e.mw-260*rr});
+ }
+ return l.__proto__?{l:l,r:r}:{l:l,r:r};
+}
+
+// ---------------- drawing ----------------
+function pebble(ctx,cx,cy,a,b,n,egg){
+ var N=72;ctx.beginPath();
+ for(var i=0;i<N;i++){
+  var th=i/N*Math.PI*2,c=Math.cos(th),s=Math.sin(th);
+  var x=a*Math.sign(c)*Math.pow(Math.abs(c),2/n),y=b*Math.sign(s)*Math.pow(Math.abs(s),2/n);
+  x*=(y<0?1-egg*(-y/b):1+egg*0.5*(y/b));
+  if(i===0)ctx.moveTo(cx+x,cy+y);else ctx.lineTo(cx+x,cy+y);
+ }
+ ctx.closePath();
+}
+function lidPath(ctx,ex,ey,hw,hh,w,h,v,s){
+ var cover=1-cl(v.o,0,1),yU0=-hh+cover*h*0.7,yL0=hh-cover*h*0.3-v.lo*h*0.5,tan=Math.tan(v.la*Math.PI/180),xs=[],i,x;
+ for(i=0;i<=24;i++)xs.push(-hw*1.1+i*(hw*2.2)/24);
+ ctx.beginPath();
+ xs.forEach(function(x,j){var y=yU0+s*x*tan;if(j===0)ctx.moveTo(ex+x,ey+y);else ctx.lineTo(ex+x,ey+y)});
+ for(i=xs.length-1;i>=0;i--){x=xs[i];var u=Math.min(1,Math.abs(x)/hw);ctx.lineTo(ex+x,ey+yL0-v.lo*0.55*hh*(1-u*u))}
+ ctx.closePath();
+}
+function heart(c,x,y,m,col){c.fillStyle=rgb(col);c.beginPath();c.moveTo(x,y+m*5);c.bezierCurveTo(x-m*9,y-m*1,x-m*5,y-m*8,x,y-m*3.2);c.bezierCurveTo(x+m*5,y-m*8,x+m*9,y-m*1,x,y+m*5);c.fill()}
+function star(c,x,y,R,col,rot){c.fillStyle=rgb(col);c.strokeStyle=rgb(col);c.lineJoin='round';c.lineWidth=Math.max(2,R*0.18);c.beginPath();for(var i=0;i<10;i++){var an=rot-Math.PI/2+i*Math.PI/5,rr=i%2?R*0.46:R;var px=x+Math.cos(an)*rr,py=y+Math.sin(an)*rr;if(i===0)c.moveTo(px,py);else c.lineTo(px,py)}c.closePath();c.fill();c.stroke()}
+function drop(c,x,y,k,col,a){c.fillStyle=rgb(col,a);c.beginPath();c.moveTo(x,y-12*k);c.bezierCurveTo(x+3*k,y-6*k,x+6*k,y-2*k,x+6*k,y+2*k);c.arc(x,y+2*k,6*k,0,Math.PI);c.bezierCurveTo(x-6*k,y-2*k,x-3*k,y-6*k,x,y-12*k);c.fill()}
+
+function drawEye(ctx,pal,P,cx,cy,v,side,t){
+ var w=P.w*v.sx/1000,h=P.h*v.sy/1000,hw=w/2,hh=h/2;
+ var ex=cx+v.gx*P.reach/100,ey=cy+v.gy*P.reach/100;
+ var fill=mix(pal[v.c.a],pal[v.c.b],v.c.u),s=side==='L'?1:-1;
+ var closed=cl(1-v.o/0.1,0,1);
+ ctx.save();pebble(ctx,ex,ey,hw,hh,P.n,P.egg);ctx.clip();
+ lidPath(ctx,ex,ey,hw,hh,w,h,v,s);ctx.save();ctx.clip();
+ if(closed<1){ctx.fillStyle=rgb(fill,1-closed);ctx.fillRect(ex-hw-4,ey-hh-4,w+8,h+8)}
+ if(v.gl!=='none'&&v.gk>0.01){
+  var k=v.js/1000*v.gk;
+  if(v.gl==='heart')heart(ctx,ex,ey,hw*0.05*k,pal.prop_alt);
+  else if(v.gl==='star')star(ctx,ex,ey,hw*0.62*k/1.5,pal.glint,0);
+  else if(v.gl==='swirl'){var spin=(s)*t/260,R0=hw*0.5*k/2.4;ctx.strokeStyle=rgb(pal.glint);ctx.lineWidth=3;ctx.lineCap='round';ctx.beginPath();for(var i=0;i<=60;i++){var q=i/60,ang=spin+q*Math.PI*3,rad=R0*q*2.3;var px=ex+Math.cos(ang)*rad,py=ey+Math.sin(ang)*rad;if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)}ctx.stroke()}
+  else if(v.gl==='x'){var r=hw*0.5*(v.js/1300)*v.gk;ctx.strokeStyle=rgb(pal.ink);ctx.lineWidth=7;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ex-r,ey-r);ctx.lineTo(ex+r,ey+r);ctx.moveTo(ex+r,ey-r);ctx.lineTo(ex-r,ey+r);ctx.stroke()}
+ }
+ ctx.restore();ctx.restore();
+ ctx.save();pebble(ctx,ex,ey,hw,hh,P.n,P.egg);ctx.clip();lidPath(ctx,ex,ey,hw,hh,w,h,v,s);ctx.clip();
+ pebble(ctx,ex,ey,hw,hh,P.n,P.egg);ctx.strokeStyle=rgb(pal.rim,0.5);ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+
+ if(closed>0.01){ // closed eye: a soft arc stroke in the eye color, same weight and round ends as brows and mouth
+  ctx.strokeStyle=rgb(fill,closed);ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ex-hw*0.8,ey+hh*0.05);ctx.quadraticCurveTo(ex,ey+hh*0.38,ex+hw*0.8,ey+hh*0.05);ctx.stroke();
+ }
+ return {ex:ex,ey:ey,hw:hw,hh:hh};
+}
+function drawBrow(c,pal,P,cx,cy,v,side){
+ // anchored to the resting eye, not to the blinking one, so blinks and breathing never move it
+ var s=side==='L'?1:-1,hw=21*P.w/64,w=hw*2;
+ var y=cy-P.h/2-18-v.bl*9+cl(v.gy,-100,100)*0.04,x=cx+v.gx*0.04*P.reach/16;
+ var tilt=v.bt*Math.PI/180,inner=Math.sin(tilt)*hw,xi=x+s*hw,xo=x-s*hw;
+ var yi=y+inner,yo=y-inner,ym=(yi+yo)/2-v.ba*7;
+ c.strokeStyle=rgb(pal.brow);c.lineWidth=6;c.lineCap='round';c.lineJoin='round';
+ c.beginPath();c.moveTo(xo,yo);c.quadraticCurveTo(x,2*ym-(yi+yo)/2,xi,yi);c.stroke();
+}
+function drawMouth(c,pal,v){
+ // one path for every shape: the smile curve, with the top edge raised by ut and the bottom edge lowered by db
+ var my=190,W=54*v.mw/1000*(1-0.4*v.mr),mb=v.mb,mo=v.mo,mr=v.mr,xl=160-W/2,xr=160+W/2,yc=my-mb*6;
+ var Ht=mo*(26+6*mr),db=Ht*(1-0.5*mr),ut=Ht*0.5*mr,cx=W*0.3*(1-mr),sm=mb*14;
+ c.strokeStyle=rgb(pal.mouth);c.fillStyle=rgb(pal.mouth_in);c.lineWidth=6;c.lineCap='round';c.lineJoin='round';
+ c.beginPath();c.moveTo(xl,yc);
+ c.bezierCurveTo(xl+cx,yc+sm-ut*1.33,xr-cx,yc+sm-ut*1.33,xr,yc);
+ c.bezierCurveTo(xr-cx,yc+sm+db*1.33,xl+cx,yc+sm+db*1.33,xl,yc);
+ c.closePath();if(Ht>0.5)c.fill();c.stroke();
+}
+function drawOuter(c,pal,v,t,cxL,cxR,cy,P){
+ if(v.ek==='none'||v.ea<0.02)return;
+ var a=cl(v.ea,0,1),k=v.es/1000,i,p;
+ c.lineCap='round';c.lineJoin='round';
+ if(v.ek==='question'){
+  var x=cxR+46,y=cy-58+Math.sin(t/1400*6.283)*3,sc=k;
+  c.strokeStyle=rgb(pal.prop,a);c.fillStyle=rgb(pal.prop,a);c.lineWidth=5;
+  c.beginPath();c.arc(x,y,9*sc,Math.PI*1.05,Math.PI*2.15);c.quadraticCurveTo(x+3*sc,y+10*sc,x,y+12*sc);c.lineTo(x,y+14*sc);c.stroke();
+  c.beginPath();c.arc(x,y+25*sc,3*sc,0,7);c.fill();
+ }else if(v.ek==='z'){
+  for(i=0;i<3;i++){p=((t/2400)+i/3)%1;var x2=cxR+34+p*24,y2=cy-24-p*62,sz=(5+p*7)*k;
+   c.strokeStyle=rgb(pal.prop,a*Math.sin(Math.PI*p));c.lineWidth=3.5;c.beginPath();c.moveTo(x2-sz,y2-sz);c.lineTo(x2+sz,y2-sz);c.lineTo(x2-sz,y2+sz);c.lineTo(x2+sz,y2+sz);c.stroke();}
+ }else if(v.ek==='bubble'){
+  p=(t/2200)%1;if(p<0.9){var r=(3+19*p)*k;c.strokeStyle=rgb(pal.prop,a*0.9);c.lineWidth=3;c.beginPath();c.arc(cxR+22,cy+30+(1-p)*8,r,0,7);c.stroke()}
+ }else if(v.ek==='tear'){
+  p=(t/1600)%1;var gr=Math.min(1,p/0.3),fy=p>0.3?(p-0.3)*72:0,al=a*(p>0.7?1-(p-0.7)/0.3:1);
+  drop(c,cxL-16,cy+P.h/2-2+fy,0.9*gr*k,pal.prop,al);
+ }else if(v.ek==='sweat'){
+  var sl=Math.sin(t/900)*3;drop(c,cxR+56,cy-52+sl,0.95*k,pal.prop,a);
+ }else if(v.ek==='sparkle'){
+  var pts=[[cxL-52,cy-52],[cxR+58,cy-46],[cxR+48,cy+58]];
+  pts.forEach(function(q,j){var tw=0.45+0.55*Math.abs(Math.sin(t/(900/3.1416)+j*1.7)),r=9*k*tw;
+   c.fillStyle=rgb(pal.glint,a);c.beginPath();for(var m=0;m<8;m++){var an=m*Math.PI/4-Math.PI/2,rr=m%2?r*0.28:r;c.lineTo(q[0]+Math.cos(an)*rr,q[1]+Math.sin(an)*rr)}c.closePath();c.fill()});
+ }
+}
+
+function Tile(host,an,recipeName,opts){
+ this.an=new Anim(an);this.raw=an;this.recipe=D.recipes[recipeName];this.name=recipeName;this.pal=palFor(this.recipe.palette);
+ this.opts=opts;this.seed=opts.seed;
+ var d=document.createElement('div');d.className='tile';
+ var cv=document.createElement('canvas');cv.width=320*ZOOM;cv.height=240*ZOOM;
+ if(SHOTS){cv.style.width=(320*ZOOM)+'px';cv.style.height=(240*ZOOM)+'px'}
+ var nm=document.createElement('div');nm.className='name';nm.textContent=an.title;
+ d.appendChild(cv);d.appendChild(nm);
+ if(!SHOTS){
+  var bd=document.createElement('span');bd.className='badge';bd.textContent=({existing:'existing code',partial:'partly existing',new:'new'})[an.support];nm.appendChild(bd);
+  var mt=document.createElement('div');mt.className='meta';
+  mt.textContent=an.kind+', '+(an.kind==='loop'?('loop '+an.period+' ms'):('intro '+this.an.introDur+' ms'+(an.period?', loop '+an.period+' ms':'')));
+  var tr=document.createElement('div');tr.className='meta';tr.textContent='Trigger: '+an.state;
+  var ck=document.createElement('div');ck.className='meta clock';
+  d.appendChild(mt);d.appendChild(tr);d.appendChild(ck);this.clock=ck;
+ }
+ host.appendChild(d);this.cv=cv;this.ctx=cv.getContext('2d');this.t=0;
+ this.extras=recipeName==='bramble'?null:opts.extras;
+}
+Tile.prototype.draw=function(){
+ var c=this.ctx,pal=this.pal,P0=this.recipe.eye_params,P={w:P0.w,h:P0.h,n:P0.n,egg:P0.egg,reach:16};
+ var ex=this.extras||{brows:true,cheeks:true,mouth:true};
+ c.setTransform(ZOOM,0,0,ZOOM,0,0);
+ c.fillStyle=rgb(pal.bg);c.fillRect(0,0,320,240);
+ c.fillStyle=rgb(pal.band);c.fillRect(0,206,320,34);
+ var t=this.t%this.an.cycle;
+ var f=sampleFace(this.an,t,this.seed,this.raw.overlays);
+ var cy=100,sp=P0.spacing/2,cxL=160-sp,cxR=160+sp;
+ if(ex.cheeks){[['L',cxL],['R',cxR]].forEach(function(p){var v=p[0]==='L'?f.l:f.r;if(v.ck>0.01){c.fillStyle=rgb(pal.cheek,0.55*v.ck);c.beginPath();c.ellipse(p[1],cy+P.h/2+16,16,8,0,0,7);c.fill()}})}
+ drawEye(c,pal,P,cxL,cy,f.l,'L',t);drawEye(c,pal,P,cxR,cy,f.r,'R',t);
+ if(ex.brows){drawBrow(c,pal,P,cxL,cy,f.l,'L');drawBrow(c,pal,P,cxR,cy,f.r,'R')}
+ if(ex.mouth)drawMouth(c,pal,f.l);
+ drawOuter(c,pal,f.l,t,cxL,cxR,cy,P);
+ if(this.clock)this.clock.textContent=Math.round(t)+' / '+Math.round(this.an.cycle)+' ms';
+};
+Tile.prototype.pose=function(){var a=this.an;this.t=a.pure?a.period*0.3:a.introDur+(a.period?Math.min(a.period*0.3,500):300)};
+
+var tiles=[],extras={brows:false,cheeks:false,mouth:false};
+var s1=document.getElementById('g1'),g2=document.getElementById('g2');
+var groups=[],seen={};
+D.animations.forEach(function(a){if(!seen[a.group]){seen[a.group]=1;groups.push(a.group)}});
+var only=Q.get('ids')?Q.get('ids').split(','):null;
+if(!SHOTS||Q.get('face')!=='bramble'){
+ groups.forEach(function(g){
+  var h=document.createElement('h3');h.textContent=g;s1.appendChild(h);
+  var gr=document.createElement('div');gr.className='grid';s1.appendChild(gr);
+  D.animations.forEach(function(a,i){if(a.group===g&&(!only||only.indexOf(a.id)>=0))tiles.push(new Tile(gr,a,'twin-eyes',{seed:i*7+1,extras:extras}))});
+ });
+}
+var second=['idle','happy','laugh','love','wink','thinking','confused','surprised','scared','angry','sad','crying','sleepy','sleeping','speaking','yawn','shy','proud','bored','dizzy'];
+D.animations.forEach(function(a,i){if((only?only.indexOf(a.id)>=0:second.indexOf(a.id)>=0)&&(!SHOTS||Q.get('face')!=='twin'))tiles.push(new Tile(g2,a,'bramble',{seed:i*7+3}))});
+
+var playing=!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)&&!SHOTS;
+var speed=1,last=null,pp=document.getElementById('pp');
+pp.textContent=playing?'Pause':'Play';
+pp.onclick=function(){playing=!playing;pp.textContent=playing?'Pause':'Play';last=null;if(!playing)drawAll()};
+document.getElementById('spd').onchange=function(e){speed=parseFloat(e.target.value)};
+['xb:brows','xc:cheeks','xm:mouth'].forEach(function(s){var p=s.split(':');document.getElementById(p[0]).onchange=function(e){extras[p[1]]=e.target.checked;drawAll()}});
+function drawAll(){tiles.forEach(function(t){t.draw()})}
+function frame(ts){
+ if(playing){if(last!=null){var dt=Math.min(100,ts-last)*speed;tiles.forEach(function(t){t.t+=dt})}last=ts;drawAll()}
+ requestAnimationFrame(frame);
+}
+if(SHOTS){
+ document.body.className='shots';['hd','bar'].forEach(function(i){document.getElementById(i).style.display='none'});
+ document.querySelectorAll('h2,h3,p.lead').forEach(function(e){e.style.display='none'});
+ if(Q.get('face')==='bramble')document.getElementById('s1').style.display='none';
+ if(Q.get('face')==='twin')document.getElementById('s2').style.display='none';
+ var cols=parseInt(Q.get('cols')||'4',10);
+ document.querySelectorAll('.grid').forEach(function(g){g.style.gridTemplateColumns='repeat('+cols+',max-content)'});
+ var tt=Q.get('t');tiles.forEach(function(t){if(tt)t.t=parseFloat(tt);else t.pose()});
+}else if(!playing)tiles.forEach(function(t){t.pose()});
+drawAll();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

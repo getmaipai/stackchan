@@ -1,0 +1,47 @@
+# Intent: I2cDevice::WriteReg and WriteRegs no longer abort the unit when a register write fails: they try three times with a bus reset between tries, log, and go on (the reads already did this). Found by the crash report: the owner's robot panicked in esp_timer (Pmic::SetBrightness from the backlight transition timer, ESP_ERROR_CHECK in WriteReg) at 2 percent of a wireless update.
+# Placement: unit (shared I2C device base, xiaozhi code).
+# Upstream: firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc of the read-retry patch in this tree (MIT).
+# Check after a flash: a wireless update runs to the end while the screen dims; a failing write logs three tries and the unit keeps running.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc b/firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc
+--- a/firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc
++++ b/firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc
+@@ -24,9 +24,27 @@
+     assert(i2c_device_ != NULL);
+ }
+ 
++// Patch SF233: a register write the part does not take (the bus was busy for a moment, for example while a wireless update downloads and the
++// backlight dims) aborted the unit through ESP_ERROR_CHECK: the owner's robot panicked in esp_timer at 2 percent of an update. Same rule as the
++// reads: three tries with a bus reset between them, then log it and go on.
++static bool write_with_retries(i2c_master_dev_handle_t device, i2c_master_bus_handle_t bus, const uint8_t* data, size_t length, uint8_t reg) {
++    esp_err_t error = ESP_FAIL;
++    for (int attempt = 1; attempt <= 3; attempt++) {
++        error = i2c_master_transmit(device, data, length, 100);
++        if (error == ESP_OK) return true;
++        ESP_LOGW(TAG, "I2C register write 0x%02x failed (try %d of 3): %s", reg, attempt, esp_err_to_name(error));
++        if (attempt < 3) {
++            i2c_master_bus_reset(bus);
++            vTaskDelay(pdMS_TO_TICKS(5));
++        }
++    }
++    ESP_LOGE(TAG, "I2C register write 0x%02x failed three times: %s. Going on; check the part's cable if this repeats.", reg, esp_err_to_name(error));
++    return false;
++}
++
+ void I2cDevice::WriteReg(uint8_t reg, uint8_t value) {
+     uint8_t buffer[2] = {reg, value};
+-    ESP_ERROR_CHECK(i2c_master_transmit(i2c_device_, buffer, 2, 100));
++    write_with_retries(i2c_device_, i2c_bus_, buffer, 2, reg);
+ }
+ 
+ void I2cDevice::WriteRegs(uint8_t reg, const uint8_t* buffer, size_t length) {
+@@ -36,7 +54,7 @@
+     }
+     tx[0] = reg;
+     memcpy(tx + 1, buffer, length);
+-    ESP_ERROR_CHECK(i2c_master_transmit(i2c_device_, tx, length + 1, 100));
++    write_with_retries(i2c_device_, i2c_bus_, tx, length + 1, reg);
+     free(tx);
+ }
+ 

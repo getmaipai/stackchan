@@ -1,0 +1,53 @@
+# Intent: Owner report 2026-12-03: a swipe left from the right edge opened the games page. The glass reports the first point of a finger that starts at the bezel 20 to 30 px in, so it counted as a middle swipe. The edge band is now 40 px at each side (a page swipe must begin in the middle 240 px; an edge swipe stays the volume swipe, never a page change); a running game keeps 20 px.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_gesture_core.h (ours)
+# Check after a flash: swipe left from the very right edge of the glass on the face: no page opens (the volume changes); swipe left from the middle: the games page opens.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_gesture_core.h b/firmware/main/hal/maipai_gesture_core.h
+index 63231af..2e32ebc 100644
+--- a/firmware/main/hal/maipai_gesture_core.h
++++ b/firmware/main/hal/maipai_gesture_core.h
+@@ -12,8 +12,8 @@
+  * What a finished touch means (decided when the finger lifts, from where it began, where it ended and how fast):
+  *   swipe up, begun in the bottom band (y >= 160)    open the control sheet (patch SF311: from anywhere on the clock page)
+  *   swipe down, begun anywhere                       the stop swipe (stop speaking, end a game); closes the sheet; leaves a page
+- *   swipe left or right, begun inside the side edges the pages: the finger moves right to reach the page on the left of the face
+- *   swipe left or right, begun in a side edge        never a page change: the unit's old edge meaning, volume minus or plus 10
++ *   swipe left or right, begun inside the side edges the pages: the finger moves right to reach the page on the left of the face (patch SF312: from the middle 240 px)
++ *   swipe left or right, begun in a side edge        never a page change: the unit's old edge meaning, volume minus or plus 10 (patch SF312: the edges are 40 px wide)
+  *   a tap above the open sheet                       closes the sheet
+  * A swipe is at least 36 px, mostly along one axis (1.5 to 1), done in at most 900 ms and not slower than 60 px a second, so a
+  * slow drag (a slider, a finger resting on the glass) is never a swipe. A touch that only woke a dimmed screen, ended a ringing
+@@ -30,8 +30,9 @@
+ 
+ #define MGS_W 320
+ #define MGS_H 240
+-#define MGS_EDGE_SIDE 20          /* a touch that begins closer to a side than this is an edge touch (patch 105) */
++#define MGS_EDGE_SIDE 40          /* a touch that begins closer to a side than this is an edge touch (patch 105; patch SF312: 40 px, it was 20, because the glass reports the first point of a finger that starts at the bezel 20 to 30 px in, so an edge swipe started a page change) */
+ #define MGS_SHEET_START_Y 160     /* a swipe up that begins at or below this opens the sheet */
++#define MGS_EDGE_GAME 20          /* patch SF312: a running game keeps the old 20 px (a swiping game uses the glass up to there) */
+ #define MGS_SWIPE_MIN_PX 36
+ #define MGS_SWIPE_MAX_MS 900
+ #define MGS_SWIPE_MIN_SPEED 60    /* px a second */
+@@ -126,6 +127,11 @@ static inline void mgs_config(mgs_t* g, int n_left, int n_right, int sheet_s, in
+ }
+ 
+ static inline int mgs_is_edge_x(int x) { return x < MGS_EDGE_SIDE || x >= MGS_W - MGS_EDGE_SIDE; }
++static inline int mgs_is_edge_xf(int x, unsigned flags)
++{
++    const int e = (flags & MGS_F_GAME) ? MGS_EDGE_GAME : MGS_EDGE_SIDE;
++    return x < e || x >= MGS_W - e;
++}
+ 
+ /* A finger goes down. Returns 1 when this touch is consumed from the start (a ring, a wake): it will do nothing. */
+ static inline int mgs_down(mgs_t* g, int x, int y, uint32_t now_ms, unsigned flags)
+@@ -256,7 +262,7 @@ static inline mgs_out_t mgs_up(mgs_t* g, int x, int y, uint32_t now_ms)
+         return o;
+     }
+     if (sw == MGS_SW_LEFT || sw == MGS_SW_RIGHT) {
+-        if (mgs_is_edge_x(g->x0)) {
++        if (mgs_is_edge_xf(g->x0, g->flags)) {
+             o.act = MGS_ACT_VOLUME;
+             o.arg = (int8_t)(sw == MGS_SW_RIGHT ? MGS_VOLUME_STEP : -MGS_VOLUME_STEP);
+             return o;

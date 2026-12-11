@@ -1,0 +1,2 @@
+# Intent: the most untranslated host strings (fr, de, pt, it) the gate allows; scripts/i18n-gaps.py --max file fails above it. Lower it when strings are translated.
+129

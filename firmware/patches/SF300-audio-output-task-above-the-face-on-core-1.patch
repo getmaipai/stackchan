@@ -1,0 +1,25 @@
+# Intent: Speaker stutter on every sound, measured with the SF299 recorder (build 12663, 6 local beeps): 7 to 27 underruns per beep, every one with decoded blocks already waiting, and the output task up to 150 ms between two writes. audio_output ran at priority 4 on either core, level with the screen task and below the echo-cancel and decode tasks, so the face redraw and the AFE held it off for longer than the 60 ms speaker ring. It now runs at priority 9 pinned to core 1. Measured after the change (builds 12666 and 12667): the longest gap between two writes is 60 ms in every sound, output-late underruns 0.
+# Placement: unit
+# Upstream: firmware/xiaozhi-esp32/main/audio/audio_service.cc
+# Check after a flash: a devgap image prints "UNDERRUN: sound:" lines with output_late=0 and max_return_gap=60ms; a reply and the system beeps play without a gap.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -233,13 +233,13 @@
+         "audio_input", 2048 * 2, this, 8, &audio_input_task_handle_, 0);  // patch M04: 4 KB (measured margin 4.5 KB of 6 KB)
+ 
+     /* Start the audio output task */
+-    xTaskCreate(
++    xTaskCreatePinnedToCore(
+         [](void* arg) {
+             AudioService* audio_service = (AudioService*)arg;
+             audio_service->AudioOutputTask();
+             vTaskDelete(NULL);
+         },
+-        "audio_output", 2048 * 2, this, 4, &audio_output_task_handle_);
++        "audio_output", 2048 * 2, this, 9, &audio_output_task_handle_, 1);  // patch SF300: priority 9 on core 1, above every face and network task
+ #else
+     /* Start the audio input task */
+     xTaskCreate(

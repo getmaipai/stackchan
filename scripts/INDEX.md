@@ -1,0 +1,221 @@
+# Scripts index (generated, do not edit)
+
+One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). Regenerate: `python3 scripts/make-script-index.py`.
+
+- `scripts/anim-smooth.py`: Measure how smooth each face animation is on the real robot, from dev-record frames.
+- `scripts/arcade-spike/`: folder; arcade_core.h: arcade_core.h: pure C99, header only, no allocation inside the draw path.
+- `scripts/asset-dedupe-report.py`: Asset duplicate report: how many bytes the unit holds twice, and what sharing them through a content-addressed store would save.
+- `scripts/banned-game-names-allow.txt`: Paths exempt from scripts/banned-names-check.py. One glob per line. A trailing " # reason" is ignored.
+- `scripts/banned-game-names.txt`: Perl regexes, matched case-insensitively. Owner rule 2026-11-19: no copyrighted or trademarked game names anywhere.
+- `scripts/banned-names-check.py`: Fail when a file, or a file name, uses a trademarked game name (list: scripts/banned-game-names.txt).
+- `scripts/bench-install-asset.py`: Install one asset on the bench unit through the serial tool path (bench images only).
+- `scripts/bench-seed-pantry.py`: Install the built-in pantry shelves (jokes and lines of one language) on the bench unit, through the serial tool path (bench images with the
+- `scripts/bench-train.py`: One bench train, start to finish, with no model in the loop: flash, soak and proof checklist in parallel, pixel-diff against the goldens, on
+- `scripts/bench-trains/`: folder; JSON train definitions for bench runs (scripts/bench-train.py reads them).
+- `scripts/boundary-check.sh`: keep Home-grade feature code out of this repo (docs/design/repo-boundaries.md). Zero model tokens.
+- `scripts/build-clean-host-env.sh`: make the clean host environment (.runs/e2e-venv, a fresh install of host/ as the README's pipx step does) that the security scan and the exp
+- `scripts/build-stackchan-firmware-asset.sh`: package a built firmware release folder into the release asset for a tag (usage: <release-tag> <firmware-release-dir>).
+- `scripts/camera-sweep-table.py`: turn the answers of self.bench.camera_probe (one JSON object per line, as the bench collected them) into the one table of docs/dev/camera-qu
+- `scripts/captions-check.py`: every image in README.md, docs/user, docs/playground and docs/dev has a visible caption: a standalone image is followed by an italic line, a
+- `scripts/character-check.py`: Character file checker: validates character files against schema/character.json with a small stdlib validator,
+- `scripts/check-no-keys.py`: refuse any firmware image, release folder or source tree that contains a key (safety fix).
+- `scripts/check.sh`: repo gate. Hygiene check over every tracked file; add tests here as they exist.
+- `scripts/choices-check.py`: Every key of robot.toml needs a row in docs/dev/settings-justification.md (owner decision 20, docs/dev/choices-rule.md).
+- `scripts/cloud-label-check.sh`: keep "Cloud" off brain-option labels (one shared rule for every bot). Zero model tokens.
+- `scripts/dashboard-words-check.py`: the dashboard's front pages stay calm (owner request 2026-11-19, five pages and the Mac and iOS style rows added 2026-11-19): at most 7 rows
+- `scripts/dev-dashboard.sh`: run the host settings dashboard against seeded demo data (two stand-in units, no hardware, no real data) so it can be looked at.
+- `scripts/dev-ota-sign.py`: Sign an app-only firmware image for a dev over-the-air update (docs/design/dev-ota.md).
+- `scripts/dev-ota.sh`: update a dev robot over the air (no USB reset): sign the app image with the dev key, push it to the lab host's dev OTA route, poll until the
+- `scripts/dev-record.py`: Record the robot's screen on a dev image (patch SF247) through the lab host and save PNG frames.
+- `scripts/docs-claims-check.py`: check the claims in README.md, docs/user and docs/design/features.md that a script can test against the code: tool names in backticks exist 
+- `scripts/docs-grade.py`: Reading level of the user docs (Flesch-Kincaid grade), worst pages first, with their longest sentences.
+- `scripts/docs-site/`: folder; browser_check.js: Headless check of the 3D viewer page over a plain static server. Usage: node browser_check.js URL [screenshot.png]
+- `scripts/door-check.py`: Exercise the motion door (patches MA02, MA03) on the bench robot through the lab host, no person needed.
+- `scripts/e2e-flake-hunt.sh`: find a flaky e2e scenario by running the whole e2e in a loop while the CPU is oversubscribed. Each run's full output goes to .runs/flake/run
+- `scripts/efuse-check.py`: owner decision 14 (2026-11-18): nothing in this project ever burns an eFuse (irreversible): no secure boot key, no flash or NVS encryption k
+- `scripts/embed-base-kit.py`: Write firmware/main/hal/maipai_basekit_data.h: the default recipe and the three first frames of the plain face as constant C data (firmware 
+- `scripts/emotions-gen.py`: Generate the plain C emotions table from the vendored playground snapshot.
+- `scripts/export-face-sprites.py`: Render the sprite face from ONE parameter file and pack it for the unit (docs/design/faces/glass-fidelity-plan.md).
+- `scripts/exposure-allowed.json`: ports the host may listen on by default (scripts/exposure-test.py reads it).
+- `scripts/exposure-test.py`: the exposure suite. One run measures what the host contacts, what it exposes and what protects it, and prints one table with the date.
+- `scripts/exposure-test.sh`: run the exposure suite (see scripts/exposure-test.py). Usage: bash scripts/exposure-test.sh [--write]
+- `scripts/face-kit-anim.py`: Generate the compact animation pose sheet for character and calm recipes.
+- `scripts/face-kit-art.py`: Original full-color face kit: shared parts, seven characters, twelve sample mixes.
+- `scripts/face-kit-calm.py`: Generate the six calm kit faces, their frame SVGs and review sheet.
+- `scripts/face-kit-emotions.py`: Generate the emotion review sheet and its reference face SVGs.
+- `scripts/face-kit-export.py`: Export the face kit as shape lists the bot's parts pack can be built from.
+- `scripts/face-kit-icons-art.py`: Drawing code for the Icons face pack: twelve original flat faces split into the kit's shelves.
+- `scripts/face-kit-iris.py`: Generate Iris's full-size review sheet and pose assets.
+- `scripts/face-kit-ladder.py`: Generate the simple-first face ladder sheet and neutral SVGs.
+- `scripts/face-kit-pack.py`: Build the first real face kit pack (MPK2, firmware patch SF168) and the recipes to show it.
+- `scripts/face-kit-poses.py`: Write the twelve-pose review sheet and its SVG face assets.
+- `scripts/face-kit-snapshot.py`: The vendored snapshot of the face kit recipes the host reads (the install wizard and Personalize).
+- `scripts/face-kit-studio.js`: Face kit studio logic: pack reader, SVG renderer, rules and shuffle.
+- `scripts/face-kit-studio.py`: Build docs/dev/face-kit-studio.html: one self-contained page to look at the face kit.
+- `scripts/face-kit-svg.py`: Build a themed face pack (MPK2) from the flat SVG faces of the contact sheets (scripts/face_parts.py specs).
+- `scripts/face-pack-icons-states.py`: States page for the Icons face pack: every face at the four detail levels, in all twelve frames and in eight emotions.
+- `scripts/face-pack-sheet.py`: Contact sheets for the themed face packs: original flat faces drawn from the part library, for review before any art enters the kit.
+- `scripts/face-trace-check.sh`: no trace of the old face system anywhere (owner rule, 2026-11-21): the face is the embedded kit character and nothing else. This sweep looks
+- `scripts/face_icons_original.py`: The twelve approved Icons faces, drawn as in the first contact sheet (commit 69d8160a). Jesse approved them as drawn (2026-12-01).
+- `scripts/face_pack_specs.py`: Face specs per themed pack (tab). Each face: id, name, note, head, eyes, mouth, nose, brow, extras, pal.
+- `scripts/face_parts.py`: Part library for the themed face pack sheets: eyes, mouths, noses, brows, heads and extras as flat SVG.
+- `scripts/feature-ledger.py`: The feature ledger: every feature and improvement as one row, in two lists (an everyday user's and a maker's), with a status and a percent w
+- `scripts/fetch-esp-web-tools.sh`: download ESP Web Tools (the /install page's install button) as pinned in flasher/esp-web-tools.PIN, and keep a file only after its SHA-256 m
+- `scripts/fetch-models.sh`: Download the vision models a lab host needs (face detector YuNet, person detector YOLOX-nano)
+- `scripts/firstrun-art.py`: Draws the artwork for the first-run "Add a robot" experience and the one-page review sheet.
+- `scripts/fresh-check.sh`: tell a session at once when its checkout is stale, so nobody reads old code.
+- `scripts/funding-check.py`: fail when the README or the docs point to a funding page that .github/FUNDING.yml does not list.
+- `scripts/fuzz/`: folder; core_fuzz.c: Fuzz harness for the unit's own parsers (the firmware's *_core.h headers, compiled on the host with the address and und
+- `scripts/fuzz-cores.sh`: fuzz the unit's own parsers (firmware *_core.h headers) on this computer with the address and undefined behavior sanitizers. Replays the pat
+- `scripts/fw-bench-clips.py`: make the bench speech clips (patch L06) and embed them as firmware/main/hal/maipai_bench_clips.c.
+- `scripts/fw-build.sh`: build one firmware image from a patched tree. Usage: bash scripts/fw-build.sh TREE devgap|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|
+- `scripts/fw-coredump.py`: Read the flash core dump of a StackChan unit and decode it with the ELF of the build (patch FM02).
+- `scripts/fw-detect-bench.py`: Measurement script for the on-unit face detector experiment (firmware patches FD01 to FD04, bench image only).
+- `scripts/fw-env.sh`: one place that sets up ESP-IDF 6.1 for firmware builds. Usage: `source scripts/fw-env.sh`, then `idf.py ...`.
+- `scripts/fw-face-render/`: folder; apps_render.cc: Host renderer for the Apps wall, the Timers and Alarms apps and the tabbed Settings screen (patch UI16): the real LV
+- `scripts/fw-facedet-req.py`: Writes firmware/maipai_facedet.compile_req.yml: the op list the face models need, so esp-dl compiles only those (patch FD01).
+- `scripts/fw-head-record.py`: Record head moves on the unit for the physics calibration: send scripted steps through the tool path, sample the real servo angle against ti
+- `scripts/fw-lane.sh`: run the firmware batch brief repeatedly (one Codex run per batch) until a run writes ALL DONE or MAX runs pass.
+- `scripts/fw-page-tour.py`: Page tour: free internal RAM on every page, one robot, read through the lab host's dev tool route.
+- `scripts/fw-patch-check.py`: prove every patch of firmware/patches/ORDER still applies, in order, in seconds (no build). Also checks the lists: every patch named in
+- `scripts/fw-power-run.py`: Chain self.bench.power_log calls into one battery run and write a CSV (bench images only; owner steps in docs/dev/battery-and-power.md).
+- `scripts/fw-rebuild.sh`: rebuild the firmware tree from this repo alone: the pinned upstream bases (firmware/BASE), then every patch of
+- `scripts/fw-ref-tree.sh`: ONE canonical firmware reference tree for main: ~/esp/stackchan-rebuild/main-ref is a clean replay of origin/main's firmware/patches/ORDER, 
+- `scripts/fw-save-elf.sh`: keep the debug file of one build so a later crash can be decoded against the exact image: copies the ELF, map and sdkconfig to ~/stackchan-b
+- `scripts/fw-serial.py`: Bench helper for the unit on the USB cable (bench builds only; see patch V01 and H01).
+- `scripts/fw-ship-dev.sh`: ONE command from a patched firmware tree to a verdict on the bench robot, no cable: next free build number, dev key required, build, sign, p
+- `scripts/fw-stress.py`: Memory gate stress run for the unit on the USB cable, with the memory line on.
+- `scripts/fw-tailnet.sh`: download the pinned private-network client (firmware/tailnet/PIN) into a folder outside the firmware tree,
+- `scripts/fw-voice-bench.py`: Voice path bench for a BENCH image on the USB cable (needs the serial tools and trace points of patches V01 and L06).
+- `scripts/fw_link.py`: The bench scripts' way to reach the robot without the cable (step 26): tool calls, log lines and pictures through the lab host.
+- `scripts/game-pack.py`: compile a game table description (JSON) into the binary pack the unit's game engine plays (firmware patch G01,
+- `scripts/gate-check.py`: Frame time and spoken-turn latency gate numbers, checked from what the bench agent measured (the memory numbers are checked by fw-stress.py)
+- `scripts/gen-face-thumbs.py`: Write the picker thumbnails: host/maipai_body/static/faces/<recipe>.png, one neutral picture per face the dashboard can offer.
+- `scripts/gen-how-it-works.py`: build the "how it works" map (docs/design/foundation/00-how-it-works.md and one page per area) from the systems manifest
+- `scripts/gen-rubber-hose-cards.py`: write the Rubber hose design cards and refresh the data block of the preview page from one file,
+- `scripts/gen-systems.py`: Generate the systems pages from the manifest, so docs, diagram, coverage table and playground cannot drift.
+- `scripts/gitx.sh`: git with the https environment already applied, so a session never sources the env file by hand. Usage: bash scripts/gitx.sh <git args>
+- `scripts/glass-diff.py`: Compare what the glass shows with what was approved: a devcapture PNG of the unit against the exported sprite composite.
+- `scripts/golden-stamp.py`: The renderer goldens (host/tests/golden) are made for one firmware/patches/ORDER, and host/tests/golden/golden-order.sha1 holds that ORDER's
+- `scripts/host-footprint.py`: Report the host's footprint: source and environment size, import time, the pages' weight, docs and flasher assets, caches and logs, and (wit
+- `scripts/hygiene-check.sh`: block British spellings (American only), any mention of projects we studied (private word list), em dashes and filler words in
+- `scripts/i18n-gaps.max`: the most untranslated host strings (fr, de, pt, it) the gate allows; scripts/i18n-gaps.py --max file fails above it. Lower it when strings a
+- `scripts/i18n-gaps.py`: List the host strings that are still English in fr, de, pt and it, and write translation chunks for lane briefs.
+- `scripts/install-art.py`: Draws the artwork for installing the firmware as the first step of "Add a robot", and its review sheet.
+- `scripts/install-hooks.sh`: point this clone at the tracked hooks (repo-local config only, never global).
+- `scripts/install-speech-launchagent.sh`: supervise the local speech server with a user LaunchAgent (com.maipai.stackchan-speech): starts at login, restarts within 5 s whenever it di
+- `scripts/internal-tasks.py`: list every task a replayed firmware tree creates with a stack in internal RAM (xTaskCreate and xTaskCreatePinnedToCore, not the WithCaps for
+- `scripts/kit-anim-const-gen.py`: Writes maipai_kit_anim_const.h from docs/design/kit-animation-spec.json: one C definition for every number of the kit face animation spec.
+- `scripts/lab-key-env.sh`: print the NAME of the environment variable the lab robot.toml reads its model key from (api_key_env) when the household key file exists, els
+- `scripts/land.sh`: ONE landing command. From your worktree branch with everything committed: fetch origin, rebase onto origin/main, push the branch to origin m
+- `scripts/launchd/`: folder; the launchd job template that keeps the local speech server running (docs/dev/speech-server-supervision.md).
+- `scripts/leak-sweep-allow.txt`: allowed matches for scripts/leak-sweep.sh.
+- `scripts/leak-sweep.sh`: before the repo goes public, no tracked file carries labels or wording from the private reviews.
+- `scripts/ledger_decisions.py`: Decisions and scrapped features for the feature ledger (scripts/feature-ledger.py). Reads docs/design/decisions.md and the dropped lists; no
+- `scripts/ledger_memory.py`: The Memory column of the feature ledger (owner decision 15): each feature row that loads something names the declared cost of it (internal R
+- `scripts/ledger_render.py`: Rendering for the feature ledger: the markdown page and the one self-contained HTML page (data embedded as JSON, images as data URIs, no out
+- `scripts/ledger_rules.py`: The rules of the feature ledger: how a row's status and percent are worked out from evidence the repository holds. Nothing is typed as a ver
+- `scripts/ledger_sources.py`: Miners for the feature ledger (scripts/feature-ledger.py): everything here only reads the repository and returns plain data.
+- `scripts/license-check.py`: licenses stay honest. (1) every host dependency in host/pyproject.toml is named in THIRD-PARTY.md, and every other package in host/uv.lock h
+- `scripts/link-key-vector.py`: Reference for the link key exchange in docs/plan/link-key-exchange.md (standard library only).
+- `scripts/link-proof-vector.py`: Reference and known-answer vector for the first-frame link proof (pairing trust B, firmware patch SF130; wire shape in firmware-state.md and
+- `scripts/link-psk-vector.py`: Print the encrypted-link PSK for a pairing secret and a device id (for firmware and Home tests).
+- `scripts/lint-baseline.json`: existing lint findings per file and code that scripts/lint-check.py tolerates; it may only shrink.
+- `scripts/lint-check.py`: Lint gate for the host: ruff correctness rules (F, E9: unused imports and variables, undefined names, syntax errors) with a baseline of the 
+- `scripts/make-app-map.py`: Writes docs/design/app-map.md: every class and function of host/maipai_body/app.py with its line span, so a session opens the right 60 lines
+- `scripts/make-dashboard-screens.py`: A screenshot of each host dashboard page at desktop and phone width, kept in docs/dev/dashboard-screens for review.
+- `scripts/make-dashboard-shots.py`: the docs screenshots of the new dashboard (Home with two robots, Home with a found robot, Home with no robot, Personalize, AI, Network, Cont
+- `scripts/make-dev-release.sh`: make a DEV TEST release folder from a finished firmware build and sign it with the owner's DEV key, so the lab host can flash a robot
+- `scripts/make-doc-indexes.py`: Keep docs/user/index.md and docs/dev/index.md: a hand-written start, then every page of the folder listed by its title (generated, so none i
+- `scripts/make-doc-screenshots.py`: make the user-doc screenshots by script from the simulated units (settings_sim) and from the real commands, never by hand,
+- `scripts/make-game-sounds.py`: Game sounds, synthesized from nothing: short tones, clacks and noise bursts with attack-decay-sustain-release envelopes, mono 16 kHz, determ
+- `scripts/make-hero-playground-gif.mjs`: Make docs/images/hero-playground.gif: a scripted screen recording of the playground (view.py: 3D model, the unit's screen, the tool panel).
+- `scripts/make-hero-robot-gif.py`: Make docs/images/hero-robot.gif from the virtual unit: the unit's own screen renderer, scripted and reproducible.
+- `scripts/make-lights.py`: draw the robot's ring colors and tone shapes as small animated SVGs for the docs.
+- `scripts/make-mumble-samples.py`: Make the offline mumble samples to listen to: docs/dev/mumble/<lang>.wav (8 kHz, 16 bit, about 3 seconds each) from the reference implementa
+- `scripts/make-object-seed.py`: write the six <language>-object.json seed files from host/maipai_packages/pantry/objects/ (core.json: group, bits and the English name; es.j
+- `scripts/make-placeholders.py`: draw an SVG placeholder for every screenshot named in the docs, and swap the text note for an image.
+- `scripts/make-provisioning-image.py`: Make the robot's whole install-time NVS image from one JSON file (docs/design/provisioning.md).
+- `scripts/make-script-index.py`: Writes scripts/INDEX.md: one line per top-level entry of scripts/ (file or folder) with its purpose, so a session reads one page instead of 
+- `scripts/make-update-vectors.py`: write the signed-update test vectors (host/tests/fixtures/update-signature-vectors.json) from a fixed TEST seed, so the host and
+- `scripts/make-vu-screenshots.py`: the screenshots for the user docs come from the virtual unit's golden frames (real LVGL drawing of the unit's own screen code, made by scrip
+- `scripts/measure-mouth-cues.py`: print the mouth cue rate and levels for a speech WAV (16-bit mono or stereo), to check the 4 to 11 a second baseline.
+- `scripts/measure-turn.py`: Measure first model token and first speech audio from a local compatible service.
+- `scripts/mini-model-compare.py`: Compare local GGUF models with the StackChan built-in voice prompt.
+- `scripts/no-vendored-downloads.sh`: third-party downloads are fetched, never tracked (org rule docs/RELEASES-AND-DEPENDENCIES.md). Fails when a tracked file path is a copy of
+- `scripts/off-cost.sh`: prove an optional firmware feature that is switched off costs nothing in the plain image. Reads a built plain image (default: the newest
+- `scripts/patch-replay.sh`: check every old host firmware patch against a clean new base tree and report which apply clean or conflict (retired with recipe.sh).
+- `scripts/personality-probe.py`: Run the scripted warm conversations against a live local model and print the transcripts.
+- `scripts/pinned-key-check.py`: Release gate step: the web flasher only trusts the release keys pinned in flasher/trusted-keys.json, so a real release is refused
+- `scripts/plain-link-proof-check.py`: Release gate step (decision 39): a real release is refused while the plain-link first-frame proof is missing.
+- `scripts/plan-regression.sh`: On-demand regression for the speed plan (docs/plan/agent-speed-fixes.md, step 33).
+- `scripts/plan-regression.tsv`: id task expected_file (any alternative, separated by |) expected_command (any alternative, separated by |)
+- `scripts/power-switch.sh`: the one small file that talks to the robot's power switch. Swap this file (or set MAIPAI_POWER_DRIVER) to fit any switch.
+- `scripts/provision-nvs.py`: Write the robot's provisioning record (docs/design/provisioning.md) as a CSV for ESP-IDF's nvs_partition_gen.py, and
+- `scripts/psram-stack-lint.py`: Fail when a task whose stack is in PSRAM can reach flash or saved settings (patches TC02 and FM05).
+- `scripts/publish-site.sh`: build the docs site (docs/site) with the Pages base path and publish it to the gh-pages branch of
+- `scripts/readiness.py`: First-release readiness: the friend test as a checklist, made from the state of the repository.
+- `scripts/ref-tree.py`: Prints the firmware tree the renderer goldens and the unit checks run against. MAIPAI_FW_TREE_ROOT wins when it is set. Otherwise the tree i
+- `scripts/regen-core-tables.py`: Regenerate the tables the host page draws from, as the unit's cores print them after the whole firmware/patches/ORDER:
+- `scripts/release-report.py`: One markdown page per firmware build: image sizes per slot, memory numbers from a stress log, frame cost per screen from the
+- `scripts/release.sh`: turn one finished firmware build into a signed release folder: the images, flash-manifest.json (signed), a detached signature
+- `scripts/rename-game-names.py`: One-off: rewrite trademarked game names in prose files to the plain titles of schema/game-names.json.
+- `scripts/render-base-frames.c`: Render the default kit's first frames with the firmware renderer. */
+- `scripts/render-earcons.py`: Render the seven StackChan earcons (needs_you, plug_in, charged, unplug, offline, goodbye, shutter) and their manifest.
+- `scripts/render-fallback-lines.sh`: render the robot's fallback lines (maipai_bot_host/speech/fallback_lines.py in the commons bot-host package) through the local speech server
+- `scripts/render-unit-sounds.py`: Renders the sounds the robot really plays for the games, with the unit's own tone core (maipai_games_sfx_core.h: the tone-segment table and 
+- `scripts/render-voice-clips.sh`: render every pre-recorded speech clip (the unit's offline phrases and the host fallback lines) in the one character voice named in clip_voic
+- `scripts/replay-audio-debug.py`: Replay one locally captured speech turn against the configured STT server.
+- `scripts/repo-map.py`: Writes the repo index: docs/design/INDEX.md (a short front page) and one file per area in docs/design/index/ (host, firmware, tests, docs, s
+- `scripts/repo-map.sh`: regenerate the repo index (docs/design/INDEX.md front page and docs/design/index/<area>.md); `--check` exits 1 when any file is stale. Zero 
+- `scripts/restore-live-host.sh`: undo scripts/run-host-lab.sh: stop the lab host, prove the live data folder is byte-identical to what it was, and start the live login job a
+- `scripts/review-status.py`: The cross-review bug table: every test in host/tests/test_cross_review_open_bugs*.py, its owner, and whether the bug is still open.
+- `scripts/robo-b-full.py`: Robo B at full screen: a chrome plate that fills the 320 by 240 screen (full), and a round head enlarged to touch the edges (round).
+- `scripts/robo-candidates.py`: Render three chrome skull robot face studies (neutral, happy, angry, speaking) and one contact sheet.
+- `scripts/robot-lease.sh`: one check-out for the bench robot and the lab host, so two sessions never restart the host or push firmware at the same time.
+- `scripts/robot-power-cycle.sh`: cut the robot's power for 12 seconds and restore it, from the keyboard. The stuck power-on state clears only after 10 seconds without power.
+- `scripts/run-bg.sh`: run a long command (firmware build, flash, soak, gate) with its full output in a log file and
+- `scripts/run-host-lab.sh`: a clean "lab" host for a first-run test: an EMPTY data folder, a minimal environment (no keys from the live env file) and the default ports,
+- `scripts/run-host.sh`: start the StackChan host from this checkout with the environment saved in one private file, so a hand-started host and a login job run the s
+- `scripts/seal-vector.py`: Reference and known-answer vector for the sealed tailnet key (wire shape v1, firmware patch SF128; docs in firmware-state.md and docs/design
+- `scripts/security-scan.py`: one repeatable security scan of the whole repo; prints a results block that SECURITY.md carries with the date. Nothing is claimed that a ste
+- `scripts/security-scan.sh`: run the repo security scan (see scripts/security-scan.py). Usage: bash scripts/security-scan.sh [--write]
+- `scripts/serial_net.py`: A serial port that is a network address: rfc2217:// or socket:// (a small always-on computer next to the robot shares its USB port).
+- `scripts/sfx-wav.c`: Writes every game clip of the unit's sound core (maipai_games_sfx_core.h) as a 16-bit mono 16 kHz WAV, rendered by the unit's own code, so t
+- `scripts/sfx-wav.sh`: render every game sound of the unit to a WAV file with the unit's own sound core, so the owner can listen to the real sounds on a computer.
+- `scripts/shared-docs.txt`: Generated by commons bot-template/make-shared-lists.py: shared bot-host docs pages. Do not edit; a bot holding one of these is duplicating c
+- `scripts/shared-modules.txt`: Generated by commons bot-template/make-shared-lists.py: shared bot-host modules. Do not edit; a bot holding one of these is duplicating comm
+- `scripts/sheet-line-safe.py`: Breaks the base64 pictures inside a generated review sheet into short lines, so the line-based word scan of scripts/hygiene-check.sh cannot 
+- `scripts/sheet-split.py`: Splits one big generated review sheet into small self-contained parts (each about 300 KB once picture data is made line-safe), so a preview
+- `scripts/sign-kit-assets.py`: Sign face kit packs: <out>/<name>.mab, .mah and .mah.sig (host/maipai_body/kit_assets.py).
+- `scripts/skip_report.py`: Reads pytest junit files and prints the last line every test run must end with: how many virtual-unit, renderer and golden tests were skippe
+- `scripts/soak-watch.sh`: watch the lab host log for a soak: counts panics, other boots, wake_seen lines and listens that ended with no audio, writes one summary file
+- `scripts/sounds-demo.py`: A page to listen to the robot's sounds: the game sounds (the unit's own tone clips and the sketches) and the offline mumble in six languages
+- `scripts/spec-dir.sh`: print the path of the vendored spec snapshot (host/spec-vendor/spec).
+- `scripts/spec-drift-check.sh`: the vendored spec (host/spec-vendor/spec) is a snapshot, never edited by hand. Fails when a vendored file differs from the manifest
+- `scripts/speech-health.sh`: say in one line whether the local speech server (speech-to-text and text-to-speech, 127.0.0.1:18001) works: one listener, an HTTP answer on 
+- `scripts/spelling-allow.txt`: Allow-list for scripts/spelling-check.py. Format: <path glob> :: <regex> (skip matching lines) or <path glob> :: * (skip the file).
+- `scripts/spelling-check.py`: fail on British spellings in text files (owner rule 2026-11-16: American spelling everywhere).
+- `scripts/stackchan-egress-proof.sh`: prove the StackChan host opens no outbound connection beyond the allowed ones (egress proof).
+- `scripts/stackchan-no-third-party.sh`: check the StackChan host talks to no third-party address (no-third-party proof).
+- `scripts/start-speech-server.sh`: the host's local speech engines (speech-to-text and text-to-speech) run as a small program on this computer (~/stackchan-models/speech_serve
+- `scripts/stop-replay.py`: Replay audio through the real stop-word spotter and print hypotheses and hits.
+- `scripts/stray-host-guard.sh`: while the lab host runs, notice any OTHER host program (maipai_body.app) and write one evidence record for it, so a stray start can be trace
+- `scripts/stt-compare.py`: Compare sherpa-onnx Moonshine models against the same macOS voice samples.
+- `scripts/test-all.sh`: the complete host suite, with the virtual unit renderers built first when a firmware tree is on this Mac. Run before landing.
+- `scripts/test-changed.py`: Run only the host tests a change can affect: tests that name the changed module (import scan, cached in .runs/test-imports.json), same-name 
+- `scripts/test-changed.sh`: run only the host tests the change can affect (see scripts/test-changed.py). Usage: bash scripts/test-changed.sh [--list] [paths...]
+- `scripts/test-fast.sh`: the host suite without the slow tests (the end to end on the virtual unit and the sanitizer fuzz, marked `slow`), in 4 pytest processes at o
+- `scripts/test-sharded.py`: Run the host suite in N pytest processes at once, one group of test files each (no plugin needed). Files are dealt out largest first by the 
+- `scripts/third-party-indirect.py`: write docs/dev/third-party-indirect.md, the license of every package in host/uv.lock that host/pyproject.toml does not name itself.
+- `scripts/timeout.sh`: `timeout` for shells that do not have it. Usage: bash scripts/timeout.sh SECONDS command args... Exit 124 on a timeout, like GNU timeout.
+- `scripts/translation-pack.py`: The translator review pack: every user-facing string per language in a plain CSV a native speaker can read and correct, and the importer tha
+- `scripts/trufflehog-exclude.txt`: paths the exposure suite leaves out of the whole-history trufflehog scan (generated pages with long encoded strings, read by hand: false pos
+- `scripts/typecheck-files.txt`: the files the type check (scripts/typecheck.py) keeps clean.
+- `scripts/typecheck.py`: Type check (mypy) of the files listed in scripts/typecheck-files.txt. Imported modules are read but not reported.
+- `scripts/verify.sh`: ONE command that proves a change. Prints one result line; the exit code is the verdict (0 pass, 1 fail). Full output goes to .runs/verify-<m
+- `scripts/virtual-unit/`: folder; anim_audit.py: Measure animation and emotion differences in face kit recipes.
+- `scripts/voice-clips-check.py`: fail when a pre-recorded speech clip lacks a manifest voice id matching clip_voice.json of the shared speech package (commons bot-host), or 
+- `scripts/wakeword/`: This is a local starting point for training a wake word for the robot. It does not ship a model.
+- `scripts/webkit-lock-check.py`: Prove the left menu locks when no robot is added, in WebKit (the Safari engine).
+- `scripts/webkit-shell-check.py`: Prove the dashboard is an app shell in WebKit (the Safari engine): the page never scrolls, the nav stays put, only the main pane scrolls.

@@ -1,0 +1,273 @@
+# Intent: The Connect to computer screen knows whether a computer is on the USB port. Detection: usb_serial_jtag_is_connected(), which ESP-IDF sets from the USB SOF packets that only a data HOST sends every millisecond (a charger or powered adapter sends none, so it never counts; VBUS alone is not used). The answer is smoothed in a tested core: on after 1,000 ms of steady host signal, off after 500 ms without it, so a short gap does not flicker and an unplug returns to "plug me in" within half a second. State (a), no computer: the kit's Connect to computer screen (title Start or Finish setup, caption "Plug me into your computer", the plug animation). State (b), a computer on the port and the install not started: "Waiting for adoption", caption "Open the dashboard on your computer and press Adopt" and a waiting indicator (three dots taking turns), six-language strings, a placeholder look until the playground's screen replaces it. (c) The install needs no marker: the flash resets the robot into the new app, which has the record and the adopting mark, so the Adopting screen follows by itself.
+# Placement: unit (first-run; the screen says what is true about the cable)
+# Upstream: the setup screen module of SF154 in this tree (MIT); ESP-IDF usb_serial_jtag connection monitor (Apache-2.0)
+# Check after a flash: unplugged or on a plain charger the screen says plug me in; on a computer's USB port it changes to Waiting for adoption within about 1.5 s with the dots moving; unplug and it returns within about 0.5 s; log "Waiting for adoption screen shown".
+# Also: a bench-only tool self.bench.setup_state (state normal, unadopted, unadopted_finish, waiting_adoption, adopting with step 0 to 4, wifi_setup with a QR for the fake network stackchan-TEST, wifi_failed) forces each setup screen without an adoption so the bench can snapshot, decode the QR and measure frame rate and memory; it is compiled only into bench builds (CONFIG_MAIPAI_SERIAL_TOOLS) and changes no saved setting.
+# Kconfig: none (the tool exists only with CONFIG_MAIPAI_SERIAL_TOOLS).
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -17,6 +17,8 @@
+ #include <application.h>
+ #include <mcp_server.h>
+ #include <wifi_manager.h>
++#include <driver/usb_serial_jtag.h>
++#include <sdkconfig.h>
+ #include "ssid_manager.h"
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+@@ -36,6 +38,11 @@ bool s_change_pending = false;
+ bool s_change = false;                   // opened from the Wi-Fi page > Change Wi-Fi (patch SF146)
+ uint32_t s_t0 = 0, s_change_start = 0;
+ lv_timer_t* s_timer = nullptr;
++msq_usb_t s_usb;                         // patch SF155: is a computer on the USB port
++bool s_forced = false;                   // bench only (self.bench.setup_state): the screen stays until "normal"
++int s_force_wait = 0;                    // bench only: show state (b)
++lv_obj_t* s_wait = nullptr;              // the Waiting for adoption screen (b), over the Connect to computer screen while a computer is on the port
++lv_obj_t* s_dots[3] = {};
+ 
+ mbui::Screen s_adopt = {};               // Adopting
+ bool s_adopt_up = false;
+@@ -55,8 +62,16 @@ int language()  // the kit's order: en es fr de pt it
+     return 0;
+ }
+ 
++void wait_hide()  // LVGL lock held
++{
++    if (s_wait) lv_obj_delete(s_wait);
++    s_wait = nullptr;
++    s_dots[0] = s_dots[1] = s_dots[2] = nullptr;
++}
++
+ void teardown()  // LVGL lock held
+ {
++    wait_hide();
+     if (s_timer) lv_timer_delete(s_timer);
+     if (s_up && s_scr.root) lv_obj_delete(s_scr.root);  // the state, the QR and every object go with the root
+     s_timer = nullptr;
+@@ -86,6 +101,41 @@ int adopt_step()
+     }
+ }
+ 
++void wait_show()  // LVGL lock held
++{
++    const int lang = language();
++    s_wait = lv_obj_create(lv_layer_top());
++    lv_obj_remove_style_all(s_wait);
++    lv_obj_set_size(s_wait, 320, 240);
++    lv_obj_set_style_bg_color(s_wait, lv_color_hex(0x0E1016), 0);
++    lv_obj_set_style_bg_opa(s_wait, LV_OPA_COVER, 0);
++    lv_obj_t* title = lv_label_create(s_wait);
++    lv_label_set_text(title, msq_wait_text(lang, 0));
++    lv_obj_set_width(title, 304);
++    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
++    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
++    lv_obj_set_style_text_color(title, lv_color_white(), 0);
++    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
++    for (int i = 0; i < 3; i++) {
++        s_dots[i] = lv_obj_create(s_wait);
++        lv_obj_remove_style_all(s_dots[i]);
++        lv_obj_set_size(s_dots[i], 18, 18);
++        lv_obj_set_style_radius(s_dots[i], LV_RADIUS_CIRCLE, 0);
++        lv_obj_set_style_bg_color(s_dots[i], lv_color_white(), 0);
++        lv_obj_set_style_bg_opa(s_dots[i], LV_OPA_30, 0);
++        lv_obj_align(s_dots[i], LV_ALIGN_CENTER, (i - 1) * 40, -10);
++    }
++    lv_obj_t* cap = lv_label_create(s_wait);
++    lv_label_set_text(cap, msq_wait_text(lang, 1));
++    lv_obj_set_width(cap, 296);
++    lv_label_set_long_mode(cap, LV_LABEL_LONG_MODE_WRAP);
++    lv_obj_set_style_text_align(cap, LV_TEXT_ALIGN_CENTER, 0);
++    lv_obj_set_style_text_font(cap, &lv_font_montserrat_14, 0);
++    lv_obj_set_style_text_color(cap, lv_color_hex(0xB6BDCB), 0);
++    lv_obj_align(cap, LV_ALIGN_BOTTOM_MID, 0, -22);
++    ESP_LOGW(kTag, "Waiting for adoption screen shown: a computer is on the USB port");
++}
++
+ void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+ {
+     if (!s_up) return;
+@@ -95,12 +145,24 @@ void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+         Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); });
+         s_change_start = lv_tick_get();  // do not ask again before the stop has happened
+     }
+-    if (computer ? wifi.IsConnected() : !wifi.IsConfigMode()) {
++    if (!s_forced && (computer ? wifi.IsConnected() : !wifi.IsConfigMode())) {
+         const bool change = s_change;
+         teardown();
+         if (change) Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StartStation(); });  // joined, cancelled or timed out: back to normal
+         return;
+     }
++    if (computer) {  // patch SF155: plug me in (a) while no computer is on the port, Waiting for adoption (b) while one is
++        const int state = s_force_wait ? 1 : msq_usb_sample(&s_usb, usb_serial_jtag_is_connected() ? 1 : 0, lv_tick_get());
++        if (state == 1 && !s_wait) wait_show();
++        if (state == 0 && s_wait) wait_hide();
++        if (s_wait) {  // a gentle waiting indicator: three dots take turns; still when the unit is quiet is the kit's rule (a later increment)
++            const int on = static_cast<int>((lv_tick_elaps(s_t0) / 450) % 3);
++            for (int i = 0; i < 3; i++) {
++                if (s_dots[i]) lv_obj_set_style_bg_opa(s_dots[i], i == on ? LV_OPA_COVER : LV_OPA_30, 0);
++            }
++            return;
++        }
++    }
+     mbui::tick(s_scr, lv_tick_elaps(s_t0));
+ }
+ 
+@@ -118,7 +180,7 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+ {
+     static uint32_t s_since = 0;
+     if (s_since == 0) s_since = lv_tick_get();
+-    const bool want = s_adopting.load() && lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode() && !s_up;
++    const bool want = s_adopting.load() && (s_forced || lv_tick_elaps(s_since) < kAdoptMs) && (s_forced || !WifiManager::GetInstance().IsConfigMode()) && !s_up;
+     if (want && !s_adopt_up) {
+         adopt_show();
+     } else if (!want && s_adopt_up) {
+@@ -135,7 +197,7 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+ }
+ }  // namespace
+ 
+-void maipai_setupqr_show(const char* ssid, const char* password)
++static void show_wifi(const char* ssid, const char* password, bool retry)
+ {
+     if (!ssid || !password) return;
+     char join[96];
+@@ -149,6 +211,7 @@ void maipai_setupqr_show(const char* ssid, const char* password)
+     mbui::Params prm;
+     prm.ssid = ssid;
+     prm.join = join;
++    prm.retry = retry;
+     s_kind = s_change_pending ? MBU_SCR_CHANGE_WIFI : MBU_SCR_WIFI_SETUP;
+     s_scr = mbui::build(lv_layer_top(), s_kind, language(), prm);
+     s_up = s_scr.root != nullptr;
+@@ -180,6 +243,7 @@ void maipai_setupqr_computer(bool finish)
+     }
+     teardown();
+     adopt_hide();
++    msq_usb_init(&s_usb);
+     mbui::Params prm;
+     prm.finish = finish;
+     s_kind = MBU_SCR_CONNECT_COMPUTER;
+@@ -193,6 +257,8 @@ void maipai_setupqr_computer(bool finish)
+     ESP_LOGW(kTag, "first frame at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
+ }
+ 
++void maipai_setupqr_show(const char* ssid, const char* password) { show_wifi(ssid, password, false); }
++
+ extern "C" void maipai_adopting_start(void)
+ {
+     if (s_adopt_started.exchange(true)) return;
+@@ -213,8 +279,59 @@ extern "C" void maipai_adopting_start(void)
+     lvgl_port_unlock();
+ }
+ 
++#if CONFIG_MAIPAI_SERIAL_TOOLS
++// Bench only: force each setup screen (and return to normal) so the bench can snapshot, decode the QR and measure frame rate and memory without an adoption.
++static std::string bench_setup_state(const std::string& state, int step)
++{
++    if (!lvgl_port_lock(1000)) return "{\"ok\":false,\"error\":\"display busy\"}";
++    teardown();
++    adopt_hide();
++    s_forced = false;
++    s_force_wait = 0;
++    int ver = 0, done = 0, adopting = 0;
++    bool ok = true;
++    if (state == "normal") {
++        maipai_adoption_get(&ver, &done, &adopting);
++        s_adopting = adopting != 0;
++    } else if (state == "unadopted" || state == "unadopted_finish" || state == "waiting_adoption") {
++        lvgl_port_unlock();
++        maipai_setupqr_computer(state == "unadopted_finish");
++        if (!lvgl_port_lock(1000)) return "{\"ok\":false,\"error\":\"display busy\"}";
++        s_forced = true;
++        s_force_wait = state == "waiting_adoption" ? 1 : 0;
++    } else if (state == "adopting") {
++        s_adopting = true;
++        s_forced = true;
++        if (!s_adopt_timer) s_adopt_timer = lv_timer_create(on_adopt_timer, kFrameMs, nullptr);
++        adopt_show();
++        if (step > 0) {
++            s_adopt_step = step;
++            mbui::set_step(s_adopt, step, 0);
++        }
++    } else if (state == "wifi_setup" || state == "wifi_failed") {
++        lvgl_port_unlock();
++        show_wifi("stackchan-TEST", "abcDEF2345", state == "wifi_failed");
++        if (!lvgl_port_lock(1000)) return "{\"ok\":false,\"error\":\"display busy\"}";
++        s_forced = true;
++    } else {
++        ok = false;
++    }
++    lvgl_port_unlock();
++    return ok ? std::string("{\"ok\":true,\"state\":\"") + state + "\"}" : std::string("{\"ok\":false,\"error\":\"state must be normal, unadopted, unadopted_finish, waiting_adoption, adopting, wifi_setup or wifi_failed\"}");
++}
++#endif
++
+ extern "C" void maipai_adoption_register_tools(void)
+ {
++#if CONFIG_MAIPAI_SERIAL_TOOLS
++    McpServer::GetInstance().AddTool("self.bench.setup_state",
++                                     "Bench only: shows one setup screen without an adoption (state: normal, unadopted, unadopted_finish, waiting_adoption, adopting, wifi_setup, wifi_failed; step 0 to 4 for adopting) "
++                                     "and keeps it until state normal. wifi_setup draws a QR for the fake network stackchan-TEST so the bench can decode it. Changes no saved setting.",
++                                     PropertyList({Property("state", kPropertyTypeString, std::string("normal")), Property("step", kPropertyTypeInteger, 0, 0, 4)}),
++                                     [](const PropertyList& properties) -> ReturnValue {
++                                         return bench_setup_state(properties["state"].value<std::string>(), properties["step"].value<int>());
++                                     });
++#endif
+     McpServer::GetInstance().AddTool("self.adoption.finish",
+                                      "The host calls this after the first paired connection (and the face style) worked: the adoption is over and the robot's Setting me up screen goes away. "
+                                      "Returns whether the mark was cleared.",
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -60,4 +60,50 @@ static inline int msq_boot_screen(int valid_app, int adopted, int wifi_ok, int r
+     return msq_screen(adopted, wifi_ok, rec_ver, rec_done, adopting);
+ }
+ 
++/* Is a computer on the USB port? (patch SF155) The input is usb_serial_jtag_is_connected(): ESP-IDF's connection monitor sets it from the USB SOF packets
++ * a data HOST sends every millisecond; a charger or a powered adapter sends none, so it never counts (VBUS alone is never used). The monitor assumes "connected" until it
++ * is sure it is not, so the answer is smoothed here: connected only after the samples stay true for MSQ_USB_ON_MS, disconnected after they stay false for MSQ_USB_OFF_MS
++ * (so a short gap does not flicker the screen and an unplug returns it to "plug me in" within half a second).
++ *   state 0 = NOT on a computer: title Start/Finish setup, caption "Plug me into your computer", the plug animation
++ *   state 1 = on a computer, the dashboard has not started the install: "Waiting for adoption", "Open the dashboard on your computer and press Adopt", a waiting indicator
++ * The install itself needs no marker from the computer: the flash resets the robot into the new app, which has the record and the adopting mark, so the Adopting screen
++ * follows by itself (the robot is in the ROM downloader while the flash runs). */
++#define MSQ_USB_ON_MS 1000
++#define MSQ_USB_OFF_MS 500
++typedef struct {
++    int state;           /* 0 plug me in, 1 waiting for adoption */
++    int last;            /* last sample */
++    unsigned since;      /* ms when the sample last changed */
++} msq_usb_t;
++
++static inline void msq_usb_init(msq_usb_t* u) { u->state = 0; u->last = 0; u->since = 0; }
++
++/* Feeds one sample (1 = the host's SOF is there) at time now_ms (any monotonic ms). Returns the state, which changes only after the debounce time. */
++static inline int msq_usb_sample(msq_usb_t* u, int connected, unsigned now_ms)
++{
++    connected = connected != 0;
++    if (connected != u->last) {
++        u->last = connected;
++        u->since = now_ms;
++    }
++    if (u->state == 0 && connected && (unsigned)(now_ms - u->since) >= MSQ_USB_ON_MS) u->state = 1;
++    if (u->state == 1 && !connected && (unsigned)(now_ms - u->since) >= MSQ_USB_OFF_MS) u->state = 0;
++    return u->state;
++}
++
++/* The words of the waiting screen. lang: 0 en, 1 es, 2 fr, 3 de, 4 pt, 5 it. slot: 0 title, 1 caption. */
++static inline const char* msq_wait_text(int lang, int slot)
++{
++    static const char* const t[6][2] = {
++        {"Waiting for adoption", "Open the dashboard on your computer and press Adopt"},
++        {"Esperando la adopción", "Abre el panel en tu computadora y pulsa Adoptar"},
++        {"En attente d'adoption", "Ouvrez le tableau de bord sur votre ordinateur et appuyez sur Adopter"},
++        {"Warte auf die Einrichtung", "Öffnen Sie das Dashboard auf Ihrem Computer und tippen Sie auf Adoptieren"},
++        {"A aguardar adoção", "Abra o painel no computador e prima Adotar"},
++        {"In attesa di adozione", "Apri la dashboard sul computer e premi Adotta"},
++    };
++    if (lang < 0 || lang > 5 || slot < 0 || slot > 1) return "";
++    return t[lang][slot];
++}
++
+ #endif

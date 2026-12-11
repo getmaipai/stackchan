@@ -1,0 +1,945 @@
+{
+ "id": "doit",
+ "counters": [
+  "score",
+  "act",
+  "limit",
+  "tmp",
+  "cue",
+  "base",
+  "wait",
+  "z"
+ ],
+ "score": "score",
+ "seed": 0,
+ "tap_on_release": true,
+ "title": "title",
+ "description": "hint",
+ "start": "intro",
+ "states": {
+  "intro": {
+   "timer": [
+    2200,
+    2200
+   ]
+  },
+  "wait": {
+   "timer": {
+    "ctr": "wait"
+   }
+  },
+  "show": {
+   "timer": {
+    "ctr": "limit"
+   }
+  },
+  "ok": {
+   "timer": [
+    300,
+    300
+   ]
+  },
+  "over": {
+   "timer": [
+    3200,
+    3200
+   ]
+  }
+ },
+ "regions": [
+  {
+   "name": "big",
+   "x": 20,
+   "y": 28,
+   "w": 280,
+   "h": 196
+  }
+ ],
+ "shapes": [
+  {
+   "type": "fill",
+   "color": "#0e1a2e"
+  },
+  {
+   "type": "fill",
+   "color": "#10263f",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    18
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#0f3a4a",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    19
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#123f2c",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    20
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#3b3b10",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    21
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#4a2a10",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    22
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#4a1414",
+   "states": [
+    "wait"
+   ],
+   "when": [
+    "cue",
+    23
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#1e5fb0",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    18
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#1596a8",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    19
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#1f9d55",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    20
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#b8860b",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    21
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#d9650c",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    22
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#c0262d",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "cue",
+    23
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#0f3d1e",
+   "states": [
+    "ok"
+   ]
+  },
+  {
+   "type": "fill",
+   "color": "#4a1010",
+   "states": [
+    "over"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "title",
+   "x": 160,
+   "y": 96,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "hint",
+   "x": 160,
+   "y": 150,
+   "w": 270,
+   "size": "medium",
+   "color": "#c8c8c8",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "score",
+   "x": 160,
+   "y": 47,
+   "w": 200,
+   "size": "small",
+   "color": "#ffffff",
+   "states": [
+    "wait",
+    "show",
+    "ok"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "wait",
+   "x": 160,
+   "y": 112,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#cfe6ff",
+   "states": [
+    "wait"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "waithint",
+   "x": 160,
+   "y": 158,
+   "w": 270,
+   "size": "medium",
+   "color": "#9fb6d0",
+   "states": [
+    "wait"
+   ]
+  },
+  {
+   "type": "icon",
+   "value": "act",
+   "x": 160,
+   "y": 117,
+   "size": 132,
+   "color": "#ffffff",
+   "flags": [
+    "pop"
+   ],
+   "states": [
+    "show"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_tap",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    0
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_swl",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    1
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_swr",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    2
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_shake",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    3
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_pet",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    4
+   ]
+  },
+  {
+   "type": "text",
+   "text": "c_tilt",
+   "x": 160,
+   "y": 198,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffffff",
+   "states": [
+    "show"
+   ],
+   "when": [
+    "act",
+    5
+   ]
+  },
+  {
+   "type": "text",
+   "text": "nice",
+   "x": 160,
+   "y": 120,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#7CFC8A",
+   "states": [
+    "ok"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "r_early",
+   "x": 160,
+   "y": 76,
+   "w": 280,
+   "size": "large",
+   "color": "#ff9d3c",
+   "states": [
+    "over"
+   ],
+   "when": [
+    "tmp",
+    0
+   ]
+  },
+  {
+   "type": "text",
+   "text": "r_wrong",
+   "x": 160,
+   "y": 76,
+   "w": 280,
+   "size": "large",
+   "color": "#ff9d3c",
+   "states": [
+    "over"
+   ],
+   "when": [
+    "tmp",
+    1
+   ]
+  },
+  {
+   "type": "text",
+   "text": "r_slow",
+   "x": 160,
+   "y": 76,
+   "w": 280,
+   "size": "large",
+   "color": "#ff9d3c",
+   "states": [
+    "over"
+   ],
+   "when": [
+    "tmp",
+    2
+   ]
+  },
+  {
+   "type": "text",
+   "text": "score_big",
+   "x": 160,
+   "y": 140,
+   "w": 280,
+   "size": "xlarge",
+   "color": "#ffe045",
+   "states": [
+    "over"
+   ]
+  }
+ ],
+ "texts": {
+  "title": {
+   "en": "Do It",
+   "es": "Hazlo"
+  },
+  "hint": {
+   "en": "Do the move it shows, a bit faster each time",
+   "es": "Haz el gesto que muestra, mas rapido cada vez"
+  },
+  "score": {
+   "en": "Score %0",
+   "es": "Puntos %0"
+  },
+  "wait": {
+   "en": "Wait...",
+   "es": "Espera..."
+  },
+  "waithint": {
+   "en": "Do not tap yet",
+   "es": "Aun no toques"
+  },
+  "nice": {
+   "en": "Yes!",
+   "es": "Si!"
+  },
+  "r_early": {
+   "en": "Too early!",
+   "es": "Muy pronto!"
+  },
+  "r_wrong": {
+   "en": "Wrong move!",
+   "es": "Movimiento incorrecto!"
+  },
+  "r_slow": {
+   "en": "Too slow!",
+   "es": "Muy lento!"
+  },
+  "score_big": {
+   "en": "Score %0",
+   "es": "Puntos %0"
+  },
+  "c_tap": {
+   "en": "Tap!",
+   "es": "Toca!"
+  },
+  "c_swl": {
+   "en": "Swipe left!",
+   "es": "Desliza izq!"
+  },
+  "c_swr": {
+   "en": "Swipe right!",
+   "es": "Desliza der!"
+  },
+  "c_shake": {
+   "en": "Gentle shake!",
+   "es": "Agita suave!"
+  },
+  "c_pet": {
+   "en": "Pet my head!",
+   "es": "Acaricia!"
+  },
+  "c_tilt": {
+   "en": "Tilt me!",
+   "es": "Inclina!"
+  }
+ },
+ "rules": [
+  {
+   "state": "intro",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "set",
+     "score",
+     0
+    ],
+    [
+     "set",
+     "limit",
+     3000
+    ],
+    [
+     "set",
+     "base",
+     2200
+    ],
+    [
+     "set",
+     "cue",
+     18
+    ],
+    [
+     "set",
+     "tmp",
+     0
+    ]
+   ]
+  },
+  {
+   "state": "intro",
+   "on": "timer",
+   "go": "wait",
+   "do": [
+    [
+     "copy",
+     "wait",
+     "base"
+    ],
+    [
+     "rand",
+     "tmp",
+     700
+    ],
+    [
+     "add_ctr",
+     "wait",
+     "tmp"
+    ]
+   ]
+  },
+  {
+   "state": "intro",
+   "on": "tap",
+   "go": "wait",
+   "do": [
+    [
+     "copy",
+     "wait",
+     "base"
+    ],
+    [
+     "rand",
+     "tmp",
+     700
+    ],
+    [
+     "add_ctr",
+     "wait",
+     "tmp"
+    ]
+   ]
+  },
+  {
+   "state": "wait",
+   "on": "tap",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     0
+    ]
+   ]
+  },
+  {
+   "state": "wait",
+   "on": "timer",
+   "go": "show",
+   "do": [
+    [
+     "rand",
+     "act",
+     6
+    ],
+    [
+     "set",
+     "z",
+     0
+    ],
+    [
+     "sync",
+     "z"
+    ],
+    [
+     "tone_ctr",
+     "cue"
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "tap",
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "swipe_l",
+   "if": [
+    "ctr_eq",
+    "act",
+    1
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "swipe_l",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "swipe_r",
+   "if": [
+    "ctr_eq",
+    "act",
+    2
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "swipe_r",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "shake",
+   "if": [
+    "ctr_eq",
+    "act",
+    3
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "shake",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "pet",
+   "if": [
+    "ctr_eq",
+    "act",
+    4
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "pet",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "tilt_l",
+   "if": [
+    "ctr_eq",
+    "act",
+    5
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "tilt_l",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "tilt_r",
+   "if": [
+    "ctr_eq",
+    "act",
+    5
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "tilt_r",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "tilt_f",
+   "if": [
+    "ctr_eq",
+    "act",
+    5
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "tilt_f",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "tilt_b",
+   "if": [
+    "ctr_eq",
+    "act",
+    5
+   ],
+   "go": "ok"
+  },
+  {
+   "state": "show",
+   "on": "tilt_b",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     1
+    ]
+   ]
+  },
+  {
+   "state": "show",
+   "on": "timer",
+   "go": "over",
+   "do": [
+    [
+     "set",
+     "tmp",
+     2
+    ]
+   ]
+  },
+  {
+   "state": "ok",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "add",
+     "score",
+     1
+    ],
+    [
+     "copy",
+     "tmp",
+     "limit"
+    ],
+    [
+     "div",
+     "tmp",
+     7
+    ],
+    [
+     "sub_ctr",
+     "limit",
+     "tmp"
+    ],
+    [
+     "floor",
+     "limit",
+     650
+    ],
+    [
+     "copy",
+     "tmp",
+     "base"
+    ],
+    [
+     "div",
+     "tmp",
+     10
+    ],
+    [
+     "sub_ctr",
+     "base",
+     "tmp"
+    ],
+    [
+     "floor",
+     "base",
+     600
+    ],
+    [
+     "copy",
+     "cue",
+     "score"
+    ],
+    [
+     "ceil",
+     "cue",
+     5
+    ],
+    [
+     "add",
+     "cue",
+     18
+    ],
+    [
+     "tone",
+     "good"
+    ]
+   ]
+  },
+  {
+   "state": "ok",
+   "on": "timer",
+   "go": "wait",
+   "do": [
+    [
+     "copy",
+     "wait",
+     "base"
+    ],
+    [
+     "rand",
+     "tmp",
+     700
+    ],
+    [
+     "add_ctr",
+     "wait",
+     "tmp"
+    ]
+   ]
+  },
+  {
+   "state": "over",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "tone",
+     "bad"
+    ],
+    [
+     "save"
+    ]
+   ]
+  },
+  {
+   "state": "over",
+   "on": "timer",
+   "go": "end"
+  },
+  {
+   "state": "over",
+   "on": "tap",
+   "go": "end"
+  }
+ ]
+}

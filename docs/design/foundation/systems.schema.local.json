@@ -1,0 +1,8 @@
+{
+  "id": "maipai.systems/1",
+  "note": "Small local stand-in for the vendored maipai.systems/1 schema. scripts/gen-systems.py reads it until the vendored snapshot lands; then point SCHEMA at that file.",
+  "top_required": ["schema", "bodies", "layers", "systems"],
+  "system_required": ["id", "title", "layer", "owner", "parts"],
+  "component_required": ["id", "type", "title", "status"],
+  "component_types": ["driver", "service", "behavior", "adapter", "asset"]
+}

@@ -1,0 +1,282 @@
+# Intent: The top row stays readable on any face background (owner, 2026-12-01). The icons (hearing, speaking, face, camera, brain), the amber crosses of the off icons, the Wi-Fi and battery glyphs and the status dot were drawn in fixed colors, white at 28 percent when idle, which is right on a black face but vanished on grey and was invisible on yellow or white. The icons now read the face background (the screen color) and ink themselves for it through mhs_ink in maipai_hearspeak_core.h: a black or deep face keeps today's look exactly; on a lighter face the smallest change that reaches a contrast of 3 is used (more opacity first, then a darker color, then a lighter one), so the idle icons turn dark and solid, the active colors (pink, yellow, green, cyan) darken where they would wash out, and the healthy dot loses its dimming. While a message row is up the ink is chosen for the row's dark panel. A new face color repaints the icons and the dot on the next tick.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc and maipai_hearspeak_core.h (HS02, HS04, HS06)
+# Check after a flash: set the face background to black, grey, yellow and white in turn; on black the row looks as before; on the others the idle icons and the dot are dark and clear, an active icon (listen) is a deeper version of its color and still distinct from idle, and the amber cross of an off icon shows.
+
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+index 3e5d6c4..207a2f6 100644
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -263,6 +263,54 @@ static inline int mhs_health_bits(int bits, uint32_t until, uint32_t now)
+     return (int32_t)(now - until) < 0 ? (bits & (MHS_STT_DOWN | MHS_TTS_DOWN)) : 0;
+ }
+ 
++/* Patch HS10: ink that stays visible on any face background (owner, 2026-12-01). The icons and the dot are drawn white at low opacity, which is right on a
++ * black face and unreadable on grey, yellow or white. mhs_ink keeps a color and opacity that already show (a black or deep face is left exactly as it is),
++ * and otherwise takes the smallest change that reaches the contrast target: more opacity first, then a darker color, then a lighter one. Integer only. */
++#define MHS_DARK_BG_LUM 4000   /* a background below this (about a gray of 63) counts as dark: the old look stays */
++#define MHS_RATIO_DARK10 15    /* contrast target times 10 on a dark background (white at 28 percent over black is 2.3) */
++#define MHS_RATIO_LIGHT10 30   /* contrast target times 10 on any other background (WCAG's 3 for graphics) */
++static inline uint32_t mhs_lum(uint32_t rgb) /* 0 to 65025: relative luminance with a gamma of 2 */
++{
++    const uint32_t r = (rgb >> 16) & 0xFFu, g = (rgb >> 8) & 0xFFu, b = rgb & 0xFFu;
++    return (r * r * 2126u + g * g * 7152u + b * b * 722u) / 10000u;
++}
++static inline int mhs_ratio_ok(uint32_t a, uint32_t b, int ratio10) /* contrast of colors a and b is at least ratio10 / 10 */
++{
++    const uint32_t la = mhs_lum(a) + 3251u, lb = mhs_lum(b) + 3251u;
++    const uint32_t hi = la > lb ? la : lb, lo = la > lb ? lb : la;
++    return hi * 10u >= (uint32_t)ratio10 * lo;
++}
++static inline uint32_t mhs_mix(uint32_t from, uint32_t to, int n, int d) /* n/d of the way from one color to the other */
++{
++    uint32_t out = 0;
++    for (int sh = 16; sh >= 0; sh -= 8) {
++        const int a = (int)((from >> sh) & 0xFFu), c = (int)((to >> sh) & 0xFFu);
++        out |= (uint32_t)(a + (c - a) * n / d) << sh;
++    }
++    return out;
++}
++static inline uint32_t mhs_blend(uint32_t fg, uint32_t bg, int opa) { return mhs_mix(bg, fg, opa, 255); } /* what shows when fg is drawn at opa over bg */
++static inline uint32_t mhs_ink(uint32_t rgb, int opa, uint32_t bg, int* out_opa)
++{
++    const int t10 = mhs_lum(bg) < MHS_DARK_BG_LUM ? MHS_RATIO_DARK10 : MHS_RATIO_LIGHT10;
++    for (int dir = 0; dir < 2; dir++) {          /* dark first (the wide range on a light face), then lighter */
++        for (int n = 0; n <= 8; n++) {
++            if (n == 0 && dir == 1) continue;
++            const uint32_t c = n == 0 ? rgb : mhs_mix(rgb, dir == 0 ? 0x000000u : 0xFFFFFFu, n, 8);
++            for (int o = opa; ; o += 16) {
++                if (o > 255) o = 255;
++                if (mhs_ratio_ok(mhs_blend(c, bg, o), bg, t10)) {
++                    *out_opa = o;
++                    return c;
++                }
++                if (o == 255) break;
++            }
++        }
++    }
++    *out_opa = 255;  /* nothing reached it: the end of the range with the better contrast, at full strength */
++    return mhs_lum(bg) > 20000u ? 0x000000u : 0xFFFFFFu;
++}
++
+ /* The moving waves of the speaking icon: 0 no wave, 1 the near wave, 2 both, then back (one step per MHS_WAVE_STEP_MS). */
+ #define MHS_WAVE_STEP_MS 220u
+ static inline int mhs_wave_phase(uint32_t now) { return (int)((now / MHS_WAVE_STEP_MS) % 3u); }
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+index 4a0088e..33355d4 100644
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -85,6 +85,8 @@ uint32_t s_poll_ms = 0;
+ uint32_t s_drawn_rev = 0xFFFFFFFFu;
+ uint32_t s_drawn_strip = 0xFFFFFFFFu;
+ uint32_t s_drawn_fg = 0xFFFFFFFFu;
++uint32_t s_drawn_bg = 0xFFFFFFFFu;  // patch HS10: the background the icons were last inked for
++uint32_t s_net_bg = 0xFFFFFFFFu;
+ int s_fit = MB_FIT_ONE;
+ int s_overflow = 0;
+ int s_opa = 0;
+@@ -107,6 +109,34 @@ lv_color_t fg_color()
+     return lum < 90 ? lv_color_white() : c;  // a dark face color would vanish on the dark row
+ }
+ 
++// Patch HS10: what the top row sits on. A message row is a dark panel; otherwise the icons sit straight on the face background (the screen's own color).
++lv_color_t ink_bg()
++{
++    if (s_row != nullptr && s_opa >= 128) return lv_color_make(0x0E, 0x10, 0x16);
++    lv_obj_t* scr = lv_screen_active();
++    return scr != nullptr ? lv_obj_get_style_bg_color(scr, LV_PART_MAIN) : lv_color_black();
++}
++
++// Patch HS10: a color and opacity that show on the current background (maipai_hearspeak_core.h mhs_ink): black faces keep today's look, grey, yellow and white faces get a stronger or darker ink.
++void hs_ink(uint32_t rgb, int opa, lv_color_t* c, lv_opa_t* o)
++{
++    const lv_color_t bg = ink_bg();
++    int oo = opa;
++    const uint32_t out = mhs_ink(rgb, opa, ((uint32_t)bg.red << 16) | ((uint32_t)bg.green << 8) | bg.blue, &oo);
++    *c = lv_color_make((out >> 16) & 0xFF, (out >> 8) & 0xFF, out & 0xFF);
++    *o = (lv_opa_t)oo;
++}
++
++// Patch HS10: the strip glyphs (battery, Wi-Fi, camera) take the face color, moved if it does not show on the background.
++lv_color_t strip_fg()
++{
++    lv_color_t raw = s_fg != nullptr ? s_fg() : lv_color_white();
++    lv_color_t c;
++    lv_opa_t o;
++    hs_ink(((uint32_t)raw.red << 16) | ((uint32_t)raw.green << 8) | raw.blue, 255, &c, &o);
++    return c;
++}
++
+ uint32_t pack(lv_color_t c) { return ((uint32_t)c.red << 16) | ((uint32_t)c.green << 8) | c.blue; }
+ 
+ uint32_t now_ms() { return lv_tick_get(); }
+@@ -365,8 +395,10 @@ void paint_dot(bool covered)
+     if (s_dot == nullptr) {
+         s_dot = box(lv_layer_top(), 6, MB_ROW_Y + (MB_ROW_H - 6) / 2, 6, 6, LV_RADIUS_CIRCLE);
+     }
+-    const uint32_t c = mhs_dot_color(s_dot_state);
+-    hfill(s_dot, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), (lv_opa_t)mhs_dot_opa(s_dot_state));
++    lv_color_t dc;
++    lv_opa_t dopa;
++    hs_ink(mhs_dot_color(s_dot_state), mhs_dot_opa(s_dot_state), &dc, &dopa);  // patch HS10: no dimness where the dimmed dot would not show
++    hfill(s_dot, dc, dopa);
+     if (covered && s_dot_state == MHS_DOT_GREEN) lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);  // a page's own top-left buttons win over a healthy dot, never over trouble
+     else lv_obj_remove_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
+ }
+@@ -380,7 +412,10 @@ void paint_ring(int net)
+     }
+     if (s_ring == nullptr) s_ring = box(lv_layer_top(), 4, MB_ROW_Y + (MB_ROW_H - 10) / 2, 10, 10, LV_RADIUS_CIRCLE);
+     const uint32_t c = net == MHS_NET_DOT ? mhs_dot_color(s_dot_state) : (net == MHS_NET_CONNECTING ? mhs_dot_color(MHS_DOT_ORANGE) : mhs_dot_color(MHS_DOT_RED));
+-    hout(s_ring, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), 1, net == MHS_NET_DOT ? (lv_opa_t)mhs_dot_opa(s_dot_state) : LV_OPA_COVER);
++    lv_color_t rc;
++    lv_opa_t ropa;
++    hs_ink(c, net == MHS_NET_DOT ? mhs_dot_opa(s_dot_state) : 255, &rc, &ropa);  // patch HS10
++    hout(s_ring, rc, 1, ropa);
+     lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
+ }
+ 
+@@ -402,8 +437,11 @@ void paint_net(int net, bool covered)
+     const int bars = connecting ? mhs_net_bars(now_ms()) : 3;
+     s_net_bars_drawn = bars;
+     const uint32_t c = connecting ? mhs_dot_color(MHS_DOT_ORANGE) : MHS_COLOR_OFF;
++    lv_color_t nwc;
++    lv_opa_t nwo;
++    hs_ink(c, 255, &nwc, &nwo);  // patch HS10
+     for (int k = 0; k < 3; k++) {
+-        hfill(s_nw_bars[k], lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), LV_OPA_COVER);
++        hfill(s_nw_bars[k], nwc, nwo);
+         if (k < bars) lv_obj_remove_flag(s_nw_bars[k], LV_OBJ_FLAG_HIDDEN);
+         else lv_obj_add_flag(s_nw_bars[k], LV_OBJ_FLAG_HIDDEN);
+     }
+@@ -415,8 +453,18 @@ void paint_net(int net, bool covered)
+ // Patch HS02: one icon's color for one state, from the pure rules.
+ lv_color_t hs_col(int icon, int state)
+ {
+-    const uint32_t c = mhs_color(icon, state);
+-    return lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
++    lv_color_t c;
++    lv_opa_t o;
++    hs_ink(mhs_color(icon, state), mhs_opa(state), &c, &o);  // patch HS10: inked for the background
++    return c;
++}
++
++lv_opa_t hs_opa(int icon, int state)  // patch HS10: the opacity that goes with hs_col
++{
++    lv_color_t c;
++    lv_opa_t o;
++    hs_ink(mhs_color(icon, state), mhs_opa(state), &c, &o);
++    return o;
+ }
+ 
+ // Patch HS01: the waves of the speaking icon follow the clock while it speaks (0 none, 1 near wave, 2 both); other states show a fixed picture.
+@@ -427,8 +475,8 @@ void paint_waves(lv_color_t fg)
+     const int phase = active ? mhs_wave_phase(now_ms()) : 0;
+     s_wave_drawn = phase;
+     const lv_color_t c = hs_col(MHS_ICON_SPEAK, s_hs_speak);
+-    hfill(s_spk_w1, c, (lv_opa_t)mhs_opa(s_hs_speak));
+-    hfill(s_spk_w2, c, (lv_opa_t)mhs_opa(s_hs_speak));
++    hfill(s_spk_w1, c, hs_opa(MHS_ICON_SPEAK, s_hs_speak));
++    hfill(s_spk_w2, c, hs_opa(MHS_ICON_SPEAK, s_hs_speak));
+     if (active && phase >= 1) lv_obj_remove_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
+     else lv_obj_add_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
+     if (active && phase >= 2) lv_obj_remove_flag(s_spk_w2, LV_OBJ_FLAG_HIDDEN);
+@@ -443,9 +491,18 @@ void paint_hear_speak(lv_color_t fg)
+     (void)fg;
+     const int phase = mhs_wave_phase(now_ms());
+     s_wave_drawn = phase;
++    {   // patch HS10: the amber cross of an off icon is inked for the background too
++        lv_color_t xc;
++        lv_opa_t xo;
++        hs_ink(MHS_COLOR_CROSS, 255, &xc, &xo);
++        lv_obj_t* crosses[] = {s_hear_slash, s_spk_slash, s_face_slash, s_br_slash, s_cam_slash};
++        for (lv_obj_t* x : crosses) {
++            if (x != nullptr) lv_obj_set_style_line_color(x, xc, 0);
++        }
++    }
+     if (s_hear_cap != nullptr) {
+         const lv_color_t c = hs_col(MHS_ICON_HEAR, s_hs_hear);
+-        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_hear);
++        const lv_opa_t o = hs_opa(MHS_ICON_HEAR, s_hs_hear);
+         if (s_hs_hear == MHS_ACTIVE) hfill(s_hear_cap, c, o);
+         else hout(s_hear_cap, c, 2, o);
+         hout(s_hear_cradle, c, 2, o);
+@@ -465,15 +522,15 @@ void paint_hear_speak(lv_color_t fg)
+     }
+     if (s_spk_body != nullptr) {
+         const lv_color_t c = hs_col(MHS_ICON_SPEAK, s_hs_speak);
+-        hfill(s_spk_body, c, (lv_opa_t)mhs_opa(s_hs_speak));
+-        hfill(s_spk_cone, c, (lv_opa_t)mhs_opa(s_hs_speak));
++        hfill(s_spk_body, c, hs_opa(MHS_ICON_SPEAK, s_hs_speak));
++        hfill(s_spk_cone, c, hs_opa(MHS_ICON_SPEAK, s_hs_speak));
+         paint_waves(fg);
+         if (s_hs_speak == MHS_OFF) lv_obj_remove_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
+         else lv_obj_add_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
+     }
+     if (s_face_head != nullptr) {  // a head outline, two eyes and a smile; the outline pulses while a face is seen
+         const lv_color_t c = hs_col(MHS_ICON_FACE, s_hs_face);
+-        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_face);
++        const lv_opa_t o = hs_opa(MHS_ICON_FACE, s_hs_face);
+         hout(s_face_head, c, 2, s_hs_face == MHS_ACTIVE && phase == 0 ? LV_OPA_50 : o);
+         hfill(s_face_eye_a, c, o);
+         hfill(s_face_eye_b, c, o);
+@@ -486,8 +543,9 @@ void paint_hear_speak(lv_color_t fg)
+     }
+     if (s_br_l != nullptr) {  // patch HS05: the brain
+         const uint32_t bc = s_hs_brain == MHS_OFF ? MHS_COLOR_OFF : (s_hs_brain == MHS_ACTIVE ? mhs_brain_color(s_br_sub) : MHS_COLOR_IDLE);
+-        const lv_color_t c = lv_color_make((bc >> 16) & 0xFF, (bc >> 8) & 0xFF, bc & 0xFF);
+-        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_brain);
++        lv_color_t c;
++        lv_opa_t o;
++        hs_ink(bc, mhs_opa(s_hs_brain), &c, &o);  // patch HS10
+         const bool think = s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_THINKING;
+         hout(s_br_l, c, 2, think && phase == 0 ? LV_OPA_50 : o);  // thinking: a soft pulse
+         hout(s_br_r, c, 2, think && phase == 0 ? LV_OPA_50 : o);
+@@ -507,7 +565,7 @@ void paint_hear_speak(lv_color_t fg)
+     }
+     if (s_cam_a != nullptr) {  // patch HS03: outline while idle; the body filled while the camera is used; the lens ring flashes white for MHS_FLASH_MS at a photo
+         const lv_color_t c = hs_col(MHS_ICON_CAMERA, s_hs_cam);
+-        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_cam);
++        const lv_opa_t o = hs_opa(MHS_ICON_CAMERA, s_hs_cam);
+         const bool act = s_hs_cam == MHS_ACTIVE;
+         const lv_color_t dark = lv_color_make(20, 24, 30);
+         if (act) hfill(s_cam_a, c, o);
+@@ -663,10 +721,11 @@ void render()
+             }
+         }
+     }
+-    paint_strip(fg);
++    paint_strip(strip_fg());  // patch HS10: the strip is inked for what it sits on
+     s_drawn_rev = s_b->rev;
+     s_drawn_strip = mb_strip_visible(s_b);
+     s_drawn_fg = pack(fg);
++    s_drawn_bg = pack(ink_bg());
+ }
+ 
+ void apply_opacity()
+@@ -805,13 +864,14 @@ void tick(lv_timer_t*)
+         const int dot = s_dot_hand >= 0 ? s_dot_hand : mhs_dot_step(&s_dot_logic, mhs_dot_raw(s_link_look, s_health_bits), now);
+         const int net = s_net_hand >= 0 ? s_net_hand : mhs_net_step(&s_net_logic, s_wifi_up, now);
+         const bool cov = hs_on == 0;
+-        const bool moving = net == MHS_NET_CONNECTING && mhs_net_bars(now) != s_net_bars_drawn;
++        const bool moving = (net == MHS_NET_CONNECTING && mhs_net_bars(now) != s_net_bars_drawn) || s_net_bg != pack(ink_bg());  // patch HS10: also when the face background changed
+         const int ring = (s_ring_hand >= 0 ? s_ring_hand : s_ring_src) && !(s_row != nullptr && s_opa > 0);  // the ring steps aside while a message is up
+         if (dot != s_dot_state || ring != s_ring_on || net != s_net_state || cov != s_dot_covered || moving || (net == MHS_NET_DOT && s_dot == nullptr)) {
+             s_dot_state = dot;
+             s_net_state = net;
+             s_ring_on = ring;
+             s_dot_covered = cov;
++            s_net_bg = pack(ink_bg());
+             paint_net(net, cov);
+         }
+     }
+@@ -829,8 +889,8 @@ void tick(lv_timer_t*)
+     } else if (!need_row && now - s_idle_since >= 2000u) {  // nothing to show for 2 s: give the row's objects back
+         teardown_row();
+     }
+-    if (s_drawn_rev != s_b->rev || s_drawn_strip != strip || s_drawn_fg != pack(fg)) render();
+-    else if ((s_hs_speak == MHS_ACTIVE || s_hs_hear == MHS_ACTIVE || s_hs_face == MHS_ACTIVE || (s_hs_brain == MHS_ACTIVE && s_br_sub != 0) || (s_batt_fill != nullptr && s_batt_level >= 0 && s_batt_level < 10)) && mhs_wave_phase(now) != s_wave_drawn) paint_hear_speak(fg);  // patch HS01, HS02: the waves, marks and pulse move with the clock, nothing else is redrawn
++    if (s_drawn_rev != s_b->rev || s_drawn_strip != strip || s_drawn_fg != pack(fg) || s_drawn_bg != pack(ink_bg())) render();  // patch HS10: a new face background repaints the icons
++    else if ((s_hs_speak == MHS_ACTIVE || s_hs_hear == MHS_ACTIVE || s_hs_face == MHS_ACTIVE || (s_hs_brain == MHS_ACTIVE && s_br_sub != 0) || (s_batt_fill != nullptr && s_batt_level >= 0 && s_batt_level < 10)) && mhs_wave_phase(now) != s_wave_drawn) paint_hear_speak(strip_fg());  // patch HS01, HS02: the waves, marks and pulse move with the clock, nothing else is redrawn
+     const int opa = mb_fade_step(s_opa, kind != 0, dt == 0 ? 33 : dt);
+     if (opa != s_opa) {
+         s_opa = opa;

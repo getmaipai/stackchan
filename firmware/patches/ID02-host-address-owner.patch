@@ -1,0 +1,77 @@
+# Intent: Identity and pairing (component ident.pairing) also owns the saved host address: the write of a found host address moves from the host discovery file into maipai_ident_host.cc. Same flash layout (namespace websocket, url, url_found), so a unit that found its host keeps it. The stock client still writes its own token.
+# Placement: unit (the robot's identity layer; trust safety)
+# Upstream: none (new files, one function body in maipai_hostfind.cc)
+# Check after a flash: a unit with no typed address still finds the host and saves it; one with a saved address keeps it; host test test_ident_pairing_owner.py.
+diff --git a/firmware/main/hal/maipai_hostfind.cc b/firmware/main/hal/maipai_hostfind.cc
+index 1248ec9..ade6785 100644
+--- a/firmware/main/hal/maipai_hostfind.cc
++++ b/firmware/main/hal/maipai_hostfind.cc
+@@ -9,6 +9,7 @@
+ #include "maipai_hostfind.h"
+ extern "C" void maipai_setup_state_set(int state, int code, const char* detail);  // patch SF141: the first-boot state (portal/maipai_setupstate_core.h)
+ #include "maipai_hostfind_core.h"
++#include "maipai_ident_host.h"
+ #include "maipai_banner.h"
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
+@@ -57,15 +58,7 @@ bool spanish()
+ 
+ void save(const char* url)
+ {
+-    nvs_handle_t h;
+-    if (nvs_open("websocket", NVS_READWRITE, &h) != ESP_OK) {
+-        ESP_LOGW(TAG, "could not save the host address");
+-        return;
+-    }
+-    nvs_set_str(h, "url", url);
+-    nvs_set_u8(h, "url_found", 1);
+-    nvs_commit(h);
+-    nvs_close(h);
++    maipai_ident_host_save_found(url);  // the saved host address belongs to Identity and pairing
+ }
+ 
+ uint32_t my_ip()
+diff --git a/firmware/main/hal/maipai_ident_host.cc b/firmware/main/hal/maipai_ident_host.cc
+new file mode 100644
+index 0000000..bb9acec
+--- /dev/null
++++ b/firmware/main/hal/maipai_ident_host.cc
+@@ -0,0 +1,22 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Identity and pairing (component ident.pairing): the saved host address. Moved here from maipai_hostfind.cc with the same flash layout
++ * (namespace websocket, key url, key url_found = 1), so a unit that already found its host keeps it.
++ */
++#include "maipai_ident_host.h"
++#include <esp_log.h>
++#include <nvs.h>
++
++void maipai_ident_host_save_found(const char* url)
++{
++    nvs_handle_t h;
++    if (nvs_open("websocket", NVS_READWRITE, &h) != ESP_OK) {
++        ESP_LOGW("MAIPAI-IDENT", "could not save the host address");
++        return;
++    }
++    nvs_set_str(h, "url", url);
++    nvs_set_u8(h, "url_found", 1);
++    nvs_commit(h);
++    nvs_close(h);
++}
+diff --git a/firmware/main/hal/maipai_ident_host.h b/firmware/main/hal/maipai_ident_host.h
+new file mode 100644
+index 0000000..7baaab8
+--- /dev/null
++++ b/firmware/main/hal/maipai_ident_host.h
+@@ -0,0 +1,10 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Identity and pairing (component ident.pairing): the saved host address. The address is a plain flash string (namespace websocket, key url);
++ * this file is the only code in main/hal that writes it. The stock websocket client still writes its own token in the same namespace.
++ */
++#pragma once
++
++// Saves a host address found on the home network, with the mark that it was found and not typed (a typed address always wins).
++void maipai_ident_host_save_found(const char* url);

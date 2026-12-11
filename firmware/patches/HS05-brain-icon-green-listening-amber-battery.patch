@@ -1,0 +1,305 @@
+# Intent: (1) A brain icon at the right end of the top row (owner, 2026-11-25): dim white while the AI is idle, a pulsing white brain while it thinks (the ring's thinking white), a violet brain with an orbiting dot while it gets data (a tool call, memory or web fetch), a crossed-out brain when the AI cannot be reached (the unit's own link down also counts). The host says which with self.brain.state {state: idle|thinking|data|down, check} on change; the unit keeps a report 30 s and then assumes idle, so a host that went away cannot leave it lit. (2) One listening color: the unit's listening light default is now green (the ring's live-microphone color, the same as the microphone icon); existing saved colors are kept. A green would rotate to red in the old thinking rule, so thinking is now the ring's white, and speaking is the ring's cyan, as the speaker icon. (3) The low-battery glyph is amber (the ring's one amber), no longer red; a critical level (under 10 percent) pulses.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc, maipai_banner.h, maipai_banner_core.h (N01, HS01 to HS03), maipai_hearspeak_core.h and maipai_hearspeak.cc (HS01, HS02), maipai_listen_core.h (TB01), maipai_prefs_core.h (UI04)
+# Check after a flash: the top row ends with a dim white brain. Ask something that makes it think: the brain pulses white until the answer starts. self.brain.state {"state":"data"}: a violet brain with a dot that orbits; {"state":"down"}: the brain is crossed out; {"state":"idle"} clears it; with no repeat it clears itself after 30 s. A new unit (or after clearing the saved listening color) listens with a green ring, thinks with a white pulse and speaks with a cyan glow. A low battery shows an amber level (pulsing under 10 percent), never red. Largest free internal block stays at or above 24576 bytes.
+# Kconfig: none (under CONFIG_MAIPAI_BANNER_ROW)
+
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -45,6 +45,8 @@ lv_obj_t* s_wifi_slash = nullptr;
+ // Patch HS01: the hearing and speaking glyphs. Shapes are boxes only (no image, no font); the colors are the face's own, never red.
+ lv_obj_t *s_hear_cap = nullptr, *s_hear_cradle = nullptr, *s_hear_stem = nullptr, *s_hear_dot_a = nullptr, *s_hear_dot_b = nullptr, *s_hear_slash = nullptr;
+ lv_obj_t *s_spk_body = nullptr, *s_spk_cone = nullptr, *s_spk_w1 = nullptr, *s_spk_w2 = nullptr, *s_spk_slash = nullptr;
++lv_obj_t *s_br_l = nullptr, *s_br_r = nullptr, *s_br_dot = nullptr, *s_br_slash = nullptr;  // patch HS05: the brain icon
++int s_hs_brain = MHS_IDLE, s_br_sub = 0, s_br_hand = -1;
+ lv_obj_t *s_face_slash = nullptr, *s_cam_slash = nullptr;  // patch HS02: the amber crosses of the face and camera icons
+ int s_hs_hear = MHS_IDLE, s_hs_speak = MHS_IDLE, s_hs_face = MHS_IDLE, s_hs_cam = MHS_IDLE, s_wave_drawn = -1;
+ lv_obj_t* s_dot = nullptr;  // patch HS02: the connection dot, upper left, on the top layer
+@@ -264,6 +266,13 @@ void build_glyph(int i)
+             s_hear_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);
+             break;
+         }
++        case MB_FLAG_BRAIN: {  // patch HS05: a brain: two lobes side by side with a dot that orbits while it gets data; crossed out when the AI cannot be reached
++            s_br_l = box(s_glyph[i], 1, 3, 10, 13, 5);
++            s_br_r = box(s_glyph[i], 9, 3, 10, 13, 5);
++            s_br_dot = box(s_glyph[i], 8, 0, 3, 3, LV_RADIUS_CIRCLE);
++            s_br_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);
++            break;
++        }
+         case MB_FLAG_SPEAK: {  // patch HS01: a speaker (box and cone); two waves that move while speaking; crossed out when it cannot speak
+             s_spk_body = box(s_glyph[i], 1, 5, 4, 7, 1);
+             s_spk_cone = box(s_glyph[i], 5, 2, 5, 13, 2);
+@@ -286,6 +295,7 @@ void delete_glyph(int i)
+     if (i == MB_FLAG_FACE) s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = s_face_slash = nullptr;
+     if (i == MB_FLAG_BATTERY) s_batt_fill = s_batt_nub = nullptr;
+     if (i == MB_FLAG_HEAR) s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;
++    if (i == MB_FLAG_BRAIN) s_br_l = s_br_r = s_br_dot = s_br_slash = nullptr;
+     if (i == MB_FLAG_SPEAK) s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     if (i == MB_FLAG_WIFI) {
+         for (auto& w : s_wifi_bars) w = nullptr;
+@@ -301,7 +311,7 @@ void paint_strip(lv_color_t fg)
+         outline(lv_obj_get_parent(s_batt_fill), fg, 2);
+         fill(s_batt_nub, fg);
+         const bool low = s_batt_level >= 0 && s_batt_level < 20;
+-        fill(s_batt_fill, low ? lv_color_make(255, 90, 80) : fg);
++        fill(s_batt_fill, low ? lv_color_make(0xFF, 0x73, 0x00) : fg);  // patch HS05: amber (the ring's one amber), no longer red; a critical level also pulses (paint_hear_speak)
+         int w = s_batt_level < 0 ? 4 : (s_batt_level * 11) / 100;
+         if (w < 2) w = 2;
+         lv_obj_set_size(s_batt_fill, w, 5);
+@@ -460,6 +470,27 @@ void paint_hear_speak(lv_color_t fg)
+         if (s_hs_face == MHS_OFF) lv_obj_remove_flag(s_face_slash, LV_OBJ_FLAG_HIDDEN);
+         else lv_obj_add_flag(s_face_slash, LV_OBJ_FLAG_HIDDEN);
+     }
++    if (s_batt_fill != nullptr && s_batt_level >= 0 && s_batt_level < 10) {  // patch HS05: a critical battery pulses amber
++        lv_obj_set_style_bg_opa(s_batt_fill, phase == 0 ? LV_OPA_40 : LV_OPA_COVER, 0);
++    }
++    if (s_br_l != nullptr) {  // patch HS05: the brain
++        const uint32_t bc = s_hs_brain == MHS_OFF ? MHS_COLOR_OFF : (s_hs_brain == MHS_ACTIVE ? mhs_brain_color(s_br_sub) : MHS_COLOR_IDLE);
++        const lv_color_t c = lv_color_make((bc >> 16) & 0xFF, (bc >> 8) & 0xFF, bc & 0xFF);
++        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_brain);
++        const bool think = s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_THINKING;
++        hout(s_br_l, c, 2, think && phase == 0 ? LV_OPA_50 : o);  // thinking: a soft pulse
++        hout(s_br_r, c, 2, think && phase == 0 ? LV_OPA_50 : o);
++        if (s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_DATA) {  // getting data: a dot that orbits the top of the brain
++            static const int8_t kx[3] = {2, 8, 15};
++            lv_obj_set_pos(s_br_dot, kx[phase % 3], phase % 3 == 1 ? 0 : 1);
++            hfill(s_br_dot, c, LV_OPA_COVER);
++            lv_obj_remove_flag(s_br_dot, LV_OBJ_FLAG_HIDDEN);
++        } else {
++            lv_obj_add_flag(s_br_dot, LV_OBJ_FLAG_HIDDEN);
++        }
++        if (s_hs_brain == MHS_OFF) lv_obj_remove_flag(s_br_slash, LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_br_slash, LV_OBJ_FLAG_HIDDEN);
++    }
+     if (s_cam_a != nullptr) {  // patch HS03: outline while idle; the body filled while the camera is used; the lens ring flashes white for MHS_FLASH_MS at a photo
+         const lv_color_t c = hs_col(MHS_ICON_CAMERA, s_hs_cam);
+         const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_cam);
+@@ -521,6 +552,7 @@ void teardown_strip()
+     s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = s_face_slash = nullptr;  // patch NX05: the face glyph's objects went with the strip
+     s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;  // patch HS01
+     s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
++    s_br_l = s_br_r = s_br_dot = s_br_slash = nullptr;
+     for (auto& w : s_wifi_bars) w = nullptr;
+ }
+ 
+@@ -712,11 +744,22 @@ void tick(lv_timer_t*)
+     mb_flag(s_b, MB_FLAG_CAMERA, hs_on || s_hs_cam == MHS_ACTIVE, now, 0);  // a camera in use is never hidden
+     mb_flag(s_b, MB_FLAG_HEAR, hs_on, now, 0);
+     mb_flag(s_b, MB_FLAG_SPEAK, hs_on, now, 0);
++    mb_flag(s_b, MB_FLAG_BRAIN, hs_on, now, 0);
+     const int fl = mhs_recent(s_cam_flash_at.load(), now, MHS_FLASH_MS);  // patch HS03: the shutter flash, one brighten of the lens ring
+     if (fl != s_cam_flash) {
+         s_cam_flash = fl;
+         s_b->rev++;
+     }
++    if (s_br_hand >= 0) {  // patch HS05: the bench sets the brain by hand
++        mhs_in_t bi = {};
++        bi.brain = s_br_hand;
++        const int hb = mhs_brain(&bi);
++        if (hb != s_hs_brain || s_br_hand != s_br_sub) {
++            s_hs_brain = hb;
++            s_br_sub = s_br_hand;
++            s_b->rev++;
++        }
++    }
+     if (s_hs_src != nullptr) {
+         mhs_in_t in = {};
+         in.volume = -1;
+@@ -728,6 +771,13 @@ void tick(lv_timer_t*)
+         in.face_recent = mhs_recent(s_face_at.load(), now, MHS_FACE_HOLD_MS);
+         in.camera_use = mhs_recent(s_cam_at.load(), now, MHS_CAM_HOLD_MS);
+         const int h = mhs_hear(&in), sp = mhs_speak(&in), fa = mhs_face(&in), ca = mhs_camera(&in);
++        if (s_br_hand >= 0) in.brain = s_br_hand;
++        const int br = mhs_brain(&in);
++        if (br != s_hs_brain || in.brain != s_br_sub) {
++            s_hs_brain = br;
++            s_br_sub = in.brain;
++            s_b->rev++;
++        }
+         if (h != s_hs_hear || sp != s_hs_speak || fa != s_hs_face || ca != s_hs_cam) {
+             s_hs_hear = h;
+             s_hs_speak = sp;
+@@ -765,7 +815,7 @@ void tick(lv_timer_t*)
+         teardown_row();
+     }
+     if (s_drawn_rev != s_b->rev || s_drawn_strip != strip || s_drawn_fg != pack(fg)) render();
+-    else if ((s_hs_speak == MHS_ACTIVE || s_hs_hear == MHS_ACTIVE || s_hs_face == MHS_ACTIVE) && mhs_wave_phase(now) != s_wave_drawn) paint_hear_speak(fg);  // patch HS01, HS02: the waves, marks and pulse move with the clock, nothing else is redrawn
++    else if ((s_hs_speak == MHS_ACTIVE || s_hs_hear == MHS_ACTIVE || s_hs_face == MHS_ACTIVE || (s_hs_brain == MHS_ACTIVE && s_br_sub != 0) || (s_batt_fill != nullptr && s_batt_level >= 0 && s_batt_level < 10)) && mhs_wave_phase(now) != s_wave_drawn) paint_hear_speak(fg);  // patch HS01, HS02: the waves, marks and pulse move with the clock, nothing else is redrawn
+     const int opa = mb_fade_step(s_opa, kind != 0, dt == 0 ? 33 : dt);
+     if (opa != s_opa) {
+         s_opa = opa;
+@@ -969,6 +1019,8 @@ void maipai_banner_wifi_event(bool up)
+     kick();
+ }
+ 
++void maipai_banner_brain_set(int sub) { s_br_hand = sub < 0 || sub > MHS_BRAIN_DOWN ? -1 : sub; kick(); }  // patch HS05: by hand for the bench; negative: automatic
++int maipai_banner_brain_state() { return s_br_sub; }
+ void maipai_banner_net_set(int state) { s_net_hand = state < 0 || state > MHS_NET_DOWN ? -1 : state; }  // patch HS02: by hand for the bench; negative: automatic
+ void maipai_banner_dot_set(int state) { s_dot_hand = state < 0 || state > MHS_DOT_RED ? -1 : state; }  // patch HS02: by hand for the bench; negative returns to automatic
+ int maipai_banner_dot_state() { return s_dot_state; }
+diff --git a/firmware/main/hal/maipai_banner.h b/firmware/main/hal/maipai_banner.h
+--- a/firmware/main/hal/maipai_banner.h
++++ b/firmware/main/hal/maipai_banner.h
+@@ -68,6 +68,8 @@ int maipai_banner_dot_state();     // MHS_DOT_*: the connection dot now drawn
+ void maipai_banner_hs_event(int ev);  // MHS_EV_*
+ void maipai_banner_link_event(int look);
+ void maipai_banner_wifi_event(bool up);
++void maipai_banner_brain_set(int sub);  // MHS_BRAIN_*: the brain icon by hand for the bench; negative: automatic
++int maipai_banner_brain_state();       // MHS_BRAIN_*: what the brain icon shows now (the host's fresh report)
+ void maipai_banner_ring_set(int on);    // the private-network ring by hand for the bench; negative: automatic
+ void maipai_banner_net_set(int state);  // MHS_NET_*: the upper-left corner by hand for the bench; negative: automatic
+ void maipai_banner_dot_set(int state);  // by hand for the bench; negative: automatic
+diff --git a/firmware/main/hal/maipai_banner_core.h b/firmware/main/hal/maipai_banner_core.h
+--- a/firmware/main/hal/maipai_banner_core.h
++++ b/firmware/main/hal/maipai_banner_core.h
+@@ -73,7 +73,7 @@ enum {
+ enum { MB_TAG_NONE = 0, MB_TAG_CAPTION, MB_TAG_VOLUME, MB_TAG_SAY, MB_TAG_CUE, MB_TAG_FIND, MB_TAG_LINK, MB_TAG_GAME, MB_TAG_STATUS /* patch UI04: heard, listening, thinking */, MB_TAG_DEGRADED /* patch SF97: a part needs the owner (host) */ };
+ /* Patch NX05: MB_FLAG_FACE (a face was seen, shown only while the status icons setting is on) sits next to the mic glyph. */
+ /* Patch HS01: MB_FLAG_HEAR and MB_FLAG_SPEAK are always on (the three-state hearing and speaking icons, maipai_hearspeak_core.h); they sit at the right end, after Wi-Fi. */
+-enum { MB_FLAG_MIC = 0, MB_FLAG_FACE, MB_FLAG_CAMERA, MB_FLAG_REMOTE, MB_FLAG_BATTERY, MB_FLAG_WIFI, MB_FLAG_HEAR, MB_FLAG_SPEAK, MB_FLAG_COUNT };
++enum { MB_FLAG_MIC = 0, MB_FLAG_FACE, MB_FLAG_CAMERA, MB_FLAG_REMOTE, MB_FLAG_BATTERY, MB_FLAG_WIFI, MB_FLAG_HEAR, MB_FLAG_SPEAK, MB_FLAG_BRAIN, MB_FLAG_COUNT };  /* patch HS05: the brain icon (thinking, getting data) sits after the speaker */
+ enum { MB_FIT_ONE = 0, MB_FIT_MARQUEE };
+ enum { MB_BAR_HIDDEN = 0, MB_BAR_ALWAYS = 1 }; /* the "Top bar" setting */
+ 
+diff --git a/firmware/main/hal/maipai_hearspeak.cc b/firmware/main/hal/maipai_hearspeak.cc
+--- a/firmware/main/hal/maipai_hearspeak.cc
++++ b/firmware/main/hal/maipai_hearspeak.cc
+@@ -24,7 +24,9 @@
+ 
+ namespace {
+ std::atomic<int> s_down{0};        // MHS_STT_DOWN | MHS_TTS_DOWN, as the host last said
+-std::atomic<uint32_t> s_until{0};  // when that report expires (ms of the unit's clock); 0 none
++std::atomic<uint32_t> s_until{0};
++std::atomic<int> s_brain{0};          // patch HS05: MHS_BRAIN_*, as the host last said
++std::atomic<uint32_t> s_brain_until{0};  // when that report expires  // when that report expires (ms of the unit's clock); 0 none
+ 
+ uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+ 
+@@ -39,7 +41,8 @@ void fill_inputs(mhs_in_t* in)
+     in->quiet = (bits & kPrivQuiet) != 0;
+     in->moving = maipai_dance_session_active();
+     in->vision_off = (bits & kPrivVision) != 0;
+-    in->tailnet = maipai_tailnet_url_private();  // patch HS02: the ring  // patch HS02: the camera and face icons cross out
++    in->tailnet = maipai_tailnet_url_private();  // patch HS02: the ring
++    in->brain = mhs_brain_live(s_brain.load(), s_brain_until.load(), now_ms());  // patch HS05  // patch HS02: the camera and face icons cross out
+     in->health = mhs_health_bits(s_down.load(), s_until.load(), now_ms());
+     auto* codec = Board::GetInstance().GetAudioCodec();
+     in->volume = codec != nullptr ? codec->output_volume() : -1;
+@@ -50,6 +53,20 @@ void maipai_hearspeak_register_tools()
+ {
+     maipai_banner_hs_source(&fill_inputs);
+     auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.brain.state",
++                "Tells the unit what the AI is doing, for the brain icon in the top row: state is idle, thinking, data (a tool call, memory or web fetch is running) or down (the AI cannot be reached). "
++                "The unit keeps the report for 30 seconds, so repeat it. check true changes nothing and only answers {ok, state}.",
++                PropertyList({Property("state", kPropertyTypeString, std::string("idle")), Property("check", kPropertyTypeBoolean, false)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    if (!properties["check"].value<bool>()) {
++                        const std::string s = properties["state"].value<std::string>();
++                        const int v = s == "thinking" ? MHS_BRAIN_THINKING : (s == "data" ? MHS_BRAIN_DATA : (s == "down" ? MHS_BRAIN_DOWN : MHS_BRAIN_IDLE));
++                        s_brain.store(v);
++                        s_brain_until.store(v != MHS_BRAIN_IDLE ? mhs_ev_until(now_ms(), MHS_BRAIN_HOLD_MS) : 0u);
++                    }
++                    const int v = mhs_brain_live(s_brain.load(), s_brain_until.load(), now_ms());
++                    return std::string("{\"ok\":true,\"state\":\"") + mhs_brain_name(v) + "\"}";
++                });
+     mcp.AddTool("self.speech.health",
+                 "Tells the unit whether the speech engines work, for the hearing and speaking icons in the top row: stt true when speech-to-text works, tts true when "
+                 "text-to-speech works. A false one crosses out its icon (hearing or speaking). The unit keeps the report for 10 minutes, so repeat it. check true changes "
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -24,7 +24,7 @@
+ #include <stdint.h>
+ 
+ enum { MHS_IDLE = 0, MHS_ACTIVE = 1, MHS_OFF = 2, MHS_STATES = 3 };
+-enum { MHS_ICON_CAMERA = 0, MHS_ICON_FACE = 1, MHS_ICON_HEAR = 2, MHS_ICON_SPEAK = 3 };
++enum { MHS_ICON_CAMERA = 0, MHS_ICON_FACE = 1, MHS_ICON_HEAR = 2, MHS_ICON_SPEAK = 3, MHS_ICON_BRAIN = 4 };
+ #define MHS_FACE_HOLD_MS 1200u /* a face that was seen stays "seen" this long after the last report, so a detector that misses a frame does not flicker */
+ #define MHS_FLASH_MS 150u      /* the shutter flash: the lens ring brightens this long when a photo is taken */
+ #define MHS_CAM_HOLD_MS 1200u  /* the camera icon stays lit this long after a photo or a remote-view frame, so a quick shot is seen */
+@@ -43,6 +43,7 @@ typedef struct {
+     int volume;     /* output volume 0 to 100; negative: unknown (counts as on) */
+     int vision_off; /* patch HS02: the camera is off (privacy look off) */
+     int face_recent;/* patch HS02: a face was reported within MHS_FACE_HOLD_MS */
++    int brain;      /* patch HS05: the host's report of the AI: MHS_BRAIN_*, already expired by mhs_brain_live */
+     int tailnet;    /* patch HS02: the host link runs over the private network (the ring round the corner indicator) */
+     int camera_use; /* patch HS02: a photo, a remote view or a recording used the camera within MHS_CAM_HOLD_MS (never a face-finding scan) */
+ } mhs_in_t;
+@@ -222,6 +223,21 @@ static inline void mhs_ev_merge(const mhs_ev_t* e, mhs_in_t* in, uint32_t now)
+     if (mhs_ev_live(e->speak_until, now)) in->speaking = 1;
+ }
+ 
++/* Patch HS05: the brain icon. The host knows when the AI is thinking, fetching data or unreachable and says so (self.brain.state); the unit keeps the report
++ * for MHS_BRAIN_HOLD_MS and then assumes idle, so a host that went away cannot leave the icon lit. IDLE is a dim white brain; THINKING a pulsing white brain (the
++ * ring's thinking color); DATA a violet brain with an orbiting dot; DOWN a crossed-out brain (the AI cannot be reached). The unit's own link-down counts as DOWN. */
++enum { MHS_BRAIN_IDLE = 0, MHS_BRAIN_THINKING = 1, MHS_BRAIN_DATA = 2, MHS_BRAIN_DOWN = 3 };
++#define MHS_BRAIN_HOLD_MS 30000u
++static inline int mhs_brain(const mhs_in_t* in)
++{
++    if (in->link_down || in->brain == MHS_BRAIN_DOWN) return MHS_OFF;
++    return (in->brain == MHS_BRAIN_THINKING || in->brain == MHS_BRAIN_DATA) ? MHS_ACTIVE : MHS_IDLE;
++}
++/* The reported state while it is fresh, else idle. `until` is 0 for no report. */
++static inline int mhs_brain_live(int reported, uint32_t until, uint32_t now) { return (until != 0u && (int32_t)(until - now) > 0 && reported >= 0 && reported <= MHS_BRAIN_DOWN) ? reported : MHS_BRAIN_IDLE; }
++static inline uint32_t mhs_brain_color(int sub) { return sub == MHS_BRAIN_DATA ? 0x7300FFu : 0xFFFFE6u; } /* data: the ring's violet; thinking: the ring's white */
++static inline const char* mhs_brain_name(int sub) { return sub == MHS_BRAIN_THINKING ? "thinking" : (sub == MHS_BRAIN_DATA ? "data" : (sub == MHS_BRAIN_DOWN ? "down" : "idle")); }
++
+ /* The host report: `bits` is what it said is down (0 when both work); it holds until `until` (0: no report). */
+ static inline uint32_t mhs_health_until(uint32_t now)
+ {
+diff --git a/firmware/main/hal/maipai_listen_core.h b/firmware/main/hal/maipai_listen_core.h
+--- a/firmware/main/hal/maipai_listen_core.h
++++ b/firmware/main/hal/maipai_listen_core.h
+@@ -41,9 +41,9 @@ static inline void tl_prefs_default(tl_prefs_t* p)
+     p->sound = TL_SOUND_CHIME;
+     p->light = TL_LIGHT_NORMAL;
+     p->face  = 1;
+-    p->r     = 0x40;
+-    p->g     = 0xc0;
+-    p->b     = 0xff;
++    p->r     = 0x00;  /* patch HS05: green, the ring's live-microphone color, the same as the microphone icon */
++    p->g     = 0xff;
++    p->b     = 0x1a;
+ }
+ 
+ static inline int tl_hex(int c)
+@@ -174,9 +174,12 @@ typedef struct {
+  * slower rhythm are then the difference. */
+ static inline void tl_think_colour(uint8_t r, uint8_t g, uint8_t b, uint8_t* tr, uint8_t* tg, uint8_t* tb)
+ {
+-    *tr = g;
+-    *tg = b;
+-    *tb = r;
++    (void)r;  /* patch HS05: thinking is the ring's white, whatever the listening color is (a green would rotate to red) */
++    (void)g;
++    (void)b;
++    *tr = 0xff;
++    *tg = 0xff;
++    *tb = 0xe6;
+ }
+ 
+ /* The ring at `since_ms` after `state` began. `hearing` is the voice-activity bit (it hears speech now). */
+@@ -205,6 +208,9 @@ static inline tl_rgb_t tl_frame(tl_state_t state, uint32_t since_ms, int hearing
+         permille = 120 + (tl_breath_permille(since_ms, TL_THINK_MS) * 560) / 1000;
+         break;
+     case TL_ST_SPEAK:
++        cr = 0x00;  /* patch HS05: speaking is the ring's cyan, the same as the speaker icon */
++        cg = 0xe6;
++        cb = 0xff;
+         permille = TL_SPEAK_PERMILLE;
+         break;
+     default:
+diff --git a/firmware/main/hal/maipai_prefs_core.h b/firmware/main/hal/maipai_prefs_core.h
+--- a/firmware/main/hal/maipai_prefs_core.h
++++ b/firmware/main/hal/maipai_prefs_core.h
+@@ -83,7 +83,7 @@ static const mp_def_t MP_DEFS[MP_COUNT] = {
+     {"filler_wait_s", "filler_wait_s", MP_FLOAT, 20, 150, 40, 0, NULL},
+     {"listen_sound", "listen_sound", MP_ENUM, 0, 2, 1, 1, MP_NAMES_SOUND},
+     {"listen_light", "listen_light", MP_ENUM, 0, 2, 2, 1, MP_NAMES_LIGHT},
+-    {"listen_light_colour", "listen_light_co", MP_COLOUR, 0, 0xFFFFFF, 0x40C0FF, 1, NULL},
++    {"listen_light_colour", "listen_light_co", MP_COLOUR, 0, 0xFFFFFF, 0x00FF1A, 1, NULL},  /* patch HS05: green */
+     {"listen_face", "listen_face", MP_BOOL, 0, 1, 1, 1, NULL},
+     {"fx_crt", "fx_crt", MP_BOOL, 0, 1, 0, 1, NULL},
+     {"fx_colour_mode", "fx_colour_mode", MP_ENUM, 0, MP_CM_COUNT - 1, 0, 1, MP_NAMES_COLOUR},

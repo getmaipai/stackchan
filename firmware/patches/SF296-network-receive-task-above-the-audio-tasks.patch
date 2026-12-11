@@ -1,0 +1,35 @@
+# Intent: The host's audio packets are read from the socket by the connection library's receive task, created at priority 1 (managed_components/78__esp-ml307, esp_tcp.cc and esp_ssl.cc). While a reply plays, the microphone task (priority 8) keeps core 0 busy and the screen task (4) core 1, so the receive task got 3 ms of a 150 ms gap, the codec task had nothing to decode and the speaker went quiet (bench 2026-12-02, build 12660: GAPWHO lines on real replies show opus_codec blocked, tcp_receive at 3 ms, audio_input at 100 percent of core 0, gaps of 90 to 1891 ms). The guard's 1 second timer now lifts tcp_receive and ssl_receive to priority 6 whenever one exists (the library creates one per connection, so the vendor source stays untouched). Their work is small: read, hand the packet on. No safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_guard.cc (ours)
+# Check after a flash: the log shows "network receive task tcp_receive raised to priority 6" within a second of each connection; with the face on, 5 replies in a row show gaps=0 in the GAP lines and no GAPWHO line; the guard's task watchdog line never names an idle task.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_guard.cc b/firmware/main/hal/maipai_guard.cc
+--- a/firmware/main/hal/maipai_guard.cc
++++ b/firmware/main/hal/maipai_guard.cc
+@@ -53,6 +53,8 @@
+ uint32_t s_base_s = 0;  // total run seconds before this boot
+ bool s_refusing = false;
+ uint32_t s_tick = 0;
++constexpr UBaseType_t kReceivePriority = 6;  // above the output (4), the screen (4) and the codec (5) tasks, below the microphone task (8)
++uint32_t s_recv_raised = 0;
+ std::atomic<int64_t> s_beat_us{0};  // when the screen task last ran its 250 ms timer
+ uint32_t s_unsticks = 0;
+ esp_timer_handle_t s_timer = nullptr;
+@@ -97,6 +99,16 @@
+         }
+     }
+     s_rec.last_s = now_s();
++    // Patch SF296: the network receive tasks of the connection library are created at priority 1. While the reply plays, the microphone task (8) keeps one core busy and the
++    // screen task (4) the other, so the task that reads the host's audio packets from the socket got 3 ms of a 150 ms gap and the speaker waited for it (bench 2026-12-02: GAPWHO
++    // lines on real replies, opus_codec blocked with nothing to decode, tcp_receive at 3 ms). Their work is small (read, hand the packet on), so they run above the audio tasks.
++    const char* const kReceiveNames[] = {"tcp_receive", "ssl_receive"}; for (const char* name : kReceiveNames) {
++        const TaskHandle_t h = xTaskGetHandle(name);
++        if (h != nullptr && uxTaskPriorityGet(h) < kReceivePriority) {
++            vTaskPrioritySet(h, kReceivePriority);
++            if (s_recv_raised++ < 3) ESP_LOGW(TAG, "network receive task %s raised to priority %d", name, static_cast<int>(kReceivePriority));
++        }
++    }
+     const uint32_t free_internal = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+     const bool screen = maipai_pages_open();  // true while a page or the sheet is on screen
+     const mgd_act_t act = mgd_step(&s_watch, &s_rec.hist, free_internal, screen, now_s());

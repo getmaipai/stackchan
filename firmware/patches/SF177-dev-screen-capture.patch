@@ -1,0 +1,243 @@
+# Intent: A development-only tool lets the paired host take a picture of the screen in small pieces so faces can be checked without the owner; it is compiled out unless CONFIG_MAIPAI_DEV_CAPTURE is set by the development overlay, is refused while a privacy look is on, and stores nothing.
+# Placement: unit (development diagnostics only)
+# Upstream: main/hal/maipai_facebench.cc snapshot code of patch H01/FI04 in this tree (MIT)
+# Check after a flash: on a devcapture build self.screen.capture_begin answers w 320, h 240, pieces 134; each capture_piece answers 1,536 base64 characters (the last one fewer); the host joins them into a 320 by 240 RGB565 picture; with a mute or quiet look on, capture_begin refuses with a plain sentence; a normal nofont build has none of these tools.
+# Kconfig: MAIPAI_DEV_CAPTURE (default n).
+
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -406,6 +406,12 @@
+         nothing until its button is held for 3 seconds. Then saved Wi-Fi networks, pairing and settings are
+         cleared in one step that always ends in setup mode, even after a power loss. Nothing on the network
+         can start it. No task or timer exists until the screen is open. Off here: no button, no screen.
++
++config MAIPAI_DEV_CAPTURE
++    bool "Development screen capture (never in a release)"
++    default n
++    help
++        Dev builds only. Returns the screen over the paired host link in small pieces. Refused while a privacy look is on.
+ 
+ config MAIPAI_SERIAL_TOOLS
+     bool "Bench only: call the unit's tools over the USB cable"
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -36,6 +36,7 @@
+ #include "maipai_facebench.h"
+ #include "maipai_picface.h"
+ #include "maipai_kit.h"
++#include "maipai_capture.h"
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
+ #include "maipai_listen.h"
+@@ -825,6 +826,7 @@
+ 
+     // self.character.set, status and clear (patch SF171): the assembled face from the installed face kit.
+     maipai_kit_register_tools();
++    maipai_capture_register_tools();
+ 
+     mclog::tagInfo(_tag, "add robot.dance tool");
+     mcp_server.AddTool("self.robot.dance",
+diff --git a/firmware/main/hal/maipai_capture_core.h b/firmware/main/hal/maipai_capture_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_capture_core.h
+@@ -0,0 +1,38 @@
++/* Pure C99 sizes and messages for the development screen capture. */
++#ifndef MAIPAI_CAPTURE_CORE_H
++#define MAIPAI_CAPTURE_CORE_H
++
++#define MCAP_W 320
++#define MCAP_H 240
++#define MCAP_BYTES 153600
++#define MCAP_PIECE 1152
++
++#define MCAP_E_NO_CAPTURE 0
++#define MCAP_E_INDEX 1
++#define MCAP_E_PRIVACY 2
++#define MCAP_E_MEMORY 3
++#define MCAP_E_COUNT 4
++
++static const char* const MCAP_ERR_EN[MCAP_E_COUNT] = {
++    "No screen capture is running. Start one with self.screen.capture_begin.",
++    "That screen capture piece is out of range. Choose an index from 0 to 133.",
++    "The screen is not captured while a mute, vision-off or quiet look is on. Turn it off and try again.",
++    "There is not enough memory for a screen capture. End the old capture and try again."
++};
++static const char* const MCAP_ERR_ES[MCAP_E_COUNT] = {
++    "No hay una captura de pantalla activa. Inicia una con self.screen.capture_begin.",
++    "Ese fragmento de captura no existe. Elige un indice de 0 a 133.",
++    "La pantalla no se captura mientras estan activados el silencio, la vision apagada o el modo quieto. Desactivalo e intenta de nuevo.",
++    "No hay memoria suficiente para capturar la pantalla. Finaliza la captura anterior e intenta de nuevo."
++};
++
++static inline int mcap_pieces(void) { return (MCAP_BYTES + MCAP_PIECE - 1) / MCAP_PIECE; }
++static inline int mcap_ok_index(int index) { return index >= 0 && index < mcap_pieces(); }
++static inline int mcap_piece_len(int index)
++{
++    if (!mcap_ok_index(index)) return 0;
++    const int left = MCAP_BYTES - index * MCAP_PIECE;
++    return left < MCAP_PIECE ? left : MCAP_PIECE;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_capture.h b/firmware/main/hal/maipai_capture.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_capture.h
+@@ -0,0 +1,9 @@
++#ifndef MAIPAI_CAPTURE_H
++#define MAIPAI_CAPTURE_H
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_DEV_CAPTURE
++void maipai_capture_register_tools();
++#else
++static inline void maipai_capture_register_tools() {}
++#endif
++#endif
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -0,0 +1,133 @@
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_DEV_CAPTURE
++#include "maipai_capture.h"
++#include "maipai_capture_core.h"
++#include "maipai_privacy.h"
++#include "maipai_remote.h"
++#include "hal.h"
++#include "maipai_fx.h"
++#include <mcp_server.h>
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <mbedtls/base64.h>
++#include <lvgl.h>
++#include <src/draw/snapshot/lv_snapshot.h>
++#include <mutex>
++#include <cstdio>
++#include <cstring>
++#include <string>
++
++namespace {
++uint8_t* s_capture = nullptr;
++esp_timer_handle_t s_expiry = nullptr;
++std::mutex s_capture_mutex;
++
++void expire_capture(void*)
++{
++    std::lock_guard<std::mutex> lock(s_capture_mutex);
++    heap_caps_free(s_capture);
++    s_capture = nullptr;
++}
++
++void blend_layer(lv_draw_buf_t* buf, lv_obj_t* layer)
++{
++    lv_draw_buf_t* top = buf != nullptr ? lv_snapshot_take(layer, LV_COLOR_FORMAT_ARGB8888) : nullptr;
++    if (top == nullptr) return;
++    const uint32_t w = top->header.w < buf->header.w ? top->header.w : buf->header.w;
++    const uint32_t h = top->header.h < buf->header.h ? top->header.h : buf->header.h;
++    for (uint32_t y = 0; y < h; ++y) {
++        const uint8_t* src = top->data + y * top->header.stride;
++        uint8_t* dst = buf->data + y * buf->header.stride;
++        for (uint32_t x = 0; x < w; ++x) {
++            const uint8_t b=src[x*4], g=src[x*4+1], r=src[x*4+2], a=src[x*4+3];
++            if (a == 0) continue;
++            const uint16_t px = static_cast<uint16_t>(dst[x*2] | (dst[x*2+1] << 8));
++            const int dr=((px>>11)&31)*255/31, dg=((px>>5)&63)*255/63, db=(px&31)*255/31;
++            const int rr=(r*a+dr*(255-a))/255, rg=(g*a+dg*(255-a))/255, rb=(b*a+db*(255-a))/255;
++            const uint16_t out=static_cast<uint16_t>(((rr>>3)<<11)|((rg>>2)<<5)|(rb>>3));
++            dst[x*2]=out & 0xff; dst[x*2+1]=out >> 8;
++        }
++    }
++    lv_draw_buf_destroy(top);
++}
++
++std::string error_text(int code)   // {"ok":false,"error":...} like the other tools: the host shows the sentence
++{
++    return std::string("{\"ok\":false,\"error\":\"") + MCAP_ERR_EN[code] + "\",\"error_es\":\"" + MCAP_ERR_ES[code] + "\"}";
++}
++}
++
++void maipai_capture_register_tools()
++{
++    auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.screen.capture_begin",
++        "Capture the current screen for development checks over the paired host link. Refused while a privacy look is on.",
++        PropertyList({Property("source", kPropertyTypeString, std::string("")),
++                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            if (maipai_privacy_bits() != 0) return error_text(MCAP_E_PRIVACY);
++            uint8_t* fresh = static_cast<uint8_t*>(heap_caps_malloc(MCAP_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            if (fresh == nullptr) return error_text(MCAP_E_MEMORY);
++            lv_draw_buf_t* snap = nullptr;
++            {
++                LvglLockGuard lock;
++                snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
++                if (snap != nullptr) {
++                    blend_layer(snap, lv_layer_top());
++                    blend_layer(snap, lv_layer_sys());
++#if CONFIG_MAIPAI_FX && CONFIG_MAIPAI_FACE_BENCH   // that hook exists only in bench builds: a devcapture build shows the screen without the glow and overlay effects
++                    maipai_fx_snapshot_post(snap->data, snap->header.w, snap->header.h, snap->header.stride);
++#endif
++                    if (snap->header.w == MCAP_W && snap->header.h == MCAP_H && snap->header.stride >= MCAP_W * 2) {
++                        for (int y=0; y<MCAP_H; ++y) std::memcpy(fresh + y * MCAP_W * 2, snap->data + y * snap->header.stride, MCAP_W * 2);
++                    } else {
++                        lv_draw_buf_destroy(snap); heap_caps_free(fresh);
++                        return error_text(MCAP_E_MEMORY);
++                    }
++                    lv_draw_buf_destroy(snap);
++                }
++            }
++            if (snap == nullptr) { heap_caps_free(fresh); return error_text(MCAP_E_MEMORY); }
++            {
++                std::lock_guard<std::mutex> lock(s_capture_mutex);
++                if (s_expiry == nullptr) {
++                    esp_timer_create_args_t args = {};
++                    args.callback = expire_capture; args.name = "capture_expiry";
++                    if (esp_timer_create(&args, &s_expiry) != ESP_OK) { heap_caps_free(fresh); return error_text(MCAP_E_MEMORY); }
++                }
++                esp_timer_stop(s_expiry);
++                heap_caps_free(s_capture);
++                s_capture = fresh;
++                if (esp_timer_start_once(s_expiry, 60000000) != ESP_OK) {
++                    heap_caps_free(s_capture); s_capture = nullptr; return error_text(MCAP_E_MEMORY);
++                }
++            }
++            return std::string(R"({"ok":true,"w":320,"h":240,"format":"rgb565le","bytes":153600,"piece":1152,"pieces":134})");
++        });
++    mcp.AddTool("self.screen.capture_piece", "Read one base64 piece of the active development screen capture.",
++        PropertyList({Property("index", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            const int index = p["index"].value<int>();
++            if (!mcap_ok_index(index)) return error_text(MCAP_E_INDEX);
++            char out[MCAP_PIECE * 4 / 3 + 48];
++            std::lock_guard<std::mutex> lock(s_capture_mutex);
++            if (s_capture == nullptr) return error_text(MCAP_E_NO_CAPTURE);
++            const int prefix = std::snprintf(out, sizeof(out), "{\"ok\":true,\"index\":%d,\"b64\":\"", index);
++            if (prefix < 0 || static_cast<size_t>(prefix) >= sizeof(out)) return error_text(MCAP_E_MEMORY);
++            size_t olen = 0;
++            if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(out + prefix), sizeof(out) - prefix - 2, &olen,
++                    s_capture + index * MCAP_PIECE, mcap_piece_len(index)) != 0) return error_text(MCAP_E_MEMORY);
++            out[prefix + olen] = '\"'; out[prefix + olen + 1] = '}'; out[prefix + olen + 2] = '\0';
++            return std::string(out);
++        });
++    mcp.AddTool("self.screen.capture_end", "End and free the active development screen capture.", PropertyList(),
++        [](const PropertyList&) -> ReturnValue {
++            std::lock_guard<std::mutex> lock(s_capture_mutex);
++            if (s_expiry != nullptr) esp_timer_stop(s_expiry);
++            heap_caps_free(s_capture); s_capture = nullptr;
++            return std::string(R"({"ok":true})");
++        });
++}
++#endif
+diff --git a/firmware/sdkconfig.devcapture.defaults b/firmware/sdkconfig.devcapture.defaults
+new file mode 100644
+--- /dev/null
++++ b/firmware/sdkconfig.devcapture.defaults
+@@ -0,0 +1,2 @@
++# Development-only paired-host screen capture.
++CONFIG_MAIPAI_DEV_CAPTURE=y

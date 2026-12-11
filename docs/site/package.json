@@ -1,0 +1,33 @@
+{
+  "name": "stackchan-site",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "sync": "bun scripts/sync-kit.ts && bun scripts/sync-docs.ts",
+    "dev": "bun run sync && NEXT_TELEMETRY_DISABLED=1 next dev -p 3030",
+    "build": "bun run sync && bun .kit/scripts/check-no-stars.ts src && NEXT_TELEMETRY_DISABLED=1 next build",
+    "serve": "bunx --bun serve out -l 3031",
+    "types:check": "bun run sync && next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@maipai/docs-kit": "file:../../../../../../commons-tags/docs-kit-docs-kit-v0.2.2/docs-kit",
+    "fumadocs-core": "16.17.3",
+    "fumadocs-mdx": "15.4.7",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.17.3",
+    "next": "16.3.8",
+    "next-themes": "^0.4.6",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^26.6.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "postcss": "^8.5.28",
+    "serve": "^14.2.6",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^5.9.3"
+  }
+}

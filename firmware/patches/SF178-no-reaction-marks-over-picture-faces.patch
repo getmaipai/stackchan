@@ -1,0 +1,120 @@
+# Intent: while a picture or kit face shows, the head-pet hearts, the shake dizzy swirl, the shy blush and the face decorator cues do not start, because they are placed for the stock face and land in the wrong place on another face; reminder cards still show.
+# Placement: unit (picture faces, face kit, reactions)
+# Upstream: main/stackchan/modifiers (head_pet.h, imu.h), maipai_decor.cc of patches U01, SF175 in this tree (MIT)
+# Check after a flash: with a kit face shown, patting the head, shaking the robot and a heart or sweat cue request show nothing over the face; with the drawn face back they work as before; a reminder card still shows over a kit face.
+# Kconfig: none.
+
+diff --git a/firmware/main/stackchan/avatar/avatar/avatar.h b/firmware/main/stackchan/avatar/avatar/avatar.h
+--- a/firmware/main/stackchan/avatar/avatar/avatar.h
++++ b/firmware/main/stackchan/avatar/avatar/avatar.h
+@@ -111,6 +111,9 @@
+ 
+     /* ---------------------------- Decorator helpers --------------------------- */
+ 
++    void setReactionsBlocked(bool blocked) { _reactions_blocked = blocked; }
++    bool reactionsBlocked() const { return _reactions_blocked; }
++
+     int addDecorator(std::unique_ptr<Decorator> decorator)
+     {
+         return _decorator_pool.create(std::move(decorator));
+@@ -134,6 +137,9 @@
+     ObjectPool<Decorator> _decorator_pool;
+ 
+     bool _is_modify_locked = false;
++
++private:
++    bool _reactions_blocked = false;
+ };
+ 
+ }  // namespace stackchan::avatar
+
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -207,6 +207,7 @@
+         mouth->setPictureHidden(suppressed);
+     }
+     setExtrasHidden(suppressed);
++    setReactionsBlocked(suppressed);
+ }
+ 
+ void DefaultAvatar::setTiredLevel(int level)
+
+diff --git a/firmware/main/stackchan/modifiers/head_pet.h b/firmware/main/stackchan/modifiers/head_pet.h
+--- a/firmware/main/stackchan/modifiers/head_pet.h
++++ b/firmware/main/stackchan/modifiers/head_pet.h
+@@ -90,9 +90,11 @@
+         int duration = Random::getInstance().getInt(1500, 2500);
+         avatar.removeDecorator(_heart_decorator_id);
+         avatar.removeDecorator(_shy_decorator_id);
+-        _heart_decorator_id =
+-            avatar.addDecorator(std::make_unique<avatar::HeartDecorator>(lv_screen_active(), duration, 500));
+-        _shy_decorator_id = avatar.addDecorator(std::make_unique<avatar::ShyDecorator>(lv_screen_active(), duration));
++        if (!avatar.reactionsBlocked()) {
++            _heart_decorator_id =
++                avatar.addDecorator(std::make_unique<avatar::HeartDecorator>(lv_screen_active(), duration, 500));
++            _shy_decorator_id = avatar.addDecorator(std::make_unique<avatar::ShyDecorator>(lv_screen_active(), duration));
++        }
+ 
+         // 动作反馈
+         perform_pet_motion(stackchan);
+
+diff --git a/firmware/main/stackchan/modifiers/imu.h b/firmware/main/stackchan/modifiers/imu.h
+--- a/firmware/main/stackchan/modifiers/imu.h
++++ b/firmware/main/stackchan/modifiers/imu.h
+@@ -80,12 +80,14 @@
+             avatar.leftEye().setVisible(false);
+             avatar.rightEye().setVisible(false);
+ 
+-            stackchan.avatar().removeDecorator(_dizzy_decorator_id);
+-            stackchan.avatar().removeDecorator(_shy_decorator_id);
+-            _dizzy_decorator_id =
+-                stackchan.avatar().addDecorator(std::make_unique<avatar::DizzyDecorator>(lv_screen_active(), 0, 300));
+-            _shy_decorator_id =
+-                stackchan.avatar().addDecorator(std::make_unique<avatar::ShyDecorator>(lv_screen_active(), 0));
++            if (!avatar.reactionsBlocked()) {
++                stackchan.avatar().removeDecorator(_dizzy_decorator_id);
++                stackchan.avatar().removeDecorator(_shy_decorator_id);
++                _dizzy_decorator_id =
++                    stackchan.avatar().addDecorator(std::make_unique<avatar::DizzyDecorator>(lv_screen_active(), 0, 300));
++                _shy_decorator_id =
++                    stackchan.avatar().addDecorator(std::make_unique<avatar::ShyDecorator>(lv_screen_active(), 0));
++            }
+         }
+ 
+         // 刷新恢复时间和切换时间
+
+diff --git a/firmware/main/hal/maipai_decor.cc b/firmware/main/hal/maipai_decor.cc
+--- a/firmware/main/hal/maipai_decor.cc
++++ b/firmware/main/hal/maipai_decor.cc
+@@ -112,6 +112,9 @@
+     if (face == nullptr || face->getPanel() == nullptr) {
+         return -3;
+     }
++    if (face->reactionsBlocked()) {
++        return -4;
++    }
+     end_live();
+     const mf_config_t c = maipai_face_config();
+     uint8_t r, g, b;
+@@ -166,6 +169,9 @@
+                         return std::string("{\"ok\":false,\"error\":\"a mute, vision-off or quiet look or a ringing timer "
+                                            "is showing: end that first\"}");
+                     }
++                    if (rc == -4) {
++                        return std::string("{\"ok\":false,\"error\":\"A picture or character face is showing: reaction marks are off until the drawn face is back.\"}");
++                    }
+                     if (rc != 0) {
+                         return std::string("{\"ok\":false,\"error\":\"the face is not ready: try again in a moment\"}");
+                     }
+@@ -185,6 +191,9 @@
+                         return std::string("{\"ok\":true}");
+                     }
+                     const int rc = maipai_decor_show_n(MD_NOTES, 30, count);
++                    if (rc == -4) {
++                        return std::string("{\"ok\":false,\"error\":\"A picture or character face is showing: reaction marks are off until the drawn face is back.\"}");
++                    }
+                     return std::string(rc == 0 ? "{\"ok\":true}"
+                                                : "{\"ok\":false,\"error\":\"a mute, vision-off or quiet look or a ringing timer is "
+                                                  "showing, or the face is not ready: try again in a moment\"}");
+

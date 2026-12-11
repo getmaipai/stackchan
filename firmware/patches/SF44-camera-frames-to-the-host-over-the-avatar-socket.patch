@@ -1,0 +1,545 @@
+# Intent: the unit sends its camera frames to the household host. Measured 2026-11-25 (build 12529): the unit's avatar worker (hal_ws_avatar.cpp) connected to the stock server address, which is the empty string in this build, so it never reached the host's avatar port (8766); the host asked for frames and got none, and every look said "a face in 0". With CONFIG_MAIPAI_AVATAR_TO_HOST (on in the shipped nofont kind) the worker opens the avatar socket to the PAIRED HOST ONLY: the saved voice address (namespace "websocket", the same private-network swap as the voice socket), port 8766, with the voice socket's Authorization (Bearer pairing token), Device-Id (MAC) and Client-Id (UUID). The stock constant token and server address are never used. The host asks with type 0x05 and stops with 0x06; frames go out about every 350 ms (700 ms in video mode) as type 0x02, built in PSRAM, one at a time. Every frame passes the gate in maipai_avatar_core.h first: vision off, mute, the lock, full quiet and night each stop it (no picture is taken), then memory (start at 20,000 bytes largest free internal block, stop under 16,000), then a busy camera; each refusal has a counter. The camera read keeps the second frame after a pause (the first is an old one). A failed connect backs off 5 s, 10 s, up to 60 s; a missing address or token is polled every 5 s. A unit on the encrypted link opens no plain socket (reason encrypted_link). The tool self.avatar.status reports configured, connected, streaming, why, frames_sent, skipped by reason, last_frame_age_ms and failures. Frames are not camera use for the top-row camera icon (HS02: only a photo, a snapshot or a remote viewer light it); the face icon is lit by the host's own face_seen signal (NX05).
+# Placement: unit (the avatar socket of the robot firmware; the host half exists in host/maipai_body/bodies/stackchan/avatar/server.py)
+# Verdict: REBUILD. Patches 054, 060 and 063 under host/maipai_body/bodies/stackchan/firmware/patches are the spec (address, headers, hello); their code sat on the old WebSocket class, and this tree's avatar socket is AvatarSocket over a plain TCP adapter (SF47), so the credentials are written again on it.
+# Kconfig: MAIPAI_AVATAR_TO_HOST (default n; firmware/configs/sdkconfig.nofont.defaults turns it on for the shipped kind). Off builds none of it.
+# Upstream: m5stack/StackChan firmware/main/hal/hal_ws_avatar.cpp and board/stackchan_camera.cc (MIT).
+# Memory: image +1,344 bytes; internal static +51 bytes; frame, packet and WebSocket frame are in PSRAM; one 4,096 byte internal task stack (avatar_rx) exists only while the socket is connected. Not flashed yet: ship after the size diet lands (docs/plan/camera-frames-path.md).
+# Check after a flash: self.avatar.status answers connected true and streaming true within a minute of boot; the host log shows "StackChan avatar: connected" and "StackChan camera: N frames" with N above 0 and "a face in" above 0 when a face is in view; mute, lock, vision off or full quiet turns frames_sent still and its skipped counter climbs.
+diff --git a/firmware/main/hal/hal_ws_avatar.cpp b/firmware/main/hal/hal_ws_avatar.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal_ws_avatar.cpp
++++ b/firmware/main/hal/hal_ws_avatar.cpp
+@@ -28,7 +28,31 @@
+ #include "utils/secret_logic/secret_logic.h"
+ #include "utils/local_network/local_avatar_client.h"
+ #include "utils/local_network/local_network_protocol.h"
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++#include "maipai_avatar.h"
++#include "maipai_avatar_core.h"
++#include "maipai_face.h"
++#include "maipai_lock.h"
++#include "maipai_tailnet.h"
++#if CONFIG_MAIPAI_LINK_PSK
++#include "maipai_linkpsk.h"
++#endif
++#include <system_info.h>
++#include <mcp_server.h>
++#include <cstring>
+ 
++// Patch SF44: what self.avatar.status reports. Written by the avatar worker only, read by the tool task (single words, so a torn read is harmless).
++namespace {
++mav_t s_mav;
++std::atomic<bool> s_configured{false};
++std::atomic<bool> s_connected{false};
++std::atomic<bool> s_streaming{false};
++std::atomic<const char*> s_why{"no_address"};
++std::atomic<uint32_t> s_failures{0};
++}  // namespace
++#endif
++
+ static std::string _tag = "WS-Avatar";
+ 
+ static const std::string _setting_ns              = "stackchan";
+@@ -127,21 +151,46 @@
+ 
+     void connect()
+     {
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        // Patch SF44: the paired host's address and the voice socket's credentials; the stock constant token and server address are never used.
++        std::string token;
++        if (_stopping || !hostEndpoint(token)) return;
++#else
+         const auto token = secret_logic::generate_auth_token();
+         if (_stopping) return;
++#endif
+         auto socket           = std::make_shared<local_network::AvatarSocket>(*Board::GetInstance().GetNetwork(), 1,
+                                                                               local_network::AvatarSocket::RemoteSendTimeoutMs);
+         const auto generation = ++_remote_generation;
+         _remote_connected     = false;
+         socket->SetHeader("Authorization", token.c_str());
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        socket->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
++        socket->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
++#endif
+         socket->OnConnected([this, generation]() {
+             if (_stopping || generation != _remote_generation) return;
+             _last_heartbeat_time = GetHAL().millis();
+             _remote_connected    = true;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            s_connected  = true;
++            s_why        = "connected";
++            _connected_at = GetHAL().millis();
++#endif
+             ESP_LOGI(_tag.c_str(), "Connected to server");
+         });
+         socket->OnDisconnected([this, generation]() {
+             if (generation == _remote_generation) _remote_connected = false;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            if (generation == _remote_generation) {
++                s_connected = false;
++                s_why       = "disconnected";
++                // A socket the host closed within 15 s (not paired, link mode, a restart) counts as a failure: the next try waits longer, not 5 s.
++                s_failures = GetHAL().millis() - _connected_at < 15000 ? s_failures + 1 : 0;
++                // The host asks again on every connect: a frame stream that only this socket asked for ends with it.
++                if (!(_local_client && _local_client->isConnected())) setStreamingEnabled(false);
++            }
++#endif
+             ESP_LOGI(_tag.c_str(), "Server disconnected");
+         });
+         socket->OnData([this, generation](const char* data, size_t len, bool binary) {
+@@ -157,6 +206,10 @@
+         old.reset();
+         if (!socket->Connect(_url.c_str())) {
+             _remote_connected = false;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            s_failures = s_failures + 1;
++            s_why      = "connect_failed";
++#endif
+             ESP_LOGW(_tag.c_str(), "Connect to server failed; the LAN connection task continues");
+         } else {
+             std::lock_guard<std::mutex> lock(_send_mutex);
+@@ -175,12 +228,16 @@
+             _last_heartbeat_time = GetHAL().millis();
+         }
+         if (_is_streaming && GetHAL().millis() - _last_capture_time >= (_is_video_mode ? 700 : 350)) {
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            gateAndSendFrame();
++#else
+             // Vision off (patch 106): no frame is captured or sent.
+             if (maipai_vision_off()) {
+                 maipai_privacy_note_cam_skip();
+             } else {
+                 captureAndSendFrame();
+             }
++#endif
+             _last_capture_time = GetHAL().millis();
+         }
+     }
+@@ -397,10 +454,11 @@
+         return (_local_client && _local_client->isConnected()) || _remote_connected;
+     }
+ 
+-    void captureAndSendFrame()
++    // False only when another task holds the camera frame (the caller counts it as busy).
++    bool captureAndSendFrame()
+     {
+         if (!isConnected()) {
+-            return;
++            return true;
+         }
+ 
+         static int64_t _time_count = 0;
+@@ -408,13 +466,13 @@
+ 
+         auto camera = hal_bridge::board_get_camera();
+         if (!camera) {
+-            return;
++            return true;
+         }
+ 
+         // AI capture/upload owns the same frame. Skip video instead of blocking
+         // the HAL loop or encoding a frame that another task is replacing.
+         auto frame_lock = camera->TryLockFrame();
+-        if (!frame_lock.owns_lock()) return;
++        if (!frame_lock.owns_lock()) return false;
+         _time_count = esp_timer_get_time();
+         if (camera->StreamCaptures()) {
+             _interval = esp_timer_get_time() - _time_count;
+@@ -435,17 +493,89 @@
+                 const bool encoded   = image_to_jpeg((uint8_t*)frameData, frameSize, width, height,
+                                                      (v4l2_pix_fmt_t)format, quality, &jpeg_data, &jpeg_len);
+                 const bool too_large = _local_client->isConnected() && jpeg_len > local_network::MaxPayloadSize;
+-                if (encoded && jpeg_data && !too_large) sendPacket(DataType::Jpeg, jpeg_data, jpeg_len);
++                const bool sent      = encoded && jpeg_data && !too_large && sendPacket(DataType::Jpeg, jpeg_data, jpeg_len);
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                if (sent) mav_note(&s_mav, MAV_OK, GetHAL().millis());
++#else
++                (void)sent;
++#endif
+                 free(jpeg_data);
+                 if (!encoded || !too_large) break;
+                 if (quality == 5) ESP_LOGW(_tag.c_str(), "Skipping oversized LAN JPEG");
+             }
+         }
++        return true;
+     }
+ 
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++    // Patch SF44: every frame passes the gate first (maipai_avatar_core.h): the five privacy rules, then memory, then a busy camera. A refused frame
++    // takes no picture at all.
++    void gateAndSendFrame()
++    {
++        const int reason = mav_gate(maipai_vision_off(), maipai_muted(), maipai_lock_locked(), maipai_quiet(), maipai_face_is_night(),
++                                    static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)), _frames_running, 0);
++        if (reason != MAV_OK) {
++            _frames_running = false;
++            mav_note(&s_mav, reason, GetHAL().millis());
++            if (reason == MAV_VISION_OFF) maipai_privacy_note_cam_skip();
++            return;
++        }
++        _frames_running = true;
++        if (!captureAndSendFrame()) mav_note(&s_mav, MAV_BUSY, GetHAL().millis());
++    }
++
++    // Patch SF44: the paired host's avatar address and the voice socket's credentials (namespace "websocket": the paired host's, never the cloud
++    // test route's). Sets why the socket is not opened when it cannot be. Never the stock constant token or server address.
++    bool hostEndpoint(std::string& token)
++    {
++        Settings saved("websocket", false);
++        std::string voice = saved.GetString("url");
++        token             = saved.GetString("token");
++#if CONFIG_MAIPAI_TAILNET
++        voice = maipai_tailnet_route_url(voice);
++#endif
++        s_configured = !voice.empty() && !token.empty();
++        if (voice.empty()) return refuse("no_address");
++        if (token.empty()) return refuse("no_token");
++#if CONFIG_MAIPAI_LINK_PSK
++        // The avatar socket is plain TCP: a unit on the encrypted link sends no frames in the clear (the host would refuse a plain socket then anyway).
++        if (maipai_link_encrypted()) return refuse("encrypted_link");
++#endif
++        char url[160];
++        if (!mav_url(voice.c_str(), url, sizeof(url))) return refuse("address_not_plain");
++        if (static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) < MAV_START_FLOOR) {
++            mav_note(&s_mav, MAV_MEMORY, GetHAL().millis());
++            return refuse("memory");
++        }
++        _url = url;
++        if (token.find(' ') == std::string::npos) token = "Bearer " + token;
++        return true;
++    }
++
++    bool refuse(const char* why)
++    {
++        s_why = why;
++        return false;
++    }
++
++    // The wait before the next connect: a failed connect backs off (5 s, 10 s ... 60 s); a missing address or token is only a settings read, polled every 5 s.
++    uint32_t retryWaitMs() const
++    {
++        return mav_retry_ms(s_failures);
++    }
++#else
++    uint32_t retryWaitMs() const
++    {
++        return 5000;
++    }
++#endif
++
+     void setStreamingEnabled(bool enabled)
+     {
+         _is_streaming = enabled;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        s_streaming = enabled;
++#endif
+     }
+ 
+ private:
+@@ -460,7 +590,9 @@
+     std::atomic_uint32_t _last_heartbeat_time{0};
+     std::string _url;
+     uint32_t _last_capture_time   = 0;
+-    bool _is_streaming            = false;
++    std::atomic_bool _is_streaming{false};
++    bool _frames_running          = false;
++    std::atomic_uint32_t _connected_at{0};
+     bool _is_video_mode           = false;
+     Channel _call_channel         = Channel::Remote;
+     int _call_response_connection = -1;
+@@ -490,7 +622,7 @@
+                     uint32_t last_attempt = 0;
+                     while (!service->_stopping) {
+                         if (!service->_remote_connected &&
+-                            (first_attempt || GetHAL().millis() - last_attempt >= 5000)) {
++                            (first_attempt || GetHAL().millis() - last_attempt >= service->retryWaitMs())) {
+                             first_attempt = false;
+                             service->connect();
+                             last_attempt = GetHAL().millis();
+@@ -538,11 +670,22 @@
+         if (!_remote_connected) return false;
+         auto socket = remoteSocket();
+         if (!socket) return false;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        // Patch SF44: the packet is built in PSRAM on purpose (malloc already prefers PSRAM above 256 bytes here; the explicit caps keep a frame off the internal heap even if that changes).
++        auto* packet = static_cast<uint8_t*>(heap_caps_malloc(5 + len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (packet == nullptr) return false;
++        mav_header(static_cast<uint8_t>(type), len, packet);
++        if (len != 0) memcpy(packet + 5, data, len);
++        const bool sent = socket->SendBinary(packet, 5 + len);
++        heap_caps_free(packet);
++        if (sent) return true;
++#else
+         std::vector<uint8_t> packet(5 + len);
+         packet[0] = static_cast<uint8_t>(type);
+         local_network::writeBigEndian(packet.data() + 1, len, 4);
+         if (len != 0) memcpy(packet.data() + 5, data, len);
+         if (socket->SendBinary(packet.data(), packet.size())) return true;
++#endif
+         _remote_connected = false;
+         return false;
+     }
+@@ -557,11 +700,11 @@
+         }
+     }
+ 
+-    void sendPacket(DataType type, const uint8_t* data, size_t len)
++    bool sendPacket(DataType type, const uint8_t* data, size_t len)
+     {
+         std::lock_guard<std::mutex> lock(_send_mutex);
+-        if (_local_client->send(static_cast<uint8_t>(type), data, len)) return;
+-        sendRemotePacket(type, data, len);
++        if (_local_client->send(static_cast<uint8_t>(type), data, len)) return true;
++        return sendRemotePacket(type, data, len);
+     }
+ };
+ 
+@@ -605,3 +748,29 @@
+     onStartLog("Connecting to\nserver...");
+     mooncake::GetMooncake().extensionManager()->createAbility(std::make_unique<WebsocketAvatarWorker>());
+ }
++
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++// Patch SF44: self.avatar.status. {configured: an address and a token are saved, connected, streaming: the host asked for frames and has not stopped them,
++// why: the last reason the socket is or is not open, frames_sent, skipped: frames refused by reason, last_frame_age_ms (-1 none), failures: connects failed in a row}.
++void maipai_avatar_register_tools()
++{
++    McpServer::GetInstance().AddTool(
++        "self.avatar.status",
++        "The camera frames to the paired host: configured, connected, streaming, why, frames_sent, skipped by reason (vision_off, muted, locked, quiet, asleep, memory, busy), "
++        "last_frame_age_ms (-1 none) and failures. Read only; no picture is taken.",
++        PropertyList(), [](const PropertyList&) -> ReturnValue {
++            char out[400];
++            const uint32_t now = GetHAL().millis();
++            snprintf(out, sizeof(out),
++                     "{\"configured\":%s,\"connected\":%s,\"streaming\":%s,\"why\":\"%s\",\"frames_sent\":%u,"
++                     "\"skipped\":{\"vision_off\":%u,\"muted\":%u,\"locked\":%u,\"quiet\":%u,\"asleep\":%u,\"memory\":%u,\"busy\":%u},"
++                     "\"last_frame_age_ms\":%d,\"failures\":%u}",
++                     s_configured ? "true" : "false", s_connected ? "true" : "false", s_streaming ? "true" : "false", s_why.load(),
++                     static_cast<unsigned>(s_mav.sent), static_cast<unsigned>(s_mav.skipped[MAV_VISION_OFF]), static_cast<unsigned>(s_mav.skipped[MAV_MUTED]),
++                     static_cast<unsigned>(s_mav.skipped[MAV_LOCKED]), static_cast<unsigned>(s_mav.skipped[MAV_QUIET]), static_cast<unsigned>(s_mav.skipped[MAV_ASLEEP]),
++                     static_cast<unsigned>(s_mav.skipped[MAV_MEMORY]), static_cast<unsigned>(s_mav.skipped[MAV_BUSY]), static_cast<int>(mav_age_ms(&s_mav, now)),
++                     static_cast<unsigned>(s_failures.load()));
++            return std::string(out);
++        });
++}
++#endif
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -38,6 +38,7 @@
+ #include "maipai_lines.h"
+ #include "maipai_pages_unit.h"
+ #include "maipai_lock.h"
++#include "maipai_avatar.h"
+ #include "maipai_facebench.h"
+ #include "maipai_kit.h"
+ #include "maipai_capture.h"
+@@ -914,6 +915,9 @@
+ 
+     // self.lock.status, set, clear, now and config (patch LK02).
+     maipai_lock_register_tools();
++
++    // self.avatar.status (patch SF44); nothing unless MAIPAI_AVATAR_TO_HOST.
++    maipai_avatar_register_tools();
+ 
+     // self.pages.status, get, set, self.page.show and self.page.tiles (patch P13).
+     maipai_pages_unit_register_tools();
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index 1111111..2222222 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -462,6 +462,14 @@
+     help
+         Patch SF21 (docs/plan/link-key-exchange.md): the X25519 calls and the key kept in flash, and a bench check of their cost. Off: no code,
+         no memory.
++
++config MAIPAI_AVATAR_TO_HOST
++    bool "Camera frames to the paired host over the avatar socket (self.avatar.status)"
++    default n
++    help
++        Patch SF44 (docs/plan/camera-frames-path.md): the avatar socket connects to the paired host (the saved voice address, port 8766) with the
++        voice socket's credentials and sends camera frames while the host asks for them, never to any other address. Mute, vision off, full quiet, the
++        lock and night stop every frame. Off: the stock avatar socket, which has no address in this build and sends nothing.
+ 
+ config MAIPAI_MOOD
+     bool "Mood that depends on care, saved across days"
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+index 1111111..2222222 100644
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -1,4 +1,5 @@
+ #include "stackchan_camera.h"
++#include <sdkconfig.h>
+ #include "assets/assets.h"
+ #include "hal_bridge.h"
+ #include "../maipai_privacy.h"
+@@ -23,7 +24,11 @@
+         return false;  // vision off (patch 106): the sensor is not read
+     }
+     if (maipai_remote_active()) hal_bridge::monitor_cue_begin(MC_HOLD_STREAM_MS);  // patch T05, HS02: the cue stays while a remote viewer is watching; the host's own looks do not count
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++    return CaptureFrame(false, 1);  // patch SF44: the driver's first read after a pause is an old frame (see SeekGrab): keep the second, so the host sees the room as it is
++#else
+     return CaptureFrame(false, 0);
++#endif
+ }
+ 
+ int StackChanCamera::SeekGrab(uint8_t* gray)
+diff --git a/firmware/main/hal/maipai_avatar_core.h b/firmware/main/hal/maipai_avatar_core.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/firmware/main/hal/maipai_avatar_core.h
+@@ -0,0 +1,129 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch SF44: the unit's camera frames to the household host over the avatar socket. The pure rules, no hardware: the address
++ * (the saved voice address of the paired host, port 8766), the gate every frame passes, the retry backoff and the packet header.
++ * Host test: host/tests/firmware/avatar_core_test.c. Plain C so the host compiler builds it.
++ */
++#ifndef MAIPAI_AVATAR_CORE_H
++#define MAIPAI_AVATAR_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MAV_HOST_PORT 8766
++#define MAV_PATH "/stackChan/ws?deviceType=StackChan"
++#define MAV_START_FLOOR 20000 /* the largest free internal block needed to start the stream */
++#define MAV_STOP_FLOOR 16000  /* the stream stops while it is under this (gate floor of docs/dev/gate-numbers.md) */
++#define MAV_RETRY_MIN_MS 5000
++#define MAV_RETRY_MAX_MS 60000
++#define MAV_TYPE_JPEG 0x02 /* the host's CAMERA_FRAME (avatar/server.py) */
++
++/* Why a frame was not sent. The order is the order of the rules: a privacy rule always wins over memory and a busy camera. */
++enum {
++    MAV_OK = 0,
++    MAV_VISION_OFF,
++    MAV_MUTED,
++    MAV_LOCKED,
++    MAV_QUIET,
++    MAV_ASLEEP,
++    MAV_MEMORY,
++    MAV_BUSY,
++    MAV_REASONS
++};
++
++typedef struct {
++    uint32_t sent;
++    uint32_t skipped[MAV_REASONS];
++    uint32_t last_sent_ms;
++} mav_t;
++
++/* The avatar address from the saved voice address ("ws://host:8765/xiaozhi/v1/"): same host, port 8766, the avatar path.
++ * Plain ws only: a TLS address, a missing host, a user part, a space or a buffer that is too small gives false and an empty string. */
++static inline int mav_url(const char *voice_url, char *out, size_t cap)
++{
++    const char *p, *host, *end;
++    size_t host_len, need;
++    if (out == NULL || cap == 0) return 0;
++    out[0] = 0;
++    if (voice_url == NULL || strncmp(voice_url, "ws://", 5) != 0) return 0;
++    host = voice_url + 5;
++    p = host;
++    if (*p == '[') { /* a numeric IPv6 host keeps its brackets */
++        while (*p != 0 && *p != ']') p++;
++        if (*p != ']') return 0;
++        p++;
++    } else {
++        while (*p != 0 && *p != ':' && *p != '/' && *p != '?' && *p != '#') p++;
++    }
++    end = p;
++    host_len = (size_t)(end - host);
++    if (host_len == 0) return 0;
++    for (p = host; p < end; p++) {
++        if (*p == '@' || *p == ' ' || *p == '\t' || *p == '"' || (unsigned char)*p < 0x21) return 0;
++    }
++    if (*end != 0 && *end != ':' && *end != '/' && *end != '?' && *end != '#') return 0;
++    need = 5 + host_len + 1 + 4 + strlen(MAV_PATH) + 1; /* "ws://" host ":" port path NUL */
++    if (need > cap) return 0;
++    memcpy(out, "ws://", 5);
++    memcpy(out + 5, host, host_len);
++    memcpy(out + 5 + host_len, ":8766", 5);
++    strcpy(out + 10 + host_len, MAV_PATH);
++    return 1;
++}
++
++/* May a frame be taken now? 0 (MAV_OK) or the reason. The five privacy rules come first. Memory has hysteresis: not started, it needs
++ * MAV_START_FLOOR; running, it stops only under MAV_STOP_FLOOR. `busy` says another task holds the camera frame. */
++static inline int mav_gate(int vision_off, int muted, int locked, int quiet, int asleep, int largest_internal, int running, int busy)
++{
++    if (vision_off) return MAV_VISION_OFF;
++    if (muted) return MAV_MUTED;
++    if (locked) return MAV_LOCKED;
++    if (quiet) return MAV_QUIET;
++    if (asleep) return MAV_ASLEEP;
++    if (largest_internal < (running ? MAV_STOP_FLOOR : MAV_START_FLOOR)) return MAV_MEMORY;
++    if (busy) return MAV_BUSY;
++    return MAV_OK;
++}
++
++static inline void mav_note(mav_t *m, int reason, uint32_t now_ms)
++{
++    if (m == NULL) return;
++    if (reason == MAV_OK) {
++        m->sent++;
++        m->last_sent_ms = now_ms;
++    } else if (reason > 0 && reason < MAV_REASONS) {
++        m->skipped[reason]++;
++    }
++}
++
++/* Milliseconds since the last frame, or -1 when none was sent. */
++static inline int32_t mav_age_ms(const mav_t *m, uint32_t now_ms)
++{
++    if (m == NULL || m->sent == 0) return -1;
++    return (int32_t)(now_ms - m->last_sent_ms);
++}
++
++/* Wait before the next connect after `failures` failed attempts in a row: 5 s, doubling, at most 60 s. A failure count of 0 is the first try. */
++static inline uint32_t mav_retry_ms(unsigned failures)
++{
++    uint32_t ms = MAV_RETRY_MIN_MS;
++    while (failures > 0 && ms < MAV_RETRY_MAX_MS) {
++        ms *= 2;
++        failures--;
++    }
++    return ms > MAV_RETRY_MAX_MS ? MAV_RETRY_MAX_MS : ms;
++}
++
++/* The five byte packet header the avatar socket uses: type, then the payload length, four bytes big endian. */
++static inline void mav_header(uint8_t type, size_t len, uint8_t out[5])
++{
++    out[0] = type;
++    out[1] = (uint8_t)(len >> 24);
++    out[2] = (uint8_t)(len >> 16);
++    out[3] = (uint8_t)(len >> 8);
++    out[4] = (uint8_t)len;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_avatar.h b/firmware/main/hal/maipai_avatar.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/firmware/main/hal/maipai_avatar.h
+@@ -0,0 +1,14 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch SF44: camera frames to the paired host over the avatar socket. The logic is in maipai_avatar_core.h, the socket in hal_ws_avatar.cpp.
++ */
++#pragma once
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++// self.avatar.status {configured, connected, streaming, why, frames_sent, skipped{...}, last_frame_age_ms, failures}. Called once from the tool registration.
++void maipai_avatar_register_tools();
++#else
++inline void maipai_avatar_register_tools() {}
++#endif

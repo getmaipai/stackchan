@@ -1,0 +1,172 @@
+# SF125: the unit reads the shelf kind byte the way the host writes it; a muted unit still shows an offline line; two diagnostics are visible
+#
+# Intent: the host writes the pantry shelf kind byte zero based (joke 0, riddle 1, trivia 2, story 3, object 4, line 5: docs/design/content-pantry.md) and the unit read it as it is, with joke
+#   as 1: every joke shelf was refused as invalid (kind 0), riddles were read as jokes and so on, only the line kind (5) matched. The unit now numbers a kind as the shelf byte plus one
+#   (mpy_entry_kind; 0 stays "any kind" in pick and unheard) and knows the object kind. Found on the bench with the repo's own seed jokes. The offline lines reader no longer needs the
+#   sound gate to show a line: a muted unit shows the line silently (only the mumble needs the gate); full quiet shows nothing. The "store read" line and a new line saying which face
+#   recipe a refresh chose are warnings, so they show on the console at the default log level.
+# Placement: unit.
+# Upstream: none (MaiPai code only).
+# Check after a flash (nofontbench): install the seed joke shelf (scripts/bench-seed-pantry.py): self.pantry.status says state ok with counts; self.pantry.tell says a joke; self.lines.say greeting_day answers ok and shows the subtitle (muted unit: silent); the console shows "store read" and "face recipe" lines.
+# Kconfig: none.
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_pantry_core.h b/firmware/main/hal/maipai_pantry_core.h
+--- a/firmware/main/hal/maipai_pantry_core.h
++++ b/firmware/main/hal/maipai_pantry_core.h
+@@ -26,10 +26,14 @@
+ #define MPY_HDR 16u
+ #define MPY_ENTRY 16u
+ #define MPY_MAX_RECORDS 1024u
+-enum { MPY_JOKE = 1, MPY_RIDDLE, MPY_TRIVIA, MPY_STORY, MPY_LINE /* patch SF114: a canned line for a situation; the extra is the situation tag */ };
++/* The kinds as the unit numbers them (0 means any kind in mpy_pick and mpy_unheard). On a shelf the kind byte is zero based, as the host writes it (docs/design/content-pantry.md): joke 0,
++ * riddle 1, trivia 2, story 3, object 4 (twenty questions), line 5 (patch SF114). The unit's number is the shelf byte plus one: mpy_entry_kind (patch SF125 fixed the unit reading the byte
++ * as it is, which made every joke shelf invalid and shifted the other kinds). */
++enum { MPY_JOKE = 1, MPY_RIDDLE, MPY_TRIVIA, MPY_STORY, MPY_OBJECT, MPY_LINE };
++static inline int mpy_entry_kind(const uint8_t* e) { return (int)e[8] + 1; }
+ enum { MPY_KID = 0, MPY_ADULT = 1 };
+ /* length caps (bytes): the text, the answer, and the extra */
+-static const uint16_t MPY_TEXT_CAP[6] = {0, 160, 140, 140, 1600, 100};
++static const uint16_t MPY_TEXT_CAP[7] = {0, 160, 140, 140, 1600, 100, 100};
+ #define MPY_ANSWER_CAP 40u
+ #define MPY_EXTRA_CAP 82u
+ 
+@@ -80,7 +84,7 @@ static inline int mpy_parse(const uint8_t* b, uint32_t len, mpy_shelf_t* s)
+     const uint32_t texts = s->index_off + (uint32_t)s->count * MPY_ENTRY;
+     for (uint32_t i = 0; i < s->count; i++) {
+         const uint8_t* e = b + s->index_off + i * MPY_ENTRY;
+-        const uint8_t kind = e[8];
++        const int kind = mpy_entry_kind(e);
+         if (kind < MPY_JOKE || kind > MPY_LINE || e[9] > s->rating_max) return MPY_E_RECORD;
+         const uint32_t off = mpy_le24(e + 11), tl = tpz_u16(e + 14);
+         if (tl == 0 || off < texts || (uint64_t)off + tl > len) return MPY_E_RECORD;
+@@ -99,7 +103,7 @@ static inline void mpy_get(const mpy_shelf_t* s, uint32_t i, mpy_rec_t* r)
+     const uint8_t* e = s->b + s->index_off + i * MPY_ENTRY;
+     const uint8_t* t = s->b + mpy_le24(e + 11);
+     const uint32_t tl = tpz_u16(e + 14);
+-    r->id = e; r->kind = e[8]; r->rating = e[9]; r->flags = e[10];
++    r->id = e; r->kind = (uint8_t)mpy_entry_kind(e); r->rating = e[9]; r->flags = e[10];
+     uint32_t k = 0;
+     while (k < tl && t[k] != 0) k++;
+     r->text = (const char*)t; r->text_len = (uint16_t)k;
+@@ -294,7 +298,7 @@ static inline int mpy_pick(const mpy_shelf_t* s, int kind, int rating_max, const
+     int unheard = 0;
+     for (uint32_t i = 0; i < s->count; i++) {
+         const uint8_t* e = s->b + s->index_off + i * MPY_ENTRY;
+-        if ((kind && e[8] != kind) || e[9] > rating_max) continue;
++        if ((kind && mpy_entry_kind(e) != kind) || e[9] > rating_max) continue;
+         const int j = mph_find(h, mph_id32(e));
+         if (j >= 0 && (h->e[j].flags & MPH_DENY)) continue;
+         if (j < 0 || !(h->e[j].flags & MPH_HEARD)) unheard++;
+@@ -303,7 +307,7 @@ static inline int mpy_pick(const mpy_shelf_t* s, int kind, int rating_max, const
+         uint32_t want = (seed * 2654435761u) % (uint32_t)unheard;
+         for (uint32_t i = 0; i < s->count; i++) {
+             const uint8_t* e = s->b + s->index_off + i * MPY_ENTRY;
+-            if ((kind && e[8] != kind) || e[9] > rating_max) continue;
++            if ((kind && mpy_entry_kind(e) != kind) || e[9] > rating_max) continue;
+             const int j = mph_find(h, mph_id32(e));
+             if (j >= 0 && (h->e[j].flags & MPH_DENY)) continue;
+             if (j < 0 || !(h->e[j].flags & MPH_HEARD)) {
+@@ -315,7 +319,7 @@ static inline int mpy_pick(const mpy_shelf_t* s, int kind, int rating_max, const
+     uint32_t best_counter = 0xFFFFFFFFu;
+     for (uint32_t i = 0; i < s->count; i++) {
+         const uint8_t* e = s->b + s->index_off + i * MPY_ENTRY;
+-        if ((kind && e[8] != kind) || e[9] > rating_max) continue;
++        if ((kind && mpy_entry_kind(e) != kind) || e[9] > rating_max) continue;
+         const int j = mph_find(h, mph_id32(e));
+         if (j >= 0 && (h->e[j].flags & MPH_DENY)) continue;
+         const uint32_t c = j >= 0 ? h->e[j].counter : 0;
+@@ -330,7 +334,7 @@ static inline int mpy_unheard(const mpy_shelf_t* s, int kind, const mph_t* h)
+     int n = 0;
+     for (uint32_t i = 0; i < s->count; i++) {
+         const uint8_t* e = s->b + s->index_off + i * MPY_ENTRY;
+-        if (kind && e[8] != kind) continue;
++        if (kind && mpy_entry_kind(e) != kind) continue;
+         const int j = mph_find(h, mph_id32(e));
+         if (j < 0 || !(h->e[j].flags & (MPH_HEARD | MPH_DENY))) n++;
+     }
+diff --git a/firmware/main/hal/maipai_pantry.cc b/firmware/main/hal/maipai_pantry.cc
+--- a/firmware/main/hal/maipai_pantry.cc
++++ b/firmware/main/hal/maipai_pantry.cc
+@@ -217,7 +217,7 @@ void maipai_pantry_register_tools()
+                         }
+                         int counts[5] = {0}, unheard[5] = {0};
+                         for (int kind = 1; kind <= 4; kind++) {
+-                            for (uint32_t i = 0; i < sh.count; i++) if (sh.b[sh.index_off + i * MPY_ENTRY + 8] == kind) counts[kind]++;
++                            for (uint32_t i = 0; i < sh.count; i++) if (mpy_entry_kind(sh.b + sh.index_off + i * MPY_ENTRY) == kind) counts[kind]++;
+                             unheard[kind] = mpy_unheard(&sh, kind, s_heard);
+                         }
+                         out += std::string(",\"language\":\"") + sh.lang + "\",\"state\":\"ok\",\"counts\":{\"joke\":" + std::to_string(counts[1]) + ",\"riddle\":" + std::to_string(counts[2]) +
+diff --git a/firmware/main/hal/maipai_lines.cc b/firmware/main/hal/maipai_lines.cc
+--- a/firmware/main/hal/maipai_lines.cc
++++ b/firmware/main/hal/maipai_lines.cc
+@@ -12,6 +12,7 @@
+ #include "maipai_sounds.h"
+ #include "maipai_games.h"
+ #include "maipai_face.h"
++#include "maipai_privacy.h"
+ #include <application.h>
+ #include <esp_timer.h>
+ #include <mcp_server.h>
+@@ -26,7 +27,8 @@ ml_state_t s_lines = {};
+ bool maipai_lines_say(const char* situation)
+ {
+     if (ml_situation_index(situation) < 0 || Application::GetInstance().GetDeviceState() != kDeviceStateIdle || maipai_games_active()) return false;
+-    if (!maipai_sounds_gate("popup") || Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking) return false;
++    if (maipai_quiet() || Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking) return false;   // patch SF125: full quiet shows nothing; a muted unit still shows the line (silently)
++    const bool sound_ok = maipai_sounds_gate("popup");
+     uint8_t slots[8];
+     const int n = maipai_assets_slots(kPantryKind, slots);
+     const mf_config_t face = maipai_face_config();
+@@ -46,7 +48,7 @@ bool maipai_lines_say(const char* situation)
+             memcpy(text, rec.text, rec.text_len); text[rec.text_len] = '\0';
+             maipai_assets_free(bytes);
+             if (maipai_banner_captions() == MB_CAP_SUBTITLES) maipai_subtitles_say(text, false);
+-            maipai_mumble_say(text, 0);
++            if (sound_ok) maipai_mumble_say(text, 0);
+             return true;
+         }
+         maipai_assets_free(bytes);
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -152,7 +152,7 @@ const char* ensure_locked()
+     if (!s_scanned) {
+         if (!scan_on_own_task()) return "The unit is low on memory. Restart it and try again.";
+         s_scanned = true;
+-        ESP_LOGI(TAG, "store read: dir %s, %u free of %u sectors, caller stack left %u bytes", s_mem->rep.dir_found ? "found" : "empty", static_cast<unsigned>(mas_free_sectors(&s_mem->dir)), kDataSectors, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // patch SF120: the caller's stack headroom, to see a small stack before it overflows
++        ESP_LOGW(TAG, "store read: dir %s, %u free of %u sectors, caller stack left %u bytes", s_mem->rep.dir_found ? "found" : "empty", static_cast<unsigned>(mas_free_sectors(&s_mem->dir)), kDataSectors, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // patch SF120: the caller's stack headroom, to see a small stack before it overflows
+     }
+     return "";
+ }
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -66,6 +66,7 @@ void refresh_on_main()
+         want = s_want;
+     }
+     if (want == "none") {
++        ESP_LOGW(TAG, "face recipe: the base style is chosen");   // patch SF125: a visible line (the console shows warnings), to see what a refresh decided
+         s_active[0] = 0;
+         maipai_face_set_recipe_active(false);
+         return;
+@@ -75,6 +76,7 @@ void refresh_on_main()
+         const char* why = nullptr;
+         if (find_recipe(want.c_str(), recipe) >= 0 && ml_recipe_apply(recipe, sizeof(recipe), &why) == 0) {
+             snprintf(s_active, sizeof(s_active), "%s", want.c_str());
++            ESP_LOGW(TAG, "face recipe: %s is drawn", s_active);
+             maipai_face_set_recipe_active(true);
+             return;
+         }
+@@ -103,9 +105,11 @@ void refresh_on_main()
+             continue;
+         }
+         snprintf(s_active, sizeof(s_active), "%s", name);
++        ESP_LOGW(TAG, "face recipe: %s is drawn (first installed)", s_active);
+         maipai_face_set_recipe_active(true);
+         return;
+     }
++    ESP_LOGW(TAG, "face recipe: none installed, the base style is drawn");
+     s_active[0] = 0;
+     maipai_face_set_recipe_active(false);
+ }

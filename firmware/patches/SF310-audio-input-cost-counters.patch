@@ -1,0 +1,217 @@
+# Intent: Measure where the microphone path spends its CPU before changing anything. Idle, AEC on, the profile showed audio_input (priority 8, core 0) at 70 to 77 percent of core 0, audio_afe at about 30 percent of core 1 and the screen task at only 27 to 53 percent of core 1 (face at about 8 fps). One AINPUT line every 5 s on devgap images splits it into the I2S read wait, the copy and resample work, the AFE feed call (the echo canceller runs inside it), the buffer handling around it, the AFE fetch wait and the work after a fetch.
+# Placement: unit
+# Upstream: firmware/xiaozhi-esp32/main/audio/audio_service.cc, firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc (ours)
+# Check after a flash: on a devgap image the log ring shows "AFE config: ..." once and "AINPUT: win=5000ms ..." every 5 s; feed= is the AEC and AFE cost per 10 ms block (avg/max us), pct feed is its share of core 0, mic_rms and afe_rms show how much the echo canceller removes while the unit plays sound.
+# Kconfig: none (uses MAIPAI_GAP_TRACE from SF290)
+# Order: not on ORDER yet. Adding it changes ORDER, and the renderer that remakes the golden stamp does not link on main (lv_malloc_core from SF292 is missing in scripts/fw-face-render/build.sh). Apply it by hand: git apply -p1 on a tree built from main.
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -13,6 +13,14 @@
+ #define MAIPAI_UR_PUB() maipai_ur_publish((int)audio_playback_queue_.size(), (int)audio_decode_queue_.size())
+ #else
+ #define MAIPAI_UR_PUB() do {} while (0)
++#endif
++#if CONFIG_MAIPAI_GAP_TRACE
++// Patch SF310: where the microphone path spends CPU. Sums in microseconds, written by the audio input task (and by the AFE task for the last
++// three), printed as one AINPUT line every 5 s. Read, prep and feed are per 10 ms block; the percent figures are share of the 5 s window.
++struct MaipaiAinCost { uint64_t read_us, prep_us, feed_us, loop_us, read_max, prep_max, feed_max, loop_max, n; };
++static MaipaiAinCost g_ain;
++void maipai_afe_cost_take(uint64_t out[8], unsigned* in_rms, unsigned* out_rms);  // engines/afe_audio_engine.cc: buf_us, afe_feed_us, afe_feed_max, fetch_us, fetch_max, proc_us, proc_max, passes
++#define AIN_T() esp_timer_get_time()
+ #endif
+ #include <cstring>
+ #include <hal/maipai_privacy.h>
+@@ -332,6 +340,13 @@
+ void maipai_mic3_tap(const int16_t* interleaved, size_t count, int channels);  // hal/maipai_mic3.cc (patch SF15)
+ #endif
+ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples) {
++#if CONFIG_MAIPAI_GAP_TRACE
++    const int64_t ain_t0 = AIN_T();
++    int64_t ain_read = 0;
++#define AIN_READ(call) ([&]() { const int64_t r0 = AIN_T(); bool ok = (call); ain_read += AIN_T() - r0; return ok; }())
++#else
++#define AIN_READ(call) (call)
++#endif
+     if (maipai_mic_blocked()) {
+         // Muted or in full quiet (patch 107): nothing reads the microphone and nothing is fed to the wake word.
+         return false;
+@@ -360,7 +375,7 @@
+ 
+     if (codec_->input_sample_rate() != sample_rate) {
+         data.resize(samples * codec_->input_sample_rate() / sample_rate * codec_->input_channels());
+-        if (!codec_->InputData(data)) {
++        if (!AIN_READ(codec_->InputData(data))) {
+             return false;
+         }
+ #if CONFIG_MAIPAI_MUSIC_DANCE
+@@ -381,7 +396,7 @@
+         }
+     } else {
+         data.resize(samples * codec_->input_channels());
+-        if (!codec_->InputData(data)) {
++        if (!AIN_READ(codec_->InputData(data))) {
+             return false;
+         }
+ #if CONFIG_MAIPAI_MUSIC_DANCE
+@@ -424,6 +439,15 @@
+     audio_debugger_->Feed(data);
+ #endif
+ 
++#if CONFIG_MAIPAI_GAP_TRACE
++    {
++        const uint64_t total = (uint64_t)(AIN_T() - ain_t0);
++        const uint64_t prep = total > (uint64_t)ain_read ? total - (uint64_t)ain_read : 0;
++        g_ain.read_us += (uint64_t)ain_read; g_ain.prep_us += prep;
++        if ((uint64_t)ain_read > g_ain.read_max) g_ain.read_max = (uint64_t)ain_read;
++        if (prep > g_ain.prep_max) g_ain.prep_max = prep;
++    }
++#endif
+     return true;
+ }
+ 
+@@ -498,8 +522,36 @@
+         if (bits & (AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING)) {
+             int samples = 160;  // 10ms
+             std::vector<int16_t> data;
++#if CONFIG_MAIPAI_GAP_TRACE
++            const int64_t ain_l0 = AIN_T();
++#endif
+             if (ReadAudioData(data, 16000, samples)) {
++#if CONFIG_MAIPAI_GAP_TRACE
++                const int64_t ain_f0 = AIN_T();
++#endif
+                 audio_engine_->Feed(std::move(data));
++#if CONFIG_MAIPAI_GAP_TRACE
++                {
++                    const int64_t now = AIN_T();
++                    const uint64_t feed = (uint64_t)(now - ain_f0), loop = (uint64_t)(now - ain_l0);
++                    g_ain.feed_us += feed; g_ain.loop_us += loop; g_ain.n++;
++                    if (feed > g_ain.feed_max) g_ain.feed_max = feed;
++                    if (loop > g_ain.loop_max) g_ain.loop_max = loop;
++                    static int64_t s_win = 0;
++                    if (s_win == 0) s_win = now;
++                    if (now - s_win >= 5000000) {
++                        uint64_t a[8]; unsigned in_rms = 0, out_rms = 0; maipai_afe_cost_take(a, &in_rms, &out_rms);
++                        const uint64_t n = g_ain.n ? g_ain.n : 1, w = (uint64_t)(now - s_win);
++                        ESP_LOGW("AINPUT", "win=%ums blocks=%u read=%u/%u prep=%u/%u feed=%u/%u (buf=%u afe_feed=%u/%u) fetch_wait=%u/%u proc=%u/%u passes=%u us avg/max; pct of window: read_wait=%u prep=%u feed=%u fetch_wait=%u proc=%u; mic_rms=%u afe_rms=%u",
++                                 (unsigned)(w / 1000), (unsigned)g_ain.n, (unsigned)(g_ain.read_us / n), (unsigned)g_ain.read_max, (unsigned)(g_ain.prep_us / n), (unsigned)g_ain.prep_max,
++                                 (unsigned)(g_ain.feed_us / n), (unsigned)g_ain.feed_max, (unsigned)(a[0] / n), (unsigned)(a[1] / n), (unsigned)a[2],
++                                 (unsigned)(a[7] ? a[3] / a[7] : 0), (unsigned)a[4], (unsigned)(a[7] ? a[5] / a[7] : 0), (unsigned)a[6], (unsigned)a[7],
++                                 (unsigned)(g_ain.read_us * 100 / w), (unsigned)(g_ain.prep_us * 100 / w), (unsigned)(g_ain.feed_us * 100 / w), (unsigned)(a[3] * 100 / w), (unsigned)(a[5] * 100 / w), in_rms, out_rms);
++                        g_ain = MaipaiAinCost{};
++                        s_win = now;
++                    }
++                }
++#endif
+                 continue;
+             }
+         }
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -20,6 +20,7 @@
+ #include "audio_service.h"
+ #include "wake_words/custom_wake_word.h"
+ 
++#include <cmath>
+ #define TAG "AfeAudioEngine"
+ 
+ #if CONFIG_USE_AUDIO_PROCESSOR
+@@ -30,6 +31,18 @@
+ 
+ static constexpr bool kStopWordProbe = false;  // patch L09
+ 
++#if CONFIG_MAIPAI_GAP_TRACE
++// Patch SF310: microphone path cost counters (printed by audio_service.cc as AINPUT). Single writer per field; debug only.
++static double s_in_sq, s_out_sq; static uint32_t s_in_n, s_out_n;  // mic channel 0 in, AFE output: mean square over the window (echo cancel check)
++static uint64_t s_cost_buf_us, s_cost_feed_us, s_cost_feed_max, s_cost_fetch_us, s_cost_fetch_max, s_cost_proc_us, s_cost_proc_max, s_cost_passes;
++void maipai_afe_cost_take(uint64_t out[8], unsigned* in_rms, unsigned* out_rms) {
++    *in_rms = s_in_n ? (unsigned)sqrt(s_in_sq / s_in_n) : 0; *out_rms = s_out_n ? (unsigned)sqrt(s_out_sq / s_out_n) : 0; s_in_sq = s_out_sq = 0; s_in_n = s_out_n = 0;
++    out[0] = s_cost_buf_us; out[1] = s_cost_feed_us; out[2] = s_cost_feed_max; out[3] = s_cost_fetch_us;
++    out[4] = s_cost_fetch_max; out[5] = s_cost_proc_us; out[6] = s_cost_proc_max; out[7] = s_cost_passes;
++    s_cost_buf_us = s_cost_feed_us = s_cost_feed_max = s_cost_fetch_us = s_cost_fetch_max = s_cost_proc_us = s_cost_proc_max = s_cost_passes = 0;
++}
++#endif
++
+ AfeAudioEngine::AfeAudioEngine() { event_group_ = xEventGroupCreate(); }
+ 
+ AfeAudioEngine::~AfeAudioEngine() {
+@@ -220,6 +233,13 @@
+     if (afe_iface_ != nullptr) {
+         afe_data_ = afe_iface_->create_from_config(afe_config);
+     }
++#if CONFIG_MAIPAI_GAP_TRACE
++    ESP_LOGW(TAG, "AFE config: aec=%d mode=%d filter=%d nlp=%d se=%d vad=%d vad_mode=%d vad_model=%s wakenet=%d ns=%d agc=%d mem=%d core=%d prio=%d ringbuf=%d",
++             (int)afe_config->aec_init, (int)afe_config->aec_mode, (int)afe_config->aec_filter_length, (int)afe_config->aec_nlp_level, (int)afe_config->se_init,
++             (int)afe_config->vad_init, (int)afe_config->vad_mode, afe_config->vad_model_name ? afe_config->vad_model_name : "none", (int)afe_config->wakenet_init,
++             (int)afe_config->ns_init, (int)afe_config->agc_init, (int)afe_config->memory_alloc_mode, (int)afe_config->afe_perferred_core,
++             (int)afe_config->afe_perferred_priority, (int)afe_config->afe_ringbuf_size);
++#endif
+     afe_config_free(afe_config);
+ 
+     if (afe_iface_ == nullptr || afe_data_ == nullptr) {
+@@ -301,6 +321,11 @@
+         return;
+     }
+ 
++#if CONFIG_MAIPAI_GAP_TRACE
++    const int64_t cost_t0 = esp_timer_get_time();
++    uint64_t cost_fsum = 0;
++    { const size_t ch = codec_->input_channels(); for (size_t i = 0; i < data.size(); i += ch) { s_in_sq += (double)data[i] * data[i]; s_in_n++; } }
++#endif
+     std::lock_guard<std::mutex> lock(input_buffer_mutex_);
+     if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
+         return;
+@@ -311,9 +336,18 @@
+     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
+     size_t chunk_size = afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();
+     while (input_buffer_.size() >= chunk_size) {
++#if CONFIG_MAIPAI_GAP_TRACE
++        const int64_t cost_f0 = esp_timer_get_time();
++#endif
+         afe_iface_->feed(afe_data_, input_buffer_.data());
++#if CONFIG_MAIPAI_GAP_TRACE
++        { const uint64_t d = (uint64_t)(esp_timer_get_time() - cost_f0); s_cost_feed_us += d; cost_fsum += d; if (d > s_cost_feed_max) s_cost_feed_max = d; }
++#endif
+         input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunk_size);
+     }
++#if CONFIG_MAIPAI_GAP_TRACE
++    { const uint64_t all = (uint64_t)(esp_timer_get_time() - cost_t0); s_cost_buf_us += all > cost_fsum ? all - cost_fsum : 0; }
++#endif
+ }
+ 
+ void AfeAudioEngine::EnableWakeWordDetection(bool enable) {
+@@ -462,7 +496,13 @@
+             ApplyAfeControls();
+         }
+         const uint32_t generation = control_generation_.load();
++#if CONFIG_MAIPAI_GAP_TRACE
++        const int64_t cost_p0 = esp_timer_get_time();
++#endif
+         auto* result = afe_iface_->fetch_with_delay(afe_data_, portMAX_DELAY);
++#if CONFIG_MAIPAI_GAP_TRACE
++        const int64_t cost_p1 = esp_timer_get_time();
++#endif
+ #if CONFIG_MAIPAI_TALK_OVER_AEC && CONFIG_MAIPAI_SERIAL_TOOLS
+         if (result != nullptr && result->data != nullptr) maipai_aec_trace_out(result->data, result->data_size / sizeof(int16_t));
+ #endif
+@@ -487,7 +527,17 @@
+         }
+         if (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)) {
+             HandleVoiceResult(result);
++        }
++#if CONFIG_MAIPAI_GAP_TRACE
++        {
++            const int64_t cost_p2 = esp_timer_get_time();
++            const uint64_t f = (uint64_t)(cost_p1 - cost_p0), pr = (uint64_t)(cost_p2 - cost_p1);
++            s_cost_fetch_us += f; s_cost_proc_us += pr; s_cost_passes++;
++            if (result != nullptr && result->data != nullptr) { const size_t n = result->data_size / sizeof(int16_t); for (size_t i = 0; i < n; i++) { s_out_sq += (double)result->data[i] * result->data[i]; } s_out_n += (uint32_t)n; }
++            if (f > s_cost_fetch_max) s_cost_fetch_max = f;
++            if (pr > s_cost_proc_max) s_cost_proc_max = pr;
+         }
++#endif
+     }
+ }
+ 

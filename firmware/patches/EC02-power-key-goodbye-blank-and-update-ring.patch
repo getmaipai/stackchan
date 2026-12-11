@@ -1,0 +1,187 @@
+# Intent: The power key and the update path light and blank the unit properly. (1) A long press of the power key (the AXP2101 flags it after 1 s; the chip cuts the power at 4 s) plays the goodbye earcon (also at night), shows sleepy, turns the ring dark and the screen off before the cut; if the key is let go and the unit lives, ring and screen come back after 5 s. (2) A device-side firmware update shows the UX38 ring rows: white while it runs (fill follows the percent), one white sweep when installed, amber when refused.
+# Placement: unit (the ring and screen belong to the unit)
+# Upstream: firmware/main/hal/board/stackchan.cc, board/hal_bridge.h, board/stackchan_display.cc, maipai_daily.cc (ours); uses maipai_ui_lights.h (UX38)
+# Check after a flash: hold the power key: the unit says goodbye (three falling notes), the ring and screen go dark, then it powers off; a short hold that is let go after the log line `power key held` restores ring and screen after 5 s; the log line proves the AXP2101 flag works (UNPROVEN until read on the unit: IRQ status 0x49 bit 2). During a wireless update the ring pulses white and fills.
+# Kconfig: none
+# Memory cost: flash about 1 KB; internal RAM about 50 bytes static (blank state, one bool, one LVGL timer of about 40 bytes only while an update runs, a second copy of the 32 byte UX38 state because the header is static per file), no task, no heap.
+
+diff --git a/firmware/main/hal/maipai_daily.cc b/firmware/main/hal/maipai_daily.cc
+--- a/firmware/main/hal/maipai_daily.cc
++++ b/firmware/main/hal/maipai_daily.cc
+@@ -244,6 +244,30 @@
+     maipai_sounds_link_event(MAIPAI_LINK_UP);  // patch V02: "I'm back" after an outage of over a minute that sounded the tone
+ }
+ 
++// Patch EC02: the power key held for 1 s means the chip cuts the power in 3 s more. Before the cut: the goodbye earcon (also at night),
++// the sleeping face, the ring dark and the screen off. If the key is let go and the unit lives on, everything comes back after 5 s.
++static void power_key_poll()
++{
++    static int64_t blank_since_ms = 0;
++    static uint8_t saved_backlight = 0;
++    const int64_t now = now_ms();
++    if (blank_since_ms != 0 && now - blank_since_ms >= 5000) {
++        blank_since_ms = 0;
++        hal_bridge::leds_cue_off();
++        hal_bridge::board_set_backlight_brightness(saved_backlight);
++        ESP_LOGW(TAG, "power key let go: the unit stays on, ring and screen restored");
++    }
++    if (blank_since_ms == 0 && hal_bridge::board_power_key_long()) {
++        ESP_LOGW(TAG, "power key held: goodbye, ring dark, screen off before the cut");
++        (void)maipai_sounds_play("goodbye");
++        hal_bridge::react_face("sleepy", 3000);
++        hal_bridge::leds_cue(0, 0, 0);
++        saved_backlight = hal_bridge::board_get_backlight_brightness();
++        hal_bridge::board_set_backlight_brightness(0);
++        blank_since_ms = now;
++    }
++}
++
+ void maipai_daily_tick()
+ {
+     static int64_t last_ms = 0;
+@@ -253,6 +277,7 @@
+     }
+     last_ms = now;
+     maipai_mood_tick();  // the care record and the resting face (patch M01)
++    power_key_poll();    // patch EC02
+ #if CONFIG_MAIPAI_LOW_BATTERY
+     low_battery_poll();
+ #endif
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -123,6 +123,26 @@
+         }
+ 
+         SetBrightness(0);
++    }
++
++    // Patch EC02: the power key's long-press flag. The AXP2101 (register 0x27 is 0x00 above) raises it after 1 s of holding and cuts the
++    // power after 4 s. IRQ status 2 (0x49) bit 2 is the flag, written with a 1 to clear; the enable bit (0x41 bit 2) is set once.
++    // Read-modify-write only after a good read (the R02 rule: a failed read must never write). Answers true once per long press.
++    bool PowerKeyLongPress()
++    {
++        uint8_t v = 0;
++        if (!key_irq_on_) {
++            if (TryReadOne(0x41, &v) != ESP_OK) {
++                return false;
++            }
++            WriteReg(0x41, v | 0x04);
++            key_irq_on_ = true;
++        }
++        if (TryReadOne(0x49, &v) != ESP_OK || (v & 0x04) == 0) {
++            return false;
++        }
++        WriteReg(0x49, 0x04);
++        return true;
+     }
+ 
+     void SetBrightness(uint8_t brightness)
+@@ -173,6 +193,10 @@
+     }
+ 
+     esp_err_t TryReadOne(uint8_t reg, uint8_t* value) { return TryReadRegs(reg, value, 1); }  // patch SF48
++
++private:
++    bool key_irq_on_ = false;  // patch EC02: the long-press enable bit has been set
++public:
+ 
+     esp_err_t TryReadPowerStatus(bool& has_external_power, bool& charging, bool& discharging)
+     {
+@@ -818,6 +842,7 @@
+     }
+ 
+     bool PmicReadReg(uint8_t reg, uint8_t* value) { return pmic_->TryReadOne(reg, value) == ESP_OK; }  // patch SF48 (bench power probe)
++    bool PowerKeyLong() { return pmic_->PowerKeyLongPress(); }  // patch EC02
+ 
+     // The low-battery ladder's last step (patch T01): the same power-off the idle shutdown uses.
+     void PowerOffLowBattery()
+@@ -924,6 +949,11 @@
+ bool hal_bridge::board_pmic_read(uint8_t reg, uint8_t* value)
+ {
+     return ((M5StackCoreS3Board&)Board::GetInstance()).PmicReadReg(reg, value);
++}
++
++bool hal_bridge::board_power_key_long()
++{
++    return ((M5StackCoreS3Board&)Board::GetInstance()).PowerKeyLong();
+ }
+ 
+ void hal_bridge::battery_power_off()
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -76,6 +76,8 @@
+ bool board_battery_state(int* level, bool* charging, bool* on_cable);
+ // Patch SF48 (bench): one register of the power chip (AXP2101) read as it is. False when the read fails.
+ bool board_pmic_read(uint8_t reg, uint8_t* value);
++// Patch EC02: true once per long press of the power key (the chip's 1 s flag; it cuts the power at 4 s). Main task, 1 s poll.
++bool board_power_key_long();
+ // Powers the unit off from the low-battery ladder (patch T01). Never called while a cable is in.
+ void battery_power_off();
+ // A few plain words on the face for `ms` milliseconds, whatever the captions setting says (patch T01). Safe from any task.
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -7,6 +7,7 @@
+ #include <hal/maipai_marb_core.h>
+ #include <hal/maipai_setupqr_core.h>
+ #include <hal/maipai_cover_core.h>  // patch SF235
++#include <hal/maipai_ui_lights.h>   // patch EC02: the update ring (UX38 rows)
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+ extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <hal/maipai_time_core.h>
+@@ -876,9 +877,53 @@
+     lv_bar_set_value(update_bar_, pct, LV_ANIM_OFF);
+ }
+ 
++// Patch EC02: the update ring. The device-side update shows the UX38 rows on the ring: white while it runs (the fill follows the percent), one white
++// sweep when it is installed, amber when it was refused. A 15 Hz LVGL timer (about 40 bytes, only while an update runs) paints them; the driver
++// itself never paints over the camera cue or a ringing timer.
++static lv_timer_t* s_update_ring_timer = nullptr;
++static uint32_t s_update_ring_end      = 0;  // lv tick when the end row began, 0 while running
++
++static void update_ring(int percent)
++{
++    const uint32_t now = lv_tick_get();
++    if (percent == -1) {
++        if (s_update_ring_timer != nullptr) {
++            lv_timer_delete(s_update_ring_timer);
++            s_update_ring_timer = nullptr;
++        }
++        s_update_ring_end = 0;
++        maipai_ui_lights_stop();
++        return;
++    }
++    const bool end = percent == -2 || percent == 100;
++    maipai_ui_lights_show(percent == -2 ? MUL_ID_UPDATE_FAILED : (percent == 100 ? MUL_ID_UPDATE_DONE : MUL_ID_UPDATE_PROGRESS), now);
++    if (!end) {
++        maipai_ui_lights_fill(static_cast<uint16_t>(percent < 0 ? 0 : percent * 10));
++    }
++    if (end) {
++        s_update_ring_end = now;  // the ring shows the end for 4 s, then the timer stops it and deletes itself
++    }
++    if (s_update_ring_timer == nullptr) {
++        s_update_ring_timer = lv_timer_create(
++            [](lv_timer_t* t) {
++                if (s_update_ring_end != 0 && lv_tick_elaps(s_update_ring_end) > 4000) {
++                    maipai_ui_lights_stop();
++                    s_update_ring_end   = 0;
++                    s_update_ring_timer = nullptr;
++                    lv_timer_delete(t);
++                    return;
++                }
++                maipai_ui_lights_tick(lv_tick_get(), true);
++            },
++            66, nullptr);
++    }
++    maipai_ui_lights_tick(now, true);
++}
++
+ void StackChanAvatarDisplay::ShowUpdateCover(int percent)
+ {
+     state_cover_ = false;  // patch SF235: the update path owns the cover now
++    update_ring(percent);  // patch EC02
+     if (percent == -1) {
+         if (update_bar_ != nullptr) lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);  // the bar belongs to this cover only
+         HideBootCover();

@@ -1,0 +1,47 @@
+# Intent: The wake front end keeps the echo canceller ON in every build kind: input format MR, aec_init true, the canceller enabled while the wake word is armed, as in the stock firmware. This undoes patch L01 (which stays in ORDER, then is overridden here, so the later patches still apply). Owner rule 2026-11-25: echo cancellation is never turned off again; deafness is fixed some other way. Evidence: real voice at 1 m on build 12522, 3 of 3 wakes on the first try (lab log 11:13:42, 11:13:51, 11:14:00), against about 3 tries with L01 (canceller off, format MN). A host test (host/tests/test_wake_aec_always_on.py) fails if any patch after L01 brings back aec_init false or format N.
+# Placement: unit (the wake engine runs on the robot)
+# Upstream: firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc of the xiaozhi-esp32 tree (MIT)
+# Check after a flash: the boot log prints the AFE pipeline with an aec stage; the wake phrase at 1 m wakes the unit on the first try; a 12 hour soak keeps wake_selftest alive and the unit not deaf.
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -167,11 +167,7 @@
+     // not a speaker loopback. An echo canceller fed a microphone learns the room and then cancels the person's
+     // voice, so the wake word goes deaf and the voice detector fires on the residue. Declare the channel unused.
+     for (int i = 0; i < ref_num; ++i) {
+-#if CONFIG_MAIPAI_TALK_OVER_AEC
+-        input_format.push_back('R');  // patch SF29: the second channel is the speaker loopback (TDM slot 1)
+-#else
+-        input_format.push_back('N');
+-#endif
++        input_format.push_back('R');  // patch L01R: the second channel is the echo reference, always (owner rule 2026-11-25: echo cancellation is never turned off)
+     }
+ 
+     char* vad_model_name =
+@@ -183,11 +179,7 @@
+         return false;
+     }
+ 
+-#if CONFIG_MAIPAI_TALK_OVER_AEC
+-    afe_config->aec_init = true;  // patch SF29: a real echo reference (the speaker loopback) is the second channel
+-#else
+-    afe_config->aec_init = false;  // patch L01: no real echo reference on this board
+-#endif
++    afe_config->aec_init = true;  // patch L01R: the echo canceller is always on (owner rule 2026-11-25)
+     afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+     afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
+     afe_config->ns_init = false;
+@@ -432,11 +424,7 @@
+             afe_iface_->disable_wakenet(afe_data_);
+         }
+     }
+-#if CONFIG_MAIPAI_TALK_OVER_AEC
+-    if (codec_->input_reference()) {  // patch SF29: the reference is the speaker loopback
+-#else
+-    if (false && codec_->input_reference()) {  // patch L01: never enable an echo canceller on a microphone reference
+-#endif
++    if (codec_->input_reference()) {  // patch L01R: the canceller runs while the wake word is armed, always
+         const bool enable_aec = (bits & kWakeWordEnabled) ||
+                                 (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
+         if (enable_aec) {

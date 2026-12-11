@@ -1,0 +1,70 @@
+# Intent: A robot that is not adopted starts no hotspot at all (no radio access point, no name server, no setup page, no Improv reader): the services are decided in one tested place (msq_services in maipai_setupqr_core.h: adopted starts all four, not adopted starts none), used by the no-Wi-Fi path and by Settings > Wi-Fi > Change Wi-Fi, which now refuses on a robot that is not adopted. The console line no longer says "opening the setup hotspot" when none opens: it says whether the robot is adopted and what that means.
+# Placement: unit (first-run; one rule for what a robot that is not adopted may open)
+# Upstream: stackchan.cc StartWifiConfigMode and the setup screen module of SF144 to SF147 in this tree (MIT)
+# Check after a flash: a fresh robot with no key and no record: the console says "not adopted, so no hotspot opens; it waits for the USB cable", no stackchan-XXXX network is visible from a phone, port 53 and the setup page do not answer; Settings > Wi-Fi > Change Wi-Fi logs "refused: this robot is not adopted"; an adopted robot with a wrong password opens the hotspot as before.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -14,6 +14,7 @@
+ #include <wifi_station.h>
+ #include <wifi_manager.h>
+ #include "../maipai_setupqr.h"
++#include "../maipai_setupqr_core.h"
+ #include <esp_lcd_panel_io.h>
+ #include <esp_lcd_panel_ops.h>
+ #include <esp_lcd_ili9341.h>
+@@ -709,12 +710,12 @@ public:
+ #if CONFIG_MAIPAI_WIFI_PORTAL
+         // The MaiPai setup portal (patches P02 to P05): a short protected hotspot and one page. The hotspot name
+         // and the setup code go on the screen; the page asks for the code before it takes Wi-Fi details.
+-        ESP_LOGW(TAG, "WiFi setup required; opening the setup hotspot");
++        ESP_LOGW(TAG, "No working Wi-Fi: this robot is %s", maipai_adopted() ? "adopted, so the setup hotspot opens" : "not adopted, so no hotspot opens; it waits for the USB cable");  // patch SF149: the log says what happens
+         auto& wifi = WifiManager::GetInstance();
+         // Patch SF144: the screen depends on whether the robot is adopted. Adopted (it holds a pairing key or an applied record) but with no
+         // working Wi-Fi: the hotspot opens at once with a join QR and the big setup code, and nothing else is drawn. Not adopted: no hotspot;
+         // the USB screen says to plug it into a computer (USB is the only way to add a robot).
+-        if (maipai_adopted()) {
++        if (msq_services(maipai_adopted()) & MSQ_SVC_HOTSPOT) {  // patch SF149: only an adopted robot starts the hotspot, its name server, page and Improv
+             wifi.StartConfigAp();
+             maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_wifi_password());  // Connect to Wi-Fi: a QR, "Scan to join", the name
+         } else {
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -85,6 +85,20 @@ static inline int msq_screen(int adopted, int wifi_ok, int record_ver, int recor
+     return (record_ver != 0 && !record_done) ? MSQ_SCREEN_COMPUTER_FINISH : MSQ_SCREEN_COMPUTER_START;
+ }
+ 
++/* Which services the no-Wi-Fi state starts (patch SF149). The hotspot is the radio access point, its name server and setup page, and the Improv
++ * reader on the cable; they start and stop together, and only for an adopted robot (one with its pairing key or an applied record). A robot that is
++ * not adopted starts none of them: it shows the Connect to computer screen and waits for the USB cable. */
++#define MSQ_SVC_AP 1
++#define MSQ_SVC_DNS 2
++#define MSQ_SVC_PORTAL 4
++#define MSQ_SVC_IMPROV 8
++#define MSQ_SVC_HOTSPOT (MSQ_SVC_AP | MSQ_SVC_DNS | MSQ_SVC_PORTAL | MSQ_SVC_IMPROV)
++
++static inline int msq_services(int adopted)
++{
++    return adopted ? MSQ_SVC_HOTSPOT : 0;
++}
++
+ /* The words. lang: 0 English, 1 Spanish. slot: 0 "Scan to join", 1 start line, 2 finish line, 3 adopting caption, 4 "Cancel". Plain ASCII. */
+ static inline const char* msq_text(int lang, int slot)
+ {
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -233,6 +233,10 @@ extern "C" void maipai_setupqr_change_wifi(void)
+     Application::GetInstance().Schedule([]() {
+         auto& wifi = WifiManager::GetInstance();
+         if (wifi.IsConfigMode()) return;
++        if (!(msq_services(maipai_adopted()) & MSQ_SVC_HOTSPOT)) {  // patch SF149: a robot that is not adopted never opens a hotspot, not even from Settings
++            ESP_LOGW(kTag, "Change Wi-Fi refused: this robot is not adopted. Adopt it from the dashboard over the USB cable.");
++            return;
++        }
+         wifi.StartConfigAp();  // stops the station first; the saved networks stay
+         if (!wifi.IsConfigMode()) {
+             ESP_LOGW(kTag, "Change Wi-Fi could not open the hotspot. Try again, or restart StackChan.");

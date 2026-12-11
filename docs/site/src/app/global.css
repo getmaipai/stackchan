@@ -1,0 +1,41 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import '../../.kit/src/kit.css';
+
+html { scrollbar-gutter: stable; }
+html > body[data-scroll-locked] { margin-right: 0px !important; --removed-body-scroll-bar-size: 0px !important; }
+
+/* System font stack: nothing is fetched. */
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fd-layout-width: 1680px;
+}
+body { background: var(--color-fd-background); }
+
+/* Docs pages: Fumadocs tokens in the product palette (cyan by default; see kit.css for stack orange). */
+:root {
+  --color-fd-primary: #0099d6;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-ring: #38c6f5;
+  --color-fd-accent: #e3f5fd;
+  --color-fd-accent-foreground: #05425c;
+  --color-fd-background: #fbfdff;
+  --color-fd-card: #ffffff;
+  --color-fd-muted: #f1f8fc;
+  --color-fd-border: #dcebf3;
+}
+.dark {
+  --color-fd-primary: #5ab8dc;
+  --color-fd-primary-foreground: #06222d;
+  --color-fd-ring: #5ab8dc;
+  --color-fd-accent: #16262d;
+  --color-fd-accent-foreground: #b6e3f3;
+  --color-fd-background: #0e1417;
+  --color-fd-card: #151d21;
+  --color-fd-muted: #12191d;
+  --color-fd-border: #222d32;
+  --color-fd-foreground: #e8e6df;
+  --color-fd-muted-foreground: #9aa6ab;
+}

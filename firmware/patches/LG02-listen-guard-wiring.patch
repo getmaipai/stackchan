@@ -1,0 +1,188 @@
+# Intent: The unit's listen path uses the LG01 rules. Every listen start and detect message carries a turn_id (a start that follows a detect keeps its number, so the host drops the second message instead of restarting the turn). A listen that has sent no audio frame 1.0 s after it opened pushes a listen_ended event (why no_audio, turn_id) and returns to idle. Pre-roll (the ring of idle frames) is not wired: it needs the encoder to run while idle, which costs internal RAM and CPU the memory gate does not allow yet.
+# Placement: unit (the robot's listen path)
+# Upstream: firmware/xiaozhi-esp32/main application.cc and protocols/protocol.cc (MIT); patches LG01, SF12, WD01 carry the code around it
+# Check after a flash: self.device.get_events after a tap-to-listen shows no listen_ended; the host log shows each listen start with a turn id; with the mic path stopped, listen_ended why no_audio arrives 1.0 s after the start.
+diff --git a/firmware/xiaozhi-esp32/main/application.cc b/firmware/xiaozhi-esp32/main/application.cc
+--- a/firmware/xiaozhi-esp32/main/application.cc
++++ b/firmware/xiaozhi-esp32/main/application.cc
+@@ -19,6 +19,7 @@
+ #include <hal/maipai_screen.h>
+ #include <hal/maipai_privacy.h>
+ #include <hal/maipai_lock.h>
++#include <hal/maipai_listen_guard.h>
+ #include <hal/maipai_sounds.h>
+ #include <hal/maipai_mumble.h>
+ #include <hal/maipai_cloudtest.h>
+@@ -232,6 +233,13 @@
+ }
+ 
+ void Application::Run() {
++    // Patch LG02: a listen that sent no audio for 1.0 s goes back to idle (the host was told by the listen_ended event).
++    maipai_listen_set_no_audio_hook([](uint32_t) {
++        Application::GetInstance().Schedule([]() {
++            auto& app = Application::GetInstance();
++            if (app.GetDeviceState() == kDeviceStateListening) app.SetDeviceState(kDeviceStateIdle);
++        });
++    });
+     // Set the priority of the main task to 10
+     vTaskPrioritySet(nullptr, 10);
+ 
+@@ -304,7 +312,9 @@
+             while (auto packet = audio_service_.PopPacketFromSendQueue()) {
+                 MAIPAI_LAT_ONCE(g_lat_first_ul, "ul_first");
+                 MAIPAI_LAT_COUNT();
+-                if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
++                const bool lg02_sent = protocol_ && protocol_->SendAudio(std::move(packet));  // patch LG02: the first frame ends the no_audio watch
++                if (lg02_sent) maipai_listen_frame_sent();
++                if (protocol_ && !lg02_sent) {
+                     // Drop the remaining packets. Leaving them in the queue would
+                     // stall the Opus codec task (it waits for queue space), which in
+                     // turn deadlocks the whole audio input pipeline, as no new
+@@ -1243,6 +1253,9 @@
+     auto led = board.GetLed();
+     led->OnStateChanged();
+ 
++    if (new_state != kDeviceStateListening) {
++        maipai_listen_close();  // patch LG02
++    }
+     if (new_state != kDeviceStateSpeaking) {
+         maipai_barge_left_speaking();  // patch SF34: a first wake hit of one reply never counts toward the next
+     }
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.cc b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+@@ -2,6 +2,7 @@
+ #include "assets.h"
+ 
+ #include <esp_log.h>
++#include <hal/maipai_listen_guard.h>
+ 
+ #define TAG "Protocol"
+ 
+@@ -74,14 +75,14 @@
+ 
+ void Protocol::SendWakeWordDetected(const std::string& wake_word) {
+     std::string json = "{\"session_id\":\"" + session_id_ +
+-                       "\",\"type\":\"listen\",\"state\":\"detect\",\"text\":\"" + wake_word +
+-                       "\"}";
++                       "\",\"type\":\"listen\",\"state\":\"detect\",\"turn_id\":" +
++                       std::to_string(maipai_listen_open(true)) + ",\"text\":\"" + wake_word + "\"}";  // patch LG02
+     SendText(json);
+ }
+ 
+ void Protocol::SendStartListening(ListeningMode mode) {
+     std::string message = "{\"session_id\":\"" + session_id_ + "\"";
+-    message += ",\"type\":\"listen\",\"state\":\"start\"";
++    message += ",\"type\":\"listen\",\"state\":\"start\",\"turn_id\":" + std::to_string(maipai_listen_open(false));  // patch LG02
+     if (mode == kListeningModeRealtime) {
+         message += ",\"mode\":\"realtime\"";
+     } else if (mode == kListeningModeAutoStop) {
+diff --git a/firmware/main/hal/maipai_listen_guard.cc b/firmware/main/hal/maipai_listen_guard.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_listen_guard.cc
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: MIT
++// Patch LG02: see maipai_listen_guard.h.
++#include "maipai_listen_guard.h"
++
++#include <esp_log.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/portmacro.h>
++
++#include <cstdio>
++
++#include "device_events.h"
++#include "maipai_listen_end_core.h"
++
++namespace {
++const char* const TAG = "listen_guard";
++mlg_t s_g;
++portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
++esp_timer_handle_t s_timer = nullptr;
++void (*s_hook)(uint32_t) = nullptr;
++bool s_detect_open = false;  // a detect message opened this listen; the start message that follows is the same listen
++
++uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
++
++void on_timer(void*)
++{
++    mlg_verdict_t v;
++    uint32_t turn;
++    taskENTER_CRITICAL(&s_mux);
++    v = mlg_tick(&s_g, now_ms());
++    turn = s_g.turn_id;
++    taskEXIT_CRITICAL(&s_mux);
++    if (v != MLG_NO_AUDIO) return;
++    char extra[64];
++    snprintf(extra, sizeof(extra), "\"why\":\"no_audio\",\"turn_id\":%u,\"after_ms\":%d", static_cast<unsigned>(turn), MLG_NO_AUDIO_MS);
++    ESP_LOGW(TAG, "listen %u sent no audio after %d ms", static_cast<unsigned>(turn), MLG_NO_AUDIO_MS);
++    device_events_push("listen_ended", extra);
++    if (s_hook != nullptr) s_hook(turn);
++}
++}  // namespace
++
++uint32_t maipai_listen_open(bool detect)
++{
++    if (!detect && s_detect_open) {
++        s_detect_open = false;
++        return s_g.turn_id;
++    }
++    s_detect_open = detect;
++    if (s_timer == nullptr) {
++        const esp_timer_create_args_t args = {.callback = on_timer, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "listen_guard"};
++        if (esp_timer_create(&args, &s_timer) != ESP_OK) s_timer = nullptr;
++    }
++    uint32_t turn;
++    taskENTER_CRITICAL(&s_mux);
++    turn = mlg_open(&s_g, now_ms());
++    taskEXIT_CRITICAL(&s_mux);
++    if (s_timer != nullptr) {
++        esp_timer_stop(s_timer);
++        esp_timer_start_once(s_timer, static_cast<uint64_t>(MLG_NO_AUDIO_MS) * 1000ULL);
++    }
++    return turn;
++}
++
++void maipai_listen_close()
++{
++    s_detect_open = false;
++    taskENTER_CRITICAL(&s_mux);
++    mlg_close(&s_g);
++    taskEXIT_CRITICAL(&s_mux);
++    if (s_timer != nullptr) esp_timer_stop(s_timer);
++}
++
++void maipai_listen_frame_sent()
++{
++    taskENTER_CRITICAL(&s_mux);
++    mlg_frame_sent(&s_g);
++    taskEXIT_CRITICAL(&s_mux);
++}
++
++void maipai_listen_set_no_audio_hook(void (*hook)(uint32_t turn_id)) { s_hook = hook; }
+diff --git a/firmware/main/hal/maipai_listen_guard.h b/firmware/main/hal/maipai_listen_guard.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_listen_guard.h
+@@ -0,0 +1,19 @@
++/*
++ * SPDX-License-Identifier: MIT
++ * Patch LG02: the unit's listen guard around the pure rules of LG01 (maipai_listen_end_core.h). Every listen start carries a turn
++ * number; a listen that has sent no audio frame 1.0 s after it opened ends with a no_audio event and goes back to idle.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stdint.h>
++
++// A listen opens (a start or detect message goes to the host): returns its turn number and arms the 1.0 s no_audio timer. A start
++// that follows a detect is the same listen and keeps its number (the host drops the second message by that number).
++uint32_t maipai_listen_open(bool detect);
++// The listen ended (stop message, state left listening): disarms the timer.
++void maipai_listen_close();
++// One encoded audio frame went to the host.
++void maipai_listen_frame_sent();
++// The function called (on the timer task) when a listen ended with no_audio; the application uses it to return to idle.
++void maipai_listen_set_no_audio_hook(void (*hook)(uint32_t turn_id));

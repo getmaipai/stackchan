@@ -1,0 +1,566 @@
+# SF128: the private-network key arrives sealed with the pairing key; the pairing key no longer switches the link to TLS
+#
+# Intent: the owner enters the Tailscale key in the web app, and the host refused to send it over the plain link. The key is now sealed end to end with the link key K from pairing (wire shape v1,
+#   docs/design/sealed-key.md): self.tailnet.seal_challenge hands out a single-use 16 byte challenge (120 s); self.tailnet.set_sealed takes base64 of version, length, ciphertext and a 16 byte
+#   HMAC-SHA256 tag (one HKDF-SHA256 of 64 bytes from K and the challenge split into the cipher and the tag key, an HMAC stream cipher), checks the tag (which also covers the peer, enabled and now sent with the key) in constant time, checks the tskey- prefix, saves the key exactly as the setup page does, wipes
+#   every buffer and never logs it. Five bad seals in a row stop attempts until restart for 5 minutes (error locked_out); self.tailnet.status answers sealed_key true (the feature word the host gates its key field on) and paired; both tools are on the lock gate and are user-only. A pure core (maipai_seal_core.h) has known-answer vectors from
+#   scripts/seal-vector.py. The link key was also the switch that made the unit connect to the host only over TLS (SF33), which would have broken the plain link right after pairing: the encrypted link is
+#   now its own setting (mp_link/enc, default off, self.link.set_encrypted), so pairing gives the key and leaves the link as it was. The shipped nofont and lean images build with the key exchange on.
+# Placement: unit (body half); the host half (dashboard field, sealing) is the app track's.
+# Upstream: none (MaiPai code only).
+# Check after a flash (nofont): pair the host once (self.link.pair); self.tailnet.seal_challenge answers a challenge; the host's set_sealed with the seal of a made-up key answers ok and self.tailnet.status says key_saved; a replayed seal answers no_challenge; a seal with one changed character answers bad_seal; the link to the host stays plain.
+# Kconfig: none (MAIPAI_LINK_PSK is now on in the nofont and lean kinds).
+# Memory cost: flash +18.5 KB of app image and 336 bytes of static internal RAM (measured on the bench base, linkpsk against bench); the seal uses under 1 KB of stack for a moment.
+#   Also: get_config lists an installed recipe once (a recipe installed twice shows one name).
+#   Review fixes in this patch: the challenge state lives in the core with an injected clock and a mutex (replay, expiry, lockout tested); the opened key is wiped and no longer copied into a heap string; the enc flag is cached and a key from an older build with no enc setting stays encrypted.
+
+diff --git a/firmware/main/hal/maipai_tailnet.cc b/firmware/main/hal/maipai_tailnet.cc
+--- a/firmware/main/hal/maipai_tailnet.cc
++++ b/firmware/main/hal/maipai_tailnet.cc
+@@ -12,11 +12,15 @@
+ #include "maipai_lock.h"
+ #include "maipai_tailnet.h"
+ #include "maipai_tailnet_core.h"
++#include "maipai_linkpsk.h"
++#include "maipai_seal_core.h"
+ #include "device_events.h"
+ #include <mcp_server.h>
+ #include <esp_log.h>
+ #include <esp_netif.h>
+ #include <esp_system.h>
++#include <esp_random.h>
++#include <mbedtls/base64.h>
+ #include <esp_timer.h>
+ #include <esp_attr.h>
+ #include <esp_heap_caps.h>
+@@ -26,6 +30,7 @@
+ #include <freertos/task.h>
+ #include <cstdio>
+ #include <cstring>
++#include <mutex>
+ #include <string>
+ 
+ #ifndef CONFIG_MAIPAI_TAILNET
+@@ -516,6 +521,26 @@ static void forget_identity()
+     ESP_LOGW(TAG, "the unit forgot its place on the private network");
+ }
+ 
++// Patch SF128: what self.tailnet.set does with a key and an address, shared with the sealed form so both save the key the same way.
++static std::string tailnet_apply(const char* key, const std::string& peer, bool on, bool now)
++{
++    const int rc = maipai_portal_tailnet_save(key, peer.c_str());
++    if (rc == -1) return std::string("{\"ok\":false,\"error\":\"bad_key\"}");
++    if (rc == -2) return std::string("{\"ok\":false,\"error\":\"bad_address\"}");
++    const bool was_running = s_started;
++    s_enabled = on;
++    s_guard_off = s_guard_off && !on;
++    save_u8(kKeyOn, on ? 1 : 0);
++    if (on && now) consider_start(true);
++    return std::string("{\"ok\":true,\"restart\":") + ((!on && was_running) ? "true" : "false") + "}";
++}
++
++#if CONFIG_MAIPAI_LINK_PSK
++// Patch SF128: the challenge state of the sealed key (single use, 120 s, a 300 s lockout after 5 bad seals): maipai_seal_core.h, guarded by a mutex (two tool calls may overlap).
++static msl_state_t s_seal;
++static std::mutex s_seal_mu;
++#endif
++
+ void maipai_tailnet_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
+@@ -555,17 +580,27 @@ void maipai_tailnet_register_tools()
+                 "Travel with the private network: whether it is built in, switched on, whether a pairing key or the hub's "
+                 "private address is saved (never the key itself), whether the unit joined before, its state (idle, "
+                 "waiting_wifi, connecting, registering, connected, reconnecting, error, off), its private address, the "
+-                "route the hub link uses (home or private), and the internal RAM free now. Answers JSON.",
++                "route the hub link uses (home or private), sealed_key (true: the unit takes the key sealed with the pairing key: self.tailnet.seal_challenge and set_sealed), paired (the pairing key is held) "
++                "and the internal RAM free now. Answers JSON.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     char ip[16] = "";
+                     if (s_vpn_ip != 0) {
+                         mt_ip_to_str(s_vpn_ip, ip);
+                     }
+-                    char buf[480];
++                    bool sealed_key = false, paired = false;   // patch SF128: the feature word the host gates its key field on, and whether the pairing key is there
++#if CONFIG_MAIPAI_LINK_PSK
++                    sealed_key = maipai_tailnet_compiled();
++                    {
++                        uint8_t k[32];
++                        paired = maipai_link_key_load(k);
++                        memset(k, 0, sizeof(k));
++                    }
++#endif
++                    char buf[560];
+                     snprintf(buf, sizeof(buf),
+                              "{\"compiled\":%s,\"enabled\":%s,\"guard_off\":%s,\"key_saved\":%s,\"peer_saved\":%s,\"joined\":%s,"
+                              "\"state\":\"%s\",\"ip\":\"%s\",\"ready\":%s,\"route\":\"%s\",\"fails\":%d,\"refusal\":%d,"
+-                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,"
++                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,\"sealed_key\":%s,\"paired\":%s,"
+                              "\"internal_free\":%u,\"largest_block\":%u}",
+                              maipai_tailnet_compiled() ? "true" : "false", s_enabled ? "true" : "false",
+                              s_guard_off ? "true" : "false", s_key_saved ? "true" : "false", s_peer[0] ? "true" : "false",
+@@ -577,6 +612,7 @@ void maipai_tailnet_register_tools()
+ #endif
+                              ip, maipai_tailnet_ready() ? "true" : "false", s_route.route ? "private" : "home", (int)s_fails,
+                              (int)s_refusal, (int)s_relay_home, (int)s_relay_hub, maipai_tailnet_prefer_active() ? "true" : "false",
++                             sealed_key ? "true" : "false", paired ? "true" : "false",
+                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+                     return std::string(buf);
+@@ -602,23 +638,75 @@ void maipai_tailnet_register_tools()
+                         forget_identity();
+                         return std::string("{\"ok\":true,\"restart\":false,\"forgotten\":true}");
+                     }
+-                    const std::string key  = properties["key"].value<std::string>();
+-                    const std::string peer = properties["peer"].value<std::string>();
+-                    const int rc = maipai_portal_tailnet_save(key.c_str(), peer.c_str());
+-                    if (rc == -1) {
+-                        return std::string("{\"ok\":false,\"error\":\"bad_key\"}");
++                    return tailnet_apply(properties["key"].value<std::string>().c_str(), properties["peer"].value<std::string>(), properties["enabled"].value<bool>(), properties["now"].value<bool>());
++                });
++#if CONFIG_MAIPAI_LINK_PSK
++    mcp.AddUserOnlyTool("self.tailnet.seal_challenge",
++                "Step 1 of sending the private-network key sealed with the pairing key (the key never crosses the link in clear): returns a single-use 16 byte challenge "
++                "(base64) that lives 120 seconds (asking again while it lives returns the same one). Needs the unit paired with the host. Answers {\"ok\":true,\"challenge\":\"...\",\"expires_s\":120} or {\"ok\":false,\"error\":\"not_paired\"|\"locked_out\"|\"not_compiled\"}.",
++                PropertyList(),
++                [](const PropertyList&) -> ReturnValue {
++                    if (!maipai_tailnet_compiled()) return std::string("{\"ok\":false,\"error\":\"not_compiled\"}");
++                    uint8_t k[32];
++                    if (!maipai_link_key_load(k)) return std::string("{\"ok\":false,\"error\":\"not_paired\"}");
++                    memset(k, 0, sizeof(k));
++                    uint8_t rnd[MSL_CHALLENGE], ch[MSL_CHALLENGE];
++                    esp_fill_random(rnd, MSL_CHALLENGE);
++                    int rc;
++                    {
++                        std::lock_guard<std::mutex> lock(s_seal_mu);
++                        rc = msl_new_challenge(&s_seal, esp_timer_get_time(), rnd, ch);
++                    }
++                    memset(rnd, 0, sizeof(rnd));
++                    if (rc == MSL_S_LOCKED_OUT) return std::string("{\"ok\":false,\"error\":\"locked_out\"}");
++                    char b64[40];
++                    size_t olen = 0;
++                    mbedtls_base64_encode(reinterpret_cast<unsigned char*>(b64), sizeof(b64), &olen, ch, MSL_CHALLENGE);
++                    b64[olen] = 0;
++                    return std::string("{\"ok\":true,\"challenge\":\"") + b64 + "\",\"expires_s\":120}";
++                });
++    mcp.AddUserOnlyTool("self.tailnet.set_sealed",
++                "Step 2: the private-network key sealed with the pairing key, as the host builds it (docs/design/sealed-key.md: base64 of version, length, ciphertext, 16 byte tag, bound to the challenge "
++                "and to peer, enabled and now). peer, enabled and now mean what they mean in self.tailnet.set and must be exactly what the host sealed. The challenge is used up by every attempt; "
++                "five bad seals in a row lock the tool for 5 minutes (error locked_out). "
++                "Answers {\"ok\":true,\"restart\":bool} or {\"ok\":false,\"error\":\"no_challenge\"|\"expired\"|\"bad_seal\"|\"bad_key\"|\"bad_address\"|\"not_paired\"|\"locked_out\"|\"not_compiled\"}.",
++                PropertyList({Property("sealed", kPropertyTypeString, std::string("")), Property("peer", kPropertyTypeString, std::string("")),
++                              Property("enabled", kPropertyTypeBoolean, true), Property("now", kPropertyTypeBoolean, false)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    if (!maipai_tailnet_compiled()) return std::string("{\"ok\":false,\"error\":\"not_compiled\"}");
++                    uint8_t challenge[MSL_CHALLENGE];
++                    int taken;
++                    {
++                        std::lock_guard<std::mutex> lock(s_seal_mu);
++                        taken = msl_take(&s_seal, esp_timer_get_time(), challenge);   // every attempt uses the challenge up
+                     }
+-                    if (rc == -2) {
+-                        return std::string("{\"ok\":false,\"error\":\"bad_address\"}");
++                    if (taken == MSL_S_LOCKED_OUT) return std::string("{\"ok\":false,\"error\":\"locked_out\"}");
++                    if (taken == MSL_S_NO_CHALLENGE) return std::string("{\"ok\":false,\"error\":\"no_challenge\"}");
++                    if (taken == MSL_S_EXPIRED) return std::string("{\"ok\":false,\"error\":\"expired\"}");
++                    uint8_t k[32];
++                    if (!maipai_link_key_load(k)) return std::string("{\"ok\":false,\"error\":\"not_paired\"}");
++                    const std::string sealed = properties["sealed"].value<std::string>();
++                    const std::string peer   = properties["peer"].value<std::string>();
++                    const bool enabled       = properties["enabled"].value<bool>();
++                    const bool now           = properties["now"].value<bool>();
++                    uint8_t msg[MSL_MSG_MAX + 8];
++                    size_t mlen = 0;
++                    char key[MSL_KEY_MAX + 1];
++                    int rc = MSL_BAD_SEAL;
++                    if (mbedtls_base64_decode(msg, sizeof(msg), &mlen, reinterpret_cast<const unsigned char*>(sealed.data()), sealed.size()) == 0) {
++                        rc = msl_open(k, challenge, msg, mlen, peer.c_str(), enabled ? 1 : 0, now ? 1 : 0, key, sizeof(key));
+                     }
+-                    const bool on = properties["enabled"].value<bool>();
+-                    const bool was_running = s_started;
+-                    s_enabled = on;
+-                    s_guard_off = s_guard_off && !on;
+-                    save_u8(kKeyOn, on ? 1 : 0);
+-                    if (on && properties["now"].value<bool>()) {
+-                        consider_start(true);
++                    memset(k, 0, sizeof(k));
++                    memset(msg, 0, sizeof(msg));
++                    {
++                        std::lock_guard<std::mutex> lock(s_seal_mu);
++                        msl_result(&s_seal, esp_timer_get_time(), rc == MSL_OK);
+                     }
+-                    return std::string("{\"ok\":true,\"restart\":") + ((!on && was_running) ? "true" : "false") + "}";
++                    if (rc == MSL_BAD_SEAL) return std::string("{\"ok\":false,\"error\":\"bad_seal\"}");
++                    if (rc == MSL_BAD_KEY) return std::string("{\"ok\":false,\"error\":\"bad_key\"}");
++                    const std::string reply = tailnet_apply(key, peer, enabled, now);
++                    memset(key, 0, sizeof(key));
++                    return reply;
+                 });
++#endif
+ }
+diff --git a/firmware/main/hal/maipai_lock_gate_core.h b/firmware/main/hal/maipai_lock_gate_core.h
+--- a/firmware/main/hal/maipai_lock_gate_core.h
++++ b/firmware/main/hal/maipai_lock_gate_core.h
+@@ -14,6 +14,8 @@
+ static const char* const MLG_NEEDS_UNLOCK[] = {
+     "self.wifi.",             /* list_saved, add, forget, switch: a locked unit keeps its networks and does not tell them */
+     "self.tailnet.set",       /* the private network's key and address */
++    "self.tailnet.seal_challenge", /* patch SF128: the sealed form of the same */
++    "self.tailnet.set_sealed",
+     "self.network.prefer_tailnet",
+     "self.link.",             /* pairing and the link key */
+     "self.brain.set_route",   /* leaving hosted erases the vendor link; choosing hosted changes where the voice goes */
+diff --git a/firmware/main/hal/maipai_linkpsk.cc b/firmware/main/hal/maipai_linkpsk.cc
+--- a/firmware/main/hal/maipai_linkpsk.cc
++++ b/firmware/main/hal/maipai_linkpsk.cc
+@@ -12,6 +12,7 @@
+ #include "maipai_linkurl_core.h"
+ #include <system_info.h>
+ #include <algorithm>
++#include <atomic>
+ #include <psa/crypto.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
+@@ -63,12 +64,50 @@ bool maipai_link_agree(uint32_t key_id, const uint8_t peer_pk[32], uint8_t z[32]
+     return st == PSA_SUCCESS && n == 32;
+ }
+ 
++static std::atomic<int> s_enc{-1};   // cached: -1 not read yet, 0 plain, 1 encrypted
++
+ bool maipai_link_key_save(const uint8_t k[32])
+ {
+     nvs_handle_t h;
+     if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return false;
+-    const bool ok = nvs_set_blob(h, "k", k, 32) == ESP_OK && nvs_commit(h) == ESP_OK;
++    // patch SF128: a newly paired key leaves the link plain until self.link.set_encrypted: the setting is written with the key
++    const bool ok = nvs_set_blob(h, "k", k, 32) == ESP_OK && nvs_set_u8(h, "enc", 0) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    if (ok) s_enc.store(0);
++    return ok;
++}
++
++// Patch SF128: the link key is also the key of the sealed tailnet key, so holding it must not by itself make the unit refuse the plain link. The encrypted link (SF33) is a separate,
++// explicit setting (namespace mp_link, key enc, default 0).
++bool maipai_link_encrypted()
++{
++    int v = s_enc.load();
++    if (v >= 0) return v == 1;
++    nvs_handle_t h;
++    bool on = false;
++    if (nvs_open("mp_link", NVS_READONLY, &h) == ESP_OK) {
++        uint8_t e = 0;
++        if (nvs_get_u8(h, "enc", &e) == ESP_OK) {
++            on = e == 1;
++        } else {
++            size_t n = 32;
++            uint8_t probe[32];
++            on = nvs_get_blob(h, "k", probe, &n) == ESP_OK && n == 32;   // a key kept by an older build with no enc setting: that build made the key mean "encrypted", so it stays encrypted
++            memset(probe, 0, sizeof(probe));
++        }
++        nvs_close(h);
++    }
++    s_enc.store(on ? 1 : 0);
++    return on;
++}
++
++bool maipai_link_set_encrypted(bool on)
++{
++    nvs_handle_t h;
++    if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return false;
++    const bool ok = nvs_set_u8(h, "enc", on ? 1 : 0) == ESP_OK && nvs_commit(h) == ESP_OK;
+     nvs_close(h);
++    if (ok) s_enc.store(on ? 1 : 0);
+     return ok;
+ }
+ 
+@@ -85,8 +124,8 @@ bool maipai_link_key_load(uint8_t k[32])
+ std::string maipai_link_secure_url(const std::string& url)
+ {
+     uint8_t k[32];
+-    if (!maipai_link_key_load(k)) {
+-        return url;  // no link key: the unit is not paired with the key exchange
++    if (!maipai_link_key_load(k) || !maipai_link_encrypted()) {
++        return url;  // no link key, or the encrypted link was not asked for (patch SF128): the plain address as it is
+     }
+     lk_wipe(k, sizeof(k));
+     char out[300];
+@@ -104,7 +143,7 @@ bool maipai_link_psk_for_tls(int port, psk_hint_key_t* out)
+     static char s_identity[24];
+     if (out == nullptr || !mlu_is_link_port(port)) return false;
+     uint8_t k[32];
+-    if (!maipai_link_key_load(k)) return false;
++    if (!maipai_link_key_load(k) || !maipai_link_encrypted()) return false;   // patch SF128: the key alone does not switch the link to TLS
+     std::string id = SystemInfo::GetMacAddress();
+     std::transform(id.begin(), id.end(), id.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+     std::snprintf(s_identity, sizeof(s_identity), "%s", id.c_str());
+@@ -123,6 +162,7 @@ void maipai_link_key_erase()
+     nvs_erase_all(h);
+     nvs_commit(h);
+     nvs_close(h);
++    s_enc.store(-1);
+ }
+ 
+ #if CONFIG_MAIPAI_SERIAL_TOOLS
+diff --git a/firmware/main/hal/maipai_linkpsk.h b/firmware/main/hal/maipai_linkpsk.h
+--- a/firmware/main/hal/maipai_linkpsk.h
++++ b/firmware/main/hal/maipai_linkpsk.h
+@@ -16,6 +16,9 @@ bool maipai_link_agree(uint32_t key_id, const uint8_t peer_pk[32], uint8_t z[32]
+ // The link key K in flash (namespace mp_link, 32 bytes). Save replaces it; load returns false when none; erase removes it.
+ bool maipai_link_key_save(const uint8_t k[32]);
+ bool maipai_link_key_load(uint8_t k[32]);
++// Patch SF128: whether the unit connects to the host only over the encrypted listener (SF33). Off by default: pairing gives the key (for the sealed tailnet key) without changing the link.
++bool maipai_link_encrypted();
++bool maipai_link_set_encrypted(bool on);
+ void maipai_link_key_erase();
+ void maipai_linkpsk_register_tools();
+ #include <string>
+diff --git a/firmware/main/hal/maipai_linkpair.cc b/firmware/main/hal/maipai_linkpair.cc
+--- a/firmware/main/hal/maipai_linkpair.cc
++++ b/firmware/main/hal/maipai_linkpair.cc
+@@ -259,6 +259,19 @@ void tick(void*)
+ void maipai_linkpair_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
++    mcp.AddUserOnlyTool("self.link.set_encrypted",
++                "Patch SF128: switch the encrypted link to the host (TLS with the pairing key, host listener on the encrypted port) on or off. Needs the unit paired (a link key). Takes effect at the next "
++                "connection to the host. Pairing alone leaves the plain link as it was. Answers {ok, enabled} or {ok:false, error}.",
++                PropertyList({Property("enabled", kPropertyTypeBoolean, false)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"error\":\"the unit is locked: unlock it first\"}");
++                    uint8_t have[32];
++                    if (!maipai_link_key_load(have)) return std::string("{\"ok\":false,\"error\":\"The unit is not paired yet. Pair it with the host first, then switch the encrypted link on.\"}");
++                    lk_wipe(have, sizeof(have));
++                    const bool on = properties["enabled"].value<bool>();
++                    if (!maipai_link_set_encrypted(on)) return std::string("{\"ok\":false,\"error\":\"The setting could not be saved. Try again.\"}");
++                    return std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}";
++                });
+     mcp.AddTool("self.link.pair",
+                 "Starts pairing with the host's pairing port (the saved server address, or url): the unit shows six digits for the owner to type on the host. "
+                 "Refused when the unit is locked or already holds a link key. Answers {ok}; the result is shown on the screen.",
+diff --git a/firmware/main/hal/maipai_seal_core.h b/firmware/main/hal/maipai_seal_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_seal_core.h
+@@ -0,0 +1,199 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The sealed tailnet key (patch SF128): the paired host seals the private-network key with the link key K so that it never crosses a plain link in clear.
++ * Wire shape v1 (docs/design/sealed-key.md, scripts/seal-vector.py): the unit hands out a single-use 16 byte challenge; the host sends
++ *   message = 0x01 || n || ct (n bytes) || tag (16 bytes), where okm = HKDF-SHA256(K, salt = challenge, info = "maipai tailnet key seal v1", 64), enc = okm[0..32), mac = okm[32..64),
++ *   ct = key XOR stream, stream block i = HMAC-SHA256(enc, be32(i)), tag = HMAC-SHA256(mac, "v1" || challenge || be16(n) || ct || aux)[0..16),
++ *   aux = be16(len(peer)) || peer || enabled (0 or 1) || now (0 or 1): the settings sent with the key are inside the tag, so nobody on the link can change the hub address or the switches.
++ * Also here: the challenge state (single use, 120 s, a time based lockout after 5 bad seals), with the clock passed in so a host test drives it.
++ * Pure C99, no heap. Hashing comes from maipai_linkkey_core.h. msl_seal is the reference for the host test; the unit only opens.
++ */
++#ifndef MAIPAI_SEAL_CORE_H
++#define MAIPAI_SEAL_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include "maipai_linkkey_core.h"
++
++#define MSL_CHALLENGE 16
++#define MSL_TAG 16
++#define MSL_KEY_MIN 20
++#define MSL_KEY_MAX 160
++#define MSL_PEER_MAX 15
++#define MSL_AUX_MAX (2 + MSL_PEER_MAX + 2)
++#define MSL_MSG_MAX (2 + MSL_KEY_MAX + MSL_TAG)
++
++enum { MSL_OK = 0, MSL_BAD_SEAL = 1, MSL_BAD_KEY = 2 };
++
++static const char MSL_INFO[] = "maipai tailnet key seal v1";
++
++/* aux = be16(len(peer)) || peer || enabled || now. Returns its length, or 0 when the peer is longer than MSL_PEER_MAX. */
++static inline size_t msl_aux(const char* peer, int enabled, int now, uint8_t aux[MSL_AUX_MAX])
++{
++    const size_t pn = peer == 0 ? 0 : strlen(peer);
++    if (pn > MSL_PEER_MAX) return 0;
++    aux[0] = (uint8_t)(pn >> 8);
++    aux[1] = (uint8_t)pn;
++    if (pn > 0) memcpy(aux + 2, peer, pn);
++    aux[2 + pn] = enabled ? 1 : 0;
++    aux[3 + pn] = now ? 1 : 0;
++    return 4 + pn;
++}
++
++static inline void msl_keys(const uint8_t k[32], const uint8_t challenge[MSL_CHALLENGE], uint8_t enc[32], uint8_t mac[32])
++{
++    /* HKDF-SHA256 (RFC 5869) of 64 bytes in two blocks: the shared mly_hkdf makes one block only. prk = HMAC(salt = challenge, K); T1 = HMAC(prk, info || 1); T2 = HMAC(prk, T1 || info || 2). */
++    uint8_t prk[32], buf[32 + sizeof(MSL_INFO) + 1];
++    mly_hmac(challenge, MSL_CHALLENGE, k, 32, prk);
++    memcpy(buf, MSL_INFO, sizeof(MSL_INFO) - 1);
++    buf[sizeof(MSL_INFO) - 1] = 1;
++    mly_hmac(prk, 32, buf, sizeof(MSL_INFO), enc);
++    memcpy(buf, enc, 32);
++    memcpy(buf + 32, MSL_INFO, sizeof(MSL_INFO) - 1);
++    buf[32 + sizeof(MSL_INFO) - 1] = 2;
++    mly_hmac(prk, 32, buf, 32 + sizeof(MSL_INFO), mac);
++    memset(prk, 0, sizeof(prk));
++    memset(buf, 0, sizeof(buf));
++}
++
++static inline void msl_stream_xor(const uint8_t enc[32], const uint8_t* in, size_t n, uint8_t* out)
++{
++    for (size_t off = 0; off < n; off += 32) {
++        const uint32_t i = (uint32_t)(off / 32);
++        const uint8_t be[4] = {(uint8_t)(i >> 24), (uint8_t)(i >> 16), (uint8_t)(i >> 8), (uint8_t)i};
++        uint8_t block[32];
++        mly_hmac(enc, 32, be, 4, block);
++        for (size_t j = 0; j < 32 && off + j < n; j++) out[off + j] = (uint8_t)(in[off + j] ^ block[j]);
++        memset(block, 0, sizeof(block));
++    }
++}
++
++static inline void msl_tag(const uint8_t mac[32], const uint8_t challenge[MSL_CHALLENGE], const uint8_t* ct, size_t n, const uint8_t* aux, size_t aux_n, uint8_t tag[MSL_TAG])
++{
++    uint8_t buf[2 + MSL_CHALLENGE + 2 + MSL_KEY_MAX + MSL_AUX_MAX];
++    size_t at = 0;
++    buf[at++] = 'v';
++    buf[at++] = '1';
++    memcpy(buf + at, challenge, MSL_CHALLENGE);
++    at += MSL_CHALLENGE;
++    buf[at++] = (uint8_t)(n >> 8);
++    buf[at++] = (uint8_t)n;
++    memcpy(buf + at, ct, n);
++    at += n;
++    memcpy(buf + at, aux, aux_n);
++    at += aux_n;
++    uint8_t full[32];
++    mly_hmac(mac, 32, buf, at, full);
++    memcpy(tag, full, MSL_TAG);
++}
++
++/* Reference sealer (the host does this): writes the message and returns its length, or 0 for a key or peer that does not fit the rules. */
++static inline size_t msl_seal(const uint8_t k[32], const uint8_t challenge[MSL_CHALLENGE], const char* key, size_t n, const char* peer, int enabled, int now, uint8_t* msg)
++{
++    uint8_t aux[MSL_AUX_MAX];
++    const size_t aux_n = msl_aux(peer, enabled, now, aux);
++    if (aux_n == 0 || n < MSL_KEY_MIN || n > MSL_KEY_MAX || strncmp(key, "tskey-", 6) != 0) return 0;
++    uint8_t enc[32], mac[32];
++    msl_keys(k, challenge, enc, mac);
++    msg[0] = 1;
++    msg[1] = (uint8_t)n;
++    msl_stream_xor(enc, (const uint8_t*)key, n, msg + 2);
++    msl_tag(mac, challenge, msg + 2, n, aux, aux_n, msg + 2 + n);
++    memset(enc, 0, sizeof(enc));
++    memset(mac, 0, sizeof(mac));
++    return 2 + n + MSL_TAG;
++}
++
++/* Opens a message with the settings that came with it (peer, enabled, now): MSL_OK and the key (terminated) in out (size at least MSL_KEY_MAX + 1), MSL_BAD_SEAL for a wrong shape,
++ * version or tag (a changed peer or switch is a wrong tag), MSL_BAD_KEY when the opened text is not a tailnet key (it must start tskey-). The tag is compared in constant time before
++ * anything is decrypted. */
++static inline int msl_open(const uint8_t k[32], const uint8_t challenge[MSL_CHALLENGE], const uint8_t* msg, size_t mlen, const char* peer, int enabled, int now, char* out, size_t out_n)
++{
++    if (out_n > 0) out[0] = 0;
++    uint8_t aux[MSL_AUX_MAX];
++    const size_t aux_n = msl_aux(peer, enabled, now, aux);
++    if (aux_n == 0 || mlen < 2 + MSL_TAG || msg[0] != 1 || out_n < MSL_KEY_MAX + 1) return MSL_BAD_SEAL;
++    const size_t n = msg[1];
++    if (n < MSL_KEY_MIN || n > MSL_KEY_MAX || mlen != 2 + n + MSL_TAG) return MSL_BAD_SEAL;
++    uint8_t enc[32], mac[32], tag[MSL_TAG];
++    msl_keys(k, challenge, enc, mac);
++    msl_tag(mac, challenge, msg + 2, n, aux, aux_n, tag);
++    uint8_t diff = 0;
++    for (int i = 0; i < MSL_TAG; i++) diff |= (uint8_t)(tag[i] ^ msg[2 + n + i]);
++    int rc = MSL_OK;
++    if (diff != 0) {
++        rc = MSL_BAD_SEAL;
++    } else {
++        msl_stream_xor(enc, msg + 2, n, (uint8_t*)out);
++        out[n] = 0;
++        if (strncmp(out, "tskey-", 6) != 0) {
++            memset(out, 0, n);
++            out[0] = 0;
++            rc = MSL_BAD_KEY;
++        }
++    }
++    memset(enc, 0, sizeof(enc));
++    memset(mac, 0, sizeof(mac));
++    return rc;
++}
++
++/* ---- the challenge state: single use, 120 s, a lockout of 300 s after 5 bad seals in a row (time based, so the owner is not locked out until a restart) ---- */
++#define MSL_TTL_US 120000000ll
++#define MSL_LOCK_US 300000000ll
++#define MSL_MAX_BAD 5
++
++typedef struct {
++    uint8_t challenge[MSL_CHALLENGE];
++    int64_t expires_us;      /* 0: none outstanding */
++    int bad;                 /* bad seals in a row */
++    int64_t locked_until_us; /* 0: not locked */
++} msl_state_t;
++
++enum { MSL_S_OK = 0, MSL_S_LOCKED_OUT = 1, MSL_S_NO_CHALLENGE = 2, MSL_S_EXPIRED = 3 };
++
++static inline int msl_locked(msl_state_t* s, int64_t now_us)
++{
++    if (s->locked_until_us != 0 && now_us >= s->locked_until_us) {
++        s->locked_until_us = 0;
++        s->bad = 0;
++    }
++    return s->locked_until_us != 0;
++}
++
++/* A challenge for the host: a live one is handed out again (a host that retries keeps its seal valid); otherwise the 16 random bytes given are used. MSL_S_LOCKED_OUT while locked. */
++static inline int msl_new_challenge(msl_state_t* s, int64_t now_us, const uint8_t random16[MSL_CHALLENGE], uint8_t out[MSL_CHALLENGE])
++{
++    if (msl_locked(s, now_us)) return MSL_S_LOCKED_OUT;
++    if (s->expires_us == 0 || now_us > s->expires_us) {
++        memcpy(s->challenge, random16, MSL_CHALLENGE);
++        s->expires_us = now_us + MSL_TTL_US;
++    }
++    memcpy(out, s->challenge, MSL_CHALLENGE);
++    return MSL_S_OK;
++}
++
++/* Takes the challenge for one attempt: every call uses it up, whatever the attempt does next. */
++static inline int msl_take(msl_state_t* s, int64_t now_us, uint8_t out[MSL_CHALLENGE])
++{
++    if (msl_locked(s, now_us)) return MSL_S_LOCKED_OUT;
++    if (s->expires_us == 0) return MSL_S_NO_CHALLENGE;
++    const int expired = now_us > s->expires_us;
++    memcpy(out, s->challenge, MSL_CHALLENGE);
++    memset(s->challenge, 0, MSL_CHALLENGE);
++    s->expires_us = 0;
++    return expired ? MSL_S_EXPIRED : MSL_S_OK;
++}
++
++/* The result of an attempt that got past msl_take: a good one clears the count, a bad seal or bad key counts toward the lockout. */
++static inline void msl_result(msl_state_t* s, int64_t now_us, int ok)
++{
++    if (ok) {
++        s->bad = 0;
++        return;
++    }
++    if (++s->bad >= MSL_MAX_BAD) s->locked_until_us = now_us + MSL_LOCK_US;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -149,6 +149,8 @@ void maipai_style_assets_installed_json(char* out, size_t n)
+     uint8_t slots[8] = {};
+     const int count = maipai_assets_slots(kStyleKind, slots);
+     bool first = true;
++    char seen[8][13] = {};
++    int seen_n = 0;
+     for (int i = 0; i < count; ++i) {
+         uint32_t size = 0;
+         uint8_t recipe[kRecipeBytes];
+@@ -158,6 +160,10 @@ void maipai_style_assets_installed_json(char* out, size_t n)
+         char name[13];
+         const char* why = nullptr;
+         if (ml_recipe_parse(recipe, sizeof(recipe), &parsed, name, &why) != 0) continue;
++        bool dup = false;   // patch SF128: the same recipe installed twice (an old install kept across a flash) is listed once
++        for (int j = 0; j < seen_n; ++j) if (strcmp(seen[j], name) == 0) dup = true;
++        if (dup) continue;
++        if (seen_n < 8) snprintf(seen[seen_n++], sizeof(seen[0]), "%s", name);
+         const size_t need = strlen(name) + 3 + (first ? 0 : 1);   // quotes, the comma and the closing bracket
+         if (len + need + 1 > n) break;
+         if (!first) out[len++] = ',';

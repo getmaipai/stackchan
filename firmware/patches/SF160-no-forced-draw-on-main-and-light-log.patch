@@ -1,0 +1,78 @@
+# Intent: Safety margin and evidence. (1) The setup screens no longer force their first frame with lv_refr_now on the main task: the renderer then ran on the main task's stack and the "store read: caller stack left" margin on the plain image fell to the 1,500 byte floor (1,532, 1,628 and 1,500 bytes on three boots of the morning candidate, against 3,164 to 3,244 before the forced draw). The display task draws the frame within a few milliseconds instead; the log line becomes "first frame queued at tick N ms". (2) The light patterns log at warning level: "lights: pattern N starts" when a pattern changes, and at most once a second "lights: pattern N fill F levels ..." with the six levels last painted, so the fill direction and the pixel order of the light bars can be read from the serial log.
+# Placement: unit (first-run; stack safety and evidence)
+# Upstream: the setup screen module of SF150 to SF159 in this tree (MIT)
+# Check after a flash: "store read ... caller stack left" is back near 3,000 bytes or more on the plain image; "first frame queued at tick" is still about 0.5 s after app start; lights lines appear on the setup screens.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -127,12 +127,30 @@ void wait_show()  // LVGL lock held
+     ESP_LOGW(kTag, "Waiting for adoption screen shown: a computer is on the USB port");
+ }
+ 
++// The light-bar log (warning level so the shipped console shows it): the pattern id when it changes, and at most once a second the levels last painted, so the fill
++// direction and the pixel order can be read from a serial log.
++void log_lights(uint32_t now)
++{
++    static uint32_t s_last_log = 0;
++    static int s_last_id = -1;
++    if (s_ui_lights.id != s_last_id) {
++        s_last_id = s_ui_lights.id;
++        ESP_LOGW(kTag, "lights: pattern %d starts", s_last_id);
++    }
++    if (s_ui_lights.painted && now - s_last_log >= 1000) {
++        s_last_log = now;
++        ESP_LOGW(kTag, "lights: pattern %d fill %u levels %u %u %u %u %u %u", s_ui_lights.id, static_cast<unsigned>(s_ui_lights.fill_pm), s_ui_lights.last[0], s_ui_lights.last[1],
++                 s_ui_lights.last[2], s_ui_lights.last[3], s_ui_lights.last[4], s_ui_lights.last[5]);
++    }
++}
++
+ // The light-bar patterns (UX38) follow the setup state. Nothing paints while a timer rings, the camera cue shows or the unit is in full quiet (the driver checks).
+ void lights_for_computer(bool found)
+ {
+     const uint32_t now = lv_tick_get();
+     maipai_ui_lights_show(found ? MUL_ID_CONNECT_COMPUTER_FOUND : MUL_ID_CONNECT_COMPUTER_WAITING, now);
+     maipai_ui_lights_tick(now, true);
++    log_lights(now);
+ }
+ 
+ void lights_for_wifi()
+@@ -147,6 +165,7 @@ void lights_for_wifi()
+     }
+     maipai_ui_lights_show(static_cast<uint8_t>(id), now);
+     maipai_ui_lights_tick(now, true);
++    log_lights(now);
+ }
+ 
+ void on_timer(lv_timer_t*)  // LVGL lock held, every 66 ms while a screen is up
+@@ -209,6 +228,7 @@ void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+         maipai_ui_lights_show(static_cast<uint8_t>(MUL_ID_ADOPTING_STEP_1_OF_4 + shown), lv_tick_get());
+         maipai_ui_lights_fill(static_cast<uint16_t>((shown + 1) * 250));
+         maipai_ui_lights_tick(lv_tick_get(), true);
++        log_lights(lv_tick_get());
+         mbui::tick(s_adopt, lv_tick_elaps(s_adopt_t0));
+     }
+ }
+@@ -269,9 +289,9 @@ void maipai_setupqr_computer(bool finish)
+     s_up = s_scr.root != nullptr;
+     s_t0 = lv_tick_get();
+     if (s_up) s_timer = lv_timer_create(on_timer, kFrameMs, nullptr);
+-    lv_refr_now(nullptr);  // push the frame now, under the lock, so the log below is the time the first frame went to the panel
++    // No forced draw here: lv_refr_now would run the renderer on the MAIN task and cost its stack margin (the plain image fell to the 1,500 byte floor); the display task draws the frame within a few milliseconds.
+     lvgl_port_unlock();
+-    ESP_LOGW(kTag, "first frame at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
++    ESP_LOGW(kTag, "first frame queued at tick %u ms, screen=usb (%s)", static_cast<unsigned>(esp_timer_get_time() / 1000), finish ? "finish setup" : "start setup");
+ }
+ 
+ void maipai_setupqr_show(const char* ssid, const char* password) { show_wifi(ssid, password, false); }
+@@ -290,8 +310,7 @@ extern "C" void maipai_adopting_start(void)
+     s_adopt_timer = lv_timer_create(on_adopt_timer, kFrameMs, nullptr);
+     if (!WifiManager::GetInstance().IsConfigMode()) {  // draw it now, like the first screen, not at the first timer tick
+         adopt_show();
+-        lv_refr_now(nullptr);
+-        ESP_LOGW(kTag, "first frame at tick %u ms, screen=adopting", static_cast<unsigned>(esp_timer_get_time() / 1000));
++        ESP_LOGW(kTag, "first frame queued at tick %u ms, screen=adopting", static_cast<unsigned>(esp_timer_get_time() / 1000));
+     }
+     lvgl_port_unlock();
+ }

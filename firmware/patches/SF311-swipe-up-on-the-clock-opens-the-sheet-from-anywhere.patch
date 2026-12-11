@@ -1,0 +1,48 @@
+# Intent: Owner ask 2026-12-03: a swipe up on the clock opens the pull-up control sheet. Until now only a swipe begun in the bottom 80 px did. While the clock page is up the touch carries MGS_F_CLOCK and a swipe up from anywhere opens the sheet; a style change still needs a tap (SF307).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_gesture_core.h, firmware/main/hal/maipai_pages.cc (ours)
+# Check after a flash: on the clock page swipe up from the middle of the glass: the control sheet opens and the style does not change.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_gesture_core.h b/firmware/main/hal/maipai_gesture_core.h
+index 979360b..63231af 100644
+--- a/firmware/main/hal/maipai_gesture_core.h
++++ b/firmware/main/hal/maipai_gesture_core.h
+@@ -10,7 +10,7 @@
+  *   SHEET  the control sheet over the face or over a page (it closes back to what was under it)
+  *
+  * What a finished touch means (decided when the finger lifts, from where it began, where it ended and how fast):
+- *   swipe up, begun in the bottom band (y >= 160)    open the control sheet
++ *   swipe up, begun in the bottom band (y >= 160)    open the control sheet (patch SF311: from anywhere on the clock page)
+  *   swipe down, begun anywhere                       the stop swipe (stop speaking, end a game); closes the sheet; leaves a page
+  *   swipe left or right, begun inside the side edges the pages: the finger moves right to reach the page on the left of the face
+  *   swipe left or right, begun in a side edge        never a page change: the unit's old edge meaning, volume minus or plus 10
+@@ -70,6 +70,7 @@ typedef enum {
+ #define MGS_F_RINGING 2  /* the touch ended a ringing timer */
+ #define MGS_F_WOKE 4     /* the touch only woke a dimmed screen or the clock face */
+ #define MGS_F_GAME_VERT 8 /* patch SF76: the running game takes vertical swipes inside its play area (2048, Snake): a swipe down stops it only from the bottom edge */
++#define MGS_F_CLOCK 16   /* patch SF311: the clock page is up: a swipe up opens the control sheet from anywhere on it (the clock has no controls of its own to protect) */
+ #define MGS_GAME_STOP_Y 224 /* with MGS_F_GAME_VERT: a swipe down that began at or below this stops the game (the bottom edge); the grabber at the top has its own dismiss */
+ 
+ typedef struct {
+@@ -280,7 +281,7 @@ static inline mgs_out_t mgs_up(mgs_t* g, int x, int y, uint32_t now_ms)
+         return o;
+     }
+     /* swipe up */
+-    if (g->y0 >= MGS_SHEET_START_Y && !game) {
++    if ((g->y0 >= MGS_SHEET_START_Y || (g->flags & MGS_F_CLOCK) != 0) && !game) {
+         g->under_pos = g->mode == MGS_PAGE ? g->pos : 0;
+         mgs_set_mode(g, MGS_SHEET, now_ms);
+         o.act = MGS_ACT_OPEN_SHEET;
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index e8573dd..763ab7c 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -1474,6 +1474,7 @@ void maipai_pages_touch_down(int x, int y, unsigned flags)
+     if (!s_ready) {
+         return;
+     }
++    if (s_page != nullptr && s_page_type == MPG_P_CLOCK) flags |= MGS_F_CLOCK;  // patch SF311: the clock page takes a swipe up from anywhere
+     mgs_down(&s_g, x, y, now_ms(), flags);
+ }
+ 

@@ -1,0 +1,98 @@
+# Intent: Run the directory re-scan after an install commit, store, remove or swap inside the same "assetbig" task, so only one 8 KB internal stack is alive at a time and the install memory dip (lowest ever free) shrinks by about 8 KB.
+# Placement: unit (asset store, firmware/main/hal/maipai_assets.cc).
+# Upstream: none (MaiPai asset store, this tree).
+# Check after a flash: install a pack of about 40 KB and read the "install memory at" log lines (scan done, commit end): lowest ever must not fall by two stacks; the install answers stay the same.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -121,8 +121,14 @@
+     xSemaphoreGive(j->done);
+     vTaskDelete(nullptr);
+ }
++// Patch SF196: set while the "assetbig" task runs a job, so the directory scan that follows a change runs on that same stack (one 8 KB internal stack alive at a time).
++volatile bool s_on_big_stack = false;
+ bool scan_on_own_task()
+ {
++    if (mas_scan_plan(s_on_big_stack ? 1 : 0, 0, 0) == 1) {
++        mas_scan_with(&OPS, nullptr, s_mem->sector, kDataSectors, &s_mem->dir, &s_mem->rep, &s_mem->cand);
++        return true;
++    }
+     ScanJob job = {xSemaphoreCreateBinary(), s_mem};
+     if (job.done == nullptr) return false;
+     bool ok = xTaskCreate(scan_task, "assetscan", 8192, &job, 5, nullptr) == pdPASS && xSemaphoreTake(job.done, pdMS_TO_TICKS(15000)) == pdTRUE;
+@@ -139,7 +145,13 @@
+ void big_task(void* arg)
+ {
+     BigJob* j = static_cast<BigJob*>(arg);
++    s_on_big_stack = true;
+     (*j->fn)();
++    if (s_mem != nullptr && mas_scan_plan(1, s_scanned ? 1 : 0, 0) == 1 && scan_on_own_task()) {   // patch SF196: read the changed directory here, before this stack is freed
++        s_scanned = true;
++        log_mem("scan done");
++    }
++    s_on_big_stack = false;
+     xSemaphoreGive(j->done);
+     vTaskDelete(nullptr);
+ }
+@@ -274,10 +286,9 @@
+     std::lock_guard<std::mutex> lock(s_mu);
+     if (ensure_locked()[0] != '\0' || s_installing) return false;
+     int r = MAS_E_FLASH;   // patch SF122: mas_store_unit reaches mas_commit (a 4 KB frame): on a task with an 8 KB stack
+-    maipai_assets_big_stack([&]() { r = mas_store_unit(&OPS, nullptr, s_mem->scratch, &s_mem->dir, kind, name, body, static_cast<uint32_t>(len)); });
++    if (!maipai_assets_big_stack([&]() { r = mas_store_unit(&OPS, nullptr, s_mem->scratch, &s_mem->dir, kind, name, body, static_cast<uint32_t>(len)); s_scanned = false; })) s_scanned = false;   // patch SF196: the scan runs at the end of the same task; read the directory again: a cut write may have left the old one
+     if (r != MAS_OK) {
+         ESP_LOGW(TAG, "could not write %s: %s", name, MAS_ERR_EN[r]);
+-        s_scanned = false;   // read the directory again: a cut write may have left the old one
+         return false;
+     }
+     return true;   // the generation stays: a unit kind is not something a consumer keeps a copy of
+@@ -416,10 +427,9 @@
+                     if (!s_installing || s_mem == nullptr) return fail_text("not_installing", "No install is running. Start one with self.assets.install first.", "No hay una instalacion en curso. Empieza una con self.assets.install.");
+                     int r = MAS_E_FLASH;   // patch SF122: on a task with a big enough stack
+                     log_mem("commit start");
+-                    maipai_assets_big_stack([&]() { r = mas_commit(&OPS, nullptr, s_mem->scratch, &s_mem->dir, &s_mem->plan, s_mem->deps); });
++                    if (!maipai_assets_big_stack([&]() { r = mas_commit(&OPS, nullptr, s_mem->scratch, &s_mem->dir, &s_mem->plan, s_mem->deps); s_scanned = false; })) s_scanned = false;   // patch SF196: the directory is read again (it also re-checks every item) at the end of the same task
+                     log_mem("commit end");
+                     s_installing = false;
+-                    s_scanned = false;   // read the directory again (it also re-checks every item) at the next use
+                     s_generation++;
+                     if (r != MAS_OK) {
+                         event("asset_failed", s_mem->kind_name, s_mem->plan.h.name, "");
+@@ -464,8 +474,7 @@
+                     if (k < 0) return fail(MAS_E_KIND);
+                     int r = MAS_E_FLASH;   // patch SF122
+                     const int slot_arg = properties["slot"].value<int>();
+-                    maipai_assets_big_stack([&]() { r = mas_remove(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); });
+-                    s_scanned = false;
++                    if (!maipai_assets_big_stack([&]() { r = mas_remove(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); s_scanned = false; })) s_scanned = false;   // patch SF196
+                     s_generation++;
+                     if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+@@ -482,8 +491,7 @@
+                     if (k < 0) return fail(MAS_E_KIND);
+                     int r = MAS_E_FLASH;   // patch SF122
+                     const int slot_arg = properties["slot"].value<int>();
+-                    maipai_assets_big_stack([&]() { r = mas_swap(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); });
+-                    s_scanned = false;
++                    if (!maipai_assets_big_stack([&]() { r = mas_swap(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); s_scanned = false; })) s_scanned = false;   // patch SF196
+                     s_generation++;
+                     if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+diff --git a/firmware/main/hal/maipai_assets_core.h b/firmware/main/hal/maipai_assets_core.h
+--- a/firmware/main/hal/maipai_assets_core.h
++++ b/firmware/main/hal/maipai_assets_core.h
+@@ -485,4 +485,12 @@
+     return d->data_sectors - used;
+ }
+ 
++/* Patch SF196: what to do about the directory scan. 0 none, 1 scan inline (already on the big-stack task, no second stack), 2 scan on its own task.
++ * Not scanned: inline on the big-stack task, else on its own task. Scanned: none, unless the store changed (then the same rule). */
++static inline int mas_scan_plan(int on_big_stack, int scanned, int changed)
++{
++    if (scanned && !changed) return 0;
++    return on_big_stack ? 1 : 2;
++}
++
+ #endif

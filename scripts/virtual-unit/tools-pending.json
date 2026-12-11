@@ -1,0 +1,6 @@
+{
+  "$comment": "Tools the firmware has built on a branch that schema/tools.json on main does not list yet. The virtual unit answers them so host tests and e2e can run now. When schema/tools.json lists a tool, delete it here: test_vu_tools_link.py fails while both lists hold it. Empty since fw/faces landed (SF128, SF131, SF135, SF147).",
+  "tools": {},
+  "arguments": {},
+  "user_only": []
+}

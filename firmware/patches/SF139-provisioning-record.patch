@@ -1,0 +1,256 @@
+# Intent: An installer can write one provisioning record (NVS namespace mp_prov; keys ver, ssid0..2, pass0..2, host, name, lang, hub, tskey, done; docs/design/provisioning.md) with the firmware, so the robot boots already on Wi-Fi and pointed at its host with no hotspot. At boot, before the network starts, a record that is present and not yet applied is checked by a tested core (plain errors, nothing applied when anything is wrong, the setup hotspot opens instead), then written into the places the firmware already reads (saved Wi-Fi networks, websocket/url typed form, first-run name and language, travel key); then done=1. Also: a host address typed on the setup page now clears the found-mark, so a typed address always wins over host-find (unit check only, no host test: type a host address after a found one, reboot, nothing overwrites it).
+# Placement: unit (first-run; one record shared with the host-side installer)
+# Upstream: new files in portal/; hal.cpp Hal::init and portal.cmake of this tree (MIT)
+# Check after a flash: flash an image made by scripts/provision-nvs.py at 0x9000 on a robot with no Wi-Fi saved: boot log "Setup record applied", the robot joins the network with no hotspot and connects to the host address; a record with a 5 character password logs the plain error and opens the hotspot; reboot: nothing is applied twice (done=1); Reset removes the record.
+# Kconfig: none (inside the existing CONFIG_MAIPAI_WIFI_PORTAL build).
+
+diff --git a/firmware/portal/portal.cmake b/firmware/portal/portal.cmake
+--- a/firmware/portal/portal.cmake
++++ b/firmware/portal/portal.cmake
+@@ -15,7 +15,7 @@ function(maipai_portal_swap)
+     get_target_property(srcs ${wifi_lib} SOURCES)
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration_ap\\.cc$")
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration(_done)?\\.html")
+-    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc")
++    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc" "${maipai_portal_dir}/maipai_provision.cc")
+     set_property(TARGET ${wifi_lib} PROPERTY SOURCES ${srcs})
+ endfunction()
+ 
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -509,6 +509,7 @@ void WifiConfigurationAp::StartWebServer()
+                 nvs_handle_t h;
+                 if (nvs_open("websocket", NVS_READWRITE, &h) == ESP_OK) {
+                     nvs_set_str(h, "url", host_url);
++                    nvs_erase_key(h, "url_found");  // typed on the page: it wins over host-find, so it carries no found-mark
+                     nvs_commit(h);
+                     nvs_close(h);
+                 }
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "maipai_hostfind.h"
++extern "C" void maipai_provision_apply(void);
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+@@ -40,6 +41,9 @@ void Hal::init()
+ 
+ #if CONFIG_MAIPAI_RESET_ON_DEVICE
+     maipai_reset_resume();  // patch R01: finish a reset that was interrupted, before anything reads a setting
++#endif
++#if CONFIG_MAIPAI_WIFI_PORTAL
++    maipai_provision_apply();  // patch SF139: an installer's setup record (docs/design/provisioning.md) before the network starts
+ #endif
+     maipai_update_arm();  // patch 160: a new wireless image that never reaches the host rolls back
+     xiaozhi_board_init();
+diff --git a/firmware/portal/maipai_prov_core.h b/firmware/portal/maipai_prov_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_prov_core.h
+@@ -0,0 +1,99 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The provisioning record (patch SF139), plain C99, no ESP-IDF. One definition, shared by the firmware and by the
++ * installer (docs/design/provisioning.md, scripts/provision-nvs.py): the record an installer writes into the
++ * device's NVS together with the firmware, so the robot boots already on Wi-Fi and pointed at its host. This header
++ * validates a record that was read from NVS and says, in words a person can act on, what is wrong with it.
++ */
++#ifndef MAIPAI_PROV_CORE_H
++#define MAIPAI_PROV_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <string.h>
++#include "maipai_portal_core.h"
++
++#define MPV_NS "mp_prov"        /* NVS namespace of the record */
++#define MPV_VERSION 1           /* key "ver" (u8) */
++#define MPV_MAX_NETS 3          /* keys ssid0..ssid2, pass0..pass2 */
++#define MPV_HOST_MAX 80         /* key "host": host, host:port or ws://host:port */
++#define MPV_NAME_MAX_INDEX 6    /* key "name" (u8): the same index the name step saves, 0 to 6 */
++#define MPV_LANG_NONE (-1)
++
++typedef struct {
++    uint8_t ver;                          /* 0 = no record */
++    uint8_t done;                         /* key "done" (u8): the record was applied */
++    int nets;                             /* how many of ssid0.. are present */
++    char ssid[MPV_MAX_NETS][33];
++    char pass[MPV_MAX_NETS][65];
++    char host[MPV_HOST_MAX];              /* as written; "" = none */
++    int name;                             /* -1 = none, else 0 to 6 */
++    int lang;                             /* -1 = none, 0 = en, 1 = es (key "lang" holds "en" or "es") */
++    char hub[48];                         /* key "hub": the hub's private address, optional; needs "tskey" */
++    char tskey[96];                       /* key "tskey": the travel key, optional; needs "hub" */
++} mpv_rec_t;
++
++enum { MPV_OK = 0, MPV_NONE, MPV_DONE, MPV_BAD };
++
++static inline void mpv_init(mpv_rec_t* r)
++{
++    memset(r, 0, sizeof(*r));
++    r->name = -1;
++    r->lang = MPV_LANG_NONE;
++}
++
++/* Reads "en" or "es" (any case). Returns 0, 1, or -1 when it is neither. */
++static inline int mpv_lang(const char* s)
++{
++    if (!s || strlen(s) != 2) return -1;
++    char a = (char)(s[0] | 0x20), b = (char)(s[1] | 0x20);
++    if (a == 'e' && b == 'n') return 0;
++    if (a == 'e' && b == 's') return 1;
++    return -1;
++}
++
++/* Checks the record. MPV_NONE: no record (ver 0). MPV_DONE: already applied. MPV_BAD: err says what to fix.
++ * MPV_OK: apply it. `host_url` receives the saved form ws://host:port ("" when the record has no host). */
++static inline int mpv_check(const mpv_rec_t* r, char* host_url, size_t host_cap, char* err, size_t err_cap)
++{
++#define MPV_FAIL(...) do { snprintf(err, err_cap, __VA_ARGS__); return MPV_BAD; } while (0)
++    if (host_url && host_cap) host_url[0] = 0;
++    if (err && err_cap) err[0] = 0;
++    if (r->ver == 0) return MPV_NONE;
++    if (r->done) return MPV_DONE;
++    if (r->ver != MPV_VERSION)
++        MPV_FAIL("Setup record version %u is not one this firmware reads (it reads %d). Write the record again with the installer from the same release.", r->ver, MPV_VERSION);
++    if (r->nets < 1 || r->nets > MPV_MAX_NETS)
++        MPV_FAIL("Setup record has %d Wi-Fi networks; it needs 1 to %d. Write the record again with at least one network.", r->nets, MPV_MAX_NETS);
++    for (int i = 0; i < r->nets; i++) {
++        if (!mp_ssid_ok(r->ssid[i]))
++            MPV_FAIL("Setup record network %d has no name or a name over 32 characters. Fix it and write the record again.", i + 1);
++        size_t pl = strlen(r->pass[i]);
++        if (pl != 0 && (pl < 8 || pl > 63))
++            MPV_FAIL("Setup record network %d has a password of %u characters; a Wi-Fi password is 8 to 63 characters, or empty for an open network.", i + 1, (unsigned)pl);
++    }
++    if (r->host[0]) {
++        char url[MPV_HOST_MAX + 16];
++        if (mp_host_url(r->host, url, sizeof(url)) != 1)
++            MPV_FAIL("Setup record host address \"%.40s\" is not an address. Use host, host:port or ws://host:port.", r->host);
++        const char* c = strrchr(url, ':');
++        long port = c ? strtol(c + 1, NULL, 10) : 0;
++        if (port < 1 || port > 65535)
++            MPV_FAIL("Setup record host port %ld is out of range. Use a port from 1 to 65535.", port);
++        if (host_url && snprintf(host_url, host_cap, "%s", url) >= (int)host_cap)
++            MPV_FAIL("Setup record host address is too long. Shorten it and write the record again.");
++    }
++    if (r->name < -1 || r->name > MPV_NAME_MAX_INDEX)
++        MPV_FAIL("Setup record name %d is not one of the seven names (0 to %d). Fix it and write the record again.", r->name, MPV_NAME_MAX_INDEX);
++    if (r->lang < -1 || r->lang > 1)
++        MPV_FAIL("Setup record language is not en or es. Fix it and write the record again.");
++    if ((r->hub[0] != 0) != (r->tskey[0] != 0))
++        MPV_FAIL("Setup record has a hub address or a travel key but not both. Give both, or neither.");
++    return MPV_OK;
++#undef MPV_FAIL
++}
++
++#endif
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_provision.cc
+@@ -0,0 +1,97 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Applies the provisioning record at boot (patch SF139; the record is docs/design/provisioning.md, the checks are
++ * maipai_prov_core.h). Runs once, before the network starts, and only when the record is there and not yet applied.
++ */
++#include <cstdio>
++#include <cstring>
++#include <esp_log.h>
++#include <nvs.h>
++#include <string>
++#include "ssid_manager.h"
++#include "maipai_prov_core.h"
++
++#define TAG "MaiPaiProv"
++
++extern "C" int maipai_portal_tailnet_check(const char* key, const char* peer) __attribute__((weak));
++extern "C" int maipai_portal_tailnet_save(const char* key, const char* peer) __attribute__((weak));
++
++namespace {
++void get_str(nvs_handle_t h, const char* key, char* out, size_t cap)
++{
++    size_t n = cap;
++    out[0] = 0;
++    if (nvs_get_str(h, key, out, &n) != ESP_OK) out[0] = 0;
++    out[cap - 1] = 0;
++}
++}  // namespace
++
++extern "C" void maipai_provision_apply(void)
++{
++    nvs_handle_t h;
++    if (nvs_open(MPV_NS, NVS_READWRITE, &h) != ESP_OK) return;  // no record: the normal first run
++    mpv_rec_t* r = new (std::nothrow) mpv_rec_t;
++    if (!r) {
++        nvs_close(h);
++        return;
++    }
++    mpv_init(r);
++    nvs_get_u8(h, "ver", &r->ver);
++    nvs_get_u8(h, "done", &r->done);
++    if (r->ver != 0 && !r->done) {
++        for (int i = 0; i < MPV_MAX_NETS; i++) {
++            char key[8];
++            snprintf(key, sizeof(key), "ssid%d", i);
++            get_str(h, key, r->ssid[i], sizeof(r->ssid[i]));
++            if (!r->ssid[i][0]) break;
++            snprintf(key, sizeof(key), "pass%d", i);
++            get_str(h, key, r->pass[i], sizeof(r->pass[i]));
++            r->nets = i + 1;
++        }
++        get_str(h, "host", r->host, sizeof(r->host));
++        uint8_t name = 0;
++        if (nvs_get_u8(h, "name", &name) == ESP_OK) r->name = name;
++        char lang[8];
++        get_str(h, "lang", lang, sizeof(lang));
++        r->lang = lang[0] ? mpv_lang(lang) : MPV_LANG_NONE;
++        if (lang[0] && r->lang < 0) r->lang = 9;  // not en or es: the check refuses it
++        get_str(h, "hub", r->hub, sizeof(r->hub));
++        get_str(h, "tskey", r->tskey, sizeof(r->tskey));
++    }
++    char url[MPV_HOST_MAX + 16], err[200];
++    int rc = mpv_check(r, url, sizeof(url), err, sizeof(err));
++    if (rc == MPV_BAD) {
++        ESP_LOGE(TAG, "%s The robot opens its setup hotspot instead.", err);
++    } else if (rc == MPV_OK) {
++        // The travel key first: if it cannot be kept, nothing else is written (the same order the setup page uses).
++        bool travel = r->hub[0] && r->tskey[0];
++        if (travel && (maipai_portal_tailnet_check == nullptr || maipai_portal_tailnet_save == nullptr ||
++                       maipai_portal_tailnet_check(r->tskey, r->hub) != 0 || maipai_portal_tailnet_save(r->tskey, r->hub) != 0)) {
++            ESP_LOGE(TAG, "The travel key or hub address in the setup record was not accepted. Write the record again with a valid key. The robot opens its setup hotspot instead.");
++            rc = MPV_BAD;
++        }
++    }
++    if (rc == MPV_OK) {
++        for (int i = 0; i < r->nets; i++) SsidManager::GetInstance().AddSsid(r->ssid[i], r->pass[i]);
++        nvs_handle_t w;
++        if (url[0] && nvs_open("websocket", NVS_READWRITE, &w) == ESP_OK) {
++            nvs_set_str(w, "url", url);
++            nvs_erase_key(w, "url_found");  // typed in the record: it wins over host-find
++            nvs_commit(w);
++            nvs_close(w);
++        }
++        if ((r->name >= 0 || r->lang >= 0) && nvs_open("mp_firstrun", NVS_READWRITE, &w) == ESP_OK) {
++            if (r->name >= 0) nvs_set_i32(w, "name", r->name);
++            if (r->lang >= 0) nvs_set_i32(w, "lang", r->lang);
++            nvs_commit(w);
++            nvs_close(w);
++        }
++        nvs_set_u8(h, "done", 1);
++        nvs_commit(h);
++        ESP_LOGI(TAG, "Setup record applied: %d network(s)%s%s. The robot joins Wi-Fi without the hotspot.", r->nets, url[0] ? ", host " : "", url);
++    }
++    memset(r, 0, sizeof(*r));  // passwords and the travel key do not stay in memory
++    delete r;
++    nvs_close(h);
++}

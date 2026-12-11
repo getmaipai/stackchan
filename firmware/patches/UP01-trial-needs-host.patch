@@ -1,0 +1,30 @@
+# Intent: The first-boot trial of a wirelessly installed image needs the host: it is kept only after 20 s with the host link up, and rolls back at 120 s otherwise. The old quiet path (kept after 60 s with no crash and no host) is removed, because every pending image came from the host seconds earlier, so an image that broke the host link was kept (foundation 40).
+# Placement: unit (the trial runs on the robot)
+# Upstream: none (maipai_update_core.h is ours, patch FM01)
+# Check after a flash: host/tests/firmware/update_core_test.c passes on the PC. Install an image whose host link is broken: after 120 s the unit rolls back with firmware_update_rolled_back.
+diff --git a/firmware/main/hal/maipai_update_core.h b/firmware/main/hal/maipai_update_core.h
+--- a/firmware/main/hal/maipai_update_core.h
++++ b/firmware/main/hal/maipai_update_core.h
+@@ -12,7 +12,7 @@
+  *   - a crash reset before the camera has settled in the dead boot is a free pass (at most MUC_FREE_PASSES);
+  *   - a crash reset after it is a strike; MUC_STRIKES_TO_ROLLBACK strikes roll back to the old slot;
+  *   - a power loss or a software restart is no fault at all;
+- *   - the trial ends good when the unit has run MUC_HOST_AFTER_S with the host link up, or MUC_QUIET_AFTER_S with no
++ *   - the trial ends good only when the unit has run MUC_HOST_AFTER_S with the host link up (UP01: the quiet path is gone; an image that cannot reach the host rolls back at MUC_STALL_AFTER_S). It used to also end good after MUC_QUIET_AFTER_S with no
+  *     crash at all (the trip case), the camera settled and the main loop alive either way;
+  *   - a trial still open at MUC_STALL_AFTER_S (a stuck main loop or a camera init that never returns) rolls back.
+  */
+@@ -111,13 +111,6 @@
+             *dirty = true;
+             return MUC_STEP_KEEP_HOST;
+         }
+-#ifndef MUC_DEV_STRICT /* a dev image is kept only after the host answered; a release image keeps the quiet path */
+-        if (up_s >= MUC_QUIET_AFTER_S) {
+-            t->active = 0;
+-            *dirty = true;
+-            return MUC_STEP_KEEP_QUIET;
+-        }
+-#endif
+     }
+     return up_s >= MUC_STALL_AFTER_S ? MUC_STEP_ROLLBACK : MUC_STEP_WAIT;
+ }

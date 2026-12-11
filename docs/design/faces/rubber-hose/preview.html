@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rubber hose face: preview</title>
+<style>
+:root{--pg:#f7f4ec;--tx:#1d1b16;--mut:#6a6556;--card:#ffffff;--bd:#d9d2bf;--ac:#c2410c}
+@media (prefers-color-scheme:dark){:root:not([data-ui="light"]){--pg:#14130f;--tx:#efeadb;--mut:#a39d89;--card:#1d1b15;--bd:#363226;--ac:#f59e5b}}
+:root[data-ui="dark"]{--pg:#14130f;--tx:#efeadb;--mut:#a39d89;--card:#1d1b15;--bd:#363226;--ac:#f59e5b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--pg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:20px 16px 8px;max-width:1500px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:17px;margin:28px 0 8px}
+p.note{color:var(--mut);margin:4px 0;max-width:80ch}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.bar button{font:inherit;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:8px;padding:6px 12px;cursor:pointer}
+.bar button[aria-pressed="true"]{border-color:var(--ac);color:var(--ac);font-weight:600}
+main{max-width:1500px;margin:0 auto;padding:0 16px 40px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--cw,340px),1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.card canvas{display:block;border-radius:10px;width:100%;height:auto;max-width:var(--cvw,320px);margin:0 auto}
+.card .n{font-weight:600}
+.card .t{color:var(--mut);font-size:13px}
+.frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.frames div{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px;font-size:12px;color:var(--mut);text-align:center}
+.frames canvas{width:100%;height:auto;border-radius:6px;display:block}
+@media (max-width:560px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+<h1>Rubber hose face: every card</h1>
+<p class="note">Design preview, nothing here runs on the robot yet. Each canvas is the 320 by 240 screen. Blink 140 ms (55 close, 85 open, the eye white squashes and the pupil is clipped inside it), gaze drift every 0.7 to 2.2 s, spring easing with damping 0.62, breathing 4 s. The speaking card follows a fake voice. The face field is always a bright color (sunny yellow, mint or sky), never dark. The look is our own design; see the originality note in README.md.</p>
+<div class="bar" id="bar">
+<button id="bTheme" aria-pressed="false">Face color: sunny</button>
+<button id="bScale" aria-pressed="false">2x canvas</button>
+<button id="bPause" aria-pressed="false">Pause</button>
+</div>
+</header>
+<main>
+<div class="grid" id="grid"></div>
+<h2>Speaking: the 10 mouth frames</h2>
+<p class="note">Each frame is one pre-drawn picture (104 by 60 px) swapped on the 33 ms tick while the robot talks.</p>
+<div class="frames" id="frames"></div>
+</main>
+<!--STATES-->
+<script type="application/json" id="states">{"face":"Rubber hose","status":"design","screen":[320,240],"defaults":{"ew":78,"eh":104,"gap":112,"ey":86,"fy":0,"lid":0,"tilt":0,"lo":0,"sq":0,"sqb":1,"sqf":0,"pr":0.3,"px":0,"py":0,"hs":0,"ss":0,"wd":1,"bag":0,"bl":0,"bt":0,"ba":7,"bw":7,"bo":1,"n":1,"frk":1,"wrk":0,"hand":0,"mw":46,"mu":8,"ml":8,"cl":0,"sk":0,"mr":0.3,"mt":0,"mg":0,"mx":0,"wob":0,"tear":0,"cry":0,"jt":0,"swt":0,"zzz":0,"ang":0,"spk":0,"hrt":0,"bat":0,"wifi":0,"wav":0,"dots":0,"shk":0,"swy":0,"dim":0,"sick":0,"dr":1},"palette":{"sunny":{"bg":"#ffd23c","frame":"#ff7a5c","line":"#141414","ink":"#141414","milk":"#fffaf0","shade":"#ffc42a","mouth_in":"#1a1010","tongue":"#f0483e","drop":"#5db8ff","flare":"#ff6b8a","spark":"#ffffff","freckle":"#7a3e12","sick_bg":"#d4e46a","sick_eye":"#f4f9d0"},"mint":{"bg":"#bff0d4","frame":"#ff9a8a","line":"#141414","ink":"#141414","milk":"#fffaf0","shade":"#a8e4c2","mouth_in":"#1a1010","tongue":"#f0483e","drop":"#5db8ff","flare":"#ff6b8a","spark":"#ffffff","freckle":"#7a3e12","sick_bg":"#d4e46a","sick_eye":"#f4f9d0"},"sky":{"bg":"#bfe2ff","frame":"#ffb36b","line":"#141414","ink":"#141414","milk":"#fffaf0","shade":"#a6d3f7","mouth_in":"#1a1010","tongue":"#f0483e","drop":"#5db8ff","flare":"#ff6b8a","spark":"#ffffff","freckle":"#7a3e12","sick_bg":"#d4e46a","sick_eye":"#f4f9d0"}},"frames":[{"id":"rest","label":"rest","mw":46,"mu":7,"ml":13,"cl":0,"mr":0.3,"mt":0,"mg":0},{"id":"mbp","label":"M B P (lips together)","mw":44,"mu":6,"ml":6,"cl":0,"mr":0.3,"mt":0,"mg":0},{"id":"ah","label":"AH (open)","mw":60,"mu":-2,"ml":38,"cl":0,"mr":0.1,"mt":0.7,"mg":0.6},{"id":"eh","label":"EH (half open)","mw":70,"mu":2,"ml":24,"cl":0,"mr":0.2,"mt":1,"mg":0.2},{"id":"ee","label":"EE (wide)","mw":80,"mu":6,"ml":18,"cl":3,"mr":0.25,"mt":1,"mg":0},{"id":"oh","label":"OH (round)","mw":36,"mu":-8,"ml":32,"cl":0,"mr":0.02,"mt":0,"mg":0.6},{"id":"oo","label":"OO (pucker)","mw":24,"mu":-5,"ml":24,"cl":0,"mr":0.02,"mt":0,"mg":0},{"id":"fv","label":"F V","mw":66,"mu":3,"ml":16,"cl":0,"mr":0.25,"mt":1,"mg":0},{"id":"th","label":"TH L (tongue tip)","mw":60,"mu":3,"ml":22,"cl":0,"mr":0.2,"mt":0.5,"mg":1},{"id":"ch","label":"CH S T","mw":64,"mu":2,"ml":14,"cl":0,"mr":0.2,"mt":1,"mg":0}],"states":[{"id":"neutral","title":"Neutral","trigger":"nothing else is set","type":"loop","loop_ms":6000,"purpose":"Alive and friendly. Big white eyes with big pupils, thin arched brows, a nose hook, freckle dots and a small smile. The face seen most of the day.","tags":["lids","freckles","mouth_line"],"keys":[{"t":0,"ease":"boing","set":{}},{"t":2800,"ease":"sway","set":{"px":0.15,"py":0.05,"bl":1}},{"t":4200,"ease":"sway","set":{"px":-0.12,"py":0,"bl":0}}],"blink":"140"},{"id":"happy","title":"Happy","trigger":"emotion happy, reaction happy","type":"hold","loop_ms":3200,"purpose":"The cheeks lift the lower lids, brows arch high, the mouth opens in a big friendly smile with a teeth strip and a small tongue, a little chin curve below.","tags":["lids","freckles","mouth_open","teeth","tongue","creases","chin"],"keys":[{"t":0,"ease":"boing","set":{"lo":0.35,"pr":0.33,"bl":6,"ba":9,"bt":-3,"mw":86,"mu":4,"ml":42,"cl":2,"mr":0.18,"mt":1,"mg":0.8,"wrk":1}},{"t":1600,"ease":"sway","set":{"ml":38,"bl":7,"lo":0.4}},{"t":3200,"ease":"sway","set":{"ml":42,"bl":6,"lo":0.35}}],"blink":"140"},{"id":"laugh","title":"Laugh","trigger":"emotion laughing, reaction laughing","type":"loop","loop_ms":1000,"purpose":"Eyes squeeze into happy arches, a wide open laugh with a teeth strip and tongue, the whole face bounces, two joy drops fly off.","tags":["squint","mouth_open","teeth","tongue","creases","jt","freckles","chin"],"keys":[{"t":0,"ease":"boing","set":{"sq":1,"sqb":1,"sqf":1,"bl":5,"ba":8,"bt":-4,"mw":94,"mu":0,"ml":50,"cl":5,"mr":0.1,"mt":1,"mg":1,"wrk":1,"jt":1,"fy":-3}},{"t":250,"ease":"pop","set":{"ml":38,"fy":3,"mw":86}},{"t":500,"ease":"pop","set":{"ml":50,"fy":-4,"mw":92}},{"t":750,"ease":"pop","set":{"ml":40,"fy":2,"mw":86}},{"t":1000,"ease":"pop","set":{"ml":50,"fy":-3,"mw":92}}],"blink":"none"},{"id":"sad","title":"Sad","trigger":"emotion sad, reaction sad","type":"hold","loop_ms":4800,"purpose":"Upper lids droop with the inner corners up, pupils look down, brows slope, a small frown with a chin dimple, one blue tear forms and falls.","tags":["lids","mouth_line","tear","freckles"],"keys":[{"t":0,"ease":"boing","set":{"lid":0.18,"tilt":-12,"py":0.5,"pr":0.34,"bl":2,"bt":-16,"ba":5,"mw":48,"mu":-9,"ml":-9,"cl":-3,"wrk":1,"tear":1}},{"t":2400,"ease":"sway","set":{"py":0.55,"mu":-11,"ml":-11}},{"t":4800,"ease":"sway","set":{"py":0.5,"mu":-9,"ml":-9}}],"blink":"140"},{"id":"crying","title":"Crying","trigger":"long sadness, a scolding, a dropped game","type":"loop","loop_ms":1400,"purpose":"Eyes narrow and slope, the mouth opens in a wail with a small tongue, blue streams run down both cheeks, the face trembles.","tags":["lids","mouth_open","tongue","stream","tear","freckles","chin"],"keys":[{"t":0,"ease":"boing","set":{"lid":0.32,"tilt":-16,"py":0.4,"pr":0.34,"bl":3,"bt":-20,"ba":5,"mw":84,"mu":-6,"ml":44,"cl":-6,"mr":0.08,"mg":1,"cry":1,"shk":0.6,"frk":0.6,"wrk":1}},{"t":700,"ease":"sway","set":{"ml":38,"mw":78,"shk":0.9}},{"t":1400,"ease":"sway","set":{"ml":44,"mw":84,"shk":0.6}}],"blink":"none"},{"id":"angry","title":"Angry","trigger":"emotion angry, reaction angry","type":"hold","loop_ms":2600,"purpose":"A cross face, never scary: slanted lids, smaller pupils, down-slanting brows, a small flat mouth and a pink puff mark.","tags":["lids","mouth_line","vein","freckles"],"keys":[{"t":0,"ease":"pop","set":{"lid":0.26,"tilt":18,"pr":0.25,"bl":-4,"bt":20,"ba":-1,"bw":9,"mw":52,"mu":-2,"ml":-2,"cl":-3,"ang":1,"shk":0.3,"frk":0.6}},{"t":1300,"ease":"sway","set":{"shk":0.12}},{"t":2600,"ease":"sway","set":{"shk":0.3}}],"blink":"140"},{"id":"grumpy","title":"Grumpy","trigger":"held anger, a quiet scold, a long wait","type":"hold","loop_ms":5200,"purpose":"A sideways glance under flat half lids, one brow lower, a small lopsided frown. A slow sulk, not an outburst.","tags":["lids","mouth_line","creases","freckles"],"keys":[{"t":0,"ease":"sway","set":{"lid":0.38,"tilt":8,"px":-0.7,"py":0.2,"pr":0.3,"bl":0,"blR":-3,"bt":10,"ba":4,"bw":8,"mw":50,"mu":-6,"ml":-6,"cl":-3,"sk":5,"wrk":1}},{"t":2600,"ease":"sway","set":{"px":-0.5,"py":0.25}},{"t":5200,"ease":"sway","set":{"px":-0.7,"py":0.2}}],"blink":"140"},{"id":"surprised","title":"Surprised","trigger":"a loud noise, a new face, a sudden touch","type":"hold","loop_ms":3000,"purpose":"Eyes pop wide with small pupils, brows jump up, the mouth is a small oval with a red tongue and a chin curve. One overshoot, then still.","tags":["lids","mouth_open","tongue","freckles","chin"],"keys":[{"t":0,"ease":"pop","set":{"ew":88,"eh":108,"pr":0.2,"bl":10,"ba":8,"mw":26,"mu":-9,"ml":20,"mr":0.02,"mg":0.8,"ey":90}},{"t":180,"ease":"boing","set":{"ew":86,"eh":104}},{"t":3000,"ease":"sway","set":{"ew":86,"eh":104}}],"blink":"140"},{"id":"scared","title":"Scared","trigger":"a sudden fall, a loud bang, the dark","type":"loop","loop_ms":1200,"purpose":"Wide eyes with tiny pupils that dart, brows pinched up in the middle, a small wobbly mouth with chattering teeth, a sweat drop.","tags":["mouth_open","teeth","sweat","freckles"],"keys":[{"t":0,"ease":"pop","set":{"ew":88,"eh":108,"pr":0.2,"px":0.4,"py":-0.1,"bl":10,"bt":-22,"ba":6,"mw":56,"mu":0,"ml":30,"cl":-2,"mr":0.1,"mt":0.7,"wob":1.5,"swt":1,"shk":1,"frk":0}},{"t":300,"ease":"snap","set":{"px":-0.4,"ml":24}},{"t":600,"ease":"snap","set":{"px":0.35,"ml":32}},{"t":900,"ease":"snap","set":{"px":-0.35,"ml":25}},{"t":1200,"ease":"snap","set":{"px":0.4,"ml":30}}],"blink":"none"},{"id":"sleepy","title":"Sleepy","trigger":"late hour, long silence, low energy","type":"loop","loop_ms":8000,"purpose":"Heavy half lids, slow blinks, drifting pupils, a small mouth that opens into a yawn with a tongue, floating Z marks.","tags":["lids","mouth_open","tongue","zzz","freckles"],"keys":[{"t":0,"ease":"sway","set":{"lid":0.52,"tilt":-6,"py":0.3,"pr":0.32,"bl":-1,"bt":-6,"mw":40,"mu":6,"ml":8,"zzz":0.7,"dr":0.4}},{"t":2400,"ease":"sway","set":{"lid":0.78,"mw":36,"mu":-3,"ml":32,"mr":0.05,"mg":0.8,"bl":2}},{"t":4400,"ease":"sway","set":{"lid":0.88,"ml":34}},{"t":5600,"ease":"sway","set":{"lid":0.52,"mw":40,"mu":6,"ml":8,"mg":0,"bl":-1}},{"t":8000,"ease":"sway","set":{"lid":0.58}}],"blink":"320"},{"id":"sleeping","title":"Sleeping","trigger":"asleep after a long quiet spell","type":"loop","loop_ms":4000,"purpose":"Eyes are soft closed bows with lash ticks, a tiny breathing mouth, the screen dims a little, Zs float up.","tags":["squint","mouth_open","zzz","dim","freckles"],"keys":[{"t":0,"ease":"sway","set":{"sq":1,"sqb":-1,"sqf":0.7,"bl":-2,"bt":-8,"ba":3,"mw":30,"mu":0,"ml":8,"mr":0.05,"zzz":1,"dim":0.12,"dr":0}},{"t":2000,"ease":"sway","set":{"ml":13,"mw":32}},{"t":4000,"ease":"sway","set":{"ml":8,"mw":30}}],"blink":"none"},{"id":"thinking","title":"Thinking","trigger":"the brain is working on an answer","type":"loop","loop_ms":4800,"purpose":"Eyes look up and to the side, one brow high and one low, a small crooked mouth, a hand points at the chin, thought dots climb.","tags":["lids","mouth_line","dots","hand","freckles"],"keys":[{"t":0,"ease":"boing","set":{"lid":0.06,"px":-0.7,"py":-0.8,"blL":-1,"blR":12,"btL":8,"btR":-3,"mw":46,"mu":3,"ml":3,"sk":-6,"mx":22,"dots":1,"hand":1}},{"t":2400,"ease":"sway","set":{"px":-0.55,"py":-0.7}},{"t":4800,"ease":"sway","set":{"px":-0.7,"py":-0.8}}],"blink":"140"},{"id":"speaking","title":"Speaking","trigger":"the robot is talking","type":"loop","loop_ms":1600,"purpose":"A friendly smile base. The mouth follows the voice through 10 mouth frames; brows nod a little on loud syllables.","tags":["mouth_open","teeth","tongue","frames","freckles","chin"],"keys":[{"t":0,"ease":"sway","set":{"bl":2}},{"t":800,"ease":"sway","set":{"bl":3}},{"t":1600,"ease":"sway","set":{"bl":2}}],"blink":"140"},{"id":"love","title":"Love","trigger":"emotion love, reaction love","type":"loop","loop_ms":1200,"purpose":"Pink hearts replace the pupils and beat, brows arch softly, a big open smile with a tongue, tiny hearts rise.","tags":["lids","pupil_heart","mouth_open","teeth","tongue","hearts","freckles","chin"],"keys":[{"t":0,"ease":"boing","set":{"hs":1,"lo":0.3,"bl":6,"bt":-5,"ba":9,"mw":70,"mu":6,"ml":32,"mr":0.2,"mt":0.8,"mg":0.7,"hrt":1}},{"t":600,"ease":"sway","set":{"hs":1.12}},{"t":1200,"ease":"sway","set":{"hs":1}}],"blink":"140"},{"id":"dizzy","title":"Dizzy","trigger":"a shake, a fall, a spin dance","type":"loop","loop_ms":2800,"purpose":"Spirals spin in the eyes (opposite ways), uneven brows, a small wobbly pucker, the face sways side to side, stars orbit.","tags":["spiral","mouth_open","sparkle","freckles"],"keys":[{"t":0,"ease":"boing","set":{"ss":1,"blL":3,"blR":8,"mw":30,"mu":0,"ml":16,"mr":0.05,"mx":6,"wob":2.5,"swy":1,"spk":0.8}},{"t":1400,"ease":"sway","set":{"mx":-6}},{"t":2800,"ease":"sway","set":{"mx":6}}],"blink":"none"},{"id":"wink","title":"Wink","trigger":"a joke, a secret, a playful reply","type":"loop","loop_ms":3600,"purpose":"One eye stays open and bright, the other squeezes into an arch, a lopsided open smile with teeth and a tongue, freckles.","tags":["lids","squint","mouth_open","teeth","tongue","freckles","creases","chin"],"keys":[{"t":0,"ease":"boing","set":{"lo":0.2,"pr":0.32,"bl":4,"ba":8,"mw":72,"mu":4,"ml":30,"cl":2,"sk":-4,"mr":0.2,"mt":1,"mg":0.6,"wrk":1}},{"t":600,"ease":"snap","set":{"sqR":1,"sqbR":0.8,"sqfR":1,"blR":-1}},{"t":1700,"ease":"sway","set":{"sqR":0,"blR":3}},{"t":3600,"ease":"sway","set":{"sqR":0,"blR":3}}],"blink":"L"},{"id":"smug","title":"Smug","trigger":"a correct guess, a won game, teasing","type":"hold","loop_ms":5000,"purpose":"Flat half lids, pupils slid to the side, one brow cocked, a one-sided smirk with a crease.","tags":["lids","mouth_line","creases","freckles"],"keys":[{"t":0,"ease":"sway","set":{"lid":0.42,"px":0.65,"py":0.1,"pr":0.3,"blL":-1,"blR":11,"btL":6,"btR":-3,"mw":64,"mu":8,"ml":8,"sk":-10,"mx":6,"wrk":1}},{"t":2500,"ease":"sway","set":{"px":0.55}},{"t":5000,"ease":"sway","set":{"px":0.65}}],"blink":"140"},{"id":"tired","title":"Tired","trigger":"after a long session, end of day","type":"loop","loop_ms":7000,"purpose":"Half lids, soft bags under the eyes, pupils low, sagging brows, a small flat mouth with a sliver of tongue. Blinks are slow.","tags":["lids","mouth_open","tongue","bags","freckles"],"keys":[{"t":0,"ease":"sway","set":{"lid":0.48,"tilt":-8,"lo":0.15,"bag":1,"py":0.35,"pr":0.3,"bl":-2,"bt":-9,"ba":5,"mw":40,"mu":2,"ml":9,"cl":-2,"mr":0.15,"mg":0.5,"dr":0.5,"frk":0.7}},{"t":3500,"ease":"sway","set":{"py":0.45,"lid":0.55}},{"t":7000,"ease":"sway","set":{"py":0.35,"lid":0.48}}],"blink":"320"},{"id":"sick","title":"Sick","trigger":"a fault, overheating, a bad update","type":"loop","loop_ms":2600,"purpose":"A green tint, heavy lids, pupils drifting down, a small wobbly mouth, a sweat drop and a slow sway. Reads as unwell, not sad.","tags":["lids","mouth_open","sweat"],"keys":[{"t":0,"ease":"sway","set":{"sick":1,"lid":0.3,"lo":0.12,"tilt":-9,"pr":0.26,"px":0.2,"py":0.4,"bt":-12,"ba":5,"mw":52,"mu":3,"ml":14,"cl":-3,"mr":0.1,"wob":2,"swt":1,"swy":0.5,"frk":0}},{"t":1300,"ease":"sway","set":{"py":0.5,"swy":0.8}},{"t":2600,"ease":"sway","set":{"py":0.4,"swy":0.5}}],"blink":"140"},{"id":"listening","title":"Listening","trigger":"the wake word was heard, the mic is open","type":"hold","loop_ms":3000,"purpose":"Eyes open large and steady, brows lifted, a small flat mouth, three sound-wave arcs pulse beside the head.","tags":["lids","mouth_line","waves","freckles"],"keys":[{"t":0,"ease":"pop","set":{"ew":82,"eh":106,"pr":0.32,"px":0.3,"bl":9,"bt":-3,"ba":8,"mw":36,"mu":3,"ml":3,"wav":1}},{"t":1500,"ease":"sway","set":{"px":0.15,"bl":10}},{"t":3000,"ease":"sway","set":{"px":0.3,"bl":9}}],"blink":"140"},{"id":"low_battery","title":"Low battery","trigger":"charge under 15 percent","type":"loop","loop_ms":3000,"purpose":"Drooping lids, low pupils, sagging brows, a small down-turned mouth, the screen a little dim, a pink battery icon that blinks.","tags":["lids","mouth_line","icon","dim","freckles"],"keys":[{"t":0,"ease":"sway","set":{"lid":0.42,"tilt":-8,"py":0.45,"pr":0.3,"bl":-1,"bt":-9,"ba":5,"mw":40,"mu":-2,"ml":-2,"cl":-2,"bat":1,"dim":0.1,"dr":0.5,"frk":0.6}},{"t":1500,"ease":"sway","set":{"py":0.5}},{"t":3000,"ease":"sway","set":{"py":0.45}}],"blink":"320"},{"id":"offline","title":"Offline","trigger":"no network or no home hub","type":"loop","loop_ms":3600,"purpose":"Lost eyes that scan left and right, pinched brows, a small wobbly line mouth, a crossed-out wifi icon.","tags":["lids","mouth_line","icon","freckles"],"keys":[{"t":0,"ease":"sway","set":{"pr":0.26,"px":-0.7,"bl":5,"bt":-7,"ba":6,"mw":40,"mu":0,"ml":0,"wob":2,"wifi":1}},{"t":900,"ease":"sway","set":{"px":0.7}},{"t":1800,"ease":"sway","set":{"px":0.7,"py":0.1}},{"t":2700,"ease":"sway","set":{"px":-0.7,"py":-0.05}},{"t":3600,"ease":"sway","set":{"px":-0.7}}],"blink":"140"}]}</script>
+<!--/STATES-->
+<script>
+(function(){
+"use strict";
+const D=JSON.parse(document.getElementById('states').textContent);
+const TAU=Math.PI*2, W=320, H=240, FW=306, FH=226;
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const qs=new URLSearchParams(location.search);
+const THEMES=['sunny','mint','sky'];
+let themeName=THEMES.indexOf(qs.get('theme'))>=0?qs.get('theme'):'sunny';
+let scale=qs.get('scale')==='2'?2:1;
+let paused=qs.has('pause');
+const EYEK=['ew','eh','lid','tilt','lo','sq','sqb','sqf','pr','px','py','hs','ss','wd','bag','bl','bt','ba','bw','bo'];
+const EASE={boing:[420,.62],sway:[140,1],pop:[900,.55],snap:[2600,1],cut:[1e6,1]};
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function th(){return D.palette[themeName];}
+function mixc(a,b,t){const pa=hx(a),pb=hx(b);return '#'+pa.map((v,i)=>Math.round(lerp(v,pb[i],clamp(t,0,1))).toString(16).padStart(2,'0')).join('');}
+function hx(s){return [1,3,5].map(i=>parseInt(s.slice(i,i+2),16));}
+
+// ---------- shapes ----------
+function eggPath(c,cx,cy,w,h){
+  c.beginPath();
+  for(let i=0;i<=48;i++){const a=i/48*TAU;const x=cx+w/2*Math.cos(a)*(1+.05*Math.sin(a));const y=cy+h/2*Math.sin(a);i?c.lineTo(x,y):c.moveTo(x,y);}
+  c.closePath();
+}
+function heartPath(c,x,y,s){c.beginPath();c.moveTo(x,y+s*.5);c.bezierCurveTo(x-s*1.0,y-s*.05,x-s*.55,y-s*.75,x,y-s*.25);c.bezierCurveTo(x+s*.55,y-s*.75,x+s*1.0,y-s*.05,x,y+s*.5);c.closePath();}
+function drop(c,x,y,s,col,ink,lw){
+  c.beginPath();c.moveTo(x,y-s*1.1);c.bezierCurveTo(x+s*.95,y-s*.1,x+s*.8,y+s*.9,x,y+s*.9);c.bezierCurveTo(x-s*.8,y+s*.9,x-s*.95,y-s*.1,x,y-s*1.1);c.closePath();
+  c.fillStyle=col;c.fill();c.lineWidth=lw;c.strokeStyle=ink;c.stroke();
+  c.fillStyle='rgba(255,255,255,.8)';c.beginPath();c.ellipse(x-s*.3,y+s*.15,s*.14,s*.28,.3,0,TAU);c.fill();
+}
+function star4(c,x,y,r){const k=.2;c.beginPath();c.moveTo(x,y-r);c.quadraticCurveTo(x+r*k,y-r*k,x+r,y);c.quadraticCurveTo(x+r*k,y+r*k,x,y+r);c.quadraticCurveTo(x-r*k,y+r*k,x-r,y);c.quadraticCurveTo(x-r*k,y-r*k,x,y-r);c.closePath();}
+
+// ---------- brow: thin tapered leaf, thick belly, fine ends ----------
+function brow(c,cx,cy,len,tiltDeg,dir,arch,bw,col,alpha){
+  if(alpha<.02||bw<.5)return;
+  const N=18,top=[],bot=[];
+  const ang=tiltDeg*Math.PI/180*dir, ca=Math.cos(ang), sa=Math.sin(ang);
+  for(let i=0;i<=N;i++){
+    const s=i/N;
+    const lx=(s-.5)*len*(-dir);           // s 0 = outer end, s 1 = inner end
+    const ly=-arch*4*s*(1-s);
+    const wd=bw*(.12+.88*Math.pow(Math.sin(Math.PI*Math.pow(s,.75)),.9));
+    const pt=(x,y)=>[cx+x*ca-y*sa, cy+x*sa+y*ca];
+    top.push(pt(lx,ly-wd/2));bot.push(pt(lx,ly+wd/2));
+  }
+  c.save();c.globalAlpha*=alpha;c.fillStyle=col;c.beginPath();
+  top.forEach((p,i)=>i?c.lineTo(p[0],p[1]):c.moveTo(p[0],p[1]));
+  for(let i=N;i>=0;i--)c.lineTo(bot[i][0],bot[i][1]);
+  c.closePath();c.fill();c.restore();
+}
+
+// ---------- mouth: cubic outline, dark inside, teeth strip, tongue, chin curve ----------
+function mouth(c,cx,cy,m,T,tt){
+  const w=m.mw, wob=m.wob?Math.sin(tt*14)*m.wob:0;
+  const x0=cx-w/2+m.mx, x1=cx+w/2+m.mx;
+  const yl=cy-m.cl, yr=cy-m.cl+m.sk;
+  const mu=m.mu+wob*.6, ml=Math.max(mu,m.ml+wob);
+  const k=clamp(m.mr,0,.5)*w;
+  const ym=(yl+yr)/2;
+  const up=(c2,dy)=>c2.bezierCurveTo(x0+k,yl+mu/.75+dy,x1-k,yr+mu/.75+dy,x1,yr+dy);
+  const lo=(c2)=>c2.bezierCurveTo(x1-k,yr+ml/.75,x0+k,yl+ml/.75,x0,yl);
+  const open=clamp((ml-mu)/8,0,1);
+  c.save();c.lineJoin='round';c.lineCap='round';
+  c.beginPath();c.moveTo(x0,yl);up(c,0);lo(c);c.closePath();
+  if(open>.01){
+    c.save();c.globalAlpha*=open;c.fillStyle=T.mouth_in;c.fill();c.clip();
+    if(m.mt>.02){
+      const tH=Math.min(11,(ml-mu)*.32)*m.mt;
+      c.beginPath();c.moveTo(x0,yl+tH);up(c,tH);c.lineTo(x1+4,yr-30);c.lineTo(x0-4,yl-30);c.closePath();
+      c.fillStyle=T.milk;c.fill();
+      c.save();c.clip();c.strokeStyle=T.ink;c.lineWidth=1.8;
+      const n=Math.max(3,Math.round(w/14));
+      for(let i=1;i<n;i++){const x=lerp(x0,x1,i/n);c.beginPath();c.moveTo(x,yl-30);c.lineTo(x,yl+60);c.stroke();}
+      c.restore();
+    }
+    if(m.mg>.02){
+      const rx=w*.26*Math.min(1,.55+m.mg*.45), ry=3+m.mg*Math.min(9,(ml-mu)*.28);
+      const ty=ym+ml*.98-ry*.5;
+      c.fillStyle=T.tongue;c.beginPath();c.ellipse(cx+m.mx,ty,rx,ry,0,0,TAU);c.fill();
+    }
+    c.restore();
+  }
+  c.beginPath();c.moveTo(x0,yl);up(c,0);lo(c);c.closePath();
+  c.lineWidth=5;c.strokeStyle=T.line;c.stroke();
+  if(open>.5){ // small chin curve under an open mouth
+    c.globalAlpha*=open;c.lineWidth=3.4;c.beginPath();
+    const cyc=ym+ml+9;c.moveTo(cx+m.mx-12,cyc);c.quadraticCurveTo(cx+m.mx,cyc+5,cx+m.mx+12,cyc);c.stroke();c.globalAlpha=1;
+  }
+  if(m.wrk>.02){
+    c.lineWidth=3.2;c.globalAlpha*=clamp(m.wrk,0,1);
+    c.beginPath();c.moveTo(x0-4,yl-7);c.quadraticCurveTo(x0-10,yl,x0-4,yl+7);c.stroke();
+    c.beginPath();c.moveTo(x1+4,yr-7);c.quadraticCurveTo(x1+10,yr,x1+4,yr+7);c.stroke();
+  }
+  c.restore();
+}
+
+// ---------- hand: a white mitten with a pointing finger (our own shape) ----------
+function hand(c,x,y,T,alpha){
+  if(alpha<.02)return;
+  c.save();c.globalAlpha*=clamp(alpha,0,1);c.lineCap='round';c.lineJoin='round';
+  const parts=(grow,col)=>{
+    c.fillStyle=col;c.strokeStyle=col;
+    c.beginPath();c.ellipse(x,y,23+grow,18+grow,-.25,0,TAU);c.fill();
+    c.lineWidth=13+grow*2;c.beginPath();c.moveTo(x+8,y-7);c.lineTo(x+34,y-27);c.stroke();       // index finger
+    c.lineWidth=11+grow*2;c.beginPath();c.moveTo(x-9,y-11);c.lineTo(x-17,y-25);c.stroke();      // thumb
+  };
+  parts(4,T.line);parts(0,T.milk);
+  c.strokeStyle=T.line;c.lineWidth=2.4;c.beginPath();c.moveTo(x+2,y+2);c.quadraticCurveTo(x+8,y+9,x+17,y+5);c.stroke();
+  c.restore();
+}
+
+// ---------- one eye ----------
+function eye(c,cx,cy,w,h,hb,p,side,T,tt,spinDir){
+  const dir=side==='L'?1:-1;
+  const sq=clamp(p.sq,0,1);
+  const ballA=clamp(1-sq*1.7,0,1), lineA=clamp(sq*1.7-.7,0,1);
+  const sick=p.sick;
+  if(ballA>.01){
+    c.save();c.globalAlpha*=ballA;
+    eggPath(c,cx,cy,w,h);c.save();c.clip();           // everything inside is clipped to the (squashed) eye white
+    c.fillStyle=sick>.01?mixc(T.milk,T.sick_eye,sick):T.milk;c.fillRect(cx-w,cy-hb,w*2,hb*2);
+    const pup=1-clamp(Math.max(p.hs,p.ss),0,1);
+    if(p.ss>.01){
+      const R=Math.min(w,hb)/2*.86*p.ss,rot=tt*3.4*spinDir;
+      c.strokeStyle=T.ink;c.lineWidth=3.4;c.lineCap='round';c.beginPath();
+      const turns=2.6,n=70;
+      for(let i=0;i<=n;i++){const a=i/n*turns*TAU,r=R*i/n;const x=cx+Math.cos(a+rot)*r,y=cy+Math.sin(a+rot)*r*1.1;i?c.lineTo(x,y):c.moveTo(x,y);}
+      c.stroke();
+    }
+    if(pup>.01||p.hs>.01){
+      const bigR=Math.min(w,hb)*p.pr*1.2;
+      const rr=Math.max(bigR*pup,.01);
+      const gx=clamp(p.px,-1.2,1.2)*(w/2-bigR-5),gy=clamp(p.py,-1.2,1.2)*(hb/2-bigR-5);
+      const px=cx+gx,py=cy+gy;
+      if(pup>.01){
+        c.fillStyle=T.ink;c.beginPath();c.arc(px,py,rr,0,TAU);c.fill();
+        if(p.wd>.02){ // our highlight: a slanted lens-shaped cut-out up and left, plus one tiny round dot
+          c.save();c.globalAlpha*=p.wd;c.fillStyle=T.milk;
+          c.beginPath();c.ellipse(px-rr*.36,py-rr*.4,rr*.36,rr*.15,-.62,0,TAU);c.fill();
+          c.beginPath();c.arc(px+rr*.34,py+rr*.36,rr*.09,0,TAU);c.fill();c.restore();
+        }
+      }
+      if(p.hs>.01){
+        const s=bigR*1.05*p.hs;
+        heartPath(c,px,py,s);c.fillStyle=T.flare;c.fill();c.lineWidth=2.6;c.strokeStyle=T.ink;c.stroke();
+        c.fillStyle='rgba(255,255,255,.75)';c.beginPath();c.ellipse(px-s*.38,py-s*.28,s*.12,s*.2,.6,0,TAU);c.fill();
+      }
+    }
+    const lidC=clamp(p.lid,0,1);
+    const lidFill=sick>.01?mixc(T.shade,T.sick_bg,sick):T.shade;
+    if(lidC>.01||Math.abs(p.tilt)>.5){
+      const m=Math.tan(p.tilt*Math.PI/180)*dir;
+      const y0=cy-h/2-8+lidC*(h+18);
+      const ly=(x)=>y0+m*(x-cx);
+      c.beginPath();c.moveTo(cx-w,ly(cx-w));c.lineTo(cx+w,ly(cx+w));c.lineTo(cx+w,cy-h);c.lineTo(cx-w,cy-h);c.closePath();
+      c.fillStyle=lidFill;c.fill();
+      c.lineWidth=5;c.strokeStyle=T.line;c.beginPath();c.moveTo(cx-w,ly(cx-w));c.lineTo(cx+w,ly(cx+w));c.stroke();
+    }
+    if(p.lo>.01){
+      const yEnd=cy+h/2-p.lo*h*.2,yMid=cy+h/2-p.lo*h*.6;
+      c.beginPath();c.moveTo(cx-w*.62,yEnd);c.quadraticCurveTo(cx,yMid*2-yEnd,cx+w*.62,yEnd);c.lineTo(cx+w,cy+h);c.lineTo(cx-w,cy+h);c.closePath();
+      c.fillStyle=sick>.01?mixc(T.bg,T.sick_bg,sick):T.bg;c.fill();c.lineWidth=5;c.strokeStyle=T.line;
+      c.beginPath();c.moveTo(cx-w*.62,yEnd);c.quadraticCurveTo(cx,yMid*2-yEnd,cx+w*.62,yEnd);c.stroke();
+    }
+    c.restore();
+    eggPath(c,cx,cy,w,h);c.lineWidth=6.5;c.strokeStyle=T.line;c.lineJoin='round';c.stroke();
+    c.restore();
+  }
+  if(lineA>.01){
+    c.save();c.globalAlpha*=lineA;c.strokeStyle=T.line;c.lineCap='round';c.lineWidth=7;
+    const x0=cx-w*.42,x1=cx+w*.42,b=p.sqb*hb*.2,y=cy+(p.sqb<0?-hb*.03:hb*.08);
+    c.beginPath();c.moveTo(x0,y);c.quadraticCurveTo(cx,y-b*2,x1,y);c.stroke();
+    if(p.sqf>.02){
+      c.lineWidth=3.6;c.globalAlpha*=clamp(p.sqf,0,1);
+      const o=dir>0?-1:1;
+      const ex=o<0?x0:x1;
+      const sgn=p.sqb<0?1:-1; // lash ticks point down for a closed bow, crow-feet point up and out for an arch
+      for(let i=0;i<2;i++){
+        c.beginPath();c.moveTo(ex,y+sgn*(i?3:-3));c.lineTo(ex+o*12,y+sgn*(i?13:5));c.stroke();
+      }
+    }
+    c.restore();
+  }
+  if(p.bag>.02){
+    c.save();c.globalAlpha*=clamp(p.bag,0,1);c.strokeStyle=T.line;c.lineWidth=2.8;c.lineCap='round';
+    for(let i=0;i<2;i++){c.beginPath();c.moveTo(cx-w*.3+i*5,cy+h/2+9+i*7);c.quadraticCurveTo(cx,cy+h/2+17+i*7,cx+w*.3-i*5,cy+h/2+9+i*7);c.stroke();}
+    c.restore();
+  }
+}
+
+// ---------- the whole face ----------
+function face(c,P,tt,bl,vx){
+  const T=th();
+  c.save();
+  const bg=P.sick>.01?mixc(T.bg,T.sick_bg,P.sick):T.bg;
+  c.fillStyle=T.frame;c.fillRect(0,0,W,H);                         // thin rounded frame
+  c.fillStyle=bg;c.beginPath();c.roundRect(7,7,FW,FH,36);c.fill();
+  c.save();c.beginPath();c.roundRect(7,7,FW,FH,36);c.clip();
+  const sh=Math.sin(tt*70)*P.shk*1.4+Math.sin(tt*2*Math.PI/1.4)*P.swy*6;
+  const shy=Math.cos(tt*83)*P.shk*1.1;
+  const breathe=Math.sin(tt*TAU/4)*1.6;
+  const dx=vx.gx*2.2+sh, dy=P.fy+breathe+vx.gy*1.5+shy;
+  const cxL=160-P.gap/2, cxR=160+P.gap/2, ey=P.ey;
+  const get=(k,s)=>{const v=P[k+s];return v===undefined?P[k]:v;};
+  const eyes=[['L',cxL],['R',cxR]];
+  const eyeP=[];
+  for(const [s,cx] of eyes){
+    const p={};EYEK.forEach(k=>p[k]=get(k,s));
+    p.sick=P.sick;
+    p.px+=vx.gx*.4*P.dr;p.py+=vx.gy*.4*P.dr;
+    const b=(bl.mode!=='none'&&(bl.mode!=='L'||s==='L'))?bl.v:0;
+    p.blink=b;
+    eyeP.push(p);
+    const bx=cx+dx*.9, by=Math.max(26+p.ba*.5,ey+dy-p.eh/2-14-p.bl);
+    brow(c,bx,by,p.ew*.78,p.bt,s==='L'?1:-1,p.ba,p.bw,T.line,p.bo);
+  }
+  eyes.forEach(([s,cx],i)=>{const p=eyeP[i];
+    const hSq=p.eh*(1-p.blink*.9);                                  // blink: squash the white, pupil stays clipped inside
+    eye(c,cx+dx,ey+dy,p.ew,hSq,p.eh,p,s,T,tt,s==='L'?1:-1);});
+  // nose: a small hook, our own shape
+  if(P.n>.02){
+    const nx=160+dx*.7,ny=ey+dy+P.eh/2+10;
+    c.save();c.globalAlpha*=P.n;c.strokeStyle=T.line;c.fillStyle=T.line;c.lineWidth=3.6;c.lineCap='round';
+    c.beginPath();c.moveTo(nx-6,ny-5);c.quadraticCurveTo(nx-1,ny+6,nx+5,ny-1);c.stroke();
+    c.beginPath();c.arc(nx+7,ny-5,2.4,0,TAU);c.fill();
+    c.restore();
+  }
+  // freckles: a four-dot kite under each outer eye (our own layout)
+  if(P.frk>.02){
+    c.save();c.globalAlpha*=clamp(P.frk,0,1);c.fillStyle=T.freckle;
+    for(const s of [-1,1]){
+      const bx=160+s*(P.gap/2+P.ew*.42)+dx*.9,by=ey+dy+P.eh/2+8;
+      for(const [ox,oy,r] of [[0,0,2.6],[-8,5,2.2],[8,4,2.2],[0,11,2.6]]){c.beginPath();c.arc(bx+ox*s*-1,by+oy,r,0,TAU);c.fill();}
+    }
+    c.restore();
+  }
+  const my=178+dy*.8;
+  mouth(c,160+dx*.5,my,{mw:P.mw,mu:P.mu,ml:P.ml,cl:P.cl,sk:P.sk,mr:P.mr,mt:P.mt,mg:P.mg,mx:P.mx,wob:P.wob,wrk:P.wrk},T,tt);
+  if(P.hand>.02){const e=1-clamp(P.hand,0,1);hand(c,100+dx*.3,200+e*70,T,P.hand*1.4);}
+  fx(c,P,T,tt,dx,dy,cxL,cxR,ey);
+  if(P.dim>.01){c.fillStyle='rgba(60,40,0,'+P.dim*.5+')';c.fillRect(0,0,W,H);}
+  c.restore();
+  c.restore();
+}
+
+function fx(c,P,T,tt,dx,dy,cxL,cxR,ey){
+  c.save();c.lineCap='round';c.lineJoin='round';
+  const eb=ey+dy+P.eh/2;
+  if(P.tear>.02){const ph=(tt/1.7)%1,y=eb-8+ph*58,a=ph<.15?ph/.15:ph>.8?(1-ph)/.2:1;c.globalAlpha=a*P.tear;drop(c,cxR+P.ew*.3+dx,y,7,T.drop,T.line,2.2);}
+  if(P.cry>.02){
+    for(const [cx,s] of [[cxL,-1],[cxR,1]]){
+      c.globalAlpha=.92*P.cry;c.fillStyle=T.drop;c.strokeStyle=T.line;c.lineWidth=2.2;
+      const x=cx+s*P.ew*.12+dx,y0=eb-14,y1=eb+60+Math.sin(tt*9+s)*4;
+      c.beginPath();c.moveTo(x-6,y0);c.quadraticCurveTo(x-9,(y0+y1)/2,x-4,y1);c.lineTo(x+4,y1);c.quadraticCurveTo(x+9,(y0+y1)/2,x+6,y0);c.closePath();c.fill();c.stroke();
+      for(let i=0;i<2;i++){const ph=((tt/.9)+i*.5)%1;c.globalAlpha=(1-ph)*P.cry;drop(c,x+s*(8+ph*10),y1+ph*14,5,T.drop,T.line,2);}
+    }
+  }
+  if(P.jt>.02){
+    for(const s of [-1,1]){for(let i=0;i<2;i++){const ph=((tt/.8)+i*.5)%1;c.globalAlpha=(1-ph)*P.jt;
+      drop(c,160+s*(P.gap/2+P.ew/2+8+ph*34)+dx,ey+dy-P.eh*.18-ph*22+ph*ph*30,5.2,T.drop,T.line,2);}}
+  }
+  if(P.swt>.02){const ph=(tt/2.2)%1;c.globalAlpha=P.swt*(ph>.85?(1-ph)/.15:1);drop(c,cxR+P.ew*.62+dx,ey+dy-P.eh*.55+ph*26,6.5,T.drop,T.line,2.2);}
+  if(P.zzz>.02){
+    for(let i=0;i<3;i++){const ph=((tt/2.4)+i/3)%1,s=8+ph*12;c.globalAlpha=P.zzz*(ph<.15?ph/.15:1-ph);c.strokeStyle=T.line;c.lineWidth=4;
+      const x=272+ph*16,y=100-ph*78;c.beginPath();c.moveTo(x-s,y-s);c.lineTo(x+s,y-s);c.lineTo(x-s,y+s);c.lineTo(x+s,y+s);c.stroke();}
+  }
+  if(P.dots>.02){
+    for(let i=0;i<3;i++){const ph=(tt*1.2-i*.25)%1,r=4+i*2.6+Math.max(0,Math.sin(ph*Math.PI))*2.4;c.globalAlpha=P.dots;c.fillStyle=T.line;c.beginPath();c.arc(244+i*20+dx*.5,50-i*14,r,0,TAU);c.fill();}
+  }
+  if(P.ang>.02){
+    const s=1+Math.sin(tt*9)*.12,x=270+dx*.3,y=44+dy;c.globalAlpha=P.ang;c.strokeStyle=T.flare;c.lineWidth=3.6;
+    for(let k=0;k<4;k++){const a=k*Math.PI/2;c.save();c.translate(x,y);c.scale(s,s);c.rotate(.2);
+      c.beginPath();c.arc(Math.cos(a)*7,Math.sin(a)*7,9,a+.9,a+Math.PI-.9);c.stroke();c.restore();}
+  }
+  if(P.spk>.02){
+    for(let i=0;i<3;i++){const a=tt*2+i*TAU/3,x=160+Math.cos(a)*88,y=24+Math.sin(a)*8;
+      const s=.6+.4*Math.sin(tt*5+i);c.globalAlpha=P.spk;star4(c,x,y,9+7*s);c.fillStyle=T.spark;c.fill();c.lineWidth=2;c.strokeStyle=T.line;c.stroke();}
+  }
+  if(P.hrt>.02){
+    for(let i=0;i<3;i++){const ph=((tt/1.8)+i/3)%1;c.globalAlpha=P.hrt*(ph<.2?ph/.2:1-(ph-.2)/.8);
+      heartPath(c,[34,286,262][i]+Math.sin(tt*2+i)*6,[80,70,34][i]-ph*30,7+ph*5);c.fillStyle=T.flare;c.fill();c.lineWidth=2;c.strokeStyle=T.line;c.stroke();}
+  }
+  if(P.bat>.02){
+    const on=(tt%1.2)<.8;c.globalAlpha=P.bat;c.strokeStyle=T.line;c.lineWidth=3.2;
+    c.strokeRect(268,16,34,17);c.fillStyle=T.line;c.fillRect(302,21,4,7);
+    if(on){c.fillStyle=T.flare;c.fillRect(272,20,7,9);}
+  }
+  if(P.wifi>.02){
+    c.globalAlpha=P.wifi;c.strokeStyle=T.line;c.lineWidth=3.2;
+    for(let i=0;i<3;i++){c.beginPath();c.arc(290,42,6+i*6,Math.PI*1.2,Math.PI*1.8);c.stroke();}
+    c.fillStyle=T.line;c.beginPath();c.arc(290,42,2.6,0,TAU);c.fill();
+    c.strokeStyle=T.flare;c.lineWidth=3.6;c.beginPath();c.moveTo(275,50);c.lineTo(304,18);c.stroke();
+  }
+  if(P.wav>.02){
+    for(const s of [-1,1])for(let i=0;i<3;i++){const ph=((tt/1.3)+i/3)%1;c.globalAlpha=P.wav*(1-ph)*.95;c.strokeStyle=T.line;c.lineWidth=3.8;
+      const r=12+ph*24;c.beginPath();c.arc(160+s*140,ey+dy+4,r,s<0?-Math.PI*.38:Math.PI*.62,s<0?Math.PI*.38:Math.PI*1.38);c.stroke();}
+  }
+  c.restore();
+}
+
+// ---------- state player (springs + timeline + overlays) ----------
+function allKeys(){const k=Object.assign({},D.defaults);EYEK.forEach(n=>{k[n+'L']=k[n];k[n+'R']=k[n];});return k;}
+class Face{
+  constructor(canvas,state){
+    this.cv=canvas;this.s=state;this.c=canvas.getContext('2d');
+    this.P=allKeys();this.V={};Object.keys(this.P).forEach(k=>this.V[k]=0);
+    this.T=allKeys();this.ease='boing';this.ki=-1;
+    this.bl={v:0,mode:state.blink==='none'?'none':state.blink==='L'?'L':'both',t:-1,next:rnd(1.2,3),dur:state.blink==='320'?.32:.14,dbl:false};
+    this.gz={tx:0,ty:0,next:rnd(.7,2.2),wide:rnd(5,9)};this.vx={gx:0,gy:0};this.gv={x:0,y:0};
+    this.vz={next:0,env:0,mode:'rest',until:0};
+    this.age=0;this.last=performance.now();
+    this.applyKey(0);
+    Object.keys(this.T).forEach(k=>{this.P[k]=this.T[k];});
+  }
+  applyKey(i){
+    const kf=this.s.keys[i];this.ease=kf.ease;
+    const set=kf.set;
+    for(const k in set){this.T[k]=set[k];
+      if(EYEK.indexOf(k)>=0){if(!(k+'L' in set))this.T[k+'L']=set[k];if(!(k+'R' in set))this.T[k+'R']=set[k];}}
+  }
+  step(dt){
+    const [K,Z]=EASE[this.ease]||EASE.sway;
+    const c2=2*Z*Math.sqrt(K);
+    for(const k in this.T){
+      if(typeof this.T[k]!=='number')continue;
+      if(this.ease==='cut'){this.P[k]=this.T[k];this.V[k]=0;continue;}
+      const a=K*(this.T[k]-this.P[k])-c2*this.V[k];
+      this.V[k]+=a*dt;this.P[k]+=this.V[k]*dt;
+    }
+  }
+  update(now){
+    let dt=Math.min(.05,(now-this.last)/1000);this.last=now;if(paused)return;
+    this.age+=dt;
+    const loop=this.s.loop_ms/1000,tl=this.age%loop;
+    let idx=0;this.s.keys.forEach((k,i)=>{if(k.t/1000<=tl)idx=i;});
+    if(idx!==this.ki){this.applyKey(idx);this.ki=idx;}
+    const n=Math.ceil(dt/.004);for(let i=0;i<n;i++)this.step(dt/n);
+    const b=this.bl;b.next-=dt;
+    if(b.mode!=='none'){
+      if(b.t<0&&b.next<=0){b.t=0;b.dbl=Math.random()<.15;}
+      if(b.t>=0){b.t+=dt;const close=b.dur*.39,tot=b.dur;
+        b.v=b.t<close?Math.pow(b.t/close,.8):Math.max(0,1-(b.t-close)/(tot-close));
+        if(b.t>=tot){b.t=-1;b.v=0;b.next=b.dbl?.12:rnd(2.5,6);b.dbl=false;}}
+    }
+    const g=this.gz;g.next-=dt;g.wide-=dt;
+    if(g.next<=0){const wide=g.wide<=0;if(wide)g.wide=rnd(5,9);g.tx=rnd(-1,1)*(wide?1:.45)*this.P.dr;g.ty=rnd(-1,1)*(wide?.7:.3)*this.P.dr;g.next=rnd(.7,2.2);}
+    const gk=Math.min(1,dt*9);this.gv.x+=(g.tx-this.gv.x)*gk;this.gv.y+=(g.ty-this.gv.y)*gk;
+    this.vx.gx=this.gv.x;this.vx.gy=this.gv.y;
+    if(this.s.id==='speaking')this.voice(dt);
+  }
+  voice(dt){
+    const v=this.vz;v.until-=dt;v.next-=dt;
+    if(v.until<=0){v.mode=v.mode==='say'?'rest':'say';v.until=v.mode==='say'?rnd(.9,1.8):rnd(.35,.7);}
+    if(v.next<=0){
+      v.next=rnd(.085,.15);
+      let fr=D.frames[0];
+      if(v.mode==='say'){const w=[2,3,3,3,2,2,2,1,1,2];let tot=w.reduce((a,b)=>a+b),r=Math.random()*tot,i=0;while(r>w[i]){r-=w[i];i++;}fr=D.frames[Math.max(1,i)];v.env=rnd(.6,1);} else v.env=0;
+      const amp=v.mode==='say'?v.env:0;
+      for(const k of ['mw','mu','ml','cl','mr','mt','mg']){this.T[k]=fr[k];}
+      this.T.ml=lerp(fr.mu,fr.ml,v.mode==='say'?lerp(.75,1,v.env):1);
+      this.T.bl=2+amp*3;
+      this.ease='pop';
+    }
+  }
+  draw(){
+    const c=this.c;c.setTransform(scale,0,0,scale,0,0);
+    face(c,Object.assign({},this.P),this.age,this.bl,this.vx);
+  }
+}
+
+// ---------- page ----------
+const grid=document.getElementById('grid'),cards=[];
+function build(){
+  grid.innerHTML='';cards.length=0;
+  document.documentElement.style.setProperty('--cvw',(W*scale)+'px');
+  document.documentElement.style.setProperty('--cw',(W*scale+22)+'px');
+  for(const s of D.states){
+    const d=document.createElement('div');d.className='card';
+    const cv=document.createElement('canvas');cv.width=W*scale;cv.height=H*scale;cv.setAttribute('aria-label',s.title+' face');
+    d.innerHTML='<div class="n">'+s.title+'</div>';d.appendChild(cv);
+    const t=document.createElement('div');t.className='t';t.textContent=s.trigger;d.appendChild(t);
+    grid.appendChild(d);cards.push(new Face(cv,s));
+  }
+  const fr=document.getElementById('frames');fr.innerHTML='';
+  const T=th();
+  for(const f of D.frames){
+    const d=document.createElement('div');const cv=document.createElement('canvas');cv.width=104*scale*2;cv.height=60*scale*2;
+    const c=cv.getContext('2d');c.setTransform(scale*2,0,0,scale*2,0,0);c.fillStyle=T.bg;c.fillRect(0,0,104,60);
+    mouth(c,52,12,Object.assign({mx:0,sk:0,wob:0,wrk:0},f),T,0);
+    d.appendChild(cv);d.appendChild(document.createTextNode(f.label));fr.appendChild(d);
+  }
+  window.__ready=true;
+}
+function loop(now){for(const f of cards){f.update(now);f.draw();}requestAnimationFrame(loop);}
+function sync(){
+  document.getElementById('bTheme').textContent='Face color: '+themeName;
+  document.getElementById('bScale').setAttribute('aria-pressed',scale===2);
+  document.getElementById('bPause').setAttribute('aria-pressed',paused);
+}
+document.getElementById('bTheme').onclick=()=>{themeName=THEMES[(THEMES.indexOf(themeName)+1)%THEMES.length];sync();build();};
+document.getElementById('bScale').onclick=()=>{scale=scale===2?1:2;sync();build();};
+document.getElementById('bPause').onclick=()=>{paused=!paused;sync();};
+// freeze at a fixed time for screenshots: ?at=SECONDS
+const at=parseFloat(qs.get('at'));
+build();sync();
+if(!isNaN(at)){for(const f of cards){f.last=0;for(let t=16;t<=at*1000;t+=16)f.update(t);f.bl.t=-1;f.bl.v=0;f.draw();}paused=true;}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

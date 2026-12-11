@@ -1,0 +1,56 @@
+# Intent: Hold the camera in reset and release the strapping pins GPIO45 and GPIO46 before every planned restart, so a running camera cannot leave the flash supply on 1.8 V.
+# Placement: unit (board reset path); upstream board file of the M5Stack CoreS3 port.
+# Upstream: firmware/main/hal/board/stackchan.cc of this tree (MIT).
+# Check after a flash: after a planned restart (self.restart or an update) the unit boots back; read GPIO45 in ROM download mode after a hold: it must be low. Assumption to verify: AW9523 P1 bit 0 is CAM_RST.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -22,6 +22,8 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <mutex>
++#include <esp_system.h>
++#include <driver/gpio.h>
+ #include "stackchan_camera.h"
+ #include "hal_bridge.h"
+ #include <hal/hal.h>
+@@ -257,7 +259,28 @@
+         WriteReg(0x03, 0b10000011);
+         vTaskDelay(pdMS_TO_TICKS(10));
+     }
++
++    // Patch SF186: P1 bit 0 is the camera's reset (low = reset, the other bits as the init above).
++    void HoldCameraReset()
++    {
++        WriteReg(0x03, 0b10001110);
++    }
+ };
++
++// Patch SF186: GPIO45 (the camera's pixel clock) is the strapping pin that picks the flash supply voltage. A camera that keeps running through a restart can hold it
++// high, the ROM then picks 1.8 V and the unit loops in the bootloader until a power cycle. Before every planned restart the camera is held in reset and the
++// pin and its neighbor strapping pin are released to inputs with pull-downs. A watchdog reset cannot run this; it is quick and takes no lock and no memory.
++static Aw9523* s_restart_aw9523 = nullptr;
++static void hold_camera_for_restart()
++{
++    if (s_restart_aw9523 != nullptr) s_restart_aw9523->HoldCameraReset();
++    const gpio_num_t pins[] = {GPIO_NUM_45, GPIO_NUM_46};
++    for (gpio_num_t pin : pins) {
++        gpio_reset_pin(pin);
++        gpio_set_direction(pin, GPIO_MODE_INPUT);
++        gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
++    }
++}
+ 
+ class Ft6336 : public I2cDevice {
+ public:
+@@ -699,6 +722,8 @@
+         InitializeSpi();
+         InitializeIli9342Display();
+         InitializeCamera();
++        s_restart_aw9523 = aw9523_;
++        esp_register_shutdown_handler(hold_camera_for_restart);   // patch SF186
+         StartTouchpadTimer();
+         GetBacklight()->RestoreBrightness();
+     }

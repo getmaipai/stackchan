@@ -1,0 +1,475 @@
+{
+  "emotions": {
+    "neutral": {
+      "eyes": 0,
+      "brows": 0,
+      "mouth": 0,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "base": true
+    },
+    "happy": {
+      "eyes": 1,
+      "brows": 1,
+      "mouth": 1,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "base": true
+    },
+    "laughing": {
+      "eyes": 1,
+      "brows": 1,
+      "mouth": 13,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "bounce",
+        "dy": [
+          0,
+          -5,
+          0,
+          -5,
+          0
+        ],
+        "ms": 110
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "funny": {
+      "eyes": 1,
+      "brows": 5,
+      "mouth": 13,
+      "props": 11,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "sad": {
+      "eyes": 14,
+      "brows": 7,
+      "mouth": 15,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "angry": {
+      "eyes": 13,
+      "brows": 6,
+      "mouth": 15,
+      "props": 7,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "shake",
+        "dx": [
+          -4,
+          4,
+          -3,
+          3,
+          0
+        ],
+        "ms": 55
+      },
+      "palette_variant": "angry",
+      "needs": []
+    },
+    "crying": {
+      "eyes": 14,
+      "brows": 7,
+      "mouth": 15,
+      "props": 8,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "tear",
+        "frames": [
+          "crying",
+          "crying_tear1",
+          "crying_tear2",
+          "crying_tear3"
+        ],
+        "ms": 250
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "loving": {
+      "eyes": 15,
+      "brows": 0,
+      "mouth": 1,
+      "props": 9,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "embarrassed": {
+      "eyes": 4,
+      "brows": 7,
+      "mouth": 12,
+      "props": 12,
+      "cheeks": 0,
+      "gaze": [
+        -14,
+        3
+      ],
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "surprised": {
+      "eyes": 3,
+      "brows": 3,
+      "mouth": 14,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "base": true
+    },
+    "shocked": {
+      "eyes": 3,
+      "brows": 3,
+      "mouth": 14,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "shake",
+        "dx": [
+          -3,
+          3,
+          -2,
+          2,
+          0
+        ],
+        "ms": 60
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "thinking": {
+      "eyes": 2,
+      "brows": 2,
+      "mouth": 2,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "base": true
+    },
+    "winking": {
+      "eyes": 1,
+      "eyes_b": 5,
+      "brows": 0,
+      "mouth": 1,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [
+        "per_eye_pose"
+      ]
+    },
+    "cool": {
+      "eyes": 12,
+      "brows": 9,
+      "mouth": 1,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "relaxed": {
+      "eyes": 12,
+      "brows": 0,
+      "mouth": 0,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "delicious": {
+      "eyes": 1,
+      "brows": 5,
+      "mouth": 13,
+      "props": 11,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "kissy": {
+      "eyes": 12,
+      "brows": 0,
+      "mouth": 14,
+      "props": 9,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "confident": {
+      "eyes": 0,
+      "brows": 9,
+      "mouth": 1,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "sleepy": {
+      "eyes": 4,
+      "brows": 4,
+      "mouth": 4,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "base": true
+    },
+    "silly": {
+      "eyes": 2,
+      "brows": 8,
+      "mouth": 13,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "confused": {
+      "eyes": 2,
+      "brows": 8,
+      "mouth": 5,
+      "props": 10,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "tired": {
+      "eyes": 14,
+      "brows": 4,
+      "mouth": 4,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "sleeping": {
+      "eyes": 5,
+      "brows": 0,
+      "mouth": 4,
+      "props": 4,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "content": {
+      "eyes": 1,
+      "brows": 0,
+      "mouth": 0,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "joy": {
+      "eyes": 1,
+      "brows": 1,
+      "mouth": 13,
+      "props": 11,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "bounce",
+        "dy": [
+          0,
+          -3,
+          0,
+          -3,
+          0
+        ],
+        "ms": 120
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "excited": {
+      "eyes": 3,
+      "brows": 3,
+      "mouth": 13,
+      "props": 11,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": {
+        "kind": "bounce",
+        "dy": [
+          0,
+          -5,
+          0,
+          -5,
+          0
+        ],
+        "ms": 100
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "curious": {
+      "eyes": 6,
+      "brows": 5,
+      "mouth": 12,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": [
+        10,
+        -6
+      ],
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "worried": {
+      "eyes": 7,
+      "brows": 7,
+      "mouth": 5,
+      "props": 0,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": []
+    },
+    "dizzy": {
+      "eyes": 2,
+      "brows": 8,
+      "mouth": 5,
+      "props": 11,
+      "cheeks": 0,
+      "gaze": [
+        8,
+        -8
+      ],
+      "anim": {
+        "kind": "shake",
+        "dx": [
+          -3,
+          3,
+          -3,
+          3,
+          0
+        ],
+        "ms": 70
+      },
+      "palette_variant": null,
+      "needs": []
+    },
+    "crying_tear1": {
+      "eyes": 14,
+      "brows": 7,
+      "mouth": 15,
+      "props": 13,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "helper": true
+    },
+    "crying_tear2": {
+      "eyes": 14,
+      "brows": 7,
+      "mouth": 15,
+      "props": 14,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "helper": true
+    },
+    "crying_tear3": {
+      "eyes": 14,
+      "brows": 7,
+      "mouth": 15,
+      "props": 15,
+      "cheeks": 0,
+      "gaze": null,
+      "anim": null,
+      "palette_variant": null,
+      "needs": [],
+      "helper": true
+    }
+  },
+  "emotion_aliases": {
+    "love": "loving",
+    "wink": "winking",
+    "doubt": "confused",
+    "doubtful": "confused",
+    "serene": "relaxed",
+    "closing": "sleepy",
+    "listening": {
+      "target": "listening",
+      "pose": true
+    }
+  },
+  "variants_slots": {
+    "angry": {
+      "sig": "ff7043",
+      "white": "ffb199"
+    }
+  },
+  "runtime_motion": {
+    "angry": "shake",
+    "shocked": "shake",
+    "laughing": "bounce",
+    "joy": "bounce",
+    "excited": "bounce"
+  },
+  "emotion_unknown": {
+    "fallback": "neutral",
+    "log": true
+  },
+  "frame_count": 39
+}

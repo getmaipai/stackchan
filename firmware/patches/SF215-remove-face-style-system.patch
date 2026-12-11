@@ -1,0 +1,1115 @@
+# Intent: REBUILD: remove selectable stock face styles; the kit face is the only face.
+# Placement: unit face state and avatar hooks.
+# Upstream: b223 after SF213; retain kit rendering, setup record keys, clock, language, captions and thinking controls.
+# Check after a flash: reset with no saved recipe and confirm the kit face appears; mouth cue calls return the ignored response.
+# Kconfig: CONFIG_MAIPAI_FACE_CONFIG && CONFIG_MAIPAI_ASSET_STORE
+
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -737,7 +737,7 @@
+     // self.battery.simulate (patch T01).
+     maipai_daily_register_tools();
+ 
+-    // self.face.set_config and get_config (patch F01).
++    // self.face clock and thinking controls.
+     maipai_face_register_tools();
+ 
+     // self.prefs.get and set, self.overlay.status, set and clear (patches TA01 and TA03).
+diff --git a/firmware/main/hal/maipai_apps.cc b/firmware/main/hal/maipai_apps.cc
+--- a/firmware/main/hal/maipai_apps.cc
++++ b/firmware/main/hal/maipai_apps.cc
+@@ -84,7 +84,6 @@
+     bool pick_timer = false;     // the picker sets a timer (hours and minutes) instead of an alarm
+     lv_color_t tile_bg[6];       // patch NX08: the wall tiles' own color after the pop
+     lv_timer_t* wall_timer = nullptr;
+-    int cur_style = 1;
+     int content_h = 0;
+     uint32_t slider_up_ms = 0;
+ };
+@@ -904,7 +903,6 @@
+     unsigned f = 0;
+     if (g_host->lock_available()) f |= MAC_SF_LOCK;
+     if (g_host->tailnet() >= 0) f |= MAC_SF_TAILNET;
+-    if (g_host->pictures_held()) f |= MAC_SF_PICTURES;
+     return f;
+ }
+ 
+@@ -1056,18 +1054,6 @@
+             close_all();
+             g_host->open_more();  // the More screens: time zone, network test, version
+             return;
+-        case MAC_R_PAIR0: case MAC_R_PAIR1: case MAC_R_PAIR2: {
+-            const int tile = (id - MAC_R_PAIR0) * 2 + sub;
+-            if (tile >= MPG_SET_STYLES) {  // the picture faces: shown on the pictures page
+-                close_all();
+-                g_host->open_strip_page(MPG_P_FRAME);
+-                return;
+-            }
+-            S->cur_style = MPG_SET_STYLE_ID[tile];
+-            g_host->set_face_style(S->cur_style);
+-            request_view(MAV_SETTINGS);  // the preview and the filled tile follow
+-            return;
+-        }
+         default: return;
+     }
+     if (idx >= 0) {
+@@ -1163,43 +1149,6 @@
+     lv_obj_add_event_cb(sl, on_slider_up, LV_EVENT_PRESS_LOST, nullptr);
+ }
+ 
+-// The face preview in the pane header (Faces tab): the chosen style's schematic face, scaled to fit beside the title.
+-void build_header_preview()
+-{
+-    const int bx = MAC_PANE_X + 76, bw = 54, bh = 48;
+-    lv_obj_t* p = box(S->root, bx, Y(MAC_PANE_HEAD_Y), bw, bh, fg(8), 8);
+-    lv_obj_set_style_border_width(p, 1, 0);
+-    lv_obj_set_style_border_color(p, fg(40), 0);
+-    mpg_pshape_t sh[MPG_PSHAPES_MAX];
+-    const int n = mpg_set_preview_shapes(S->cur_style, sh);
+-    for (int k = 0; k < n; k++) {  // the schematic is drawn in 112 by 90; here at 45 percent (50 by 40)
+-        const int w = sh[k].w * 9 / 20 < 3 ? 3 : sh[k].w * 9 / 20, h = sh[k].h * 9 / 20 < 3 ? 3 : sh[k].h * 9 / 20;
+-        box(p, 2 + sh[k].x * 9 / 20, 2 + sh[k].y * 9 / 20, w, h, fg(100), sh[k].r * 9 / 20);
+-    }
+-}
+-
+-void build_pair_row(lv_obj_t* parent, const mac_row_t& r, int i)
+-{
+-    const bool pics = g_host->pictures_held();
+-    const int pair  = r.id - MAC_R_PAIR0;
+-    const int cnt   = mac_pair_tiles(pair, pics ? 1 : 0);
+-    lv_obj_t* c     = lv_obj_create(parent);
+-    lv_obj_remove_style_all(c);
+-    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+-    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
+-    lv_obj_add_flag(c, LV_OBJ_FLAG_EVENT_BUBBLE);
+-    lv_obj_set_pos(c, 0, r.y);
+-    lv_obj_set_size(c, MAC_PANE_ROW_W, MAC_ROW_BOX_H);
+-    S->row_obj[i] = c;
+-    for (int k = 0; k < cnt; k++) {
+-        const int tile = pair * 2 + k;
+-        const bool on  = tile < MPG_SET_STYLES && MPG_SET_STYLE_ID[tile] == S->cur_style;
+-        const char* nm = tile < MPG_SET_STYLES ? MPG_SET_STYLE_NAME[es() ? 1 : 0][tile] : tx(MAC_S_PICTURES);
+-        lv_obj_t* b = button(c, k * ((MAC_PANE_ROW_W + 8) / 2), 0, (MAC_PANE_ROW_W - 8) / 2, MAC_ROW_BOX_H, nm, kBig, on);
+-        lv_obj_add_event_cb(b, on_row, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(r.id | (k << 8))));
+-    }
+-}
+-
+ void build_line_row(lv_obj_t* parent, const mac_row_t& r, int i)
+ {
+     const bool clickable = r.kind == MAC_K_SWITCH || r.kind == MAC_K_CHOICE || r.kind == MAC_K_BUTTON;
+@@ -1244,7 +1193,7 @@
+ 
+ void build_settings()
+ {
+-    S->cur_style = g_host->face_style();
++
+     // the tab column (patch UX13): a scrolling column of 56 px tabs, three show and the fourth peeks; the chosen tab is scrolled into view
+     lv_obj_t* col = lv_obj_create(S->root);
+     lv_obj_remove_style_all(col);
+@@ -1273,9 +1222,6 @@
+     // the pane header: the tab's name and the Done target
+     lv_obj_t* title = text(S->root, MAC_TAB_TITLE[es() ? 1 : 0][S->set.tab], kBig, fg(100));
+     lv_obj_set_pos(title, MAC_PANE_X + 4, Y(MAC_PANE_HEAD_Y) + 12);
+-    if (S->set.tab == MAC_TAB_FACES) {
+-        build_header_preview();
+-    }
+     int dx, dy, dw, dh;
+     mac_done_box(&dx, &dy, &dw, &dh);
+     lv_obj_t* done = button(S->root, dx, Y(dy), dw, dh, tx(MAC_S_DONE), kBig);
+@@ -1300,7 +1246,6 @@
+         const mac_row_t& r = S->rows[i];
+         switch (r.kind) {
+             case MAC_K_SLIDER: build_slider_row(pane, r, i); break;
+-            case MAC_K_PAIR: build_pair_row(pane, r, i); break;
+             default: build_line_row(pane, r, i); break;
+         }
+         const int bottom = r.y + row_height_box(r);
+diff --git a/firmware/main/hal/maipai_apps_core.h b/firmware/main/hal/maipai_apps_core.h
+--- a/firmware/main/hal/maipai_apps_core.h
++++ b/firmware/main/hal/maipai_apps_core.h
+@@ -347,11 +347,11 @@
+ static inline void mac_pick_save_box(int* x, int* y, int* w, int* h) { *x = 164; *y = MAC_PICK_BTN_Y; *w = 148; *h = 44; }
+ 
+ /* ---- Settings: the tab column and the right list ---- */
+-enum { MAC_TAB_GENERAL = 0, MAC_TAB_NETWORK, MAC_TAB_FACES, MAC_TAB_INFO, MAC_TAB_COUNT };
+-static const char* const MAC_TAB_NAMES[MAC_TAB_COUNT] = {"general", "network", "faces", "info"};
++enum { MAC_TAB_GENERAL = 0, MAC_TAB_NETWORK, MAC_TAB_INFO, MAC_TAB_COUNT };
++static const char* const MAC_TAB_NAMES[MAC_TAB_COUNT] = {"general", "network", "info"};
+ static const char* const MAC_TAB_TITLE[2][MAC_TAB_COUNT] = {
+-    {"General", "Network", "Faces", "Info"},
+-    {"General", "Red", "Caras", "Info"},
++    {"General", "Network", "Info"},
++    {"General", "Red", "Info"},
+ };
+ /* Patch UX13 (owner review 2026-11-18, the physical standard in docs/design/screen-style.md): tab rows are 56 px high on a 64 px pitch, three show and the column scrolls; the Done target is 72 by 48;
+  * a list row is 56 px with an 8 px gap; the pane is narrower so every target is a finger wide. mac_tab_box gives the box inside the scrolling tab column (the column is MAC_TAB_COL_H high). */
+@@ -374,27 +374,21 @@
+ static inline void mac_tab_box(int i, int* x, int* y, int* w, int* h) { *x = 0; *y = i * MAC_TAB_PITCH; *w = MAC_TAB_W; *h = MAC_TAB_H; }
+ static inline void mac_done_box(int* x, int* y, int* w, int* h) { *x = MAC_PANE_X + MAC_PANE_W - MAC_DONE_W; *y = MAC_PANE_HEAD_Y; *w = MAC_DONE_W; *h = MAC_DONE_H; }
+ 
+-/* Settings rows. A row is one line of the right list: a slider, a switch, a choice that cycles, a button, two lines of information, a face
+- * preview or a pair of style tiles. Interactive rows are at least 44 px; a slider row also keeps 20 px of empty room under the knob (patch QS01). */
+-enum {
+-    MAC_K_SLIDER = 0, MAC_K_SWITCH, MAC_K_CHOICE, MAC_K_BUTTON, MAC_K_INFO, MAC_K_PAIR
+-};
++/* Settings rows: sliders, switches, choices, buttons and information. Interactive rows are at least 44 px. */
++enum { MAC_K_SLIDER = 0, MAC_K_SWITCH, MAC_K_CHOICE, MAC_K_BUTTON, MAC_K_INFO };
+ enum {
+     MAC_R_VOLUME = 0, MAC_R_BRIGHT, MAC_R_NIGHT, MAC_R_STATUS_ICONS, MAC_R_LISTEN_LIGHT, MAC_R_AUTOLOCK, MAC_R_LOCK_NOW, MAC_R_LANGUAGE, MAC_R_MORE,
+     MAC_R_WIFI_PAGE, MAC_R_SSID, MAC_R_SIGNAL, MAC_R_TAILNET, MAC_R_HUB,
+-    MAC_R_PAIR0, MAC_R_PAIR1, MAC_R_PAIR2,
+     MAC_R_I_TAG, MAC_R_I_IMAGE, MAC_R_I_SLOT, MAC_R_I_MEM, MAC_R_I_HOST, MAC_R_I_UP,
+     MAC_R_COUNT
+ };
+ #define MAC_SLIDER_Y 30       /* the slider's top inside its row (the 20 px label line is above it) */
+ #define MAC_SLIDER_ROW_H 80   /* label line, the slider (grab area 56: 16 px and 20 px of extended area each side), then room under the knob */
+ #define MAC_LINE_ROW_H 64     /* a 56 px row and an 8 px gap */
+-#define MAC_PAIR_ROW_H 64     /* a row of up to two 56 px style tiles and an 8 px gap */
+ #define MAC_ROW_BOX_H 56
+ #define MAC_SET_ROWS_MAX 16
+ #define MAC_SF_LOCK 1u      /* the passcode lock is built in: auto lock and Lock now */
+ #define MAC_SF_TAILNET 2u   /* the private network is built in */
+-#define MAC_SF_PICTURES 4u  /* a picture pack is held: a sixth face tile */
+ 
+ typedef struct {
+     uint8_t id;   /* MAC_R_* */
+@@ -410,14 +404,13 @@
+         case MAC_R_NIGHT: case MAC_R_STATUS_ICONS: case MAC_R_LISTEN_LIGHT: return MAC_K_SWITCH;
+         case MAC_R_AUTOLOCK: return MAC_K_CHOICE;
+         case MAC_R_LOCK_NOW: case MAC_R_WIFI_PAGE: case MAC_R_MORE: return MAC_K_BUTTON;
+-        case MAC_R_PAIR0: case MAC_R_PAIR1: case MAC_R_PAIR2: return MAC_K_PAIR;
+         default: return MAC_K_INFO;
+     }
+ }
+ static inline int mac_row_height(int id)
+ {
+     const int k = mac_row_kind(id);
+-    return k == MAC_K_SLIDER ? MAC_SLIDER_ROW_H : (k == MAC_K_PAIR ? MAC_PAIR_ROW_H : MAC_LINE_ROW_H);
++    return k == MAC_K_SLIDER ? MAC_SLIDER_ROW_H : MAC_LINE_ROW_H;
+ }
+ /* The empty room under a row (a slider row keeps its room inside the row). */
+ static inline int mac_row_gap(int kind) { return kind == MAC_K_SLIDER ? 0 : 8; }
+@@ -450,11 +443,6 @@
+             }
+             ids[n++] = MAC_R_HUB;
+             break;
+-        case MAC_TAB_FACES:
+-            ids[n++] = MAC_R_PAIR0; /* the preview of the chosen style is drawn in the pane header, so it stays in view while the tiles are used */
+-            if (MPG_SET_STYLES + ((flags & MAC_SF_PICTURES) ? 1 : 0) > 2) ids[n++] = MAC_R_PAIR1; /* patch UX13: only the rows that hold a tile (three styles, a fourth tile while a picture pack is held) */
+-            if (MPG_SET_STYLES + ((flags & MAC_SF_PICTURES) ? 1 : 0) > 4) ids[n++] = MAC_R_PAIR2;
+-            break;
+         default:
+             ids[n++] = MAC_R_I_TAG;
+             ids[n++] = MAC_R_I_IMAGE;
+@@ -537,13 +525,6 @@
+     }
+ }
+ 
+-/* The style tiles of the Faces tab: pair row p holds tiles 2p and 2p + 1 (MPG_SET_STYLES face styles, then Pictures while a pack is held). */
+-static inline int mac_pair_tiles(int pair_row, int pictures_held)
+-{
+-    const int total = MPG_SET_STYLES + (pictures_held ? 1 : 0);
+-    const int left = total - pair_row * 2;
+-    return left <= 0 ? 0 : (left > 2 ? 2 : left);
+-}
+ /* The uptime in words (patch NX02): under a minute in seconds, then minutes, then hours and minutes, then days and hours. */
+ static inline void mac_uptime_text(char* out, size_t n, uint32_t s, int es)
+ {
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -6,18 +6,14 @@
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_face.h"
+-#include "maipai_kit.h"
+ #include "maipai_kitface.h"
+ #include "device_events.h"
+ #include <application.h>
+ #include "maipai_lang.h"
+ #include "maipai_fx.h"
+ #include "maipai_face_tod_core.h"
+-#include "maipai_look_core.h"
+ #include "maipai_privacy.h"
+ #include "maipai_lock.h"
+-#include "maipai_facefx.h"
+-#include "maipai_mouthcue_core.h"
+ #if CONFIG_MAIPAI_FACE_TIMERS
+ #include "maipai_face_timers_core.h"
+ #include "maipai_timers_core.h"
+@@ -42,7 +38,6 @@
+ #endif
+ #include "hal.h"
+ #include <mcp_server.h>
+-#include <cJSON.h>
+ #include <esp_log.h>
+ #include <esp_heap_caps.h>
+ #include <nvs.h>
+@@ -111,37 +106,7 @@
+ }
+ 
+ // Draws style, colour and the time-of-day look. The caller holds the LVGL lock.
+-void apply(DefaultAvatar* face, const mf_config_t& c)
+-{
+-    if (face == nullptr) {
+-        return;
+-    }
+-    uint8_t r, g, b;
+-    mf_foreground(&c, &r, &g, &b);
+-    int cap = 100;
+-#if CONFIG_MAIPAI_FACE_TOD
+-    const int band = mf_band_for_minute(&c, local_minute());
+-    s_band         = band;
+-    r              = mf_scale_channel(r, mf_band_dim_pct(band));
+-    g              = mf_scale_channel(g, mf_band_dim_pct(band));
+-    b              = mf_scale_channel(b, mf_band_dim_pct(band));
+-    cap            = mf_band_lid_cap(band);
+-#endif
+-    uint8_t br, bg, bb;
+-    mf_background(&c, &br, &bg, &bb);
+-    face->setColors(lv_color_make(r, g, b), lv_color_make(br, bg, bb));
+-    face->setLook(s_recipe_active ? ML_STYLE_RECIPE : mf_look_id(c.style));
+-    face->setEmotionTint(c.emotion_tint != 0);
+-    face->setEyeLidCap(cap);
+-    maipai_fx_style_changed();  // patch TA02: the glow and the Stock bubble rule follow the style
+-    face->setCaptionFont(c.caption_size == 0 ? &lv_font_montserrat_14
+-                                             : (c.caption_size == 2 ? &lv_font_montserrat_20 : &lv_font_montserrat_16));
+-#if CONFIG_MAIPAI_FACE_CAPTIONS
+-    if (!maipai_face_captions_on()) {
+-        face->clearSpeech();  // captions and the speech bubble are off: the words on screen go away
+-    }
+-#endif
+-}
++
+ 
+ DefaultAvatar* current_face()
+ {
+@@ -155,137 +120,6 @@
+ }
+ 
+ // Reads one boolean field; false when the field is present but not a boolean.
+-bool read_bool(const cJSON* obj, const char* key, uint8_t* out, bool* present)
+-{
+-    const cJSON* it = cJSON_GetObjectItemCaseSensitive(obj, key);
+-    *present        = it != nullptr;
+-    if (it == nullptr) {
+-        return true;
+-    }
+-    if (!cJSON_IsBool(it)) {
+-        return false;
+-    }
+-    *out = cJSON_IsTrue(it) ? 1 : 0;
+-    return true;
+-}
+-
+-// Applies a partial JSON update to `c`; returns MF_OK or the first error and sets `bad` to the field name.
+-int update_from_json(mf_config_t* c, const cJSON* root, const char** bad)
+-{
+-    bool present = false;
+-    const cJSON* it;
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "style")) != nullptr) {
+-        *bad = "style";
+-        if (!cJSON_IsString(it)) return MF_ERR_STYLE;
+-        if (int e = mf_set_style_name(c, it->valuestring)) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "colour")) != nullptr) {
+-        *bad = "colour";
+-        if (!cJSON_IsString(it)) return MF_ERR_COLOUR;
+-        if (int e = mf_set_colour(c, it->valuestring)) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "background")) != nullptr) {
+-        *bad = "background";
+-        if (!cJSON_IsString(it)) return MF_ERR_COLOUR;
+-        if (int e = mf_set_background(c, it->valuestring)) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "lang")) != nullptr) {
+-        *bad = "lang";
+-        if (!cJSON_IsString(it)) return MF_ERR_LANG;
+-        if (int e = mf_set_lang(c, it->valuestring)) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "tod_hours")) != nullptr) {
+-        *bad = "tod_hours";
+-        if (!cJSON_IsArray(it) || cJSON_GetArraySize(it) != 4) return MF_ERR_HOURS;
+-        int h[4];
+-        for (int i = 0; i < 4; i++) {
+-            const cJSON* v = cJSON_GetArrayItem(it, i);
+-            if (!cJSON_IsNumber(v)) return MF_ERR_HOURS;
+-            h[i] = v->valueint;
+-        }
+-        if (int e = mf_set_hours(c, h[0], h[1], h[2], h[3])) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "clock_style")) != nullptr) {
+-        *bad = "clock_style";
+-        if (!cJSON_IsString(it)) return MF_ERR_RANGE;
+-        if (strcmp(it->valuestring, "digits") == 0) c->clock_style = 0;
+-        else if (strcmp(it->valuestring, "ring") == 0) c->clock_style = 1;
+-        else if (strcmp(it->valuestring, "date_time") == 0) c->clock_style = 2;  // patch SF81
+-        else return MF_ERR_RANGE;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "caption_size")) != nullptr) {
+-        *bad = "caption_size";
+-        if (!cJSON_IsString(it)) return MF_ERR_RANGE;
+-        if (int e = mf_set_caption_size(c, it->valuestring)) return e;
+-    }
+-    if ((it = cJSON_GetObjectItemCaseSensitive(root, "clock_idle_s")) != nullptr) {
+-        *bad = "clock_idle_s";
+-        if (!cJSON_IsNumber(it) || it->valueint < 0 || it->valueint > 3600) return MF_ERR_RANGE;
+-        c->clock_idle_s = static_cast<uint16_t>(it->valueint);
+-    }
+-    struct {
+-        const char* key;
+-        uint8_t* field;
+-    } flags[] = {{"captions", &c->captions}, {"tod", &c->tod}, {"thinking_tone", &c->thinking_tone},
+-                 {"clock24", &c->clock24}, {"emotion_tint", &c->emotion_tint}};
+-    for (auto& f : flags) {
+-        *bad = f.key;
+-        if (!read_bool(root, f.key, f.field, &present)) return MF_ERR_RANGE;
+-    }
+-    *bad = "";
+-    return MF_OK;
+-}
+-
+-std::string config_json(const mf_config_t& c)
+-{
+-    uint8_t r, g, b;
+-    mf_foreground(&c, &r, &g, &b);
+-    char background[24];
+-    if (c.bg_mode == MF_COLOUR_PALETTE) {
+-        snprintf(background, sizeof(background), "%s", MF_PALETTE_NAMES[c.bg_palette]);
+-    } else if (c.bg_mode == MF_COLOUR_CUSTOM) {
+-        snprintf(background, sizeof(background), "#%02x%02x%02x", c.bg_r, c.bg_g, c.bg_b);
+-    } else {
+-        snprintf(background, sizeof(background), "none");
+-    }
+-    char colour[24];
+-    if (c.colour_mode == MF_COLOUR_PALETTE) {
+-        snprintf(colour, sizeof(colour), "%s", MF_PALETTE_NAMES[c.palette]);
+-    } else if (c.colour_mode == MF_COLOUR_CUSTOM) {
+-        snprintf(colour, sizeof(colour), "#%02x%02x%02x", r, g, b);
+-    } else {
+-        snprintf(colour, sizeof(colour), "none");
+-    }
+-    char out[640];
+-    snprintf(out, sizeof(out),
+-             "{\"ok\":true,\"style\":\"%s\",\"colour\":\"%s\",\"captions\":%s,\"tod\":%s,\"tod_hours\":[%d,%d,%d,%d],"
+-             "\"thinking_tone\":%s,\"lang\":\"%s\",\"clock24\":%s,\"clock_style\":\"%s\",\"clock_idle_s\":%u,"
+-             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,"
+-             "\"features\":[\"config\""
+-#if CONFIG_MAIPAI_FACE_CAPTIONS
+-             ",\"captions\""
+-#endif
+-#if CONFIG_MAIPAI_FACE_TOD
+-             ",\"tod\""
+-#endif
+-#if CONFIG_MAIPAI_FACE_CLOCK
+-             ",\"clock\""
+-#endif
+-#if CONFIG_MAIPAI_FACE_THINKING
+-             ",\"thinking\""
+-#endif
+-#if CONFIG_MAIPAI_FACE_TIMERS
+-             ",\"timers\""
+-#endif
+-             ",\"packs\",\"background\",\"tint\",\"langs6\""
+-             "]}",
+-             MF_STYLE_NAMES[c.style], colour, c.captions ? "true" : "false", c.tod ? "true" : "false", c.tod_from[0],
+-             c.tod_from[1], c.tod_from[2], c.tod_from[3], c.thinking_tone ? "true" : "false",
+-             MF_LANG_CODES[c.lang < MF_LANG_COUNT ? c.lang : 0], c.clock24 ? "true" : "false",
+-             c.clock_style == 2 ? "date_time" : (c.clock_style == 1 ? "ring" : "digits"), static_cast<unsigned>(c.clock_idle_s), MF_CAPTION_NAMES[c.caption_size < 3 ? c.caption_size : 1], background,
+-             c.emotion_tint ? "true" : "false");
+-    return out;
+-}
+ }  // namespace
+ 
+ mf_config_t maipai_face_config()
+@@ -301,30 +135,18 @@
+ 
+ bool maipai_face_preview_style(const char* name)
+ {
+-    mf_config_t probe = maipai_face_config();
+-    if (mf_set_style_name(&probe, name) != MF_OK) {
+-        return false;
+-    }
+-    LvglLockGuard lock;
+-    auto* face = current_face();
+-    if (face == nullptr) {
+-        return false;
+-    }
+-    face->setLook(mf_look_id(probe.style));  // not saved, not sent to the host: gone at the next apply or restart
+-    return true;
++    (void)name;
++    return false;
+ }
+ 
+ void maipai_face_set_tired(int level)
+ {
+-    level = level < 0 ? 0 : (level > 3 ? 3 : level);
+-    if (s_tired.exchange(level) != level) {
+-        hal_bridge::mood_refresh();  // takes the LVGL lock itself
+-    }
++    (void)level;
+ }
+ 
+ int maipai_face_tired()
+ {
+-    return s_tired.load();
++    return 0;
+ }
+ 
+ // The unit's language for the Wi-Fi setup page (patch P04): "es" or "en", from the saved face settings.
+@@ -737,7 +559,6 @@
+     (void)c;
+ #if CONFIG_MAIPAI_FACE_TOD
+     if (mf_band_for_minute(&c, local_minute()) != s_band.load()) {
+-        apply(current_face(), c);
+     }
+ #endif
+ #if CONFIG_MAIPAI_FACE_CLOCK
+@@ -756,43 +577,13 @@
+ {
+     maipai_kitface_attach();
+     const mf_config_t c = maipai_face_config();
+-    apply(face, c);
+ #if MAIPAI_FACE_TICKS
+     lv_timer_create(face_tick, 1000, nullptr);
+ #endif
+-    ESP_LOGI(TAG, "face: style %s, colour mode %d", MF_STYLE_NAMES[c.style] != nullptr ? MF_STYLE_NAMES[c.style] : "?", c.colour_mode);
+-}
+-
+-void maipai_face_set_recipe_active(bool active)
+-{
+-    LvglLockGuard lock;
+-    if (s_recipe_active == active && !active) return;
+-    s_recipe_active = active;
+-    apply(current_face(), maipai_face_config());
+-}
+-
+-bool maipai_face_set_style(int style)
+-{
+-    if (!mf_style_ok(style)) {
+-        return false;
+-    }
+-    mf_config_t next = maipai_face_config();
+-    if (next.style == style) {
+-        return true;
+-    }
+-    maipai_kit_style_chosen();
+-    next.style = static_cast<uint8_t>(style);
+-    {
+-        std::lock_guard<std::mutex> lock(s_mutex);
+-        s_cfg = next;
+-    }
+-    apply(current_face(), next);  // the caller holds the LVGL lock
+-    Application::GetInstance().Schedule([next]() { save(next); });  // flash is written on the main task, never the screen task
+-    char extra[48];
+-    snprintf(extra, sizeof(extra), "\"style\":\"%s\"", MF_STYLE_NAMES[style] != nullptr ? MF_STYLE_NAMES[style] : "big_eyes");
+-    device_events_push("face_style_changed", extra);
+-    return true;
+-}
++    ESP_LOGI(TAG, "face state attached; the kit face owns the display");
++}
++
++
+ 
+ // Patch SF81: the clock style chosen by a tap on the clock page. Memory only (the page redraws itself); the caller arms the debounced save.
+ void maipai_face_set_clock_style(int style)
+@@ -823,7 +614,6 @@
+         std::lock_guard<std::mutex> lock(s_mutex);
+         s_cfg = next;
+     }
+-    apply(current_face(), next);  // the caller holds the LVGL lock
+     Application::GetInstance().Schedule([next]() { save(next); });  // flash is written on the main task
+     return true;
+ }
+@@ -831,45 +621,7 @@
+ void maipai_face_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
+-    mcp.AddTool("self.face.set_config",
+-                "Change the face settings the unit keeps in its own flash. config is a JSON object with any of: "
+-                "style (big_eyes, stock or minimal; the older names round, cat, robot, sleepy, retro_pixel, heart_eyes, classic and eyes_only mean big_eyes unless a face recipe of that name is installed; an installed recipe of any name, such as hose, neon or cartoon, is chosen by its name), "
+-                "colour (the eye colour: none is white, or mint, sky, amber, rose, lilac, lime, coral or #rrggbb), background (the screen colour: none, "
+-                "a name or a dark #rrggbb), emotion_tint (true: the eyes lean a little toward a colour per emotion), captions (true shows the words on the face), tod (time-of-day looks), tod_hours "
+-                "([morning, day, evening, night] start hours), thinking_tone, lang (en, es, fr, de, pt or it), caption_size (small, medium or large), clock24, "
+-                "clock_style (digits, ring or date_time), clock_idle_s (0 to 3600, 0 never shows the clock by itself). "
+-                "Nothing changes unless every field is valid. Answers the new settings or {ok:false,error}. "
+-                "user: true only when the owner chose the style on purpose; the host's sync leaves it off and never clears a character face.",
+-                PropertyList({Property("config", kPropertyTypeString, std::string("{}")), Property("user", kPropertyTypeBoolean, false)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    const std::string text = properties["config"].value<std::string>();
+-                    cJSON* root            = cJSON_Parse(text.c_str());
+-                    if (root == nullptr || !cJSON_IsObject(root)) {
+-                        cJSON_Delete(root);
+-                        return reply_error("config is not a JSON object: send something like {\\\"style\\\":\\\"minimal\\\"}");
+-                    }
+-                    mf_config_t next = maipai_face_config();
+-                    const char* bad  = "";
+-                    const int err    = update_from_json(&next, root, &bad);
+-                    cJSON_Delete(root);
+-                    if (err != MF_OK) {
+-                        std::string word = std::string(bad) + ": " + mf_err_word(err);
+-                        return reply_error(word.c_str());
+-                    }
+-                    const mf_config_t prev = maipai_face_config();
+-                    {
+-                        std::lock_guard<std::mutex> lock(s_mutex);
+-                        s_cfg = next;
+-                    }
+-                    save(next);
+-                    if (properties["user"].value<bool>() && next.style != prev.style) maipai_kit_style_chosen();
+-                    {
+-                        LvglLockGuard lock;
+-                        apply(current_face(), next);
+-                    }
+-                    return config_json(next);
+-                });
+-#if CONFIG_MAIPAI_FACE_CLOCK
++    #if CONFIG_MAIPAI_FACE_CLOCK
+     mcp.AddTool("self.face.show_clock",
+                 "Show the clock face for a number of seconds (1 to 3600), or 0 to go back to the face now. The "
+                 "clock never covers a mute, vision-off or quiet look or a ringing timer, and a touch ends it. "
+@@ -893,61 +645,7 @@
+                 });
+ #endif
+ #if CONFIG_MAIPAI_FACE_THINKING
+-    mcp.AddTool("self.face.mouth_cues",
+-                "Mouth cues for the next speech: cues is a JSON list of [ms, level] pairs, ms from the first audio frame (0 to 60000, in order) and "
+-                "level 0 (closed) to 4 (wide open); at most 160 cues and 12 in any second. The mouth follows the list instead of the loudness and "
+-                "stays closed after the last cue. A list not played within 10 s, or left over when the speech ends, is dropped. Refused while the "
+-                "unit is muted or locked. append true adds the cues to the list of the speech that is playing or waiting (times still counted from its first audio frame, "
+-                "not before the last time held, at most 480 cues in all): one list per sentence of a longer reply. Answers {ok, n} or {ok:false, reason}.",
+-                PropertyList({Property("cues", kPropertyTypeString, std::string("[]")), Property("append", kPropertyTypeBoolean, false)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    if (maipai_muted()) return std::string("{\"ok\":false,\"reason\":\"muted\"}");
+-                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"reason\":\"locked\"}");
+-                    const std::string text = properties["cues"].value<std::string>();
+-                    cJSON* root = cJSON_ParseWithLength(text.c_str(), text.size());
+-                    if (!cJSON_IsArray(root)) {
+-                        cJSON_Delete(root);
+-                        return std::string("{\"ok\":false,\"reason\":\"bad_cues\"}");
+-                    }
+-                    // Patch SF24: the two scratch arrays live in PSRAM for the length of the call, not in static internal RAM.
+-                    auto* scratch = static_cast<uint8_t*>(heap_caps_malloc(MMC_MAX_CUES * (sizeof(uint32_t) + 1), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-                    if (scratch == nullptr) {
+-                        cJSON_Delete(root);
+-                        return std::string("{\"ok\":false,\"reason\":\"memory\"}");
+-                    }
+-                    uint32_t* ms = reinterpret_cast<uint32_t*>(scratch);
+-                    uint8_t* lv = scratch + MMC_MAX_CUES * sizeof(uint32_t);
+-                    int n = 0;
+-                    bool shape_ok = true;
+-                    cJSON* it = nullptr;
+-                    cJSON_ArrayForEach(it, root)
+-                    {
+-                        cJSON* a = cJSON_GetArrayItem(it, 0);
+-                        cJSON* b = cJSON_GetArrayItem(it, 1);
+-                        if (!cJSON_IsArray(it) || !cJSON_IsNumber(a) || !cJSON_IsNumber(b) || a->valuedouble < 0 || b->valuedouble < 0 ||
+-                            a->valuedouble > 4e9 || b->valuedouble > 255) {
+-                            shape_ok = false;
+-                            break;
+-                        }
+-                        if (n >= MMC_MAX_CUES) {
+-                            n = MMC_MAX_CUES + 1;  // too many: the core refuses the count
+-                            break;
+-                        }
+-                        ms[n] = static_cast<uint32_t>(a->valuedouble);
+-                        lv[n] = static_cast<uint8_t>(b->valuedouble);
+-                        n++;
+-                    }
+-                    cJSON_Delete(root);
+-                    if (!shape_ok) {
+-                        heap_caps_free(scratch);
+-                        return std::string("{\"ok\":false,\"reason\":\"bad_cues\"}");
+-                    }
+-                    const int r = maipai_mouth_cues_set(ms, lv, n > MMC_MAX_CUES ? MMC_MAX_CUES + 1 : n, properties["append"].value<bool>());
+-                    heap_caps_free(scratch);
+-                    if (r != 0) return std::string("{\"ok\":false,\"reason\":\"") + maipai_mouth_cues_reason(r) + "\"}";
+-                    return std::string("{\"ok\":true,\"n\":") + std::to_string(n) + "}";
+-                });
+-    mcp.AddTool("self.face.thinking",
++        mcp.AddTool("self.face.thinking",
+                 "Start (on true) or end (on false) the thinking cue: three animated dots on the face and a quiet tone "
+                 "if the thinking_tone setting and the sound policy allow it. It ends by itself after 45 seconds, "
+                 "when the unit starts speaking or listening, or on any other emotion. Answers {ok}.",
+@@ -958,9 +656,5 @@
+                     return std::string("{\"ok\":true}");
+                 });
+ #endif
+-    mcp.AddTool("self.face.get_config", "Read the face settings in force and the face features this build has.",
+-                std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+-                    return config_json(maipai_face_config());
+-                });
+-}
+-#endif
++    }
++#endif
+diff --git a/firmware/main/hal/maipai_face.h b/firmware/main/hal/maipai_face.h
+--- a/firmware/main/hal/maipai_face.h
++++ b/firmware/main/hal/maipai_face.h
+@@ -1,8 +1,7 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The face as saved settings (patch F01): style, colour and the switches the later face patches read.
+- * Logic: maipai_face_core.h. With CONFIG_MAIPAI_FACE_CONFIG off nothing here is compiled.
++ * Shared clock, language, caption and screen hooks. The kit renderer owns the face image.
+  */
+ #pragma once
+ #include <sdkconfig.h>
+@@ -17,16 +16,10 @@
+ 
+ // Loads the saved settings and draws them on the face. Call once from SetupUI, with the LVGL lock held.
+ void maipai_face_attach(stackchan::avatar::DefaultAvatar* face);
+-// Registers self.face.set_config and self.face.get_config.
++// Registers the clock and thinking tools; the kit module owns the face compatibility tools.
+ void maipai_face_register_tools();
+-// A copy of the settings now in force.
++// Clock and language preferences used by firmware callers.
+ mf_config_t maipai_face_config();
+-// Patch UI04: the style chosen on the bot's own settings screen. Draws it at once (the caller holds the LVGL lock), saves it from the
+-// main task (never from the screen task) and tells the host (device event face_style_changed) so the settings page follows.
+-// False for a style the unit does not draw (see mf_style_ok).
+-bool maipai_face_set_style(int style);
+-// Selects the currently parsed installed recipe without changing the saved style preference.
+-void maipai_face_set_recipe_active(bool active);
+ // Patch SF09: the screen language (0 en, 1 es, 2 fr, 3 de, 4 pt, 5 it), saved. The caller holds the LVGL lock.
+ bool maipai_face_set_lang(int lang);
+ // Patch SF81: the clock style (0 digits, 1 ring, 2 date and time) in memory, and the save (from the main task) the clock page arms 700 ms after the last tap.
+@@ -34,8 +27,6 @@
+ void maipai_face_save_config();
+ #else
+ inline void maipai_face_register_tools() {}
+-inline bool maipai_face_set_style(int) { return false; }
+-inline void maipai_face_set_recipe_active(bool) {}
+ inline bool maipai_face_set_lang(int) { return false; }
+ inline void maipai_face_set_clock_style(int) {}
+ inline void maipai_face_save_config() {}
+@@ -81,8 +72,7 @@
+ // the sleepy face. Set from the battery ladder (maipai_daily.cc) every poll; it only changes the resting face (a reply's emotion
+ // still shows) and clears when a cable is in. Safe from any task: the face refresh takes the LVGL lock itself.
+ #if CONFIG_MAIPAI_FACE_CONFIG
+-// Bench builds only (patch X02): draw a style by name WITHOUT saving it, so a look can be photographed and the unit's saved face
+-// settings stay as they were. Returns false for an unknown name. The caller holds no lock.
++// Bench compatibility hook; the kit face has no preview styles.
+ bool maipai_face_preview_style(const char* name);
+ void maipai_face_set_tired(int level);
+ int maipai_face_tired();
+diff --git a/firmware/main/hal/maipai_facefx.cc b/firmware/main/hal/maipai_facefx.cc
+--- a/firmware/main/hal/maipai_facefx.cc
++++ b/firmware/main/hal/maipai_facefx.cc
+@@ -10,12 +10,9 @@
+ #if CONFIG_MAIPAI_FACE_FLUID
+ #include "maipai_facefx.h"
+ #include "maipai_facefx_core.h"
+-#include "maipai_mouthcue_core.h"
+ #include "maipai_mumble.h"
+ #include <esp_timer.h>
+-#include <esp_heap_caps.h>
+ #include <atomic>
+-#include <mutex>
+ 
+ namespace {
+ std::atomic<bool> s_active{false};
+@@ -27,36 +24,10 @@
+     return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+ }
+ 
+-// Patch SF10: mouth cues from the host (maipai_mouthcue_core.h), played on this clock from the first audio frame.
+-std::mutex s_cue_mutex;
+-mmc_t* s_cues = nullptr;  // patch SF24: about 1 KB, in PSRAM, allocated by the first list (idle the pointer is all there is)
+ }  // namespace
+-
+-int maipai_mouth_cues_set(const uint32_t* ms, const uint8_t* levels, int n, bool append)
+-{
+-    std::lock_guard<std::mutex> lock(s_cue_mutex);
+-    if (s_cues == nullptr) {
+-        s_cues = static_cast<mmc_t*>(heap_caps_calloc(1, sizeof(mmc_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-        if (s_cues == nullptr) return MMC_BAD_COUNT;
+-    }
+-    return append ? mmc_append(s_cues, ms, levels, n, now_ms()) : mmc_set(s_cues, ms, levels, n, now_ms());
+-}
+-
+-const char* maipai_mouth_cues_reason(int code)
+-{
+-    return code >= 0 && code < MMC_COUNT ? MMC_REASONS[code] : "bad_cues";
+-}
+ 
+ void maipai_speech_set_active(bool on)
+ {
+-    {
+-        std::lock_guard<std::mutex> lock(s_cue_mutex);
+-        if (on && !s_active.load(std::memory_order_relaxed)) {
+-            if (s_cues != nullptr) mmc_start(s_cues, now_ms());  // the first audio frame of a turn starts a fresh list and drops a stale one
+-        } else if (!on) {
+-            if (s_cues != nullptr) mmc_stop(s_cues);  // the turn is over: a list that was not played belongs to it, not to the next one
+-        }
+-    }
+     s_active.store(on, std::memory_order_relaxed);
+     if (!on) {
+         s_level.store(0, std::memory_order_relaxed);
+@@ -70,12 +41,6 @@
+     }
+     if (!s_active.load(std::memory_order_relaxed)) {
+         return false;
+-    }
+-    {
+-        std::lock_guard<std::mutex> lock(s_cue_mutex);
+-        if (s_cues != nullptr && mmc_level(s_cues, now_ms(), level)) {
+-            return true;
+-        }
+     }
+     if (now_ms() - s_stamp_ms.load(std::memory_order_relaxed) > MX_LEVEL_FRESH_MS) {
+         *level = 0;  // speaking, but nothing playing for a moment: the mouth closes
+diff --git a/firmware/main/hal/maipai_facefx.h b/firmware/main/hal/maipai_facefx.h
+--- a/firmware/main/hal/maipai_facefx.h
++++ b/firmware/main/hal/maipai_facefx.h
+@@ -17,10 +17,6 @@
+ bool maipai_speech_level(int* level);
+ // Called by the audio output task for every block it plays. One atomic read when nobody is speaking.
+ void maipai_speech_tap(const int16_t* samples, size_t count);
+-// Patch SF10: a list of mouth cues from the host: ms[i] from the first audio frame, levels[i] 0 to 4. Returns 0 or a reason code (see
+-// maipai_mouth_cues_reason). The list waits for the next speech; a list that is not played within 10 s is dropped.
+-int maipai_mouth_cues_set(const uint32_t* ms, const uint8_t* levels, int n, bool append = false);
+-const char* maipai_mouth_cues_reason(int code);
+ // Bench only: a synthetic level.
+ void maipai_speech_feed_bench(int level);
+ #else
+@@ -28,6 +24,4 @@
+ inline bool maipai_speech_level(int*) { return false; }
+ inline void maipai_speech_tap(const int16_t*, size_t) {}
+ inline void maipai_speech_feed_bench(int) {}
+-inline int maipai_mouth_cues_set(const uint32_t*, const uint8_t*, int, bool = false) { return 1; }
+-inline const char* maipai_mouth_cues_reason(int) { return "not_compiled"; }
+ #endif
+diff --git a/firmware/main/hal/maipai_fx.cc b/firmware/main/hal/maipai_fx.cc
+--- a/firmware/main/hal/maipai_fx.cc
++++ b/firmware/main/hal/maipai_fx.cc
+@@ -13,7 +13,6 @@
+ #include "maipai_prefs_core.h"
+ #include "maipai_fx_core.h"
+ #include "maipai_overlay_core.h"
+-#include "maipai_look_core.h"
+ #include "maipai_face.h"
+ #include "maipai_privacy.h"
+ #include "maipai_pages.h"
+@@ -497,9 +496,8 @@
+ 
+ void style_refresh()
+ {
+-    const mf_config_t c = maipai_face_config();
+-    s_style_id          = mf_look_id(c.style);
+-    s_style_stock       = c.style == MF_STYLE_STOCK;
++    s_style_id = 0;
++    s_style_stock = false;
+ }
+ 
+ // Patch N01: tells the banner row the Captions mode (banner takes the words, bubble and off leave them to the bubble) and the Top bar mode.
+@@ -604,7 +602,7 @@
+ {
+     const mp_prefs_t p = maipai_prefs();
+     const mf_config_t c = maipai_face_config();
+-    return mp_captions_mode(&p, c.captions != 0, c.style == MF_STYLE_STOCK);
++    return mp_captions_mode(&p, c.captions != 0, false);
+ }
+ 
+ bool maipai_fx_bubble_on()
+@@ -612,8 +610,7 @@
+     const mp_prefs_t p = maipai_prefs();
+     bool stock         = false;
+     {
+-        const mf_config_t c = maipai_face_config();
+-        stock               = c.style == MF_STYLE_STOCK;
++        stock = false;
+     }
+     return mp_bubble_on(&p, stock);
+ }
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -390,9 +390,34 @@
+     return xTaskCreate(boot_waiter, "kit_boot", 2048, nullptr, tskIDLE_PRIORITY, nullptr) == pdPASS;
+ }
+ 
++uint16_t maipai_kit_accent565()
++{
++    std::lock_guard<std::mutex> lock(s_look_mu);
++    const char* p = s_look_palette;
++    if (*p == '\0') return 0xB5B6;
++    for (int slot = 0; slot < 12; ++slot) {
++        while (*p != '\0' && *p != ',') ++p;
++        if (*p == '\0') return 0xB5B6;
++        ++p;
++    }
++    unsigned rgb = 0;
++    for (int i = 0; i < 6; ++i) {
++        const char c = *p++;
++        const int d = c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1));
++        if (d < 0) return 0xB5B6;
++        rgb = (rgb << 4) | static_cast<unsigned>(d);
++    }
++    return mk_rgb565(rgb);
++}
++
+ void maipai_kit_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.face.mouth_cues", "Mouth cues are not available on the kit face yet. Answers {ok:true,ignored:true,reason}.",
++                PropertyList({Property("cues", kPropertyTypeString, std::string("[]")), Property("append", kPropertyTypeBoolean, false)}),
++                [](const PropertyList&) -> ReturnValue {
++                    return std::string("{\"ok\":true,\"ignored\":true,\"reason\":\"The kit face has no mouth cues yet.\"}");
++                });
+     mcp.AddTool("self.face.gaze", "The kit face has no gaze yet. Answers {ok:true,ignored:true,reason}.",
+                 PropertyList({Property("x", kPropertyTypeInteger, 0, -100, 100), Property("y", kPropertyTypeInteger, 0, -100, 100),
+                               Property("ms", kPropertyTypeInteger, 1500, 100, 10000)}),
+@@ -527,6 +552,7 @@
+ 
+ #else
+ void maipai_kit_register_tools() {}
++uint16_t maipai_kit_accent565() { return 0xB5B6; }
+ void maipai_kit_style_chosen() {}
+ bool maipai_kit_start_default(const uint8_t*, const uint16_t*, const char*) { return false; }
+ #endif
+diff --git a/firmware/main/hal/maipai_kit.h b/firmware/main/hal/maipai_kit.h
+--- a/firmware/main/hal/maipai_kit.h
++++ b/firmware/main/hal/maipai_kit.h
+@@ -9,6 +9,8 @@
+ #include <stdint.h>
+ 
+ void maipai_kit_register_tools();
++// The current kit palette accent for display chrome, or Stock sig before a recipe is composed.
++uint16_t maipai_kit_accent565();
+ void maipai_kit_style_chosen();
+ // Returns 1 when a safe saved recipe has a hash, 0 when there is no saved recipe, -1 when boot safety rejects it.
+ int maipai_kit_boot_first_hash(uint8_t hash[8]);
+diff --git a/firmware/main/hal/maipai_mouthcue_core.h b/firmware/main/hal/maipai_mouthcue_core.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_mouthcue_core.h
++++ /dev/null
+@@ -1,131 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Mouth cues from the host (patch SF10): a list of [ms, level 0..4] pairs played against the unit's speaking mouth on the unit's
+- * own clock, from the first audio frame. Plain C99, no clock of its own, no heap. Host test: host/tests/firmware/mouthcue_core_test.c.
+- * A list is checked when it arrives (count, times in order and within a minute, levels, at most MMC_MAX_PER_SEC cues in any second).
+- * It waits for the speech to start; a list that waited longer than MMC_STALE_MS belongs to an earlier turn and is dropped. When the
+- * speech ends, or a new turn starts, the list is dropped (mmc_stop). After the last cue the mouth stays closed until the speech ends.
+- */
+-#ifndef MAIPAI_MOUTHCUE_CORE_H
+-#define MAIPAI_MOUTHCUE_CORE_H
+-
+-#include <stdint.h>
+-#include <string.h>
+-
+-#define MMC_MAX_CUES 160 /* cues in one call */
+-#define MMC_CAP 480      /* cues held for one speech (appended lists add up) */
+-#define MMC_MAX_MS 60000u
+-#define MMC_MAX_PER_SEC 12
+-#define MMC_STALE_MS 10000u
+-#define MMC_TAIL_MS 300u /* the last cue holds this long, then the mouth closes */
+-
+-enum { MMC_OK = 0, MMC_BAD_COUNT, MMC_BAD_TIME, MMC_BAD_LEVEL, MMC_TOO_FAST, MMC_COUNT };
+-static const char* const MMC_REASONS[MMC_COUNT] = {"ok", "bad_count", "bad_time", "bad_level", "too_fast"};
+-
+-enum { MMC_NONE = 0, MMC_PENDING, MMC_PLAYING };
+-
+-#define MMC_FIRST_MAX_MS 3000u /* the first cue of a list that starts a speech */
+-
+-typedef struct {
+-    uint32_t ms[MMC_CAP];
+-    uint8_t lvl[MMC_CAP];
+-    uint16_t n;
+-    uint16_t cur;
+-    uint8_t state;
+-    uint32_t loaded_at;
+-    uint32_t start_at;
+-} mmc_t;
+-
+-static inline void mmc_init(mmc_t* m) { memset(m, 0, sizeof(*m)); }
+-static inline void mmc_stop(mmc_t* m)
+-{
+-    m->state = MMC_NONE;
+-    m->n = 0;
+-    m->cur = 0;
+-}
+-
+-/* A new list. The old one is replaced only when the new one is valid. now: the unit's clock in ms. */
+-static inline int mmc_set(mmc_t* m, const uint32_t* ms, const uint8_t* lvl, int n, uint32_t now)
+-{
+-    if (ms == NULL || lvl == NULL || n < 1 || n > MMC_MAX_CUES) return MMC_BAD_COUNT;
+-    for (int i = 0; i < n; i++) {
+-        if (ms[i] > MMC_MAX_MS || (i > 0 && ms[i] < ms[i - 1])) return MMC_BAD_TIME;
+-        if (lvl[i] > 4) return MMC_BAD_LEVEL;
+-    }
+-    /* at most MMC_MAX_PER_SEC cues in any window of 1000 ms */
+-    for (int i = 0, j = 0; i < n; i++) {
+-        while (ms[i] - ms[j] >= 1000u) j++;
+-        if (i - j + 1 > MMC_MAX_PER_SEC) return MMC_TOO_FAST;
+-    }
+-    memcpy(m->ms, ms, sizeof(uint32_t) * (size_t)n);
+-    memcpy(m->lvl, lvl, (size_t)n);
+-    m->n = (uint16_t)n;
+-    m->cur = 0;
+-    m->state = MMC_PENDING;
+-    m->loaded_at = now;
+-    return MMC_OK;
+-}
+-
+-/* Cues added to the list of the speech that is playing or waiting (patch SF30): ms is counted from the same first audio frame, so a reply of several
+- * sentences sends one list per sentence as each is made. The call is checked like mmc_set; the first time may not be before the last time already held
+- * (bad_time), the held cues stay within MMC_CAP and the 12-in-a-second rule also holds across the join. With no list held it is a plain mmc_set. */
+-static inline int mmc_append(mmc_t* m, const uint32_t* ms, const uint8_t* lvl, int n, uint32_t now)
+-{
+-    if (m->state == MMC_NONE || m->n == 0) {
+-        /* No list is held: an append that arrives after the speech ended must not leave a list of late times that the next reply would play. A real first list
+-         * starts at the first audio frame, so its first cue is early. */
+-        if (ms != NULL && n >= 1 && ms[0] > MMC_FIRST_MAX_MS) return MMC_BAD_TIME;
+-        return mmc_set(m, ms, lvl, n, now);
+-    }
+-    if (ms == NULL || lvl == NULL || n < 1 || n > MMC_MAX_CUES || (int)m->n + n > MMC_CAP) return MMC_BAD_COUNT;
+-    for (int i = 0; i < n; i++) {
+-        if (ms[i] > MMC_MAX_MS || (i > 0 && ms[i] < ms[i - 1])) return MMC_BAD_TIME;
+-        if (lvl[i] > 4) return MMC_BAD_LEVEL;
+-    }
+-    if (ms[0] < m->ms[m->n - 1]) return MMC_BAD_TIME;
+-    /* at most MMC_MAX_PER_SEC cues in any 1000 ms, counting the held cues near the join */
+-    for (int i = 0; i < n; i++) {
+-        int in_window = 1;
+-        for (int j = i - 1; j >= 0 && ms[i] - ms[j] < 1000u; j--) in_window++;
+-        for (int j = (int)m->n - 1; j >= 0 && ms[i] - m->ms[j] < 1000u; j--) in_window++;
+-        if (in_window > MMC_MAX_PER_SEC) return MMC_TOO_FAST;
+-    }
+-    memcpy(m->ms + m->n, ms, sizeof(uint32_t) * (size_t)n);
+-    memcpy(m->lvl + m->n, lvl, (size_t)n);
+-    m->n = (uint16_t)(m->n + n);
+-    return MMC_OK;
+-}
+-
+-/* The first audio frame of a turn: start playing a fresh list, drop a stale one. */
+-static inline void mmc_start(mmc_t* m, uint32_t now)
+-{
+-    if (m->state != MMC_PENDING) return;
+-    if ((uint32_t)(now - m->loaded_at) > MMC_STALE_MS) {
+-        mmc_stop(m);
+-        return;
+-    }
+-    m->state = MMC_PLAYING;
+-    m->start_at = now;
+-    m->cur = 0;
+-}
+-
+-/* 1 and *level 0..100 while a list is playing (the mouth follows it), 0 when the audio loudness should drive the mouth. */
+-static inline int mmc_level(mmc_t* m, uint32_t now, int* level)
+-{
+-    if (m->state != MMC_PLAYING || m->n == 0) return 0;
+-    const uint32_t t = (uint32_t)(now - m->start_at);
+-    if (t < m->ms[0]) {
+-        *level = 0;
+-        return 1;
+-    }
+-    while ((uint16_t)(m->cur + 1) < m->n && m->ms[m->cur + 1] <= t) m->cur++;
+-    if (m->cur + 1u == m->n && t >= m->ms[m->cur] + MMC_TAIL_MS) {
+-        *level = 0; /* after the last cue the mouth stays closed until the speech ends */
+-        return 1;
+-    }
+-    *level = m->lvl[m->cur] * 25;
+-    return 1;
+-}
+-
+-#endif /* MAIPAI_MOUTHCUE_CORE_H */
+diff --git a/firmware/main/hal/maipai_pages.h b/firmware/main/hal/maipai_pages.h
+--- a/firmware/main/hal/maipai_pages.h
++++ b/firmware/main/hal/maipai_pages.h
+@@ -87,8 +87,6 @@
+     virtual void open_wifi() {}                   // the Wi-Fi page: current network, signal, saved networks (patch UI09)
+     virtual void open_more() {}                   // the More screens (time zone, network test, version, games)
+     // the bot's own settings screen (patch UI05)
+-    virtual int face_style() { return 1; }        // the MF_STYLE_* value now
+-    virtual void set_face_style(int) {}           // draws it, saves it from the main task and tells the host; the LVGL lock is held
+     virtual bool pictures_held() { return false; }
+     virtual bool status_icons() { return false; }
+     virtual void set_status_icons(bool) {}        // saved from the main task
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -465,10 +465,6 @@
+     }
+     void open_wifi() override { maipai_display_open_wifi(); }
+     void open_more() override { maipai_more_open(); }
+-    // the bot's own settings screen (patch UI05)
+-    int face_style() override { return maipai_face_config().style; }
+-    void set_face_style(int style) override { maipai_face_set_style(style); }  // the LVGL lock is held; the flash write is deferred inside
+-    bool pictures_held() override { return false; }
+     bool status_icons() override { return maipai_pref(MP_STATUS_ICONS) != 0; }
+     void set_status_icons(bool on) override
+     {
+diff --git a/firmware/main/hal/maipai_provision_face.cc b/firmware/main/hal/maipai_provision_face.cc
+--- a/firmware/main/hal/maipai_provision_face.cc
++++ b/firmware/main/hal/maipai_provision_face.cc
+@@ -1,27 +1,20 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The face part of the provisioning record (patch SF142): the style, color and screen color words go through the
+- * same setters the face settings use (maipai_face_core.h), then are saved as the face blob. apply 0 only checks the words.
++ * Setup records retain their three legacy face words for compatibility. The kit face is the only face.
+  */
+-#include <cstring>
+ #include <esp_log.h>
+-#include <nvs.h>
+-#include "maipai_face_core.h"
+ 
+-// Patch SF165: returns the bitmask of rejected words (1 style, 2 color, 4 background; 0 all accepted), or -1 when the save failed.
+-// The accepted words apply, the rejected ones leave the default; a face word never decides whether the record applies.
+-extern "C" int maipai_provision_face(const char* style, const char* color, const char* bg, int apply)
++namespace {
++bool s_face_words_ignored = false;
++}
++
++extern "C" int maipai_provision_face(const char*, const char*, const char*, int apply)
+ {
+-    mf_config_t c;
+-    mf_default(&c);
+-    const int bad = mf_apply_words(&c, style, color, bg);
+-    if (!apply) return bad;
+-    uint8_t buf[MF_BLOB_MAX];
+-    const size_t n = mf_save(&c, buf, sizeof(buf));
+-    nvs_handle_t h;
+-    if (n == 0 || nvs_open("mp_face", NVS_READWRITE, &h) != ESP_OK) return -1;
+-    const bool ok = nvs_set_blob(h, "v1", buf, n) == ESP_OK && nvs_commit(h) == ESP_OK;
+-    nvs_close(h);
+-    return ok ? bad : -1;
++    if (!s_face_words_ignored) {
++        s_face_words_ignored = true;
++        ESP_LOGI("MAIPAI-PROV", "face words are ignored: the kit face is the only face");
++    }
++    (void)apply;
++    return 0;
+ }
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -129,21 +129,7 @@
+ 
+ void DefaultAvatar::setLook(int style)
+ {
+-    _style = (style >= 0 && style < ML_STYLE_COUNT) ? style : ML_STYLE_BIG_EYES;
+-    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.leftEye.get())) {
+-        eye->setStyle(_style);
+-    }
+-    if (auto* eye = dynamic_cast<DefaultEyes*>(_key_elements.rightEye.get())) {
+-        eye->setStyle(_style);
+-    }
+-    if (auto* mouth = dynamic_cast<DefaultMouth*>(_key_elements.mouth.get())) {
+-        mouth->setStyle(_style);
+-    }
+-    for (auto& k : _dot_key) {
+-        k = -1;
+-    }
+-    rebuild_extras();
+-    gloss_colors(ml_style(_style), shownColor());
++    (void)style;
+ }
+ 
+ void DefaultAvatar::setExtrasHidden(bool hidden)

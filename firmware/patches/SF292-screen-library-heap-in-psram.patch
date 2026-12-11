@@ -1,0 +1,110 @@
+# Intent: The screen library's heap moves from internal RAM to PSRAM (design: docs/design/memory-and-cpu-budget.md section 3(b), build step 1). Bench 2026-12-02: every screen object is under 512 bytes and the system keeps every allocation of 512 bytes or less in internal RAM, so a page of about 200 objects took 30 KB and more of the 47 to 53 KB the unit has at idle; opening the Actions page after Games drove the lowest internal free to 56 bytes, and the unit froze or the Wi-Fi task aborted on a failed allocation. Now the library asks for PSRAM first and falls back to internal RAM only when PSRAM is full; byte counters (used, peak, fallbacks, failures) are read by the guard of patch SF293. Display plumbing only: no safety, lock, cue, limiter or head-motion code. Cost: layout and style reads go through the 32 KB data cache; page builds may be 1.3 to 2 times slower (measure with the governor's worst frame and the page tour).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_lv_mem.c (ours), firmware/sdkconfig.defaults
+# Check after a flash: open Games, Actions, Timers and the wall pages in turn: the lowest internal free in the 15 second heap marks stays at its idle value (it was 56 bytes); pages open without a visible stall; the guard line every 60 s shows the screen heap used and failures=0.
+# Kconfig: CONFIG_LV_USE_CUSTOM_MALLOC=y (library setting)
+
+diff --git a/firmware/main/hal/maipai_lv_mem.c b/firmware/main/hal/maipai_lv_mem.c
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_lv_mem.c
+@@ -0,0 +1,88 @@
++/* Patch SF292: the screen library's heap lives in PSRAM, not in the scarce internal RAM.
++ * Every screen object is smaller than 512 bytes, and the system keeps every allocation of 512 bytes or less in internal RAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), so a page of
++ * 200 objects took 30 KB and more of internal RAM and the lowest internal free fell to 56 bytes (bench 2026-12-02). Here the library asks for PSRAM first and falls back to
++ * internal RAM only when PSRAM is full. The byte counters let the guard (patch SF293) and the soak read what the screens hold. No task, no buffer, no lock. */
++#include <stdatomic.h>
++#include <stddef.h>
++#include <stdint.h>
++#include "esp_heap_caps.h"
++#include "esp_memory_utils.h"
++#include "lvgl.h"
++
++#define MAIPAI_LV_PSRAM (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
++#define MAIPAI_LV_INTERNAL (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
++
++static atomic_size_t s_used;
++static atomic_size_t s_peak;
++static atomic_uint s_fallbacks;
++static atomic_uint s_failures;
++
++static void note_alloc(void* p)
++{
++    if (p == NULL) {
++        atomic_fetch_add(&s_failures, 1);
++        return;
++    }
++    if (!esp_ptr_external_ram(p)) {
++        atomic_fetch_add(&s_fallbacks, 1);  /* PSRAM was full: this object took internal RAM */
++    }
++    const size_t now = atomic_fetch_add(&s_used, heap_caps_get_allocated_size(p)) + heap_caps_get_allocated_size(p);
++    size_t peak = atomic_load(&s_peak);
++    while (now > peak && !atomic_compare_exchange_weak(&s_peak, &peak, now)) {
++    }
++}
++
++size_t maipai_lv_mem_used(void) { return atomic_load(&s_used); }
++size_t maipai_lv_mem_peak(void) { return atomic_load(&s_peak); }
++unsigned maipai_lv_mem_fallbacks(void) { return atomic_load(&s_fallbacks); }
++unsigned maipai_lv_mem_failures(void) { return atomic_load(&s_failures); }
++
++void lv_mem_init(void) {}
++void lv_mem_deinit(void) {}
++
++lv_mem_pool_t lv_mem_add_pool(void* mem, size_t bytes)
++{
++    (void)mem;
++    (void)bytes;
++    return NULL; /* not supported */
++}
++
++void lv_mem_remove_pool(lv_mem_pool_t pool) { (void)pool; }
++
++void* lv_malloc_core(size_t size)
++{
++    void* p = heap_caps_malloc_prefer(size, 2, MAIPAI_LV_PSRAM, MAIPAI_LV_INTERNAL);
++    note_alloc(p);
++    return p;
++}
++
++void* lv_realloc_core(void* p, size_t new_size)
++{
++    const size_t old = p != NULL ? heap_caps_get_allocated_size(p) : 0;
++    void* q = heap_caps_realloc_prefer(p, new_size, 2, MAIPAI_LV_PSRAM, MAIPAI_LV_INTERNAL);
++    if (q == NULL) {
++        if (new_size == 0) {
++            atomic_fetch_sub(&s_used, old); /* a size of 0 freed the block */
++        } else {
++            atomic_fetch_add(&s_failures, 1); /* the old block stays valid and stays counted */
++        }
++        return NULL;
++    }
++    atomic_fetch_sub(&s_used, old);
++    note_alloc(q);
++    return q;
++}
++
++void lv_free_core(void* p)
++{
++    if (p == NULL) return;
++    atomic_fetch_sub(&s_used, heap_caps_get_allocated_size(p));
++    heap_caps_free(p);
++}
++
++void lv_mem_monitor_core(lv_mem_monitor_t* mon_p)
++{
++    (void)mon_p; /* not supported: read maipai_lv_mem_used() */
++}
++
++lv_result_t lv_mem_test_core(void) { return LV_RESULT_OK; }
+diff --git a/firmware/sdkconfig.defaults b/firmware/sdkconfig.defaults
+--- a/firmware/sdkconfig.defaults
++++ b/firmware/sdkconfig.defaults
+@@ -62,6 +62,7 @@
+ CONFIG_LV_USE_CLIB_STRING=y
+ CONFIG_LV_USE_CLIB_SPRINTF=y
+ CONFIG_LV_USE_ASSERT_STYLE=y
++CONFIG_LV_USE_CUSTOM_MALLOC=y
+ CONFIG_LV_FONT_MONTSERRAT_16=y
+ CONFIG_LV_FONT_MONTSERRAT_20=y
+ CONFIG_LV_FONT_MONTSERRAT_24=y

@@ -1,0 +1,30 @@
+# Intent: A tap that reaches the clock after its page closed no longer freezes the unit (bench 2026-12-01: the robot hung until a power cycle, watchdog on the display task every 10 s, microphone audio lost, host lost the unit). A closed page's root object lives until the next display pass, so it still gets the release of the finger that closed it. The tap handler then changed the clock style and asked the display library to lay out a page that was not there; the library's null check stops the task for good. Now the handler does nothing unless a clock page is up and the tap came from that page, and the flip capture returns when there is no page. Display only: no safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages.cc (ours)
+# Check after a flash: open the clock page and swipe it away 20 times, tapping as it closes: the unit keeps answering and the clock style is the one it had; a tap on the open clock still flips it to the next style.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -338,6 +338,7 @@
+ void flip_capture(Flip* f)
+ {
+     f->n = 0;
++    if (s_page == nullptr) return;  // patch UX14c: no page, nothing to capture (a null page stops the display task for good)
+     lv_obj_update_layout(s_page);  // a page built a moment ago has no coordinates until it is laid out
+     const uint32_t kids = lv_obj_get_child_count(s_page);
+     for (uint32_t i = 0; i < kids && f->n < 56; i++) {
+@@ -405,8 +406,11 @@
+ 
+ // Patch UX14: a tap cycles the style. A sleeping unit only wakes (the touch that woke it is the unit's own wake, not this tap): the style stays.
+ // Patch UX14b: with the flip; a tap during a flip is ignored.
+-void on_clock_tap(lv_event_t*)
++// Patch UX14c: a closed page's root lives until the next display pass and still gets the release of the finger that closed it (a swipe down, a tap as another screen opens).
++// That tap is not for the clock: with no clock page up, or from a root that is not the page, nothing changes.
++void on_clock_tap(lv_event_t* e)
+ {
++    if (!flip_page_ok() || lv_event_get_current_target(e) != s_page) return;
+     if (s_host == nullptr || s_host->asleep() || s_flip != nullptr) return;
+     s_host->clock_set_style(mpg_clock_style_next(s_host->clock_style()));
+     Flip* f = new (std::nothrow) Flip();

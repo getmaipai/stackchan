@@ -1,0 +1,47 @@
+{
+  "about": "One row per face kit pack version: the SHA-256 of the pack that carries it. The host installs its pack only when the robot's kit_version is below the pack's, so every change of the pack bytes needs a new version (KIT_VERSION in scripts/face-kit-pack.py) and a new row here. The robot erases any kit that is not the pack built into its software at boot. host/tests/test_kit_pack_versions.py fails when the pack changes without a new row. Themed packs (one per tab, host/maipai_body/face_packs/<pack>.mpk2) have their own row under \"packs\": the pack's version byte and the SHA-256 of its bytes; host/tests/test_kit_pack_versions.py fails when a themed pack changes without a new row.",
+  "versions": {
+    "12": "57cabdd5a78f5c240d733845dee42a64e411b28d3e2cccda5c49b135368620c4",
+    "13": "b3c8c8bf156b517e127768c114a2f8195be6da57263ad5b63a8dfa17ba27e704",
+    "14": "3d0d8d65a635ca2f19dbe8863a92c0d33cd8b0e1ffd348b7fdba80fb800e4549",
+    "15": "164049d264440ebf8b9d45c6f247817fe980f03533fbefc0a34b804d8a1b8c27"
+  },
+  "packs": {
+    "icons": {
+      "version": 14,
+      "sha256": "5194a6a04a312056a59a5ec9b4f2888e51434e4e07ab9ed2e93cacdcaf85d1d4"
+    },
+    "cartoon": {
+      "version": 14,
+      "sha256": "2f7749740d66c436fcd4b0af78a180f27d4aa3ce9edfc838e767d57a552f63ad"
+    },
+    "kawaii": {
+      "version": 14,
+      "sha256": "a740f72dabe425a62f76229aced95958354237f031888e2455ad48fab1538847"
+    },
+    "animals": {
+      "version": 14,
+      "sha256": "15701b086bf77351a3d01c341b9669fd8e796b6f341c100d9d87a3fb9961fb62"
+    },
+    "anime": {
+      "version": 14,
+      "sha256": "7a10875a6aea0f2d508e0c7f19603f2b6f7b333bf769b37be06d29ea447f832a"
+    },
+    "tech": {
+      "version": 14,
+      "sha256": "0b7a8567cd5c48de8eabf347249b6d883852f7f5aa62c6eedb9564eedfc7c1f0"
+    },
+    "monsters": {
+      "version": 14,
+      "sha256": "a130addb5867f8747341108300331d5394e687579b0e1dd08349d3a7adcdc565"
+    },
+    "romance": {
+      "version": 14,
+      "sha256": "9045a45f4f9e7c7ecae37635774f06c4afc94795d7493794dab3a0eec78c2034"
+    },
+    "seasons": {
+      "version": 14,
+      "sha256": "40ae7b1847de008840aea1bdcae0ba248a2e473d8fa51bdb90f49412bb513093"
+    }
+  }
+}

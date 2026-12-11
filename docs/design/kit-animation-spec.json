@@ -1,0 +1,581 @@
+{
+  "version": 2,
+  "note": "Machine-readable numbers of docs/design/kit-animation-spec.md. The firmware header maipai_kit_anim_const.h and the playground read this file. Times in ms, distances in px, angles in degrees.",
+  "status": {
+    "live_on_robot": [
+      "blink_gap",
+      "blink_closed_literal",
+      "runtime_shake_bounce"
+    ],
+    "everything_else": "planned"
+  },
+  "motion_setting": {
+    "levels": [
+      "off",
+      "low",
+      "normal"
+    ],
+    "low_amplitude_factor": 0.5
+  },
+  "update": {
+    "tick_ms": 33,
+    "max_part_moves_per_tick": 3,
+    "note": "ticks run only while a part moves; the live Big eyes kit steps once per display refresh (refresh_ms) with the real elapsed time, and the springs treat a step as at most pose_spring.dt_cap_ms",
+    "refresh_ms": 20
+  },
+  "parts": {
+    "sway": {
+      "k": 40,
+      "zeta": 0.9,
+      "delay_ms": 0
+    },
+    "eyes": {
+      "k": 450,
+      "zeta": 0.65,
+      "delay_ms": 0
+    },
+    "brows": {
+      "k": 450,
+      "zeta": 0.62,
+      "delay_ms": 0
+    },
+    "mouth": {
+      "k": 2600,
+      "zeta": 0.65,
+      "delay_ms": 0
+    },
+    "top": {
+      "k": 90,
+      "zeta": 0.6,
+      "delay_ms": 90
+    }
+  },
+  "delay_range_ms": {
+    "eyes": [
+      50,
+      100
+    ]
+  },
+  "squash_stretch": {
+    "volume_factor": 0.0619,
+    "clamp": [
+      0.85,
+      1.15
+    ]
+  },
+  "sway": {
+    "drift_px": [
+      4,
+      3
+    ],
+    "drift_period_ms": [
+      10000,
+      15000
+    ],
+    "breath_per_minute": 15,
+    "breath_amplitude_px": 1.4,
+    "brow_breath_extra_px": 1,
+    "clamp_px": [
+      9,
+      8
+    ],
+    "max_step_px_per_100ms": 3
+  },
+  "drift": {
+    "interval_ms": [
+      700,
+      2200
+    ],
+    "amplitude_x_px": 5,
+    "amplitude_y_px": 3.5,
+    "tau_ms": 260,
+    "scale_by_state": {
+      "neutral": 1.0,
+      "sleepy": 0.5,
+      "tired": 0.4,
+      "excited": 1.5,
+      "love": 0.0,
+      "sleeping": 0.0
+    },
+    "gate_open_pct": 40.0
+  },
+  "gaze": {
+    "range_px": 10.0,
+    "range_units": 100.0,
+    "idle_interval_ms": [
+      2000,
+      6000
+    ],
+    "idle_x_px": 2.0,
+    "idle_y_px": 1.5,
+    "idle_move_pct": 70,
+    "idle_reset_pct": 20,
+    "mouth_follow_x": 0.8,
+    "mouth_follow_y": 0.2
+  },
+  "large_look": {
+    "interval_ms": [
+      6000,
+      10000
+    ],
+    "amplitude_px": [
+      6,
+      10
+    ],
+    "blink_sync_probability": 0.4,
+    "head_lead_ms": 75
+  },
+  "blink": {
+    "first_gap_ms": 2500,
+    "gap_min_ms": 2600,
+    "gap_span_ms": 2600,
+    "firmware_closed_literal_ms": 140,
+    "close_ms": 110,
+    "hold_ms": 0,
+    "open_ms": 140,
+    "height_scale_closed": 0.03,
+    "sleepy_close_ms": 160,
+    "sleepy_open_ms": 220,
+    "wink_ms": 900
+  },
+  "anticipation": {
+    "height_scale": 0.96,
+    "ms": 60
+  },
+  "surprise": {
+    "scale": 1.12,
+    "overshoot": 1.06,
+    "ms": 120,
+    "brow_lead_ms": 80
+  },
+  "tilt": {
+    "max_degrees": 12,
+    "max_hz": 10,
+    "eyes_only": true
+  },
+  "mouth": {
+    "level_poses": [
+      0,
+      12,
+      6,
+      13,
+      14
+    ],
+    "level_names": [
+      "closed",
+      "small",
+      "mid",
+      "wide",
+      "round"
+    ],
+    "rms_window_ms": 80,
+    "rms_edges": [
+      0.02,
+      0.06,
+      0.12,
+      0.2
+    ],
+    "attack_ms": 40,
+    "release_ms": 105,
+    "hold_ms": 0,
+    "crossfade_ms": 60,
+    "crossfade_opacity_steps": [
+      0.25,
+      0.5,
+      0.9,
+      1.0
+    ],
+    "close_after_audio_ms": 300,
+    "step_up_squash_pct": 6,
+    "settle_ms": 120,
+    "level_min": 8,
+    "level_span": 92,
+    "weight_min": 8,
+    "weight_span": 82,
+    "scale_y_min": 0.45,
+    "scale_y_max": 1.2,
+    "scale_x_min": 0.85,
+    "scale_x_max": 1.1,
+    "closed_below_open": 0.06,
+    "open_hysteresis": 0.03,
+    "fallback_flip_ms": 180,
+    "fallback_open_pct": [
+      40,
+      80
+    ],
+    "fallback_closed_pct": [
+      0,
+      20
+    ],
+    "level_fresh_ms": 300,
+    "yawn_period_ms": 6000,
+    "yawn_from": 0.1,
+    "yawn_to": 0.6,
+    "yawn_scale_y": 1.8,
+    "yawn_scale_x": 0.73,
+    "mood_ms": 90,
+    "open_pose": 6,
+    "thickness_tau_factor": 0.8,
+    "pill_thickness_px": 28.087,
+    "pill_width_px": 9.913,
+    "flatten_gain": 2.2,
+    "yawn_add_thickness_px": 18,
+    "yawn_sub_width_px": 4
+  },
+  "states": {
+    "idle": {
+      "sway": "normal",
+      "saccade_interval_ms": [
+        700,
+        2200
+      ]
+    },
+    "listening": {
+      "sway_target_px": [
+        -2,
+        3
+      ],
+      "settle_ms": 300,
+      "eye_scale": 1.1,
+      "saccade_interval_ms": [
+        700,
+        2200
+      ],
+      "brows_up_px": 4,
+      "mouth_level": 1,
+      "tilt_degrees": 2,
+      "sway_factor": 0.5
+    },
+    "thinking": {
+      "sway_target_px": [
+        -5,
+        -4
+      ],
+      "settle_ms": 600,
+      "brow_left_up_px": 5,
+      "brow_right_down_px": 2,
+      "mouth_shift_px": 12,
+      "sway_factor": 0.5
+    },
+    "speaking": {
+      "bob_px": {
+        "level_2": 1,
+        "level_3": 2,
+        "level_4": 2
+      },
+      "bob_ease_ms": 80,
+      "brow_rise_px_on_stress": 1
+    },
+    "sleepy": {
+      "sway_target_px": [
+        0,
+        6
+      ],
+      "settle_ms": 3000,
+      "lid_cut": 0.4,
+      "brows_down_px": 3,
+      "breath_period_ms": 6000,
+      "breath_amplitude_px": 1.4,
+      "glances": false
+    },
+    "surprised": {
+      "sway_target_px": [
+        0,
+        -2
+      ],
+      "eye_scale": 1.12,
+      "brows_up_px": 6
+    },
+    "emotion_motion": {
+      "sway_factor": 0.25,
+      "glances": false,
+      "runtime_shake_and_bounce": [
+        "angry",
+        "shocked",
+        "laughing",
+        "joy",
+        "excited"
+      ]
+    }
+  },
+  "sprites": {
+    "format": "RGB565A8",
+    "bytes_per_pixel": 3,
+    "eye_box_px": [
+      96,
+      96
+    ],
+    "mouth_box_px": [
+      100,
+      60
+    ],
+    "brow_box_px": [
+      80,
+      30
+    ],
+    "cache_slots_per_part": 2
+  },
+  "life": {
+    "note": "Idle life per face: small repeating moves of one or two parts, on top of the common behavior. kinds: pulse (scale and alpha sine), sway (rotation sine), twitch (a short random move), shimmer (two-frame alpha), brow_follow (brows follow the gaze more).",
+    "atlas": [
+      {
+        "kind": "sway",
+        "parts": [
+          "top"
+        ],
+        "period_ms": 5200,
+        "rot_deg": 0.8
+      }
+    ],
+    "bruno": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 3200,
+        "scale": 0.035,
+        "alpha": 0.12
+      },
+      {
+        "kind": "sway",
+        "parts": [
+          "top"
+        ],
+        "period_ms": 2600,
+        "rot_deg": 2.2
+      }
+    ],
+    "clover": [
+      {
+        "kind": "twitch",
+        "parts": [
+          "top"
+        ],
+        "interval_ms": [
+          3000,
+          7000
+        ],
+        "duration_ms": 160,
+        "rot_deg": 4,
+        "dy": -1.5
+      }
+    ],
+    "cosmo": [
+      {
+        "kind": "sway",
+        "parts": [
+          "top"
+        ],
+        "period_ms": 3400,
+        "rot_deg": 2.0
+      }
+    ],
+    "daisy": [
+      {
+        "kind": "sway",
+        "parts": [
+          "top"
+        ],
+        "period_ms": 6000,
+        "rot_deg": 0.8
+      }
+    ],
+    "ember": [
+      {
+        "kind": "twitch",
+        "parts": [
+          "browL",
+          "browR"
+        ],
+        "interval_ms": [
+          5000,
+          8000
+        ],
+        "duration_ms": 120,
+        "dy": -2.5
+      }
+    ],
+    "robo": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 2400,
+        "scale": 0.045,
+        "alpha": 0.18
+      }
+    ],
+    "iris": [
+      {
+        "kind": "brow_follow",
+        "gain": 0.9
+      }
+    ],
+    "glow": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 4000,
+        "scale": 0.05,
+        "alpha": 0.1
+      }
+    ],
+    "bigeyes": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 5200,
+        "scale": 0.015,
+        "alpha": 0.0
+      }
+    ],
+    "hose": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 5200,
+        "scale": 0.02,
+        "alpha": 0.0
+      }
+    ],
+    "stock": [
+      {
+        "kind": "pulse",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 5200,
+        "scale": 0.02,
+        "alpha": 0.0
+      }
+    ],
+    "pixelbot": [
+      {
+        "kind": "shimmer",
+        "parts": [
+          "eyeL",
+          "eyeR"
+        ],
+        "period_ms": 700,
+        "alpha": 0.14
+      }
+    ],
+    "simple": [],
+    "eyesonly": [],
+    "oval": []
+  },
+  "pose_spring": {
+    "k": 450,
+    "zeta": 0.62,
+    "settle_ms": 300,
+    "eye_squash": 0.1,
+    "eye_widen": 0.04,
+    "mouth_squash": 0.12,
+    "mouth_widen": 0.05,
+    "brow_px": 2,
+    "dt_cap_ms": 50
+  },
+  "lids": {
+    "shut_open_pct": 12.5,
+    "closing_ms": 1500,
+    "wake_to_half_ms": 220,
+    "half_open_pct": 50,
+    "wake_to_base_ms": 260,
+    "stretch_ms": 260,
+    "stretch_dip_over_shut_pct": 8,
+    "stretch_peak": 0.45,
+    "sleepy_base_pct": 45,
+    "sleepy_stare_pct": 67,
+    "sleepy_droop_pct": 15.5,
+    "sleepy_snap_pct": 95,
+    "sleepy_snap_ms": 140,
+    "sleepy_stare_ms": [
+      900,
+      1900
+    ],
+    "sleepy_droop_ms": [
+      1000,
+      1500
+    ],
+    "sleepy_shut_ms": [
+      300,
+      800
+    ],
+    "sleepy_settle_ms": [
+      500,
+      1200
+    ],
+    "sleepy_half_ms": [
+      700,
+      1000
+    ],
+    "sleepy_half_peak": 0.55,
+    "sleepy_first_blink_ms": 3200,
+    "scale_max": 1.15,
+    "tired_base_pct": 55,
+    "tau_closing_ms": 28,
+    "tau_opening_ms": 85,
+    "base_tau_ms": 120,
+    "snap_pct": 0.4,
+    "arcs_below_pct": 26,
+    "arcs_span_pct": 12,
+    "tired_low_battery_drop_pct": 12,
+    "thinking_cap_pct": 82
+  },
+  "love": {
+    "beat_hz": 1.2,
+    "beat_amount": 0.14
+  },
+  "tint": {
+    "tau_ms": 220
+  },
+  "dots": {
+    "count": 3,
+    "period_ms": 1200,
+    "offset_ms": 400,
+    "rise_px": 8,
+    "alpha_min": 89,
+    "alpha_span": 166,
+    "diameter_px": 13,
+    "spacing_px": 26
+  },
+  "snore": {
+    "period_ms": 3400,
+    "in_ms": 1100,
+    "hold_ms": 300,
+    "out_ms": 1300,
+    "weight_pct": 30,
+    "puff_dx": 34,
+    "puff_dy": -6,
+    "puff_travel_x": 10,
+    "puff_travel_y": 16,
+    "puff_d": 10,
+    "puff_opa": 200,
+    "drool_dx": -30,
+    "drool_dy": 10,
+    "drool_travel_px": 16,
+    "drool_ms": 1600,
+    "drool_d": 6,
+    "drool_opa_from": 220,
+    "drool_opa_to": 70,
+    "drool_first_ms": 4000,
+    "drool_gap_ms": [
+      6000,
+      14999
+    ]
+  }
+}

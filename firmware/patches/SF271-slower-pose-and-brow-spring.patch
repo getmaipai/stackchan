@@ -1,0 +1,30 @@
+# Intent: a pose change and the brows ease with k 450 instead of 900 (settle about 300 ms instead of 210), so a pose spans 3 or more drawn frames at the 72 ms refresh and its first drawn step is about 57 percent of the move instead of about 80 (owner brief 2026-12-01, smooth faces).
+# Placement: unit (animation constants only; the numbers come from docs/design/kit-animation-spec.json)
+# Upstream: none (MaiPai own code).
+# Check after a flash: scripts/anim-smooth.py pose and brows scenarios; the wake word still answers.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kit_anim_const.h b/firmware/main/hal/maipai_kit_anim_const.h
+--- a/firmware/main/hal/maipai_kit_anim_const.h
++++ b/firmware/main/hal/maipai_kit_anim_const.h
+@@ -14,7 +14,7 @@
+ #define MKA_PARTS_EYES_K                           450
+ #define MKA_PARTS_EYES_ZETA                        0.65f
+ #define MKA_PARTS_EYES_DELAY_MS                    0
+-#define MKA_PARTS_BROWS_K                          900
++#define MKA_PARTS_BROWS_K                          450
+ #define MKA_PARTS_BROWS_ZETA                       0.62f
+ #define MKA_PARTS_BROWS_DELAY_MS                   0
+ #define MKA_PARTS_MOUTH_K                          2600
+@@ -205,9 +205,9 @@
+ #define MKA_SPRITES_BROW_BOX_PX_0                  80
+ #define MKA_SPRITES_BROW_BOX_PX_1                  30
+ #define MKA_SPRITES_CACHE_SLOTS_PER_PART           2
+-#define MKA_POSE_SPRING_K                          900
++#define MKA_POSE_SPRING_K                          450
+ #define MKA_POSE_SPRING_ZETA                       0.62f
+-#define MKA_POSE_SPRING_SETTLE_MS                  210
++#define MKA_POSE_SPRING_SETTLE_MS                  300
+ #define MKA_POSE_SPRING_EYE_SQUASH                 0.1f
+ #define MKA_POSE_SPRING_EYE_WIDEN                  0.04f
+ #define MKA_POSE_SPRING_MOUTH_SQUASH               0.12f

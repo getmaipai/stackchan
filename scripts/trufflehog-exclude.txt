@@ -1,0 +1,5 @@
+# Intent: paths the exposure suite leaves out of the whole-history trufflehog scan (generated pages with long encoded strings, read by hand: false positives).
+^docs/design/faces/demo/index\.html$
+^docs/dev/feature-ledger\.html$
+^docs/dev/anim-audit\.json$
+^docs/dev/anim-audit\.html$

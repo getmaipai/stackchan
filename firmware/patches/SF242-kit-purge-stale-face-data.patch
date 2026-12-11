@@ -1,0 +1,209 @@
+# Intent: REBUILD: the face data of the unit is the kit built into the app image and nothing else. Once per boot, before the kit is composed, every kit in the asset store whose content hash is not exactly the embedded pack, every style item, every look item and the saved first frames of a kit that went are erased in flash (data sectors first, then one directory write, then the older directory copies that still name them). No migration, no copy, nothing is read from an erased item. Other kinds (language, font, game, sound, phrase, pantry, heard) are never touched. After the purge the base kit install and the compose from the embedded kit (SF240) run as before. The logic is maipai_facepurge_core.h (host test with a power cut at every flash step); maipai_assets_purge_stale_face_data() runs it on the 8 KB store task, once per boot, from the first-frames path of a saved recipe (maipai_kit_boot_first_hash) and from the base kit boot step.
+# Placement: unit (maipai_facepurge_core.h new pure core; maipai_assets.cc/.h device side; maipai_kit.cc and maipai_basekit.cc call it).
+# Upstream: none (MaiPai own code).
+# Check after a flash: with an old face kit (version 10 or 11) or a style item in the store, the log says "erased stale face data: N items" once at the first boot, self.assets.list shows no style or look item and a kit only named base-kit with the sha8 of the embedded pack, and the Big eyes face shows within about 20 s; a second boot erases nothing. Heap marks (internal_big, internal_free) match SF241 (the directory is read once more only when something was erased).
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+index 41b94cc..7db2296 100644
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -10,6 +10,7 @@
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE
+ #include "maipai_assets_core.h"
++#include "maipai_facepurge_core.h"   // patch SF242
+ #include "maipai_basekit_core.h"   // patch SF201: the rule for the unsigned store call
+ #include "maipai_basekit_data.h"   // patch SF201: the compiled-in hash of the embedded kit
+ #include "maipai_games.h"
+@@ -356,6 +357,33 @@ bool maipai_assets_put_image(int kind, const char* name, const uint8_t* body, si
+     return true;
+ }
+ 
++// Patch SF242: the one purge of stale face data (the logic and its order of steps are in maipai_facepurge_core.h). The face shows only the kit built into this app, so
++// every other kit, every style and look item and the first frames saved from a gone kit are erased in flash, once per boot, before the kit is composed. It runs on the
++// 8 KB task like a remove (the directory copy needs the stack) and reads the directory again only when it changed something.
++int maipai_assets_purge_stale_face_data()
++{
++    static std::atomic<bool> s_purged{false};
++    if (s_purged.exchange(true)) return 0;
++    std::lock_guard<std::mutex> lock(s_mu);
++    if (s_installing || ensure_locked()[0] != '\0') { s_purged.store(false); return -1; }
++    mfd_report_t rep = {};
++    int r = MAS_E_FLASH;
++    if (!maipai_assets_big_stack([&]() { r = mfd_purge(&OPS, nullptr, s_mem->scratch, &s_mem->dir, MBK_KIT_SHA256_BYTES, &rep); if (r != MAS_OK || rep.items > 0) s_scanned = false; })) {
++        s_scanned = false;
++        s_purged.store(false);
++        return -1;
++    }
++    if (r != MAS_OK) {
++        ESP_LOGW(TAG, "stale face data could not be erased: %s The robot tries again at the next start.", MAS_ERR_EN[r]);
++        return -1;
++    }
++    if (rep.items > 0) {
++        s_generation++;
++        ESP_LOGW(TAG, "erased stale face data: %u items, %u data sectors, %u older directory sectors", rep.items, rep.sectors, rep.ring);
++    }
++    return static_cast<int>(rep.items);
++}
++
+ void maipai_assets_free(uint8_t* bytes) { heap_caps_free(bytes); }
+ 
+ uint32_t maipai_assets_generation() { return s_generation.load(); }
+diff --git a/firmware/main/hal/maipai_assets.h b/firmware/main/hal/maipai_assets.h
+index b03af40..6fb813c 100644
+--- a/firmware/main/hal/maipai_assets.h
++++ b/firmware/main/hal/maipai_assets.h
+@@ -39,6 +39,9 @@ bool maipai_assets_put_image(int kind, const char* name, const uint8_t* body, si
+ bool maipai_assets_put_kitfirst(const uint8_t* body, size_t len);
+ // Changes whenever an install, a remove or a swap changed the store, so a consumer that keeps a copy knows to load it again.
+ uint32_t maipai_assets_generation();
++// Patch SF242: erases, once per boot (a second call does nothing), every face kit that is not the one in the app image, every style and look item and the saved first frames
++// of a kit that went (maipai_facepurge_core.h). Returns how many items were erased, or -1 when the store could not be read or written (the next boot tries again).
++int maipai_assets_purge_stale_face_data();
+ #else
+ inline void maipai_assets_register_tools() {}
+ inline int maipai_assets_slots(int, uint8_t*) { return 0; }
+@@ -50,4 +53,5 @@ inline bool maipai_assets_info(int, int, uint32_t*, char*) { return false; }
+ inline bool maipai_assets_put_unit(int, const char*, const uint8_t*, size_t) { return false; }
+ inline bool maipai_assets_put_image(int, const char*, const uint8_t*, size_t) { return false; }
+ inline bool maipai_assets_put_kitfirst(const uint8_t*, size_t) { return false; }
++inline int maipai_assets_purge_stale_face_data() { return 0; }
+ #endif
+diff --git a/firmware/main/hal/maipai_basekit.cc b/firmware/main/hal/maipai_basekit.cc
+index 26f0e0d..afb5094 100644
+--- a/firmware/main/hal/maipai_basekit.cc
++++ b/firmware/main/hal/maipai_basekit.cc
+@@ -26,6 +26,7 @@ const char* TAG = "MAIPAI-BASEKIT";
+ 
+ void run_on_main(bool has_saved_recipe, mbk_boot_t boot)
+ {
++    maipai_assets_purge_stale_face_data();   // patch SF242: once per boot (a no-op when the first frames already did it), on every kind of boot, before the kit is looked for or composed
+     uint8_t slots[8] = {};
+     const bool has_kit = maipai_assets_slots(kKitKind, slots) >= 1;
+     const mbk_action_t act = mbk_decide(has_kit, has_saved_recipe, boot);
+diff --git a/firmware/main/hal/maipai_facepurge_core.h b/firmware/main/hal/maipai_facepurge_core.h
+new file mode 100644
+index 0000000..3c482bc
+--- /dev/null
++++ b/firmware/main/hal/maipai_facepurge_core.h
+@@ -0,0 +1,94 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The purge of stale face data at boot, pure logic (patch SF242). The unit shows faces from one pack only: the face kit that is embedded in the app image. Every other
++ * piece of face data in the asset store is erased at boot, once, before the kit is composed: a kit whose content hash is not exactly the embedded pack, every style
++ * item and every look item (neither kind is used by any face any more), and the saved first frames of a recipe (they were drawn from a kit that is gone with it).
++ * There is no migration and no copy: nothing is read from an erased item. Other kinds (language, font, game, sound, phrase, pantry, heard) are never touched.
++ *
++ * "Erased" means erased in flash, not only unlisted. Order of the steps, so that a power cut at any point leaves either the old set or the new one:
++ *   1. every data sector of every stale item is erased (a cut here leaves the items listed with damaged bytes; the next boot finds them stale again and goes on),
++ *   2. one directory write drops all the stale entries at once,
++ *   3. the other directory ring sectors are erased (they hold older copies of the directory that still name the stale items). A cut here loses nothing.
++ * Plain C99, no heap; the flash is reached through tpc_ops_t, so a host test can cut the power at every step (host/tests/firmware/facepurge_core_test.c).
++ */
++#ifndef MAIPAI_FACEPURGE_CORE_H
++#define MAIPAI_FACEPURGE_CORE_H
++
++#include "maipai_assets_core.h"
++
++/* Kind numbers of schema/asset-kinds.json (the position in MAS_KIND; a host test checks the names). */
++#define MFD_KIND_STYLE 2
++#define MFD_KIND_LOOK 3
++#define MFD_KIND_KIT 9
++#define MFD_KIND_KITFIRST 10
++
++typedef struct {
++    unsigned items;     /* entries dropped from the directory */
++    unsigned sectors;   /* data sectors erased */
++    unsigned ring;      /* directory ring sectors erased (older copies of the directory) */
++} mfd_report_t;
++
++static inline int mfd_is_face_kind(int kind) { return kind == MFD_KIND_STYLE || kind == MFD_KIND_LOOK || kind == MFD_KIND_KIT || kind == MFD_KIND_KITFIRST; }
++
++/* Marks the entries to erase in stale[] (by directory index) and returns how many. embedded_sha is the SHA-256 of the pack in the app image.
++ * A kit is kept only when its hash equals it. A style and a look never are the embedded pack. Saved first frames go when any kit goes (the frames came from it). */
++static inline unsigned mfd_plan(const mas_dir_t* d, const uint8_t embedded_sha[32], uint8_t stale[MAS_MAX_ENTRIES])
++{
++    unsigned n = 0;
++    int kit_gone = 0;
++    memset(stale, 0, MAS_MAX_ENTRIES);
++    for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) {
++        if (!d->used[i]) continue;
++        const int kind = d->e[i].kind;
++        if (kind == MFD_KIND_STYLE || kind == MFD_KIND_LOOK) stale[i] = 1;
++        else if (kind == MFD_KIND_KIT && memcmp(d->e[i].sha, embedded_sha, 32) != 0) { stale[i] = 1; kit_gone = 1; }
++    }
++    if (kit_gone) {
++        for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) if (d->used[i] && d->e[i].kind == MFD_KIND_KITFIRST) stale[i] = 1;
++    }
++    for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) n += stale[i];
++    return n;
++}
++
++/* Erases the stale face data. 0 (MAS_OK) when nothing is left or everything stale is gone; MAS_E_FLASH when a flash call failed (the directory is then unchanged for
++ * what was not dropped, and the next boot tries again). `sector` is a caller-owned scratch of MAS_SECTOR bytes. */
++static inline int mfd_purge(const tpc_ops_t* ops, void* ctx, uint8_t* sector, mas_dir_t* d, const uint8_t embedded_sha[32], mfd_report_t* rep)
++{
++    uint8_t stale[MAS_MAX_ENTRIES];
++    if (rep != NULL) memset(rep, 0, sizeof(*rep));
++    if (mfd_plan(d, embedded_sha, stale) == 0) return MAS_OK;
++    mas_dir_t next = *d;
++    unsigned sectors = 0, items = 0;
++    for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) {
++        if (!stale[i]) continue;
++        for (unsigned k = 0; k < d->e[i].nsect; k++) {
++            if (ops->erase(ctx, (uint32_t)(MAS_RING + d->e[i].first + k) * MAS_SECTOR, MAS_SECTOR) != 0) return MAS_E_FLASH;
++            sectors++;
++            if (ops->pause != NULL) ops->pause(ctx);
++        }
++        next.used[i] = 0;
++        items++;
++    }
++    for (int kind = 0; kind < MAS_KINDS; kind++) {   /* a kind that lost its active item gives the role to the lowest slot left, as a remove does */
++        int active = 0, best = -1;
++        for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) {
++            if (!next.used[i] || next.e[i].kind != kind) continue;
++            if (next.e[i].active) active = 1;
++            if (best < 0 || next.e[i].slot < next.e[best].slot) best = (int)i;
++        }
++        if (!active && best >= 0) next.e[best].active = 1;
++    }
++    const int w = mas_write_dir(ops, ctx, sector, &next);
++    if (w != MAS_OK) return w;
++    *d = next;
++    unsigned ring = 0;
++    for (unsigned s = 0; s < MAS_RING; s++) {
++        if (s == d->pos) continue;
++        if (ops->erase(ctx, (uint32_t)s * MAS_SECTOR, MAS_SECTOR) == 0) ring++;
++    }
++    if (rep != NULL) { rep->items = items; rep->sectors = sectors; rep->ring = ring; }
++    return MAS_OK;
++}
++
++#endif /* MAIPAI_FACEPURGE_CORE_H */
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+index 087e3e5..8330126 100644
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -423,6 +423,7 @@ int maipai_kit_boot_first_hash(uint8_t hash[8])
+     if (mbk_boot_state(saved.crashed ? 1 : 0, saved.pending ? 1 : 0) != MBK_BOOT_OK) return -1;
+     if (!saved.present) return 0;
+     if (saved.decision != MK_BOOT_COMPOSE || !saved.parsed) return -1;
++    maipai_assets_purge_stale_face_data();   // patch SF242: a gone kit and the first frames saved from it are erased before this boot reads the store (once per boot)
+     uint8_t slots[8] = {}; uint8_t version = 0;
+     if (maipai_assets_slots(kKitKind, slots) < 1 || !maipai_assets_read(kKitKind, slots[0], 6, &version, 1)) return -1;
+     first_hash(saved.ids, saved.pal, version, hash);
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+index a137e87..99e60d0 100644
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -659,7 +659,7 @@ void maipai_kitface_boot()
+ {
+     maipai_kitface_attach();
+ #ifdef MAIPAI_HOST_RENDER
+-    const bool show_const = true;  // the real-kit simulator boots as a fresh Stock robot
++    const bool show_const = true;  // the real-kit simulator boots as a fresh robot
+ #else
+     uint8_t wanted_hash[8];
+     const int recipe_state = maipai_kit_boot_first_hash(wanted_hash);

@@ -1,0 +1,68 @@
+# Other files index (generated, do not edit)
+
+Files outside `host/`, `firmware/`, `scripts/` and `docs/`. Regenerate: `python3 scripts/repo-map.py`.
+
+- `.claude/commands/gate.md` (8): no header
+- `.claude/commands/status.md` (5): no header
+- `.claude/rules/firmware.md` (12): Firmware changes
+- `.claude/rules/host-tests.md` (10): Host tests
+- `.claude/rules/settings.md` (10): Settings keys and pages
+- `.claude/skills/lane-brief/SKILL.md` (12): no header
+- `.claude/skills/sim-check/SKILL.md` (11): no header
+- `.claude/skills/train/SKILL.md` (16): no header
+- `.githooks/commit-msg` (2): no header
+- `.githooks/pre-commit` (10): Hygiene over the whole tree, then the lint gate over the staged Python files (an unused import fails the commi
+- `.githooks/pre-push` (8): a push to main never carries stale generated indexes (they fail check.sh on main). Runs after the final rebase
+- `.github/FUNDING.yml` (20): Staged, not live. GitHub reads this file only from the default branch of the public repo, and the public
+- `.github/ISSUE_TEMPLATE/bug_report.yml` (53): no header
+- `.github/ISSUE_TEMPLATE/config.yml` (5): no header
+- `.github/ISSUE_TEMPLATE/feature_request.yml` (38): no header
+- `./*` (2 files, , .toml): model beside the maker's pictures: third-party images, made locally by render_previews.py (first: `.gitignore`)
+- `AGENTS.md` (83): MaiPai StackChan
+- `CHANGELOG.md` (27): Changelog
+- `CLAUDE.md` (1): no header
+- `CODE_OF_CONDUCT.md` (25): Code of conduct
+- `CONTRIBUTING.md` (33): Contributing
+- `LICENSE` (666): no header
+- `NOTICE` (30): no header
+- `README.md` (63): MaiPai for StackChan
+- `SECURITY.md` (28): Security
+- `SUPPORT.md` (21): Support
+- `THIRD-PARTY.md` (60): Third-party notices
+- `VERIFY.md` (28): Check this project yourself
+- `docs-site/.gitignore` (1): no header
+- `docs-site/EXCLUDED.md` (12): What the docs site does not publish
+- `docs-site/home-intro.html` (13): no header
+- `docs-site/viewer-stub.js` (96): View-only 3D viewer. It loads view3d.js unedited and stands in for the unit: the state object, the hooks and t
+- `docs-site/viewer.html` (31): no header
+- `docs-site/assets/brand/PROVENANCE.md` (20): Brand assets provenance
+- `docs-site/assets/firstrun/PROVENANCE.md` (61): First-run artwork provenance
+- `docs-site/assets/firstrun/hero-blink.css` (13): Blink for the hero picture. Stack the three screen frames over hero-body-light.svg (or -dark) and play this.
+- `docs-site/assets/install/PROVENANCE.md` (47): Install-flow artwork provenance
+- `docs-site/assets/search.js` (139): The search box under the header, on every page. It reads the index file that ships with the site (assets/searc
+- `docs-site/assets/site.css` (174): the search box under the header, on every page */
+- `docs-site/assets/theme-button.js` (22): The Light/dark button: switches the page and remembers the choice on this device only.
+- `docs-site/assets/theme.js` (7): Sets the saved light or dark choice before the page paints. Storage can be blocked: the page then follows the 
+- `docs-site/playground/.gitignore` (4): Everything in this folder is build output (bash scripts/virtual-unit/wasm/site-build.sh): the WebAssembly modu
+- `docs-site/vendor/mujoco/LICENSE-Apache-2.0.txt` (202): no header
+- `docs-site/vendor/three-r128/LICENSE` (21): no header
+- `docs-site/vendor/three-r128/three.min.js` (6): Copyright 2010-2021 Three.js Authors
+- `flasher/README.md` (11): Web flasher
+- `flasher/esp-web-tools.PIN` (37): ESP Web Tools, the install button of the /install page. Downloaded at setup, never copied into this repository
+- `flasher/flasher-core.js` (185): The flasher's logic with no page and no serial port in it, so it can be tested in Node: read the release manif
+- `flasher/flasher.js` (134): Only this page's own site is read: a ?manifest= that names another site is refused (resolveManifestUrl).
+- `flasher/index.html` (42): status { min-height:3em; } #status.good { color:var(--good); } #status.bad { color:var(--bad); }
+- `flasher/trusted-keys.json` (6): no header
+- `flasher/test/core.test.mjs` (151): no header
+- `flasher/vendor/esptool-js-0.7.0.js` (2): no header
+- `flasher/vendor/esptool-js-LICENSE.txt` (202): no header
+- `schema/.gitkeep` (0): no header
+- `schema/asset-kinds.json` (100): no header
+- `schema/base-tools.json` (11): no header
+- `schema/character.json` (45): no header
+- `schema/game-names.json` (17): no header
+- `schema/licenses.json` (14): no header
+- `schema/memory-budget.json` (924): no header
+- `schema/palette.json` (54): no header
+- `schema/power-model.json` (34): no header
+- `schema/tools.json` (888): no header

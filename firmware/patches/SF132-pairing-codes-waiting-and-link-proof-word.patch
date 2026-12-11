@@ -1,0 +1,190 @@
+# SF132: the pairing exchange tells the host what it needs: codes, "digits are on screen", and the proof feature word
+#
+# Intent: (1) self.link.pair answers errors with a machine word beside the sentence: code locked, already_paired, bad_address, already_running, no_key, no_connection (self.link.forget also uses already_running).
+#   (2) The six digits were on the screen for 6 seconds only while the owner has up to 5 minutes to type them on the host: the unit shows them again every 4 seconds while they are needed.
+#   (3) The host can tell the digits are on screen: the event link_pair_waiting {waiting true, expires_s} (never the digits), and self.tailnet.status carries pairing {waiting, expires_s}.
+#   (4) The hello's features carry link_proof true when the unit holds the pairing key and will send the first-frame proof (SF130).
+# Placement: unit (body half); the host side is the app track's.
+# Upstream: xiaozhi-esp32/main/protocols/websocket_protocol.cc (GetHelloMessage).
+# Check after a flash (nofont): self.link.pair on a paired unit answers code already_paired; during a pairing self.tailnet.status says pairing.waiting true with the seconds left and the digits stay on the screen; the hello of a paired unit has features.link_proof.
+# Kconfig: none (under MAIPAI_LINK_PSK).
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_linkpair.cc b/firmware/main/hal/maipai_linkpair.cc
+--- a/firmware/main/hal/maipai_linkpair.cc
++++ b/firmware/main/hal/maipai_linkpair.cc
+@@ -226,6 +226,7 @@ void on_text(const char* data, size_t len)
+             char msg[64];
+             snprintf(msg, sizeof(msg), "Type %06u on the host to pair", static_cast<unsigned>(s_px.code));
+             say(msg, 6000);
++            device_events_push("link_pair_waiting", "\"waiting\":true,\"expires_s\":330");   // patch SF132: the digits are on the unit screen now (the digits themselves never leave it)
+         }
+     } else if (t == "paired") {
+         uint8_t z[32];
+@@ -251,6 +252,15 @@ void on_text(const char* data, size_t len)
+ void tick(void*)
+ {
+     std::lock_guard<std::mutex> lock(s_mu);
++    {   // patch SF132: the digits were shown for 6 seconds only, and the owner has up to 5 minutes to type them on the host: show them again every 4 seconds while they are needed
++        static uint32_t s_last_show = 0;
++        if (s_active && s_px.state == MPX_CODE_SHOWN && now_ms() - s_last_show >= 4000u) {
++            s_last_show = now_ms();
++            char msg[64];
++            snprintf(msg, sizeof(msg), "Type %06u on the host to pair", static_cast<unsigned>(s_px.code));
++            say(msg, 6000);
++        }
++    }
+     if (s_active && mpx_tick(&s_px, now_ms()) != 0) {
+         finish_locked("Pairing took too long. Try again.");
+         Application::GetInstance().Schedule([]() { confirm_close_ui(); });
+@@ -258,6 +268,24 @@ void tick(void*)
+ }
+ }  // namespace
+ 
++// Patch SF132: an error answer with a machine word (code) beside the plain sentence (error), so the dashboard can act on it.
++static std::string pair_error(const char* code, const char* text)
++{
++    return std::string("{\"ok\":false,\"code\":\"") + code + "\",\"error\":\"" + text + "\"}";
++}
++
++// Patch SF132: whether the six digits are on the unit's screen now and how many seconds the exchange has left.
++bool maipai_linkpair_waiting(unsigned* expires_s)
++{
++    std::lock_guard<std::mutex> lock(s_mu);
++    const bool waiting = s_active && s_px.state == MPX_CODE_SHOWN;
++    if (expires_s != nullptr) {
++        const uint32_t used = now_ms() - s_px.started_ms;
++        *expires_s = waiting && used < MPX_TIMEOUT_MS ? (MPX_TIMEOUT_MS - used) / 1000u : 0u;
++    }
++    return waiting;
++}
++
+ void maipai_linkpair_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
+@@ -266,7 +294,7 @@ void maipai_linkpair_register_tools()
+                 "connection to the host. Pairing alone leaves the plain link as it was. Answers {ok, enabled} or {ok:false, error}.",
+                 PropertyList({Property("enabled", kPropertyTypeBoolean, false)}),
+                 [](const PropertyList& properties) -> ReturnValue {
+-                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"error\":\"the unit is locked: unlock it first\"}");
++                    if (maipai_lock_locked()) return pair_error("locked", "the unit is locked: unlock it first");
+                     uint8_t have[32];
+                     if (!maipai_link_key_load(have)) return std::string("{\"ok\":false,\"error\":\"The unit is not paired yet. Pair it with the host first, then switch the encrypted link on.\"}");
+                     lk_wipe(have, sizeof(have));
+@@ -278,10 +306,10 @@ void maipai_linkpair_register_tools()
+                 "Erases the pairing key (and the encrypted-link setting) so the unit can be paired again. The host must be told too. Refused when the unit is locked or a pairing is running. "
+                 "Answers {ok} or {ok:false, error}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+-                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"error\":\"the unit is locked: unlock it first\"}");
++                    if (maipai_lock_locked()) return pair_error("locked", "the unit is locked: unlock it first");
+                     {
+                         std::lock_guard<std::mutex> lock(s_mu);
+-                        if (s_active) return std::string("{\"ok\":false,\"error\":\"a pairing is running: wait for it to end, then try again\"}");
++                        if (s_active) return pair_error("already_running", "a pairing is running: wait for it to end, then try again");
+                     }
+                     maipai_link_key_erase();
+                     device_events_push("link_paired", "\"paired\":false,\"link_encrypted\":false");
+@@ -292,26 +320,26 @@ void maipai_linkpair_register_tools()
+                 "Refused when the unit is locked or already holds a link key. Answers {ok}; the result is shown on the screen.",
+                 PropertyList({Property("url", kPropertyTypeString, std::string(""))}),
+                 [](const PropertyList& properties) -> ReturnValue {
+-                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"error\":\"the unit is locked: unlock it first\"}");
++                    if (maipai_lock_locked()) return pair_error("locked", "the unit is locked: unlock it first");
+                     uint8_t have[32];
+                     if (maipai_link_key_load(have)) {
+                         lk_wipe(have, sizeof(have));
+-                        return std::string("{\"ok\":false,\"error\":\"the unit already holds a link key: erase it on the unit first\"}");
++                        return pair_error("already_paired", "the unit already holds a link key: erase it first with self.link.forget");
+                     }
+                     std::string url = properties["url"].value<std::string>();
+                     if (url.empty()) {
+                         Settings st("websocket", false);
+                         url = st.GetString("url");
+                     }
+-                    if (url.rfind("ws://", 0) != 0) return std::string("{\"ok\":false,\"error\":\"the pairing address must be a plain ws:// address\"}");
++                    if (url.rfind("ws://", 0) != 0) return pair_error("bad_address", "the pairing address must be a plain ws:// address");
+                     std::unique_lock<std::mutex> lock(s_mu);
+-                    if (s_active) return std::string("{\"ok\":false,\"error\":\"a pairing is already running\"}");
++                    if (s_active) return pair_error("already_running", "a pairing is already running");
+                     uint8_t pk_u[MLY_PK];
+                     s_key_id = maipai_link_new_keypair(pk_u);
+-                    if (s_key_id == 0) return std::string("{\"ok\":false,\"error\":\"no key could be made: try again\"}");
++                    if (s_key_id == 0) return pair_error("no_key", "no key could be made: try again");
+                     auto network = Board::GetInstance().GetNetwork();
+                     auto socket = network->CreateWebSocket(1);
+-                    if (socket == nullptr) return std::string("{\"ok\":false,\"error\":\"no connection: check the Wi-Fi\"}");
++                    if (socket == nullptr) return pair_error("no_connection", "no connection: check the Wi-Fi");
+                     std::shared_ptr<WebSocket> ws = std::move(socket);
+                     ws->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+                     ws->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+diff --git a/firmware/main/hal/maipai_linkpsk.h b/firmware/main/hal/maipai_linkpsk.h
+--- a/firmware/main/hal/maipai_linkpsk.h
++++ b/firmware/main/hal/maipai_linkpsk.h
+@@ -23,6 +23,8 @@ bool maipai_link_set_encrypted(bool on);
+ // Patch SF130 (pairing trust B): the first frame the unit sends on the plain link after the host's hello, proving it holds the link key for this connection's session id (docs/design/link-proof.md).
+ // Returns the JSON text, or an empty string when the unit is not paired, the session id is not a fresh one (under 16 characters), or the key cannot be read.
+ std::string maipai_link_proof_json(const std::string& session_id);
++// Patch SF132: true while the six pairing digits are on the unit screen; expires_s gets the seconds left of the exchange (0 when not waiting).
++bool maipai_linkpair_waiting(unsigned* expires_s);
+ void maipai_link_key_erase();
+ void maipai_linkpsk_register_tools();
+ #include <string>
+diff --git a/firmware/main/hal/maipai_tailnet.cc b/firmware/main/hal/maipai_tailnet.cc
+--- a/firmware/main/hal/maipai_tailnet.cc
++++ b/firmware/main/hal/maipai_tailnet.cc
+@@ -587,21 +587,23 @@ void maipai_tailnet_register_tools()
+                     if (s_vpn_ip != 0) {
+                         mt_ip_to_str(s_vpn_ip, ip);
+                     }
+-                    bool sealed_key = false, paired = false, link_encrypted = false;   // patch SF128: the feature word the host gates its key field on, and whether the pairing key is there
++                    bool sealed_key = false, paired = false, link_encrypted = false, pair_waiting = false;
++                    unsigned pair_expires = 0;   // patch SF128: the feature word the host gates its key field on, and whether the pairing key is there
+ #if CONFIG_MAIPAI_LINK_PSK
+                     sealed_key = maipai_tailnet_compiled();
+                     {
+                         uint8_t k[32];
+                         paired = maipai_link_key_load(k);
+                         memset(k, 0, sizeof(k));
+-                        link_encrypted = paired && maipai_link_encrypted();   // patch SF129: the unit's real setting of the encrypted link (read side of self.link.set_encrypted)
++                        link_encrypted = paired && maipai_link_encrypted();
++                        pair_waiting = maipai_linkpair_waiting(&pair_expires);   // patch SF132: the six digits are on screen now   // patch SF129: the unit's real setting of the encrypted link (read side of self.link.set_encrypted)
+                     }
+ #endif
+-                    char buf[620];
++                    char buf[700];
+                     snprintf(buf, sizeof(buf),
+                              "{\"compiled\":%s,\"enabled\":%s,\"guard_off\":%s,\"key_saved\":%s,\"peer_saved\":%s,\"joined\":%s,"
+                              "\"state\":\"%s\",\"ip\":\"%s\",\"ready\":%s,\"route\":\"%s\",\"fails\":%d,\"refusal\":%d,"
+-                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,\"sealed_key\":%s,\"paired\":%s,\"link_encrypted\":%s,"
++                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,\"sealed_key\":%s,\"paired\":%s,\"link_encrypted\":%s,\"pairing\":{\"waiting\":%s,\"expires_s\":%u},"
+                              "\"internal_free\":%u,\"largest_block\":%u}",
+                              maipai_tailnet_compiled() ? "true" : "false", s_enabled ? "true" : "false",
+                              s_guard_off ? "true" : "false", s_key_saved ? "true" : "false", s_peer[0] ? "true" : "false",
+@@ -613,7 +615,7 @@ void maipai_tailnet_register_tools()
+ #endif
+                              ip, maipai_tailnet_ready() ? "true" : "false", s_route.route ? "private" : "home", (int)s_fails,
+                              (int)s_refusal, (int)s_relay_home, (int)s_relay_hub, maipai_tailnet_prefer_active() ? "true" : "false",
+-                             sealed_key ? "true" : "false", paired ? "true" : "false", link_encrypted ? "true" : "false",
++                             sealed_key ? "true" : "false", paired ? "true" : "false", link_encrypted ? "true" : "false", pair_waiting ? "true" : "false", pair_expires,
+                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+                     return std::string(buf);
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -548,6 +548,15 @@ std::string WebsocketProtocol::GetHelloMessage() {
+ #endif
+ #if CONFIG_MAIPAI_OFFLINE_MUMBLE
+     cJSON_AddBoolToObject(features, "mumble", true);  // patch SF87: a tts sentence with "mumble": true is mumbled by the unit
++#endif
++#if CONFIG_MAIPAI_LINK_PSK
++    {   // patch SF132: a paired unit says it will send the first-frame proof (link_proof); an unpaired one does not announce it
++        uint8_t k[32];
++        if (maipai_link_key_load(k)) {
++            cJSON_AddBoolToObject(features, "link_proof", true);
++            memset(k, 0, sizeof(k));
++        }
++    }
+ #endif
+     cJSON_AddItemToObject(root, "features", features);
+     AddTextFontCapabilities(root);

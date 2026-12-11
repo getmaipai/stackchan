@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Light bar patterns</title><style>
+:root{--bg:#f7f8fa;--fg:#1c2128;--mut:#58626e;--card:#fff;--line:#dde1e6;--acc:#1b63c4;--bar:#e6e9ee;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#12161b;--fg:#e4e8ec;--mut:#a0aab5;--card:#1a2027;--line:#2c343d;--acc:#6aa8ff;--bar:#0b0e12;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#12161b;--fg:#e4e8ec;--mut:#a0aab5;--card:#1a2027;--line:#2c343d;--acc:#6aa8ff;--bar:#0b0e12;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,sans-serif;padding:16px}main{max-width:1000px;margin:auto}
+h1{font-size:1.5rem}h2{font-size:1.1rem;margin:1.6rem 0 .5rem;border-bottom:1px solid var(--line);padding-bottom:6px}p,small{color:var(--mut)}
+button,label{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;margin-right:6px}
+.row{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:8px 0}
+.bars{display:flex;gap:18px;background:var(--bar);border-radius:12px;padding:10px;justify-content:center}.bar{display:flex;flex-direction:column-reverse;gap:6px}
+.led{width:18px;height:18px;border-radius:50%;background:#2a2f36}.name{font-weight:600}.meta{font-size:.875rem;color:var(--mut)}
+@media (max-width:560px){.row{grid-template-columns:1fr}}
+</style></head><body><main><h1>Light bar patterns: setup and system screens</h1>
+<p>Two bars, six lights each, both the same color. Each row is one state. Colors are the documented ones; nothing flashes faster than 3 Hz. The screen text always carries the meaning. <button id="t" type="button">Light or dark page</button></p>
+<p>Brightness: <label><input type="radio" name="m" value="day" checked> Day (cap 60 percent)</label><label><input type="radio" name="m" value="night"> Night (20)</label><label><input type="radio" name="m" value="quiet"> Full quiet (off)</label>
+<label><input type="checkbox" id="alt"> Show the violet alternative for setup</label> <button id="p" type="button">Pause</button></p>
+<div id="rows"></div>
+<h2>Rules</h2><p>Day cap 60 percent, night 20, full quiet off. Pink (camera) and the other always-on cues override these. The hard mute of the lights stays respected. Full text: docs/design/unit-ui-lights.md.</p>
+<script>
+var P=[{"screen": "connect_computer", "state": "waiting (no computer on USB)", "kind": "pulse", "color": "cyan", "period_ms": 2000, "peak": 60, "fill": 0, "why": "the robot needs you: the documented slow cyan pulse every 2 seconds"}, {"screen": "connect_computer", "state": "computer connected", "kind": "steady", "color": "cyan", "period_ms": 0, "peak": 35, "fill": 0, "why": "calm: the computer found it; the dashboard takes over"}, {"screen": "connect_computer", "state": "found (once)", "kind": "double", "color": "cyan", "period_ms": 900, "peak": 60, "fill": 0, "why": "two short pulses, once, then back to steady"}, {"screen": "wifi_setup", "state": "waiting for the phone", "kind": "pulse", "color": "cyan", "period_ms": 2000, "peak": 60, "fill": 0, "why": "the robot needs you: Wi-Fi setup is already cyan in the light table"}, {"screen": "wifi_setup", "state": "phone joined", "kind": "steady", "color": "cyan", "period_ms": 0, "peak": 40, "fill": 0, "why": "steady: it is your turn on the phone"}, {"screen": "wifi_setup", "state": "joined Wi-Fi (success)", "kind": "double", "color": "cyan", "period_ms": 900, "peak": 60, "fill": 0, "why": "two short pulses, once, then off; the rising chime already says good news"}, {"screen": "wifi_setup", "state": "join failed", "kind": "pulse", "color": "amber", "period_ms": 10000, "peak": 60, "fill": 0, "why": "look at the screen: one short amber pulse (the documented fault cue), then back to the waiting pulse; red is for security alerts only"}, {"screen": "adopting", "state": "step 1 of 4 (setting me up)", "kind": "fill", "color": "white", "period_ms": 1000, "peak": 50, "fill": 0.25, "why": "do not unplug: the documented white pulse each second, riding on a fill that grows with the steps"}, {"screen": "adopting", "state": "step 2 of 4 (joining Wi-Fi)", "kind": "fill", "color": "white", "period_ms": 1000, "peak": 50, "fill": 0.5, "why": "same, fill at half"}, {"screen": "adopting", "state": "step 3 of 4 (finding your computer)", "kind": "fill", "color": "white", "period_ms": 1000, "peak": 50, "fill": 0.75, "why": "same, fill at three quarters"}, {"screen": "adopting", "state": "step 4 of 4 (getting my face)", "kind": "fill", "color": "white", "period_ms": 1000, "peak": 50, "fill": 1.0, "why": "same, full"}, {"screen": "adopting", "state": "done (hello)", "kind": "sweep", "color": "white", "period_ms": 600, "peak": 60, "fill": 0, "why": "one white light travels up the bar, then off; the face says hello"}, {"screen": "update", "state": "progress", "kind": "fill", "color": "white", "period_ms": 1000, "peak": 50, "fill": 0.5, "why": "the documented white pulse while updating, with a fill that follows the percent"}, {"screen": "update", "state": "done", "kind": "sweep", "color": "white", "period_ms": 600, "peak": 60, "fill": 0, "why": "one white sweep, then off; the back-online chime plays"}, {"screen": "update", "state": "failed", "kind": "pulse", "color": "amber", "period_ms": 10000, "peak": 60, "fill": 0, "why": "look at the screen: one short amber pulse"}, {"screen": "boot", "state": "starting up", "kind": "off", "color": "white", "period_ms": 0, "peak": 0, "fill": 0, "why": "lights stay off: nothing needs you, and the light bars are off most of the time"}, {"screen": "reset", "state": "confirm", "kind": "off", "color": "white", "period_ms": 0, "peak": 0, "fill": 0, "why": "lights stay off: the screen and the 3 second hold carry it"}], C={"cyan": "#19d3e8", "white": "#f4f6fa", "amber": "#ffb020", "violet": "#9b7bff"}, CAP={day:60,night:20,quiet:0}, N=6, mode='day', alt=false, paused=false, t0=performance.now(), off=0;
+var rows=document.getElementById('rows');
+P.forEach(function(r,i){var d=document.createElement('div');d.className='row';
+ d.innerHTML='<div class="bars">'+[0,1].map(function(){return '<div class="bar">'+Array(N).fill('<span class="led"></span>').join('')+'</div>'}).join('')+'</div>'
+ +'<div><div class="name"></div><div class="meta"></div></div>';
+ d.querySelector('.name').textContent=r.screen+': '+r.state;
+ d.querySelector('.meta').textContent=r.kind+(r.period_ms?', '+r.period_ms+' ms':'')+', color '+r.color+', peak '+r.peak+'%. '+r.why;
+ rows.appendChild(d);r.el=d;});
+function bump(t,a,b){if(t<a||t>b)return 0;var x=(t-a)/(b-a);return Math.sin(Math.PI*x)}
+function level(r,t,i){var p=r.period_ms,k=r.kind;
+ if(k==='off')return 0; if(k==='steady')return Math.min(1,t/600);
+ if(k==='pulse'){ if(p>=5000)return bump(t%p,0,700); return .5-.5*Math.cos(2*Math.PI*(t%p)/p)}
+ if(k==='double'){var u=t%3200;return Math.max(bump(u,0,300),bump(u,450,750))}
+ if(k==='sweep'){var u=t%2600,pos=Math.floor(u/(p/N)); return u<p&&pos===i?1:0}
+ if(k==='fill'){var on=Math.ceil(N*r.fill); if(i>=on)return 0; return .6+.4*(.5-.5*Math.cos(2*Math.PI*(t%p)/p))}
+ return 0}
+function frame(now){ if(!paused){var t=now-t0;
+ P.forEach(function(r){var cname=(alt&&r.screen!=='update'&&r.color==='cyn')?r.color:r.color; if(alt&&(r.screen==='connect_computer'||r.screen==='wifi_setup'||r.screen==='adopting')&&r.color!=='amber')cname='violet';
+  var col=C[cname]||'#fff', cap=CAP[mode]/100, leds=r.el.querySelectorAll('.led');
+  leds.forEach(function(e,j){var i=j%N; var v=level(r,t,i)*r.peak/100*(cap/ (CAP.day/100)) * (mode==='day'?1:1);
+   if(mode!=='day')v=level(r,t,i)*Math.min(r.peak,CAP[mode])/100;
+   v=Math.max(0,Math.min(1,v)); e.style.background=v>0.02?col:'#2a2f36'; e.style.opacity=v>0.02?(0.25+0.75*Math.min(1,v/0.6)):1; e.style.boxShadow=v>0.05?'0 0 '+Math.round(10*v)+'px '+col:'none'})})}
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+document.querySelectorAll('input[name=m]').forEach(function(e){e.onchange=function(){mode=e.value}});
+document.getElementById('alt').onchange=function(e){alt=e.target.checked};
+document.getElementById('p').onclick=function(){paused=!paused;this.textContent=paused?'Play':'Pause'};
+document.getElementById('t').onclick=function(){var r=document.documentElement,d=r.dataset.theme==='dark'||(!r.dataset.theme&&matchMedia('(prefers-color-scheme:dark)').matches);r.dataset.theme=d?'light':'dark'};
+if(matchMedia('(prefers-reduced-motion:reduce)').matches){paused=true;document.getElementById('p').textContent='Play'}
+</script></main></body></html>

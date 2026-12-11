@@ -1,0 +1,84 @@
+# Intent: The listen guard rules for the new listen end: a listen with no frame 1.0 s after it opened ends with no_audio (so the host never waits 3.5 s on a silent mic path), every listen has a turn number, and a 600 ms ring of encoded frames can be sent first (pre-roll). A pure core only; the unit's listen code calls it in a later patch. Foundation 70 units U70-2 and U70-5.
+# Placement: unit (pure rules; the robot's audio path will call them)
+# Upstream: none (new file)
+# Check after a flash: nothing runs yet; host/tests/firmware/listen_end_core_test.c passes on the PC.
+diff --git a/firmware/main/hal/maipai_listen_end_core.h b/firmware/main/hal/maipai_listen_end_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_listen_end_core.h
+@@ -0,0 +1,75 @@
++/* The listen guard as pure rules (patch LG01, foundation 70): a listen that has sent no frame 1.0 s after it opened ends with
++ * `no_audio`; every listen has a turn number the host can use to drop a duplicate start; the last 600 ms of encoded frames
++ * are kept in a ring and go first when a listen opens (pre-roll). No allocation, no clock of its own, no includes beyond stdint. */
++#ifndef MAIPAI_LISTEN_END_CORE_H
++#define MAIPAI_LISTEN_END_CORE_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define MLG_NO_AUDIO_MS 1000
++#define MLG_PREROLL_FRAMES 10 /* 10 frames of 60 ms = 600 ms */
++
++typedef enum { MLG_NONE = 0, MLG_NO_AUDIO } mlg_verdict_t;
++
++typedef struct {
++    bool open;
++    uint32_t turn_id;      /* the number of the open (or last) listen; starts at 1 */
++    uint32_t opened_ms;
++    uint32_t frames;       /* frames sent to the host in this listen */
++    bool ended_sent;
++    uint32_t preroll_seq[MLG_PREROLL_FRAMES]; /* sequence numbers of the kept frames, a ring */
++    uint8_t preroll_head;  /* next slot to write */
++    uint8_t preroll_n;     /* how many are valid, at most MLG_PREROLL_FRAMES */
++} mlg_t;
++
++static inline uint32_t mlg_open(mlg_t* g, uint32_t now_ms)
++{
++    g->open = true;
++    g->turn_id++;
++    g->opened_ms = now_ms;
++    g->frames = 0;
++    g->ended_sent = false;
++    return g->turn_id;
++}
++
++static inline void mlg_close(mlg_t* g) { g->open = false; }
++
++static inline void mlg_frame_sent(mlg_t* g) { g->frames++; }
++
++/* Call about every 100 ms while a listen is open. Returns MLG_NO_AUDIO once, 1.0 s after the open, when no frame has gone out. */
++static inline mlg_verdict_t mlg_tick(mlg_t* g, uint32_t now_ms)
++{
++    if (!g->open || g->ended_sent || g->frames > 0) {
++        return MLG_NONE;
++    }
++    if ((uint32_t)(now_ms - g->opened_ms) >= MLG_NO_AUDIO_MS) {
++        g->ended_sent = true;
++        g->open = false;
++        return MLG_NO_AUDIO;
++    }
++    return MLG_NONE;
++}
++
++/* The idle mic path keeps the last frames: call with the sequence number of each encoded frame. */
++static inline void mlg_preroll_push(mlg_t* g, uint32_t seq)
++{
++    g->preroll_seq[g->preroll_head] = seq;
++    g->preroll_head = (uint8_t)((g->preroll_head + 1) % MLG_PREROLL_FRAMES);
++    if (g->preroll_n < MLG_PREROLL_FRAMES) {
++        g->preroll_n++;
++    }
++}
++
++/* Fills out[] with the kept sequence numbers, oldest first, and returns how many. They are sent before any live frame. */
++static inline uint8_t mlg_preroll_take(mlg_t* g, uint32_t out[MLG_PREROLL_FRAMES])
++{
++    const uint8_t n = g->preroll_n;
++    for (uint8_t i = 0; i < n; i++) {
++        out[i] = g->preroll_seq[(uint8_t)((g->preroll_head + MLG_PREROLL_FRAMES - n + i) % MLG_PREROLL_FRAMES)];
++    }
++    g->preroll_n = 0;
++    return n;
++}
++
++#endif

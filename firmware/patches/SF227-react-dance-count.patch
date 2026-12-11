@@ -1,0 +1,18 @@
+# Intent: MR_DANCE_COUNT is 4, the number of names in MR_DANCES (it was 5 after the decor field was removed from the reaction table, so a dance index of 4 passed the bounds check and read a null name). 
+# Placement: unit (reaction table core).
+# Upstream: firmware/main/hal/maipai_react_core.h of the reaction patches and SF209 in this tree (MIT).
+# Check after a flash: a reaction row with dance 4 is refused at load; the table parity test with the host passes.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_react_core.h b/firmware/main/hal/maipai_react_core.h
+--- a/firmware/main/hal/maipai_react_core.h
++++ b/firmware/main/hal/maipai_react_core.h
+@@ -39,7 +39,7 @@
+ static const char* const MR_SOUNDS[MR_SOUND_COUNT] = {"none",    "success",  "popup",     "goodbye",
+                                                       "charged", "needs_you", "vibration"};
+ 
+-#define MR_DANCE_COUNT 5
++#define MR_DANCE_COUNT 4   /* patch SF227: one per name in MR_DANCES (it said 5: a dance index of 4 read a null name) */
+ static const char* const MR_DANCES[MR_DANCE_COUNT] = {"none", "happy", "robot", "look_around"};
+ 
+ #define MR_HOLD_MS 3500      /* how long a reaction face stays before the face goes back */

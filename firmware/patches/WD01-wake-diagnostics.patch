@@ -1,0 +1,61 @@
+# Intent: Every wake detection, and every wake the unit ignores, leaves one wake_seen event on the host (state, word, accepted, why, ms since the last one, wake engine fed and fetched counters). A missed wake word then shows in the host log with its reason (muted, locked, no_protocol, barge_first_hit) instead of leaving no trace. The idle mic level for the self-test is not added: it needs a sample counter in the audio engine feed path, more than a few lines.
+# Placement: unit (the wake handler runs on the robot)
+# Upstream: firmware/xiaozhi-esp32/main/application.cc of the xiaozhi-esp32 tree (MIT); patches 107, SF29 and T03 carry the code around it
+# Check after a flash: say the wake word; the host log shows an 'unit wake seen' line with accepted=1; mute the mic and say it again to see accepted=0 why=muted.
+
+diff --git a/firmware/xiaozhi-esp32/main/application.cc b/firmware/xiaozhi-esp32/main/application.cc
+index c59eebb..336a66e 100644
+--- a/firmware/xiaozhi-esp32/main/application.cc
++++ b/firmware/xiaozhi-esp32/main/application.cc
+@@ -1092,9 +1092,34 @@ void Application::HandleStopListeningEvent() {
+     }
+ }
+ 
++// Patch WD01: one wake_seen event per wake detection, with the reason when the unit ignores it, so a missed wake leaves a trace on the host.
++static void wake_seen_push(DeviceState state, const std::string& word, bool accepted, const char* why) {
++    static int64_t last_us = 0;
++    const int64_t now_us = esp_timer_get_time();
++    const long since_ms = last_us == 0 ? -1 : static_cast<long>((now_us - last_us) / 1000);
++    last_us = now_us;
++    unsigned fed = 0, fetched = 0;
++    maipai_wake_counters(&fed, &fetched);
++    char clean[24];
++    size_t n = 0;
++    for (size_t i = 0; i < word.size() && n + 1 < sizeof(clean); i++) {
++        const char c = word[i];
++        if (c != '"' && c != '\\' && static_cast<unsigned char>(c) >= 32) clean[n++] = c;
++    }
++    clean[n] = 0;
++    char extra[200];
++    snprintf(extra, sizeof(extra),
++             "\"state\":%d,\"state_name\":\"%s\",\"word\":\"%s\",\"accepted\":%d,\"why\":\"%s\",\"since_ms\":%ld,\"fed\":%u,\"fetched\":%u",
++             static_cast<int>(state), DeviceStateMachine::GetStateName(state), clean, accepted ? 1 : 0, why, since_ms, fed, fetched);
++    device_events_push("wake_seen", extra);
++}
++
+ void Application::HandleWakeWordDetectedEvent() {
+     if (!protocol_ || maipai_mic_blocked() || maipai_lock_blocks_voice()) {
+-        return;  // a wake word that arrives after the mute is dropped (patch 107), and after the lock (patch LK03)
++        // a wake word that arrives after the mute is dropped (patch 107), and after the lock (patch LK03)
++        wake_seen_push(GetDeviceState(), audio_service_.GetLastWakeWord(), false,
++                       !protocol_ ? "no_protocol" : (maipai_mic_blocked() ? "muted" : "locked"));
++        return;
+     }
+     maipai_mumble_stop();  // patch SF87: the person speaks, the mumble ends
+ #if CONFIG_MAIPAI_TALK_OVER_AEC
+@@ -1102,6 +1127,7 @@ void Application::HandleWakeWordDetectedEvent() {
+     // marked no_barge); a first hit changes nothing the person can see or hear.
+     if (GetDeviceState() == kDeviceStateSpeaking && maipai_barge_wake_hit(true) != 2) {
+         audio_service_.EnableWakeWordDetection(true);  // the detection stopped itself on this hit
++        wake_seen_push(GetDeviceState(), audio_service_.GetLastWakeWord(), false, "barge_first_hit");
+         return;
+     }
+ #endif
+@@ -1112,6 +1138,7 @@ void Application::HandleWakeWordDetectedEvent() {
+     auto state = GetDeviceState();
+     auto wake_word = audio_service_.GetLastWakeWord();
+     ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
++    wake_seen_push(state, wake_word, true, "");
+ 
+     if (state == kDeviceStateIdle) {
+         BeginWakeWordInvoke(wake_word);

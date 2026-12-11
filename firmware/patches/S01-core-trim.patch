@@ -1,0 +1,61 @@
+# Intent: Core trim on the rebuilt base: drop the unused MQTT protocol client and the unused vendor app headers, and apply sdkconfig.core.defaults (log level WARN, IPv6 off) to every build. The vendor apps, 4G boards, BLE and Mooncake loop are already out through 096 to 099, so this is the remainder of the measured S01 trim.
+# Placement: unit (build size and internal RAM on the robot)
+# Upstream: firmware/main/CMakeLists.txt and apps/apps.h of the StackChan tree (MIT)
+diff --git a/firmware/CMakeLists.txt b/firmware/CMakeLists.txt
+index f1c6e4d..9f9c598 100644
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -24,5 +24,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdkconfig.defaults.local")
+     message(STATUS "StackChan: detected sdkconfig.defaults.local, applying overlay")
+ endif()
+ 
++# MaiPai core trim (patch S01): sdkconfig.core.defaults (WARN log level, no IPv6) rides on every build.
++if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/sdkconfig.core.defaults")
++    if(NOT SDKCONFIG_DEFAULTS)
++        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_SOURCE_DIR}/sdkconfig.defaults")
++    endif()
++    if(NOT SDKCONFIG_DEFAULTS MATCHES "sdkconfig.core.defaults")
++        list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_SOURCE_DIR}/sdkconfig.core.defaults")
++    endif()
++endif()
++
+ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+ project(maipai-stackchan)
+diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
+index 3fa019c..10610db 100644
+--- a/firmware/main/CMakeLists.txt
++++ b/firmware/main/CMakeLists.txt
+@@ -65,7 +65,6 @@ set(SOURCES "audio/audio_codec.cc"
+             "display/lvgl_display/jpg/image_to_jpeg.cpp"
+             "protocols/protocol.cc"
+             "protocols/text_glyph_payload.cc"
+-            "protocols/mqtt_protocol.cc"
+             "protocols/websocket_protocol.cc"
+             "mcp_server.cc"
+             "system_info.cc"
+diff --git a/firmware/main/apps/apps.h b/firmware/main/apps/apps.h
+index 77cc9b7..ea61ea7 100644
+--- a/firmware/main/apps/apps.h
++++ b/firmware/main/apps/apps.h
+@@ -6,9 +6,5 @@
+ #pragma once
+ #include "app_launcher/app_launcher.h"
+ #include "app_ai_agent/app_ai_agent.h"
+-#include "app_avatar/app_avatar.h"
+ #include "app_setup/app_setup.h"
+-#include "app_espnow_ctrl/app_espnow_ctrl.h"
+-#include "app_app_center/app_app_center.h"
+-#include "app_ezdata/app_ezdata.h"
+ #include "app_dance/app_dance.h"
+diff --git a/firmware/sdkconfig.core.defaults b/firmware/sdkconfig.core.defaults
+new file mode 100644
+index 0000000..eae111c
+--- /dev/null
++++ b/firmware/sdkconfig.core.defaults
+@@ -0,0 +1,6 @@
++# Measured from pristine base: app binary -47,056 B, DIRAM -132 B.
++CONFIG_LOG_DEFAULT_LEVEL_WARN=y
++# Measured from WARN build: app binary -25,104 B, DIRAM -1,616 B.
++CONFIG_LWIP_IPV6=n
++# Measured with S01 core trim: app binary -239,552 B, DIRAM -25,192 B.
++CONFIG_BT_ENABLED=n

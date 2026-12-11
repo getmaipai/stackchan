@@ -1,0 +1,153 @@
+# Intent: Owner report 2026-12-03: the flip clock's digits were sized and spaced unevenly (a 1 pulled its neighbor aside, a missing hour digit moved the other one) and the cards did not flip when a digit changed. Every digit now has its own slot of one digit width on its card (a 1 is centered in its slot, a lone hour digit is centered on the card), and a card whose digits change closes to its middle line in 120 ms, draws the new digits and opens in 120 ms. A sleeping unit changes at once.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages.cc, firmware/main/hal/maipai_pages_core.h (ours)
+# Check after a flash: set 12-hour time 12:09, 1:10, 9:59, 10:00 with the flip style and watch the minute change: the card flips, every digit sits in the same place at each time.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 763ab7c..e430c64 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -457,6 +457,71 @@ void on_clock_tap(lv_event_t* e)
+     s_flip   = f;
+ }
+ 
++// Patch SF313: the flip clock's cards flip when their digits change. The digits of the card that changes close to the card's middle line in 120 ms (their bars shrink in height toward
++// the line), the new digits are drawn there, and they open again in the next 120 ms. Nothing is drawn into a buffer; the state is a few bytes and a 30 ms timer that exist only
++// for the 240 ms. A sleeping unit and the first paint of a page change at once.
++uint8_t s_cf_mask = 0;        // bit 0: the hour card, bit 1: the minute card
++bool s_cf_swapped = false;    // the middle of the flip has passed: the new digits are drawn
++bool s_cf_apply = false;      // true while the repaint at the middle runs
++uint32_t s_cf_t0 = 0;
++lv_timer_t* s_cf_timer = nullptr;
++void clock_paint();
++
++void cf_end()
++{
++    if (s_cf_timer != nullptr) {
++        lv_timer_delete(s_cf_timer);
++        s_cf_timer = nullptr;
++    }
++    s_cf_mask    = 0;
++    s_cf_swapped = false;
++}
++
++void cf_scale(int permille)
++{
++    if (s_ui == nullptr) return;
++    const mpg_clock_layout_t& l = s_ui->lay;
++    const int mid = l.card_y + l.card_h / 2;
++    for (int d = 0; d < 4; d++) {
++        if ((s_cf_mask & (1 << (d / 2))) == 0 || s_ui->placed_x[d] < 0) continue;
++        const int pw = s_ui->placed_w[d];
++        for (int sgm = 0; sgm < 7; sgm++) {
++            int rx, ry, rw, rh;
++            mf_seg_rect(sgm, s_ui->placed_x[d], l.y0, pw > 0 ? pw : l.digit_w, l.digit_h, l.bar, &rx, &ry, &rw, &rh);
++            int nh = rh * permille / 1000;
++            if (nh < 1) nh = 1;
++            lv_obj_set_y(s_ui->seg[d][sgm], mid + (ry + rh / 2 - mid) * permille / 1000 - nh / 2);
++            lv_obj_set_height(s_ui->seg[d][sgm], nh);
++        }
++    }
++}
++
++void cf_cb(lv_timer_t*)
++{
++    if (!flip_page_ok() || s_ui == nullptr || !s_ui->lay.cards) {  // the page went away (a swipe): nothing of ours is alive
++        cf_end();
++        return;
++    }
++    const uint32_t el = now_ms() - s_cf_t0;
++    if (el < 120) {
++        cf_scale(static_cast<int>(1000 - el * 1000 / 120));
++        return;
++    }
++    if (!s_cf_swapped) {
++        s_cf_swapped = true;
++        s_cf_apply   = true;
++        clock_paint();
++        s_cf_apply = false;
++    }
++    if (el >= 240) {
++        cf_scale(1000);
++        cf_end();
++        clock_paint();  // a digit that changed during the flip
++        return;
++    }
++    cf_scale(static_cast<int>((el - 120) * 1000 / 120));
++}
++
+ // Patch SF308: puts the digit boxes and the colon where mpg_clock_place says for what shows (see there). Only when a box changed; never while the flip moves the boxes (the build inside the flip places them first).
+ void clock_place_digits(const int box_digit[4])
+ {
+@@ -503,8 +568,28 @@ void clock_paint()
+     }
+     int box_digit[4];  // what each box shows, for the room it takes: a dash is a full digit
+     for (int d = 0; d < 4; d++) box_digit[d] = known ? digits[d] : 8;
+-    clock_place_digits(box_digit);
+-    for (int d = 0; d < 4; d++) {
++    uint8_t flip_mask = 0;  // patch SF313: the cards whose digits change now (the flip clock flips them)
++    if (s_ui->lay.cards && !s_cf_apply && s_ui->shown[0] != -1 && !s_host->asleep()) {
++        for (int d = 0; d < 4; d++) {
++            if (s_ui->shown[d] != (known ? digits[d] : 8 + 100)) flip_mask |= static_cast<uint8_t>(1 << (d / 2));
++        }
++    }
++    const bool frozen = s_cf_mask != 0 && !s_cf_apply;   // the cards are mid-flip: the digits are touched only at the middle
++    if (flip_mask != 0 && !frozen) {
++        s_cf_mask    = flip_mask;
++        s_cf_swapped = false;
++        s_cf_t0      = now_ms();
++        s_cf_timer   = lv_timer_create(cf_cb, 30, nullptr);
++        if (s_cf_timer != nullptr) {
++            // the old digits stay on the glass until the middle of the flip
++        } else {
++            s_cf_mask = 0;
++            flip_mask = 0;   // no room for the timer: change at once
++        }
++    }
++    const bool hold = frozen || (flip_mask != 0);
++    if (!hold) clock_place_digits(box_digit);
++    for (int d = 0; d < 4 && !hold; d++) {
+         const int want = known ? digits[d] : 8 + 100;  // no time: show dashes (only the middle bar)
+         if (s_ui->shown[d] == want) {
+             continue;
+@@ -560,6 +645,7 @@ void build_clock(lv_obj_t* root)
+     mpg_clock_layout_t l = mpg_clock_layout_look(s_host->clock_style(), s_host->clock_font());
+     const int ccol = mpg_clock_color_clamp(s_host->clock_color());   // patch SF310: the color of the digits, the colon, the ring and the brackets (the date, the cards and the marks keep the theme's)
+     const lv_color_t c = ccol == 0 ? fg(100) : shade(lv_color_hex(MPG_CLOCK_RGB[ccol]), night_pct());
++    cf_end();   // patch SF313: a page built again starts with no flip under way
+     s_ui->lay = l;
+     for (int d = 0; d < 4; d++) s_ui->placed_x[d] = s_ui->placed_w[d] = -1;  // the first paint places them
+     if (l.ring) {
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+index adb1f76..122dcb8 100644
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -941,16 +941,18 @@ static inline mpg_clock_place_t mpg_clock_place(const mpg_clock_layout_t* l, con
+     for (int d = 0; d < 4; d++) w[d] = mpg_digit_box_w(l, digits[d]);
+     const int hour_w = w[0] + (w[0] > 0 ? l->gap : 0) + w[1];
+     const int min_w  = w[2] + l->gap + w[3];
+-    if (l->cards) {   /* patch SF309: each pair is centered on its own card */
++    if (l->cards) {   /* patch SF313: every digit has its own slot of one digit width on its card, so a 1 or a missing hour digit never moves the other digit; a lone hour digit is centered on the card */
+         p.colon_x = 0;
+-        p.x[0] = l->gcx[0] - hour_w / 2;
+-        p.w[0] = w[0];
+-        p.x[1] = p.x[0] + w[0] + (w[0] > 0 ? l->gap : 0);
+-        p.w[1] = w[1];
+-        p.x[2] = l->gcx[1] - min_w / 2;
+-        p.w[2] = w[2];
+-        p.x[3] = p.x[2] + w[2] + l->gap;
+-        p.w[3] = w[3];
++        const int step = l->digit_w + l->gap;
++        for (int pair = 0; pair < 2; pair++) {
++            const int t = pair * 2, o = t + 1;
++            const int c_t = l->gcx[pair] - step / 2;
++            const int c_o = w[t] > 0 ? l->gcx[pair] + step / 2 : l->gcx[pair];
++            p.w[t] = w[t];
++            p.x[t] = c_t - w[t] / 2;
++            p.w[o] = w[o];
++            p.x[o] = c_o - w[o] / 2;
++        }
+         return p;
+     }
+     const int total  = hour_w + l->colon_w + min_w;

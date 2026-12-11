@@ -1,0 +1,3234 @@
+# Intent: Remove picture faces, face decorations, and installed style asset loading so the kit is the only face path.
+# Placement: unit (face system removal).
+# Upstream: b217 after SF208; retain the kit renderer, built-in face style apply path, asset store, and asset kind numbers.
+# Check after a flash: reset with no recipe shows the kit face; hosts calling self.face.gaze receive the ignored response.
+# Kconfig: CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+
+diff --git a/firmware/sdkconfig.core.defaults b/firmware/sdkconfig.core.defaults
+--- a/firmware/sdkconfig.core.defaults
++++ b/firmware/sdkconfig.core.defaults
+@@ -14,7 +14,6 @@
+ CONFIG_MAIPAI_FACE_CLOCK=y
+ CONFIG_MAIPAI_FACE_THINKING=y
+ CONFIG_MAIPAI_FACE_TIMERS=y
+-CONFIG_MAIPAI_FACE_DECOR=y
+ CONFIG_MAIPAI_REACT=y
+ CONFIG_MAIPAI_FACE_PACKS=y
+ CONFIG_MAIPAI_TZ=y
+@@ -39,8 +38,6 @@
+ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256
+ # Fluid face (patch H02): eased eyes, lids, tilt and mouth, gaze drift, a mouth that follows the voice, a draw loop that no longer holds the screen lock.
+ CONFIG_MAIPAI_FACE_FLUID=y
+-# Picture faces (patch H04): the owner's own pictures as the face; nothing is allocated until a pack is sent.
+-CONFIG_MAIPAI_PICTURE_FACES=y
+ # Fluid face (patch H02): the screen may redraw every 20 ms (the base waited 33 ms, which held it near 25 refreshes a second).
+ CONFIG_LV_DEF_REFR_PERIOD=20
+ # Flash core dump (patch FM02): a panic or watchdog reset leaves registers and stacks in the 64 KB coredump partition (it exists
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -195,16 +195,6 @@
+         Shows the unit's timers and alarms as small chips along the bottom of the face, soonest first, up to
+         four at once, each with its name and a live countdown. Works with the host off. Off here: no chips
+         and no timer view are compiled.
+-
+-config MAIPAI_FACE_DECOR
+-    bool "Face decorators (sweat, shy, dizzy, heart, anger, tears, sparkles, stars, zzz)"
+-    default y
+-    depends on MAIPAI_FACE_CONFIG
+-    help
+-        Small extras drawn on the face for a few seconds by self.face.decorate (and by the word reactions): all
+-        plain rounded rectangles, no image and no font. Nothing exists while none shows (no task, no timer, no
+-        objects); while one shows, one 66 ms LVGL timer and at most nine small objects. Never covers a mute,
+-        vision-off or quiet look or a ringing timer. Off here: no decorator code is compiled.
+ 
+ config MAIPAI_REACT
+     bool "Word reactions (hello, thanks, love, sorry, good night and their pairs in five more languages)"
+@@ -530,16 +520,6 @@
+         30 ms and opens in about 90 ms), the eyes drift a few pixels now and then, and while the unit speaks the mouth
+         follows the loudness of its voice. The update loop no longer holds the screen lock for 100 ms in every pass
+         while the unit is busy. Costs no heap: a few floats per eye. Off: the face moves in steps as the base does.
+-
+-config MAIPAI_PICTURE_FACES
+-    bool "Picture faces: the owner's own pictures as the face (picture, overlay or short sequence)"
+-    default y
+-    help
+-        Tools self.facepic.begin, frame, data, commit, clear and status. The host sends up to 14 pictures of 320 by 240,
+-        compressed (1,000,000 bytes at most); the unit keeps them in PSRAM, decodes one at a time into at most three
+-        150 KB buffers and cross-fades between expressions. Nothing is allocated until a pack is sent. A mute,
+-        vision-off or quiet look, the clock and a ringing timer always show instead of a picture. Needs MAIPAI_FACE_FLUID
+-        for the animated overlay. Off: no tools, no code.
+ 
+ config MAIPAI_FACE_BENCH
+     bool "Bench only: face draw-rate counters, a workload runner and a screen dump over the USB cable"
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -20,13 +20,12 @@
+ #include "maipai_kit.h"
+ 
+ #include <sdkconfig.h>
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_assets.h"
+ #include "maipai_basekit.h"
+ #include "maipai_kit_core.h"
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
+-#include "maipai_picface.h"
+ #include "maipai_remote.h"
+ #include <application.h>
+ #include <esp_heap_caps.h>
+@@ -215,8 +214,6 @@
+         s_error[0] = '\0';
+         return;
+     }
+-    const char* why = "";
+-    maipai_picface_apply_look(nullptr, 0, &why);
+     s_state = kIdle;
+     s_error[0] = '\0';
+     s_saved = false;
+@@ -251,6 +248,12 @@
+ void maipai_kit_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.face.gaze", "The kit face has no gaze yet. Answers {ok:true,ignored:true,reason}.",
++                PropertyList({Property("x", kPropertyTypeInteger, 0, -100, 100), Property("y", kPropertyTypeInteger, 0, -100, 100),
++                              Property("ms", kPropertyTypeInteger, 1500, 100, 10000)}),
++                [](const PropertyList&) -> ReturnValue {
++                    return std::string("{\"ok\":true,\"ignored\":true,\"reason\":\"The kit face has no gaze yet.\"}");
++                });
+     {   // a saved recipe is composed again after a restart, unless the boot-loop safety says no (read here, on the registering task's own stack)
+         Settings st("mp_char", true);
+         const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", "");
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -4,9 +4,8 @@
+  * The face kit consumer, the pure logic (patch SF171): a recipe (one part id per shelf and the 17 colors) and the frames of one assembled face. Plain C99, no
+  * ESP-IDF, no heap, so a host compiler tests it; the device side is maipai_kit.cc. The parts and the renderer are maipai_parts_core.h.
+  *
+- * The first look composes five whole-face frames, one per expression the picture-face show already switches between (maipai_picface_core.h): neutral, happy,
+- * thinking (its "doubt" slot), sleepy and speaking (its "speaking" slot, neutral eyes with the mouth of the happy pose, open). Blink and gaze are not in this
+- * look; they come with the eye layer. The backdrop is drawn here: the face color everywhere, then the shade band over the bottom 34 rows at half strength.
++ * The first look composes five whole-face frames: neutral, happy, thinking, sleepy and speaking (neutral eyes with the happy pose's open mouth). Blink and gaze
++ * are not in this look; they come with the eye layer. The backdrop is drawn here: the face color everywhere, then the shade band over the bottom 34 rows at half strength.
+  */
+ #ifndef MAIPAI_KIT_CORE_H
+ #define MAIPAI_KIT_CORE_H
+@@ -21,8 +20,6 @@
+ #define MK_HEADED_PCT 92
+ #define MK_BAND_Y 206
+ 
+-/* The picture-face slot each frame goes to (the numbers of maipai_picface_core.h PF_SLOT_*, a host test checks they agree). */
+-static const uint8_t MK_FRAME_SLOT[MK_FRAMES] = {0 /* neutral */, 1 /* happy */, 4 /* doubt */, 5 /* sleepy */, 6 /* speaking */};
+ static const char* const MK_FRAME_NAME[MK_FRAMES] = {"neutral", "happy", "thinking", "sleepy", "speaking"};
+ 
+ typedef struct {
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -6,7 +6,6 @@
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_face.h"
+-#include "maipai_style_assets.h"
+ #include "maipai_kit.h"
+ #include "maipai_kitface.h"
+ #include "device_events.h"
+@@ -178,9 +177,7 @@
+     if ((it = cJSON_GetObjectItemCaseSensitive(root, "style")) != nullptr) {
+         *bad = "style";
+         if (!cJSON_IsString(it)) return MF_ERR_STYLE;
+-        if (int e = mf_set_style_name(c, it->valuestring)) {
+-            if (!maipai_style_assets_has(it->valuestring)) return e;   // patch SF119: an installed recipe name is not an error; the base style stays and the recipe is chosen after the save
+-        }
++        if (int e = mf_set_style_name(c, it->valuestring)) return e;
+     }
+     if ((it = cJSON_GetObjectItemCaseSensitive(root, "colour")) != nullptr) {
+         *bad = "colour";
+@@ -259,13 +256,11 @@
+     } else {
+         snprintf(colour, sizeof(colour), "none");
+     }
+-    char installed[96];
+-    maipai_style_assets_installed_json(installed, sizeof(installed));   // patch SF126
+-    char out[720];
++    char out[640];
+     snprintf(out, sizeof(out),
+              "{\"ok\":true,\"style\":\"%s\",\"colour\":\"%s\",\"captions\":%s,\"tod\":%s,\"tod_hours\":[%d,%d,%d,%d],"
+              "\"thinking_tone\":%s,\"lang\":\"%s\",\"clock24\":%s,\"clock_style\":\"%s\",\"clock_idle_s\":%u,"
+-             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,\"recipe\":\"%s\",\"installed\":%s,"
++             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,"
+              "\"features\":[\"config\""
+ #if CONFIG_MAIPAI_FACE_CAPTIONS
+              ",\"captions\""
+@@ -282,20 +277,13 @@
+ #if CONFIG_MAIPAI_FACE_TIMERS
+              ",\"timers\""
+ #endif
+-             ",\"packs\",\"looks\",\"background\",\"tint\""
+-#if CONFIG_MAIPAI_FACE_DECOR
+-             ",\"decor\""
+-#endif
+-             ",\"langs6\""
+-#if CONFIG_MAIPAI_ASSET_STORE
+-             ",\"recipes\""
+-#endif
++             ",\"packs\",\"background\",\"tint\",\"langs6\""
+              "]}",
+              MF_STYLE_NAMES[c.style], colour, c.captions ? "true" : "false", c.tod ? "true" : "false", c.tod_from[0],
+              c.tod_from[1], c.tod_from[2], c.tod_from[3], c.thinking_tone ? "true" : "false",
+              MF_LANG_CODES[c.lang < MF_LANG_COUNT ? c.lang : 0], c.clock24 ? "true" : "false",
+              c.clock_style == 2 ? "date_time" : (c.clock_style == 1 ? "ring" : "digits"), static_cast<unsigned>(c.clock_idle_s), MF_CAPTION_NAMES[c.caption_size < 3 ? c.caption_size : 1], background,
+-             c.emotion_tint ? "true" : "false", maipai_style_assets_active_name(), installed);
++             c.emotion_tint ? "true" : "false");
+     return out;
+ }
+ }  // namespace
+@@ -313,13 +301,6 @@
+ 
+ bool maipai_face_preview_style(const char* name)
+ {
+-    if (maipai_style_assets_preview(name)) {   // patch SF119: an installed recipe of that name, shown for a snapshot, not saved
+-        LvglLockGuard lock;
+-        auto* face = current_face();
+-        if (face == nullptr) return false;
+-        face->setLook(ML_STYLE_RECIPE);
+-        return true;
+-    }
+     mf_config_t probe = maipai_face_config();
+     if (mf_set_style_name(&probe, name) != MF_OK) {
+         return false;
+@@ -780,7 +761,6 @@
+     lv_timer_create(face_tick, 1000, nullptr);
+ #endif
+     ESP_LOGI(TAG, "face: style %s, colour mode %d", MF_STYLE_NAMES[c.style] != nullptr ? MF_STYLE_NAMES[c.style] : "?", c.colour_mode);
+-    maipai_style_assets_refresh();
+ }
+ 
+ void maipai_face_set_recipe_active(bool active)
+@@ -871,27 +851,18 @@
+                     mf_config_t next = maipai_face_config();
+                     const char* bad  = "";
+                     const int err    = update_from_json(&next, root, &bad);
+-                    std::string style_name;   // patch SF119: the style name asked for, to pick an installed recipe of that name
+-                    if (const cJSON* sn = cJSON_GetObjectItemCaseSensitive(root, "style")) {
+-                        if (cJSON_IsString(sn) && sn->valuestring != nullptr) style_name = sn->valuestring;
+-                    }
+                     cJSON_Delete(root);
+                     if (err != MF_OK) {
+                         std::string word = std::string(bad) + ": " + mf_err_word(err);
+                         return reply_error(word.c_str());
+                     }
+                     const mf_config_t prev = maipai_face_config();
+-                    const char* previous_style = MF_STYLE_NAMES[prev.style];
+-                    std::string before = maipai_style_assets_active_name()[0] != '\0' ? maipai_style_assets_active_name() : (previous_style != nullptr ? previous_style : "");
+                     {
+                         std::lock_guard<std::mutex> lock(s_mutex);
+                         s_cfg = next;
+                     }
+                     save(next);
+-                    if (!style_name.empty()) {
+-                        maipai_style_assets_choose(style_name.c_str());
+-                        if (properties["user"].value<bool>() && style_name != before) maipai_kit_style_chosen();
+-                    }
++                    if (properties["user"].value<bool>() && next.style != prev.style) maipai_kit_style_chosen();
+                     {
+                         LvglLockGuard lock;
+                         apply(current_face(), next);
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -7,7 +7,6 @@
+  * sector at a time with a pause between sectors (the animation and the audio go first).
+  */
+ #include "maipai_assets.h"
+-#include "maipai_style_assets.h"
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE
+ #include "maipai_assets_core.h"
+@@ -484,24 +483,6 @@
+                         event("asset_failed", s_mem->kind_name, s_mem->plan.h.name, "");
+                         return fail(r);
+                     }
+-                    if (s_mem->plan.h.kind == 2) {
+-                        const int i = mas_find(&s_mem->dir, 2, s_mem->plan.index);
+-                        uint8_t recipe[ML_RECIPE_BYTES];
+-                        ml_style_t parsed;
+-                        char recipe_name[13];
+-                        const char* recipe_why = nullptr;
+-                        if (i >= 0 && s_mem->dir.e[i].size == ML_RECIPE_BYTES &&
+-                            f_read(nullptr, (MAS_RING + s_mem->dir.e[i].first) * MAS_SECTOR, recipe, sizeof(recipe)) == 0 &&
+-                            ml_recipe_parse(recipe, sizeof(recipe), &parsed, recipe_name, &recipe_why) != 0) {
+-                            maipai_style_assets_refresh();
+-                            { const char* w = recipe_why != nullptr ? recipe_why : "This face recipe is invalid. Make it again with scripts/face-recipe.py."; return fail_text("bad_recipe", w, w); }   // patch SF123: a JSON error the host can show
+-                        }
+-                        if (i >= 0 && s_mem->dir.e[i].size != ML_RECIPE_BYTES) {
+-                            maipai_style_assets_refresh();
+-                            return fail_text("bad_recipe_size", "This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.", "La receta de cara tiene un tamano incorrecto: debe tener 44 bytes. Vuelve a crearla con scripts/face-recipe.py.");
+-                        }
+-                    }
+-                    if (s_mem->plan.h.kind == 2) maipai_style_assets_refresh();
+                     event("asset_done", s_mem->kind_name, s_mem->plan.h.name, "");
+                     return std::string("{\"ok\":true,\"slot\":") + std::to_string(s_mem->plan.index) + "}";
+                 });
+@@ -525,7 +506,6 @@
+                     const int slot_arg = properties["slot"].value<int>();
+                     if (!maipai_assets_big_stack([&]() { r = mas_remove(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); s_scanned = false; })) s_scanned = false;   // patch SF196
+                     s_generation++;
+-                    if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+                 });
+     mcp.AddTool("self.assets.swap", "Make an installed asset the active one of its kind: kind and slot. One directory write, nothing else is written. Answers {ok} or a plain error.",
+@@ -542,7 +522,6 @@
+                     const int slot_arg = properties["slot"].value<int>();
+                     if (!maipai_assets_big_stack([&]() { r = mas_swap(&OPS, nullptr, s_mem->sector, &s_mem->dir, k, slot_arg); s_scanned = false; })) s_scanned = false;   // patch SF196
+                     s_generation++;
+-                    if (r == MAS_OK && k == 2) maipai_style_assets_refresh();
+                     return r == MAS_OK ? std::string("{\"ok\":true}") : fail(r);
+                 });
+ }
+diff --git a/firmware/main/hal/maipai_packs.cc b/firmware/main/hal/maipai_packs.cc
+--- a/firmware/main/hal/maipai_packs.cc
++++ b/firmware/main/hal/maipai_packs.cc
+@@ -16,7 +16,6 @@
+ #include "maipai_filler.h"
+ #include "maipai_lang.h"
+ #include "maipai_phrasepack.h"
+-#include "maipai_picface.h"
+ #include "board/hal_bridge.h"
+ #include <esp_heap_caps.h>
+ #include <esp_timer.h>
+@@ -66,7 +65,7 @@
+ 
+ // Which types have a consumer on this unit: the look, the filler sounds, the screen words (K11) and the offline phrases (K12).
+ // The sound and dance types are in the loader and the cache but have no consumer yet (docs/design/packs-fillers-languages-2026-11-17.md).
+-bool has_user(int type) { return type == TPK_LOOK || type == TPK_FILLER || type == TPK_LANGUAGE || type == TPK_PHRASE; }
++bool has_user(int type) { return type == TPK_FILLER || type == TPK_LANGUAGE || type == TPK_PHRASE; }
+ 
+ std::string err_json(tpk_err_t e)
+ {
+@@ -92,11 +91,7 @@
+ std::string apply(int type, const uint8_t* data, size_t len)
+ {
+     const char* why = "";
+-    if (type == TPK_LOOK) {
+-#if CONFIG_MAIPAI_PICTURE_FACES
+-        if (!maipai_picface_apply_look(data, len, &why)) return why;
+-#endif
+-    } else if (type == TPK_FILLER) {
++    if (type == TPK_FILLER) {
+         if (!maipai_filler_load_pack(data, len, &why)) return why;
+     } else if (type == TPK_LANGUAGE) {
+         if (!maipai_lang_load_pack(data, len, &why)) return why;
+@@ -109,11 +104,7 @@
+ void unapply(int type)
+ {
+     const char* why = "";
+-    if (type == TPK_LOOK) {
+-#if CONFIG_MAIPAI_PICTURE_FACES
+-        maipai_picface_apply_look(nullptr, 0, &why);
+-#endif
+-    } else if (type == TPK_FILLER) {
++    if (type == TPK_FILLER) {
+         maipai_filler_load_pack(nullptr, 0, &why);
+     } else if (type == TPK_LANGUAGE) {
+         maipai_lang_load_pack(nullptr, 0, &why);
+diff --git a/firmware/main/hal/maipai_react.cc b/firmware/main/hal/maipai_react.cc
+--- a/firmware/main/hal/maipai_react.cc
++++ b/firmware/main/hal/maipai_react.cc
+@@ -9,7 +9,6 @@
+ #if CONFIG_MAIPAI_REACT
+ #include "maipai_react.h"
+ #include "maipai_react_core.h"
+-#include "maipai_decor.h"
+ #include "maipai_privacy.h"
+ #include "maipai_sounds.h"
+ #include "board/hal_bridge.h"
+@@ -105,7 +104,6 @@
+         cJSON_AddStringToObject(r, "say", t.e[i].phrase);
+         cJSON_AddStringToObject(r, "face", MR_FACES[t.e[i].face]);
+         cJSON_AddStringToObject(r, "sound", MR_SOUNDS[t.e[i].sound]);
+-        cJSON_AddStringToObject(r, "decor", MD_NAMES[t.e[i].decor]);
+         cJSON_AddStringToObject(r, "dance", MR_DANCES[t.e[i].dance]);
+         cJSON_AddItemToArray(rows, r);
+     }
+@@ -134,12 +132,6 @@
+     if (e.face != 0) {
+         hal_bridge::react_face(MR_FACES[e.face], MR_HOLD_MS);
+     }
+-#if CONFIG_MAIPAI_FACE_DECOR
+-    if (e.decor != 0) {
+-        LvglLockGuard lock;
+-        maipai_decor_show(e.decor, 4);
+-    }
+-#endif
+     if (e.sound != 0) {
+         maipai_sounds_play(MR_SOUNDS[e.sound]);
+     }
+@@ -155,7 +147,7 @@
+         return;
+     }
+     if (maipai_privacy_bits() != 0) {
+-        return;  // a mute, vision-off or quiet look is not decorated or danced over
++        return;  // a mute, vision-off or quiet look suppresses reactions
+     }
+     mr_entry_t hit;
+     {
+@@ -182,8 +174,8 @@
+     auto& mcp = McpServer::GetInstance();
+     mcp.AddTool("self.reaction.get_table",
+                 "The word reactions in force: each row has say (the words), face (none, happy, sad, angry, doubtful, "
+-                "sleepy), sound (none, success, popup, goodbye, charged, needs_you, vibration), decor (a face "
+-                "decorator or none) and dance (none, happy, robot, panic, look_around). builtin is true while no table "
++                "sleepy), sound (none, success, popup, goodbye, charged, needs_you, vibration) and dance (none, happy, "
++                "robot, panic, look_around). builtin is true while no table "
+                 "of your own is saved. Answers {ok,builtin,table}.",
+                 std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+                     std::lock_guard<std::mutex> lock(s_mutex);
+@@ -192,7 +184,7 @@
+                 });
+     mcp.AddTool("self.reaction.set_table",
+                 "Replace the word reactions. table is a JSON list of rows like "
+-                "[{\\\"say\\\":\\\"hello\\\",\\\"face\\\":\\\"happy\\\",\\\"sound\\\":\\\"\\\",\\\"decor\\\":\\\"sparkles\\\","
++                "[{\\\"say\\\":\\\"hello\\\",\\\"face\\\":\\\"happy\\\",\\\"sound\\\":\\\"\\\","
+                 "\\\"dance\\\":\\\"\\\"}]. At most 40 rows; the words are 2 to 23 letters or numbers. Nothing changes unless "
+                 "every row is valid. An empty list turns every reaction off. Answers the new table or {ok:false,error}.",
+                 PropertyList({Property("table", kPropertyTypeString, std::string("[]"))}),
+@@ -214,7 +206,7 @@
+                             return error_json(MR_ERR_PHRASE, i);
+                         }
+                         const int err = mr_add(&next, str_of(row, "say"), str_of(row, "face"), str_of(row, "sound"),
+-                                               str_of(row, "decor"), str_of(row, "dance"));
++                                               str_of(row, "dance"));
+                         if (err != MR_OK) {
+                             cJSON_Delete(root);
+                             return error_json(err, i);
+@@ -243,7 +235,7 @@
+                     return table_json(s_table, true);
+                 });
+     mcp.AddTool("self.reaction.test",
+-                "Say what the table would do for some words, without doing it: answers {ok,match,face,sound,decor,dance} "
++                "Say what the table would do for some words, without doing it: answers {ok,match,face,sound,dance} "
+                 "or {ok,match:false}. Set play true to run the reaction now (it still follows the mute and the sound "
+                 "policy).",
+                 PropertyList({Property("text", kPropertyTypeString, std::string("")),
+@@ -265,9 +257,9 @@
+                     }
+                     char buf[220];
+                     snprintf(buf, sizeof(buf),
+-                             "{\"ok\":true,\"match\":true,\"say\":\"%s\",\"face\":\"%s\",\"sound\":\"%s\",\"decor\":\"%s\","
++                             "{\"ok\":true,\"match\":true,\"say\":\"%s\",\"face\":\"%s\",\"sound\":\"%s\","
+                              "\"dance\":\"%s\"}",
+-                             hit.phrase, MR_FACES[hit.face], MR_SOUNDS[hit.sound], MD_NAMES[hit.decor], MR_DANCES[hit.dance]);
++                             hit.phrase, MR_FACES[hit.face], MR_SOUNDS[hit.sound], MR_DANCES[hit.dance]);
+                     return std::string(buf);
+                 });
+ }
+diff --git a/firmware/main/hal/maipai_react_core.h b/firmware/main/hal/maipai_react_core.h
+--- a/firmware/main/hal/maipai_react_core.h
++++ b/firmware/main/hal/maipai_react_core.h
+@@ -2,9 +2,8 @@
+  * SPDX-License-Identifier: MIT
+  *
+  * Word reactions (patch U02): a data table that maps a few words or phrases, in several languages, to a face, a quiet
+- * sound, a decorator and optionally a dance. The pure logic: folding text for matching, the table, the checks and the
+- * saved record. Header-only plain C99 so a host compiler can test it; the device side is maipai_react.cc.
+- * Needs maipai_decor_core.h (the decorator names are defined there, once).
++ * sound and optionally a dance. The pure logic: folding text for matching, the table, the checks and the saved record.
++ * Header-only plain C99 so a host compiler can test it; the device side is maipai_react.cc.
+  *
+  * Matching folds the text to lower-case ASCII with accents removed and punctuation turned into spaces, then looks for
+  * the phrase as whole words ("sorry" does not match "sorrow"). The longest matching phrase wins, so "thank you" beats
+@@ -16,7 +15,6 @@
+ 
+ #include <stdint.h>
+ #include <string.h>
+-#include "maipai_decor_core.h"
+ 
+ #define MR_MAX 40
+ #define MR_PHRASE 24 /* folded phrase, with its end byte */
+@@ -27,12 +25,11 @@
+ #define MR_ERR_PHRASE -1
+ #define MR_ERR_FACE -2
+ #define MR_ERR_SOUND -3
+-#define MR_ERR_DECOR -4
+-#define MR_ERR_DANCE -5
+-#define MR_ERR_FULL -6
+-#define MR_ERR_DUP -7
+-#define MR_ERR_EMPTY -8
+-#define MR_ERR_BLOB -9
++#define MR_ERR_DANCE -4
++#define MR_ERR_FULL -5
++#define MR_ERR_DUP -6
++#define MR_ERR_EMPTY -7
++#define MR_ERR_BLOB -8
+ 
+ #define MR_FACE_COUNT 6
+ static const char* const MR_FACES[MR_FACE_COUNT] = {"none", "happy", "sad", "angry", "doubtful", "sleepy"};
+@@ -43,7 +40,7 @@
+                                                       "charged", "needs_you", "vibration"};
+ 
+ #define MR_DANCE_COUNT 5
+-static const char* const MR_DANCES[MR_DANCE_COUNT] = {"none", "happy", "robot", "panic", "look_around"};
++static const char* const MR_DANCES[MR_DANCE_COUNT] = {"none", "happy", "robot", "look_around"};
+ 
+ #define MR_HOLD_MS 3500      /* how long a reaction face stays before the face goes back */
+ #define MR_COOLDOWN_MS 20000 /* the same phrase does not react again inside this time */
+@@ -53,7 +50,7 @@
+     char phrase[MR_PHRASE]; /* folded: lower-case ASCII words separated by single spaces */
+     uint8_t face;           /* index into MR_FACES */
+     uint8_t sound;          /* index into MR_SOUNDS */
+-    uint8_t decor;          /* an MD_* kind (0 none) */
++    uint8_t reserved;       /* old decorator byte in saved records */
+     uint8_t dance;          /* index into MR_DANCES */
+ } mr_entry_t;
+ 
+@@ -144,11 +141,10 @@
+         case MR_ERR_PHRASE: return "the words must be 2 to 23 letters or numbers";
+         case MR_ERR_FACE: return "the face must be none, happy, sad, angry, doubtful or sleepy";
+         case MR_ERR_SOUND: return "the sound must be none, success, popup, goodbye, charged, needs_you or vibration";
+-        case MR_ERR_DECOR: return "the decorator must be none, dizzy, heart, anger, tears, sparkles, stars or zzz";
+         case MR_ERR_DANCE: return "the dance must be none, happy, robot, panic or look_around";
+         case MR_ERR_FULL: return "the table holds at most 40 reactions";
+         case MR_ERR_DUP: return "those words are already in the table";
+-        case MR_ERR_EMPTY: return "a reaction needs at least a face, a sound, a decorator or a dance";
++        case MR_ERR_EMPTY: return "a reaction needs at least a face, a sound or a dance";
+         case MR_ERR_BLOB: return "the saved table was damaged";
+         default: return "ok";
+     }
+@@ -157,8 +153,7 @@
+ static inline void mr_clear(mr_table_t* t) { memset(t, 0, sizeof(*t)); }
+ 
+ /* Adds one reaction. The phrase is folded here. Nothing is added on an error. */
+-static inline int mr_add(mr_table_t* t, const char* phrase, const char* face, const char* sound, const char* decor,
+-                         const char* dance)
++static inline int mr_add(mr_table_t* t, const char* phrase, const char* face, const char* sound, const char* dance)
+ {
+     mr_entry_t e;
+     memset(&e, 0, sizeof(e));
+@@ -172,11 +167,9 @@
+     if (f < 0) return MR_ERR_FACE;
+     const int s = mr_index_of(MR_SOUNDS, MR_SOUND_COUNT, sound);
+     if (s < 0) return MR_ERR_SOUND;
+-    const int d = (decor == NULL || decor[0] == '\0') ? 0 : md_from_name(decor);
+-    if (d < 0) return MR_ERR_DECOR;
+     const int a = mr_index_of(MR_DANCES, MR_DANCE_COUNT, dance);
+     if (a < 0) return MR_ERR_DANCE;
+-    if (f == 0 && s == 0 && d == 0 && a == 0) {
++    if (f == 0 && s == 0 && a == 0) {
+         return MR_ERR_EMPTY;
+     }
+     if (t->n >= MR_MAX) {
+@@ -190,7 +183,6 @@
+     memcpy(e.phrase, folded, (size_t)len + 1);
+     e.face = (uint8_t)f;
+     e.sound = (uint8_t)s;
+-    e.decor = (uint8_t)d;
+     e.dance = (uint8_t)a;
+     t->e[t->n++] = e;
+     return MR_OK;
+@@ -227,55 +219,54 @@
+     return best;
+ }
+ 
+-/* Built-in pairs. Rows: phrase, face, sound, decorator, dance. */
++/* Built-in pairs. Rows: phrase, face, sound, dance. */
+ typedef struct {
+     const char* phrase;
+     const char* face;
+     const char* sound;
+-    const char* decor;
+     const char* dance;
+ } mr_default_t;
+ 
+ static const mr_default_t MR_DEFAULTS[] = {
+     /* English */
+-    {"hello", "happy", "", "sparkles", ""},
+-    {"thanks", "happy", "success", "sparkles", ""},
+-    {"thank you", "happy", "success", "sparkles", ""},
+-    {"love", "happy", "", "heart", "happy"},
+-    {"sorry", "sad", "", "", ""},
+-    {"good night", "sleepy", "goodbye", "zzz", ""},
++    {"hello", "happy", "", ""},
++    {"thanks", "happy", "success", ""},
++    {"thank you", "happy", "success", ""},
++    {"love", "happy", "", "happy"},
++    {"sorry", "sad", "", ""},
++    {"good night", "sleepy", "goodbye", ""},
+     /* Spanish */
+-    {"hola", "happy", "", "sparkles", ""},
+-    {"gracias", "happy", "success", "sparkles", ""},
+-    {"te quiero", "happy", "", "heart", "happy"},
+-    {"lo siento", "sad", "", "", ""},
+-    {"buenas noches", "sleepy", "goodbye", "zzz", ""},
++    {"hola", "happy", "", ""},
++    {"gracias", "happy", "success", ""},
++    {"te quiero", "happy", "", "happy"},
++    {"lo siento", "sad", "", ""},
++    {"buenas noches", "sleepy", "goodbye", ""},
+     /* French */
+-    {"bonjour", "happy", "", "sparkles", ""},
+-    {"merci", "happy", "success", "sparkles", ""},
+-    {"je taime", "happy", "", "heart", "happy"},
+-    {"je t aime", "happy", "", "heart", "happy"},
+-    {"desole", "sad", "", "", ""},
+-    {"bonne nuit", "sleepy", "goodbye", "zzz", ""},
++    {"bonjour", "happy", "", ""},
++    {"merci", "happy", "success", ""},
++    {"je taime", "happy", "", "happy"},
++    {"je t aime", "happy", "", "happy"},
++    {"desole", "sad", "", ""},
++    {"bonne nuit", "sleepy", "goodbye", ""},
+     /* German */
+-    {"hallo", "happy", "", "sparkles", ""},
+-    {"danke", "happy", "success", "sparkles", ""},
+-    {"ich liebe dich", "happy", "", "heart", "happy"},
+-    {"tut mir leid", "sad", "", "", ""},
+-    {"gute nacht", "sleepy", "goodbye", "zzz", ""},
++    {"hallo", "happy", "", ""},
++    {"danke", "happy", "success", ""},
++    {"ich liebe dich", "happy", "", "happy"},
++    {"tut mir leid", "sad", "", ""},
++    {"gute nacht", "sleepy", "goodbye", ""},
+     /* Portuguese */
+-    {"ola", "happy", "", "sparkles", ""},
+-    {"obrigado", "happy", "success", "sparkles", ""},
+-    {"obrigada", "happy", "success", "sparkles", ""},
+-    {"te amo", "happy", "", "heart", "happy"},
+-    {"desculpa", "sad", "", "", ""},
+-    {"boa noite", "sleepy", "goodbye", "zzz", ""},
++    {"ola", "happy", "", ""},
++    {"obrigado", "happy", "success", ""},
++    {"obrigada", "happy", "success", ""},
++    {"te amo", "happy", "", "happy"},
++    {"desculpa", "sad", "", ""},
++    {"boa noite", "sleepy", "goodbye", ""},
+     /* Italian */
+-    {"ciao", "happy", "", "sparkles", ""},
+-    {"grazie", "happy", "success", "sparkles", ""},
+-    {"ti voglio bene", "happy", "", "heart", "happy"},
+-    {"scusa", "sad", "", "", ""},
+-    {"buonanotte", "sleepy", "goodbye", "zzz", ""},
++    {"ciao", "happy", "", ""},
++    {"grazie", "happy", "success", ""},
++    {"ti voglio bene", "happy", "", "happy"},
++    {"scusa", "sad", "", ""},
++    {"buonanotte", "sleepy", "goodbye", ""},
+ };
+ #define MR_DEFAULT_COUNT ((int)(sizeof(MR_DEFAULTS) / sizeof(MR_DEFAULTS[0])))
+ 
+@@ -283,8 +274,7 @@
+ {
+     mr_clear(t);
+     for (int i = 0; i < MR_DEFAULT_COUNT && i < MR_MAX; i++) {
+-        (void)mr_add(t, MR_DEFAULTS[i].phrase, MR_DEFAULTS[i].face, MR_DEFAULTS[i].sound, MR_DEFAULTS[i].decor,
+-                     MR_DEFAULTS[i].dance);
++        (void)mr_add(t, MR_DEFAULTS[i].phrase, MR_DEFAULTS[i].face, MR_DEFAULTS[i].sound, MR_DEFAULTS[i].dance);
+     }
+ }
+ 
+@@ -315,7 +305,7 @@
+         memcpy(out + o, t->e[i].phrase, MR_PHRASE);
+         out[o + MR_PHRASE] = t->e[i].face;
+         out[o + MR_PHRASE + 1] = t->e[i].sound;
+-        out[o + MR_PHRASE + 2] = t->e[i].decor;
++        out[o + MR_PHRASE + 2] = 0;
+         out[o + MR_PHRASE + 3] = t->e[i].dance;
+         o += MR_ROW_BYTES;
+     }
+@@ -340,11 +330,9 @@
+         memcpy(e->phrase, in + o, MR_PHRASE);
+         e->face = in[o + MR_PHRASE];
+         e->sound = in[o + MR_PHRASE + 1];
+-        e->decor = in[o + MR_PHRASE + 2];
+         e->dance = in[o + MR_PHRASE + 3];
+         o += MR_ROW_BYTES;
+-        if (e->phrase[MR_PHRASE - 1] != '\0' || e->face >= MR_FACE_COUNT || e->sound >= MR_SOUND_COUNT ||
+-            e->decor >= MD_COUNT || e->dance >= MR_DANCE_COUNT) {
++        if (e->phrase[MR_PHRASE - 1] != '\0' || e->face >= MR_FACE_COUNT || e->sound >= MR_SOUND_COUNT || e->dance >= MR_DANCE_COUNT) {
+             mr_clear(t);
+             return MR_ERR_BLOB;
+         }
+diff --git a/firmware/main/hal/maipai_dance_session.cc b/firmware/main/hal/maipai_dance_session.cc
+--- a/firmware/main/hal/maipai_dance_session.cc
++++ b/firmware/main/hal/maipai_dance_session.cc
+@@ -8,8 +8,6 @@
+ 
+ #if CONFIG_MAIPAI_MUSIC_DANCE
+ #include "maipai_dance_ladder_core.h"
+-#include "maipai_decor.h"
+-#include "maipai_decor_core.h"
+ #include "maipai_fx.h"
+ #include "maipai_motion_limit.h"
+ #include "board/hal_bridge.h"
+@@ -53,12 +51,6 @@
+     mdl_show_t sh;
+     mdl_show_for_step(previous, stage, &sh);
+     if (!refresh_only && sh.clear_overlays) maipai_fx_overlay_clear();
+-    if (sh.notes > 0) {
+-        maipai_decor_show_n(MD_NOTES, 30, sh.notes);
+-        s.notes_ms = now;
+-    } else if (!refresh_only && previous >= 2) {
+-        maipai_decor_show(MD_NONE, 1);
+-    }
+     if (sh.disco > 0) {
+         maipai_fx_dance_overlay("disco", sh.disco >= 2 ? 3 : 2, 30);
+         s.overlay_ms = now;
+@@ -81,7 +73,6 @@
+ {
+     // LVGL lock held, s_mu not held
+     maipai_fx_overlay_clear();
+-    maipai_decor_show(MD_NONE, 1);
+ }
+ 
+ void step_on_main()
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -17,7 +17,6 @@
+ #include "maipai_games.h"
+ #include "maipai_grid.h"
+ #include "maipai_packs.h"
+-#include "maipai_picface.h"
+ #include "maipai_privacy.h"
+ #include "maipai_screen.h"
+ #include "maipai_sounds.h"
+@@ -373,18 +372,17 @@
+         return s_view.n > 0 ? &s_view : nullptr;
+     }
+ 
+-    int frame_count() override { return maipai_picface_frame_total(); }
++    int frame_count() override { return 0; }
+     uint8_t* frame_alloc() override
+     {
+         return static_cast<uint8_t*>(heap_caps_malloc(320 * 240 * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+     }
+     void frame_free(uint8_t* p) override
+     {
+-        maipai_picface_frame_cancel();
+         heap_caps_free(p);
+     }
+-    bool frame_request(int i, uint8_t* dst) override { return maipai_picface_frame_request(i, dst); }
+-    int frame_poll() override { return maipai_picface_frame_poll(); }
++    bool frame_request(int, uint8_t*) override { return false; }
++    int frame_poll() override { return -1; }
+ 
+     int volume() override
+     {
+@@ -470,7 +468,7 @@
+     // the bot's own settings screen (patch UI05)
+     int face_style() override { return maipai_face_config().style; }
+     void set_face_style(int style) override { maipai_face_set_style(style); }  // the LVGL lock is held; the flash write is deferred inside
+-    bool pictures_held() override { return maipai_picface_frame_total() > 0; }
++    bool pictures_held() override { return false; }
+     bool status_icons() override { return maipai_pref(MP_STATUS_ICONS) != 0; }
+     void set_status_icons(bool on) override
+     {
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -15,7 +15,6 @@
+ #include "maipai_mood.h"
+ #include "maipai_face.h"
+ #include "maipai_fx.h"
+-#include "maipai_decor.h"
+ #include "maipai_react.h"
+ #include "maipai_tz.h"
+ #include "maipai_timesrc.h"  // patch SF135
+@@ -35,7 +34,6 @@
+ #include "maipai_pages_unit.h"
+ #include "maipai_lock.h"
+ #include "maipai_facebench.h"
+-#include "maipai_picface.h"
+ #include "maipai_kit.h"
+ #include "maipai_capture.h"
+ #include "maipai_screen.h"
+@@ -745,9 +743,6 @@
+     // self.prefs.get and set, self.overlay.status, set and clear (patches TA01 and TA03).
+     maipai_fx_register_tools();
+ 
+-    // self.face.decorate and self.face.decor_list (patch U01).
+-    maipai_decor_register_tools();
+-
+     // self.listen.test (patch TB01), self.filler.status and play (TB03), self.pack.* and the flash cache (TB02), and
+     // self.remote.* (TB05). Registered together here.
+     maipai_listen_register_tools();
+@@ -835,10 +830,6 @@
+ 
+     // self.face.bench_fps, bench_run and snapshot (patch H01, bench builds only).
+     maipai_facebench_register_tools();
+-
+-    // self.facepic.begin, frame, data, commit, clear and status (patch H04). Nothing is held until a pack is sent.
+-    maipai_picface_register_tools();
+-    log_mcp_heap("picface tools");
+ 
+     // self.character.set, status and clear (patch SF171): the assembled face from the installed face kit.
+     maipai_kit_register_tools();
+diff --git a/firmware/main/hal/maipai_basekit.cc b/firmware/main/hal/maipai_basekit.cc
+--- a/firmware/main/hal/maipai_basekit.cc
++++ b/firmware/main/hal/maipai_basekit.cc
+@@ -11,7 +11,7 @@
+ #include "maipai_basekit.h"
+ 
+ #include <sdkconfig.h>
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_assets.h"
+ #include "maipai_basekit_core.h"
+ #include "maipai_basekit_data.h"
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -4,7 +4,7 @@
+  * The kit face on the unit: twelve compressed frames in PSRAM and two raw display buffers.
+  */
+ #include <sdkconfig.h>
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
+ #include "maipai_faceprov_core.h"
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -5,7 +5,7 @@
+ #include <cstddef>
+ #include <atomic>
+ 
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+ void maipai_kitface_attach();
+ void maipai_kitface_boot();
+ bool maipai_kitface_install_const(int id, const uint8_t* rle, size_t len);
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -230,7 +230,7 @@
+ 
+     ESP_LOGI(TAG, "Initialize LVGL library");
+     lv_init();
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+     maipai_kitface_boot();  // SF208: select and stage the kit first frames before any avatar face parts can be created
+ #endif
+ 
+@@ -391,7 +391,7 @@
+     ESP_LOGI(TAG, "Creating Stack-chan Avatar...");
+ 
+     auto avatar = std::make_unique<DefaultAvatar>();
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+     avatar->init(lv_screen_active(), &lv_font_montserrat_16, true);  // SF208: build the modifier shell without stock face parts
+ #else
+     avatar->init(lv_screen_active());
+diff --git a/firmware/main/hal/maipai_picface.cc b/firmware/main/hal/maipai_picface.cc
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_picface.cc
++++ /dev/null
+@@ -1,1142 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Picture faces, device side (patch H04). The owner's own pictures, one per expression, replace the drawn face; the host
+- * resizes them to 320 by 240 and sends them over the paired link as compressed pieces. This file keeps the pack, decodes
+- * one frame at a time, cross-fades and draws the overlay. Logic and limits: maipai_picface_core.h.
+- *
+- * Memory (all PSRAM, none while no pack is held): the pack as sent (zlib, at most 1,000,000 bytes in all), at most three
+- * decoded 153,600 byte frames, one 20 KB decode stack. Internal RAM: about a dozen LVGL objects and two small records,
+- * measured in docs/design/picture-faces-2026-11-16.md. The pack is not kept across a restart: the host sends it again
+- * when the unit reconnects.
+- *
+- * Threads: the tools run on the MCP task, the screen work on the LVGL task (under the LVGL lock), the decode on its own
+- * low-priority task. A mutex guards the pack and the frames; the screen task never waits on it (a busy mutex skips a
+- * tick). Lock order: LVGL lock first, then the mutex.
+- */
+-#include <sdkconfig.h>
+-
+-#if CONFIG_MAIPAI_PICTURE_FACES
+-#include "maipai_picface.h"
+-#include "maipai_picface_core.h"
+-#include "maipai_face.h"
+-#include "maipai_facefx.h"
+-#include "maipai_privacy.h"
+-#include "maipai_timers.h"
+-#include "hal.h"
+-#include <mcp_server.h>
+-#include <cJSON.h>
+-#include <esp_heap_caps.h>
+-#include <esp_log.h>
+-#include <esp_timer.h>
+-#include <freertos/FreeRTOS.h>
+-#include <freertos/idf_additions.h>
+-#include <freertos/semphr.h>
+-#include <freertos/task.h>
+-#include <lvgl.h>
+-#include <src/misc/cache/instance/lv_image_cache.h>
+-#include <mbedtls/base64.h>
+-#include <new>
+-#include <miniz.h>
+-#include "maipai_pack_core.h"
+-#include "maipai_inflate.h"
+-#include <stackchan/stackchan.h>
+-#include <stackchan/avatar/skins/default/default.h>
+-#include <atomic>
+-#include <cstdio>
+-#include <cstdlib>
+-#include <cstring>
+-#include <string>
+-
+-using stackchan::avatar::DefaultAvatar;
+-using stackchan::avatar::DefaultEyes;
+-using stackchan::avatar::DefaultMouth;
+-
+-static const char* TAG = "MAIPAI-PICFACE";
+-
+-namespace {
+-
+-struct Frame {
+-    uint8_t* data    = nullptr;  // PSRAM: the frame as sent
+-    uint32_t comp    = 0;
+-    uint32_t got     = 0;
+-    uint32_t crc_want = 0;
+-    uint32_t crc_run = 0;
+-    uint8_t flags    = PF_FLAG_ZLIB;
+-    bool done        = false;
+-};
+-
+-struct Pack {
+-    pf_plan_t plan;
+-    pf_overlay_t ov;
+-    Frame fr[PF_SLOTS][PF_MAX_FRAMES_PER_SLOT];
+-};
+-
+-Pack* s_pack          = nullptr;  // PSRAM; null while no pack is held
+-SemaphoreHandle_t s_mu = nullptr;
+-
+-struct Ui {
+-    lv_obj_t* root    = nullptr;
+-    lv_obj_t* img[2]  = {};     // [0] shown, [1] fading in on top
+-    lv_obj_t* eye[2]  = {};     // overlay mode
+-    lv_obj_t* mouth   = nullptr;
+-    lv_timer_t* timer = nullptr;
+-    bool hidden       = false;  // a privacy look, the clock or a ringing timer is showing: the drawn face is back
+-    int shown_key     = -1;
+-    int shown_pos     = -1;
+-    int fade_key      = -1;
+-    int fade_pos      = -1;
+-    uint32_t fade_t0  = 0;
+-    uint32_t seq_t0   = 0;
+-    int pending_pos   = -1;     // a decode in flight
+-    int pending_key   = -1;
+-    int force_key_slot = -1;    // bench: show this slot for a while
+-    uint32_t force_until = 0;
+-} s_ui;
+-
+-uint8_t* s_buf[PF_CACHE_SLOTS]       = {};
+-lv_image_dsc_t s_dsc[PF_CACHE_SLOTS] = {};
+-pf_cache_t s_cache;
+-
+-TaskHandle_t s_worker = nullptr;
+-std::atomic<int> s_req_key{-1};
+-std::atomic<int> s_req_pos{-1};
+-std::atomic<uint32_t> s_req_gen{0};  // the pack generation a decode request was made for
+-std::atomic<uint32_t> s_gen{0};      // bumped whenever the screen side is torn down: older requests are dropped
+-std::atomic<int> s_done_key{-1};
+-std::atomic<int> s_done_pos{-1};
+-std::atomic<bool> s_done_ok{false};
+-std::atomic<uint32_t> s_last_decode_ms{0};
+-std::atomic<uint32_t> s_max_decode_ms{0};
+-std::atomic<bool> s_showing{false};
+-std::atomic<bool> s_bench_ignore_privacy{false};  // bench builds only: look at the pictures on a muted unit
+-SemaphoreHandle_t s_probe_sem = nullptr;
+-std::atomic<bool> s_probe_ok{false};
+-std::atomic<uint8_t*> s_probe_buf{nullptr};  // written by the commit task and the worker
+-std::atomic<uint8_t> s_probe_state{0};  // patch SF02: 0 the worker is probing, 1 it finished, 2 the caller gave up and left the buffer to it
+-
+-uint32_t now_ms()
+-{
+-    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+-}
+-
+-std::string error_json(pf_err_t e)
+-{
+-    return std::string("{\"ok\":false,\"code\":\"") + PF_ERR_CODES[e] + "\",\"error\":\"" + pf_say(e, false) +
+-           "\",\"error_es\":\"" + pf_say(e, true) + "\"}";
+-}
+-
+-DefaultAvatar* face_now()
+-{
+-    auto& chan = GetStackChan();
+-    return chan.hasAvatar() ? dynamic_cast<DefaultAvatar*>(&chan.avatar()) : nullptr;
+-}
+-
+-void free_frame(Frame& f)
+-{
+-    if (f.data != nullptr) {
+-        heap_caps_free(f.data);
+-    }
+-    f = Frame();
+-}
+-
+-void free_pack_locked()
+-{
+-    if (s_pack != nullptr) {
+-        for (int s = 0; s < PF_SLOTS; s++) {
+-            for (int i = 0; i < PF_MAX_FRAMES_PER_SLOT; i++) {
+-                free_frame(s_pack->fr[s][i]);
+-            }
+-        }
+-        heap_caps_free(s_pack);
+-        s_pack = nullptr;
+-    }
+-}
+-
+-// The avatar's own eyes and mouth are hidden while the picture shows and back when it does not.
+-void set_avatar_parts(bool visible)
+-{
+-    auto* face = face_now();
+-    if (face == nullptr) {
+-        return;
+-    }
+-    face->setPartsSuppressed(!visible);
+-}
+-
+-void teardown_ui()  // LVGL lock held
+-{
+-    if (s_ui.timer != nullptr) {
+-        lv_timer_delete(s_ui.timer);
+-    }
+-    if (s_ui.root != nullptr) {
+-        lv_obj_delete(s_ui.root);
+-    }
+-    for (int i = 0; i < PF_CACHE_SLOTS; i++) {
+-        if (s_buf[i] != nullptr) {
+-            lv_image_cache_drop(&s_dsc[i]);
+-            heap_caps_free(s_buf[i]);
+-            s_buf[i] = nullptr;
+-        }
+-    }
+-    const bool had = s_ui.root != nullptr;
+-    s_gen.fetch_add(1);
+-    s_ui           = Ui();
+-    s_showing.store(false);
+-    s_req_key.store(-1);
+-    s_done_key.store(-1);
+-    if (had) {
+-        set_avatar_parts(true);
+-    }
+-}
+-
+-bool decode_frame(const Frame& f, uint8_t* out)
+-{
+-    if (f.flags == PF_FLAG_RAW) {
+-        if (f.comp != PF_FRAME_BYTES) {
+-            return false;
+-        }
+-        memcpy(out, f.data, PF_FRAME_BYTES);
+-        return true;
+-    }
+-    return maipai_inflate_zlib(f.data, f.comp, out, PF_FRAME_BYTES) == static_cast<long>(PF_FRAME_BYTES);  // state in PSRAM (patch FI07)
+-}
+-
+-void worker_task(void*)
+-{
+-    for (;;) {
+-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+-        const int key = s_req_key.load();
+-        const int pos      = s_req_pos.load();
+-        const uint32_t gen = s_req_gen.load();
+-        if (key == -2) {
+-            // Commit proves every frame opens before it is promised (the decoder needs more stack than the tool task has).
+-            uint8_t* const probe = s_probe_buf.load();
+-            bool all = probe != nullptr;
+-            xSemaphoreTake(s_mu, portMAX_DELAY);
+-            for (int s = 0; s < PF_SLOTS && all && s_pack != nullptr; s++) {
+-                for (int i = 0; i < s_pack->plan.frames[s] && all; i++) {
+-                    all = decode_frame(s_pack->fr[s][i], probe);
+-                }
+-            }
+-            xSemaphoreGive(s_mu);
+-            s_probe_ok.store(all);
+-            uint8_t expected = 0;
+-            if (s_probe_state.compare_exchange_strong(expected, 1)) {
+-                xSemaphoreGive(s_probe_sem);
+-            } else {  // the caller timed out and left the buffer to this task: free it here
+-                heap_caps_free(probe);
+-                s_probe_buf.store(nullptr);
+-            }
+-            continue;
+-        }
+-        if (key < 0 || pos < 0 || pos >= PF_CACHE_SLOTS) {
+-            continue;
+-        }
+-        bool ok = false;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        const uint32_t t0 = now_ms();  // the decode itself, not the wait for an upload that holds the mutex
+-        if (gen == s_gen.load() && s_pack != nullptr && s_buf[pos] != nullptr) {
+-            const int slot = key / 16, idx = key % 16;
+-            const Frame& f = s_pack->fr[slot][idx];
+-            if (f.done && f.data != nullptr) {
+-                ok = decode_frame(f, s_buf[pos]);
+-            }
+-        }
+-        const uint32_t took = now_ms() - t0;
+-        xSemaphoreGive(s_mu);
+-        s_last_decode_ms.store(took);
+-        if (took > s_max_decode_ms.load()) {
+-            s_max_decode_ms.store(took);
+-        }
+-        s_done_ok.store(ok);
+-        s_done_pos.store(pos);
+-        s_done_key.store(key);  // last: the screen task reads key first
+-    }
+-}
+-
+-void set_image(int layer, int pos)  // LVGL lock held
+-{
+-    lv_image_cache_drop(&s_dsc[pos]);
+-    lv_image_set_src(s_ui.img[layer], &s_dsc[pos]);
+-}
+-
+-int pinned_mask()
+-{
+-    unsigned m = 0;
+-    if (s_ui.shown_pos >= 0) {
+-        m |= 1u << s_ui.shown_pos;
+-    }
+-    if (s_ui.fade_pos >= 0) {
+-        m |= 1u << s_ui.fade_pos;
+-    }
+-    if (s_ui.pending_pos >= 0) {
+-        m |= 1u << s_ui.pending_pos;
+-    }
+-    return static_cast<int>(m);
+-}
+-
+-lv_obj_t* make_shape(lv_obj_t* parent, lv_color_t colour)
+-{
+-    lv_obj_t* o = lv_obj_create(parent);
+-    lv_obj_remove_style_all(o);
+-    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+-    lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+-    lv_obj_set_style_bg_color(o, colour, 0);
+-    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+-    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
+-    return o;
+-}
+-
+-void place_centred(lv_obj_t* o, int cx, int cy, int w, int h)
+-{
+-    lv_obj_set_size(o, w, h);
+-    lv_obj_set_pos(o, cx - w / 2, cy - h / 2);
+-}
+-
+-unsigned have_mask_locked()
+-{
+-    unsigned m = 0;
+-    if (s_pack != nullptr) {
+-        for (int s = 0; s < PF_SLOTS; s++) {
+-            if (s_pack->plan.frames[s] > 0) {
+-                m |= 1u << s;
+-            }
+-        }
+-    }
+-    return m;
+-}
+-
+-void tick(lv_timer_t*)  // LVGL task, lock held
+-{
+-    if (s_ui.root == nullptr) {
+-        return;
+-    }
+-    auto* face = face_now();
+-    if (face == nullptr) {
+-        return;
+-    }
+-    // A mute, vision-off or quiet look, the clock and a ringing timer are never covered by a picture.
+-    bool priv = maipai_privacy_bits() != 0;
+-#if CONFIG_MAIPAI_FACE_BENCH
+-    priv = priv && !s_bench_ignore_privacy.load();
+-#endif
+-    const bool hide = priv || maipai_timers_ringing() || maipai_face_clock_visible();
+-    if (hide != s_ui.hidden) {
+-        s_ui.hidden = hide;
+-        if (hide) {
+-            lv_obj_add_flag(s_ui.root, LV_OBJ_FLAG_HIDDEN);
+-            set_avatar_parts(true);
+-        } else {
+-            lv_obj_remove_flag(s_ui.root, LV_OBJ_FLAG_HIDDEN);
+-            set_avatar_parts(false);
+-        }
+-        s_showing.store(!hide && s_ui.shown_key >= 0);
+-    }
+-    if (hide) {
+-        return;
+-    }
+-    if (xSemaphoreTake(s_mu, 0) != pdTRUE) {
+-        return;  // the unit is receiving or decoding a frame: draw next tick
+-    }
+-    if (s_pack == nullptr) {
+-        xSemaphoreGive(s_mu);
+-        return;
+-    }
+-    const uint32_t now = now_ms();
+-    const pf_plan_t& plan = s_pack->plan;
+-    const pf_overlay_t ov = s_pack->ov;
+-    const int mode        = plan.mode;
+-
+-    // A finished decode.
+-    if (s_ui.pending_key >= 0 && s_done_key.load() == s_ui.pending_key) {
+-        const int pos = s_done_pos.load();
+-        if (s_done_ok.load()) {
+-            pf_cache_put(&s_cache, pos, s_ui.pending_key);
+-        } else {
+-            ESP_LOGW(TAG, "a picture frame did not decode (key %d)", s_ui.pending_key);
+-        }
+-        s_ui.pending_key = -1;
+-        s_ui.pending_pos = -1;
+-        s_done_key.store(-1);
+-    }
+-
+-    // Which frame is wanted.
+-    int emotion       = (int)face->getEmotion();
+-    int level         = 0;
+-    const bool speaking = maipai_speech_level(&level);
+-    const unsigned have = have_mask_locked();
+-    int slot            = pf_pick_slot(emotion, speaking, have);
+-    if (s_ui.force_key_slot >= 0 && now < s_ui.force_until && (have & (1u << s_ui.force_key_slot))) {
+-        slot = s_ui.force_key_slot;
+-    }
+-    const int idx      = mode == PF_MODE_SEQUENCE ? pf_seq_index(now - s_ui.seq_t0, plan.fps, plan.frames[slot]) : 0;
+-    const int want_key = pf_key(slot, idx);
+-
+-    // A fade in progress.
+-    if (s_ui.fade_pos >= 0) {
+-        const uint32_t el = now - s_ui.fade_t0;
+-        const int opa     = pf_fade_opa(el);
+-        lv_obj_set_style_image_opa(s_ui.img[1], static_cast<lv_opa_t>(opa), 0);
+-        if (el >= PF_FADE_MS) {
+-            s_ui.shown_pos = s_ui.fade_pos;
+-            s_ui.shown_key = s_ui.fade_key;
+-            set_image(0, s_ui.shown_pos);
+-            lv_obj_add_flag(s_ui.img[1], LV_OBJ_FLAG_HIDDEN);
+-            s_ui.fade_pos = -1;
+-            s_ui.fade_key = -1;
+-        }
+-    }
+-
+-    // Start a change.
+-    if (s_ui.fade_pos < 0 && want_key != s_ui.shown_key) {
+-        int pos = pf_cache_find(&s_cache, want_key);
+-        if (pos >= 0) {
+-            const bool same_slot_frame = s_ui.shown_key >= 0 && s_ui.shown_key / 16 == slot;
+-            if (s_ui.shown_key < 0 || same_slot_frame) {
+-                // First picture, or the next frame of the same expression: no fade.
+-                s_ui.shown_pos = pos;
+-                s_ui.shown_key = want_key;
+-                set_image(0, pos);
+-                lv_obj_remove_flag(s_ui.img[0], LV_OBJ_FLAG_HIDDEN);
+-                s_showing.store(true);
+-            } else {
+-                s_ui.fade_pos = pos;
+-                s_ui.fade_key = want_key;
+-                s_ui.fade_t0  = now;
+-                set_image(1, pos);
+-                lv_obj_set_style_image_opa(s_ui.img[1], LV_OPA_TRANSP, 0);
+-                lv_obj_remove_flag(s_ui.img[1], LV_OBJ_FLAG_HIDDEN);
+-            }
+-        } else if (s_ui.pending_key < 0) {
+-            const int victim = pf_cache_victim(&s_cache, static_cast<unsigned>(pinned_mask()));
+-            if (victim >= 0) {
+-                if (s_buf[victim] == nullptr) {
+-                    s_buf[victim] = static_cast<uint8_t*>(heap_caps_malloc(PF_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-                    if (s_buf[victim] != nullptr) {
+-                        memset(&s_dsc[victim], 0, sizeof(s_dsc[victim]));
+-                        s_dsc[victim].header.magic  = LV_IMAGE_HEADER_MAGIC;
+-                        s_dsc[victim].header.cf     = LV_COLOR_FORMAT_RGB565;
+-                        s_dsc[victim].header.w      = PF_W;
+-                        s_dsc[victim].header.h      = PF_H;
+-                        s_dsc[victim].header.stride = PF_W * 2;
+-                        s_dsc[victim].data_size     = PF_FRAME_BYTES;
+-                        s_dsc[victim].data          = s_buf[victim];
+-                    }
+-                }
+-                if (s_buf[victim] != nullptr) {
+-                    s_cache.key[victim] = -1;
+-                    s_ui.pending_key    = want_key;
+-                    s_ui.pending_pos    = victim;
+-                    s_done_key.store(-1);
+-                    s_req_pos.store(victim);
+-                    s_req_gen.store(s_gen.load());
+-                    s_req_key.store(want_key);
+-                    xTaskNotifyGive(s_worker);
+-                } else {
+-                    ESP_LOGW(TAG, "no PSRAM for a decoded frame");
+-                }
+-            }
+-        }
+-    }
+-
+-    // The overlay: the eyes and mouth the face is already animating, drawn over the picture.
+-    if (mode == PF_MODE_OVERLAY && s_ui.eye[0] != nullptr && s_ui.shown_key >= 0) {
+-        auto* le = dynamic_cast<DefaultEyes*>(&face->leftEye());
+-        auto* re = dynamic_cast<DefaultEyes*>(&face->rightEye());
+-        auto* mo = dynamic_cast<DefaultMouth*>(&face->mouth());
+-        if (le != nullptr && re != nullptr && mo != nullptr) {
+-            const int lid  = static_cast<int>(le->shownLid() + 0.5f);
+-            const int gx   = le->shownPos().x * 8 / 100 + le->shownDriftX();
+-            const int gy   = le->shownPos().y * 8 / 100 + le->shownDriftY();
+-            const int eh   = pf_eye_height(ov.eye_h, lid);
+-            place_centred(s_ui.eye[0], ov.lx + gx, ov.ly + gy, ov.eye_w, eh);
+-            place_centred(s_ui.eye[1], ov.rx + gx, ov.ry + gy, ov.eye_w, eh);
+-            const int mw = static_cast<int>(mo->shownWeight() + 0.5f);
+-            place_centred(s_ui.mouth, ov.mx, ov.my, pf_mouth_width(ov.mouth_w, mw), pf_mouth_height(ov.mouth_h, mw));
+-        }
+-    }
+-    xSemaphoreGive(s_mu);
+-}
+-
+-// The decode task: created the first time a pack is committed, then kept (a task made with a PSRAM stack cannot end
+-// itself); idle it waits for a notification and holds only its stack and control block.
+-pf_err_t ensure_worker()
+-{
+-    if (s_worker == nullptr) {
+-        if (xTaskCreatePinnedToCoreWithCaps(worker_task, "picdec", 20 * 1024, nullptr, 2, &s_worker, 0, MALLOC_CAP_SPIRAM) !=
+-            pdPASS) {
+-            s_worker = nullptr;
+-            return PF_ERR_MEMORY;
+-        }
+-    }
+-    return PF_OK;
+-}
+-
+-pf_err_t start_ui_locked()  // LVGL lock and the mutex held
+-{
+-    auto* face = face_now();
+-    if (face == nullptr || face->getPanel() == nullptr) {
+-        return PF_ERR_MEMORY;
+-    }
+-    if (ensure_worker() != PF_OK) {
+-        return PF_ERR_MEMORY;
+-    }
+-    pf_cache_init(&s_cache);
+-    s_ui.root = lv_obj_create(face->getPanel()->get());
+-    lv_obj_remove_style_all(s_ui.root);
+-    lv_obj_remove_flag(s_ui.root, LV_OBJ_FLAG_SCROLLABLE);
+-    lv_obj_remove_flag(s_ui.root, LV_OBJ_FLAG_CLICKABLE);  // a touch on the picture is a touch on the face
+-    lv_obj_set_size(s_ui.root, PF_W, PF_H);
+-    lv_obj_align(s_ui.root, LV_ALIGN_CENTER, 0, 0);  // the face panel has padding: centre, so the picture fills the screen
+-    lv_obj_move_to_index(s_ui.root, 0);  // under the face's own parts, the captions, the chips and the clock
+-    for (int i = 0; i < 2; i++) {
+-        s_ui.img[i] = lv_image_create(s_ui.root);
+-        lv_obj_remove_flag(s_ui.img[i], LV_OBJ_FLAG_CLICKABLE);
+-        lv_obj_set_pos(s_ui.img[i], 0, 0);
+-        lv_obj_add_flag(s_ui.img[i], LV_OBJ_FLAG_HIDDEN);
+-    }
+-    if (s_pack->plan.mode == PF_MODE_OVERLAY) {
+-        const lv_color_t c = lv_color_make(s_pack->ov.r, s_pack->ov.g, s_pack->ov.b);
+-        s_ui.eye[0] = make_shape(s_ui.root, c);
+-        s_ui.eye[1] = make_shape(s_ui.root, c);
+-        s_ui.mouth  = make_shape(s_ui.root, c);
+-    }
+-    s_ui.seq_t0 = now_ms();
+-    s_ui.hidden = false;
+-    set_avatar_parts(false);
+-    s_ui.timer = lv_timer_create(tick, PF_TICK_MS, nullptr);
+-    return PF_OK;
+-}
+-
+-bool b64_decode(const std::string& text, uint8_t* out, size_t cap, size_t* n)
+-{
+-    size_t len = 0;
+-    const int rc = mbedtls_base64_decode(out, cap, &len, reinterpret_cast<const uint8_t*>(text.data()), text.size());
+-    *n = len;
+-    return rc == 0;
+-}
+-
+-bool parse_overlay(const std::string& text, pf_overlay_t* o)
+-{
+-    *o = pf_overlay_default();
+-    if (text.empty()) {
+-        return true;
+-    }
+-    cJSON* root = cJSON_Parse(text.c_str());
+-    if (root == nullptr) {
+-        return false;
+-    }
+-    struct Field { const char* key; int16_t* where; };
+-    const Field fields[] = {{"lx", &o->lx}, {"ly", &o->ly}, {"rx", &o->rx}, {"ry", &o->ry}, {"eye_w", &o->eye_w},
+-                            {"eye_h", &o->eye_h}, {"mx", &o->mx}, {"my", &o->my}, {"mouth_w", &o->mouth_w},
+-                            {"mouth_h", &o->mouth_h}};
+-    for (const Field& f : fields) {
+-        const cJSON* it = cJSON_GetObjectItemCaseSensitive(root, f.key);
+-        if (it != nullptr) {
+-            if (!cJSON_IsNumber(it) || it->valueint < -1000 || it->valueint > 1000) {
+-                cJSON_Delete(root);
+-                return false;
+-            }
+-            *f.where = static_cast<int16_t>(it->valueint);
+-        }
+-    }
+-    const cJSON* col = cJSON_GetObjectItemCaseSensitive(root, "color");
+-    if (col != nullptr) {
+-        unsigned v = 0;
+-        if (!cJSON_IsString(col) || strlen(col->valuestring) != 7 || col->valuestring[0] != '#' ||
+-            sscanf(col->valuestring + 1, "%6x", &v) != 1) {
+-            cJSON_Delete(root);
+-            return false;
+-        }
+-        o->r = (v >> 16) & 255;
+-        o->g = (v >> 8) & 255;
+-        o->b = v & 255;
+-    }
+-    cJSON_Delete(root);
+-    return true;
+-}
+-
+-int total_frames(const pf_plan_t& p)
+-{
+-    int n = 0;
+-    for (int s = 0; s < PF_SLOTS; s++) {
+-        n += p.frames[s];
+-    }
+-    return n;
+-}
+-
+-std::string status_json()
+-{
+-    char out[640];
+-    int off = snprintf(out, sizeof(out), "{\"ok\":true,\"held\":%s", s_pack != nullptr ? "true" : "false");
+-    if (s_pack != nullptr) {
+-        const pf_plan_t& p = s_pack->plan;
+-        off += snprintf(out + off, sizeof(out) - off, ",\"mode\":\"%s\",\"fps\":%d,\"bytes\":%u,\"frames\":%d,\"slots\":{",
+-                        PF_MODE_NAMES[p.mode], p.fps, static_cast<unsigned>(p.bytes), total_frames(p));
+-        bool first = true;
+-        for (int s = 0; s < PF_SLOTS; s++) {
+-            if (p.frames[s] > 0) {
+-                off += snprintf(out + off, sizeof(out) - off, "%s\"%s\":%d", first ? "" : ",", PF_SLOT_NAMES[s], p.frames[s]);
+-                first = false;
+-            }
+-        }
+-        off += snprintf(out + off, sizeof(out) - off, "}");
+-    }
+-    snprintf(out + off, sizeof(out) - off,
+-             ",\"showing\":%s,\"shown\":%d,\"cache\":[%d,%d,%d],\"decode_ms\":%u,\"decode_ms_max\":%u,"
+-             "\"psram_free\":%u,\"internal_free\":%u}",
+-             s_showing.load() ? "true" : "false", s_ui.shown_key, s_cache.key[0], s_cache.key[1], s_cache.key[2],
+-             static_cast<unsigned>(s_last_decode_ms.load()), static_cast<unsigned>(s_max_decode_ms.load()),
+-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+-    return out;
+-}
+-}  // namespace
+-
+-
+-// Finishes the pack held in s_pack (from the facepic tools or from a look pack): checks it, proves every picture opens,
+-// and puts it on the screen. Answers the tool's JSON.
+-static std::string commit_pack()
+-{
+-    pf_err_t e;
+-    {
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        e = s_pack == nullptr ? PF_ERR_NOT_STARTED : pf_complete(&s_pack->plan);
+-        xSemaphoreGive(s_mu);
+-    }
+-    if (e != PF_OK) {
+-        return error_json(e);
+-    }
+-    if (s_worker == nullptr) {
+-        LvglLockGuard lock;
+-        e = ensure_worker();
+-        if (e != PF_OK) {
+-            return error_json(e);
+-        }
+-    }
+-    // Prove every frame opens before it is promised: a pack that cannot be decoded is refused now.
+-    if (s_probe_buf.load() != nullptr) {  // an earlier probe that timed out is still decoding into its buffer
+-        return error_json(PF_ERR_MEMORY);
+-    }
+-    uint8_t* probe_buf = static_cast<uint8_t*>(heap_caps_malloc(PF_FRAME_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (probe_buf == nullptr) {
+-        return error_json(PF_ERR_MEMORY);
+-    }
+-    s_probe_buf.store(probe_buf);
+-    while (xSemaphoreTake(s_probe_sem, 0) == pdTRUE) {
+-    }  // no token left over from an earlier probe
+-    s_probe_state.store(0);
+-    s_req_key.store(-2);
+-    xTaskNotifyGive(s_worker);
+-    bool arrived = xSemaphoreTake(s_probe_sem, pdMS_TO_TICKS(8000)) == pdTRUE;
+-    if (!arrived) {
+-        uint8_t expected = 0;
+-        if (s_probe_state.compare_exchange_strong(expected, 2)) {
+-            s_req_key.store(-1);
+-            return error_json(PF_ERR_DECODE);  // the worker still owns the buffer and frees it when it ends
+-        }
+-        // The worker finished just now: it gives the token right after it sets the state, so this wait is short.
+-        arrived = xSemaphoreTake(s_probe_sem, pdMS_TO_TICKS(1000)) == pdTRUE;
+-    }
+-    heap_caps_free(probe_buf);
+-    s_probe_buf.store(nullptr);
+-    s_req_key.store(-1);
+-    if (!arrived || !s_probe_ok.load()) {
+-        return error_json(PF_ERR_DECODE);
+-    }
+-    LvglLockGuard lock;
+-    xSemaphoreTake(s_mu, portMAX_DELAY);
+-    struct Release { ~Release() { xSemaphoreGive(s_mu); } } release;
+-    if (s_pack == nullptr) {
+-        return error_json(PF_ERR_NOT_STARTED);
+-    }
+-    e = pf_complete(&s_pack->plan);
+-    if (e != PF_OK) {
+-        return error_json(e);
+-    }
+-    teardown_ui();
+-    e = start_ui_locked();
+-    if (e != PF_OK) {
+-        return error_json(e);
+-    }
+-    ESP_LOGI(TAG, "picture face pack on: mode %s, %d frames, %u bytes", PF_MODE_NAMES[s_pack->plan.mode],
+-             total_frames(s_pack->plan), static_cast<unsigned>(s_pack->plan.bytes));
+-    return std::string("{\"ok\":true,\"frames\":") + std::to_string(total_frames(s_pack->plan)) +
+-           ",\"bytes\":" + std::to_string(s_pack->plan.bytes) + "}";
+-}
+-
+-
+-// ---- the shared pack loader's look (patch TB02) ----
+-// A look pack of the picture kind is a zip with look.json and one file per frame:
+-//   {"kind":"picture","mode":"picture|overlay|sequence","fps":6,"overlay":{...as self.facepic.begin...},
+-//    "frames":[{"slot":"neutral","index":0,"file":"neutral_0.bin","raw":false,"crc":"1a2b3c4d"}, ...]}
+-// The files should be stored (not deflated) in the zip; they are zlib streams, or 153,600 raw RGB565 bytes when raw is true. The
+-// unit copies each into its own PSRAM block (as the older facepic tools did), so the pack buffer can be given back at once.
+-static long look_inflate(const uint8_t* in, size_t inlen, uint8_t* out, size_t cap)
+-{
+-    return maipai_inflate_raw(in, inlen, out, cap);  // the ROM routine keeps 11 KB of state on the caller's stack; this keeps it in PSRAM (patch FI07)
+-}
+-
+-bool maipai_picface_apply_look(const uint8_t* payload, size_t len, const char** why)
+-{
+-    *why = "";
+-    if (payload == nullptr || len == 0) {  // back to the drawn face
+-        LvglLockGuard lock;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        teardown_ui();
+-        free_pack_locked();
+-        xSemaphoreGive(s_mu);
+-        return true;
+-    }
+-    tpz_t* z = static_cast<tpz_t*>(heap_caps_malloc(sizeof(tpz_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (z == nullptr) { *why = tpk_say(TPK_ERR_MEMORY, 0); return false; }
+-    struct Free { void* p; ~Free() { heap_caps_free(p); } } free_z{z};
+-    if (tpz_open(z, payload, len) != TPK_OK) { *why = tpk_say(TPK_ERR_ZIP, 0); return false; }
+-    const tpz_entry_t* je = tpz_find(z, "look.json");
+-    if (je == nullptr || je->usize > 8192) { *why = tpk_say(TPK_ERR_ZIP, 0); return false; }
+-    char* json = static_cast<char*>(heap_caps_malloc(je->usize + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (json == nullptr) { *why = tpk_say(TPK_ERR_MEMORY, 0); return false; }
+-    struct Free2 { void* p; ~Free2() { heap_caps_free(p); } } free_j{json};
+-    if (tpz_extract(z, je, reinterpret_cast<uint8_t*>(json), je->usize, look_inflate) != TPK_OK) { *why = tpk_say(TPK_ERR_ZIP, 0); return false; }
+-    json[je->usize] = 0;
+-    cJSON* root = cJSON_Parse(json);
+-    if (root == nullptr) { *why = tpk_say(TPK_ERR_ZIP, 0); return false; }
+-    struct Root { cJSON* r; ~Root() { cJSON_Delete(r); } } free_root{root};
+-    const cJSON* kind = cJSON_GetObjectItem(root, "kind");
+-    if (!cJSON_IsString(kind) || strcmp(kind->valuestring, "picture") != 0) { *why = tpk_say(TPK_ERR_ZIP, 0); return false; }
+-    const cJSON* mode_j = cJSON_GetObjectItem(root, "mode");
+-    const cJSON* fps_j  = cJSON_GetObjectItem(root, "fps");
+-    const int mode = cJSON_IsString(mode_j) ? pf_mode_by_name(mode_j->valuestring) : -1;
+-    const int fps  = cJSON_IsNumber(fps_j) ? fps_j->valueint : PF_DEFAULT_FPS;
+-    pf_err_t e = pf_start_ok(mode, fps);
+-    if (e != PF_OK) { *why = pf_say(e, false); return false; }
+-    pf_overlay_t ov = pf_overlay_default();
+-    const cJSON* ov_j = cJSON_GetObjectItem(root, "overlay");
+-    if (cJSON_IsObject(ov_j)) {
+-        char* text = cJSON_PrintUnformatted(ov_j);
+-        const bool ok = text != nullptr && parse_overlay(text, &ov) && pf_overlay_ok(&ov);
+-        if (text != nullptr) cJSON_free(text);
+-        if (!ok) { *why = pf_say(PF_ERR_OVERLAY, false); return false; }
+-    }
+-    const cJSON* frames = cJSON_GetObjectItem(root, "frames");
+-    if (!cJSON_IsArray(frames) || cJSON_GetArraySize(frames) < 1 || cJSON_GetArraySize(frames) > PF_MAX_FRAMES) { *why = pf_say(PF_ERR_TOO_MANY_FRAMES, false); return false; }
+-
+-    Pack* np = static_cast<Pack*>(heap_caps_calloc(1, sizeof(Pack), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (np == nullptr) { *why = pf_say(PF_ERR_MEMORY, false); return false; }
+-    new (np) Pack();
+-    pf_plan_init(&np->plan, mode, fps);
+-    np->ov = ov;
+-    auto fail = [&](pf_err_t err) {
+-        for (int s = 0; s < PF_SLOTS; s++) for (int i = 0; i < PF_MAX_FRAMES_PER_SLOT; i++) free_frame(np->fr[s][i]);
+-        heap_caps_free(np);
+-        *why = pf_say(err, false);
+-        return false;
+-    };
+-    const cJSON* fj = nullptr;
+-    cJSON_ArrayForEach(fj, frames)
+-    {
+-        const cJSON* slot_j = cJSON_GetObjectItem(fj, "slot");
+-        const cJSON* idx_j  = cJSON_GetObjectItem(fj, "index");
+-        const cJSON* file_j = cJSON_GetObjectItem(fj, "file");
+-        const cJSON* raw_j  = cJSON_GetObjectItem(fj, "raw");
+-        const cJSON* crc_j  = cJSON_GetObjectItem(fj, "crc");
+-        if (!cJSON_IsString(slot_j) || !cJSON_IsNumber(idx_j) || !cJSON_IsString(file_j) || !cJSON_IsString(crc_j)) return fail(PF_ERR_SLOT);
+-        const int slot  = pf_slot_by_name(slot_j->valuestring);
+-        const int index = idx_j->valueint;
+-        const tpz_entry_t* fe = tpz_find(z, file_j->valuestring);
+-        if (fe == nullptr || fe->usize == 0) return fail(PF_ERR_MISSING);
+-        pf_err_t ae = pf_admit(&np->plan, slot, index, fe->usize, 0);
+-        if (ae != PF_OK) return fail(ae);
+-        Frame& f = np->fr[slot][index];
+-        f.data   = static_cast<uint8_t*>(heap_caps_malloc(fe->usize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-        if (f.data == nullptr) return fail(PF_ERR_MEMORY);
+-        f.comp = fe->usize;
+-        f.flags = cJSON_IsTrue(raw_j) ? PF_FLAG_RAW : PF_FLAG_ZLIB;
+-        if (tpz_extract(z, fe, f.data, fe->usize, look_inflate) != TPK_OK) return fail(PF_ERR_CRC);
+-        f.crc_want = static_cast<uint32_t>(strtoul(crc_j->valuestring, nullptr, 16));
+-        f.crc_run  = pf_crc32(0, f.data, f.comp);
+-        if (f.crc_run != f.crc_want) return fail(PF_ERR_CRC);
+-        f.got  = f.comp;
+-        f.done = true;
+-        np->plan.bytes += f.comp;
+-        if (index >= np->plan.frames[slot]) np->plan.frames[slot] = static_cast<uint8_t>(index + 1);
+-        np->plan.received[slot][index] = 1;
+-        np->plan.total_frames = total_frames(np->plan);
+-    }
+-    // swap it in, then finish exactly like the older commit (prove every picture opens, then show)
+-    {
+-        LvglLockGuard lock;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        teardown_ui();
+-        free_pack_locked();
+-        s_pack = np;
+-        xSemaphoreGive(s_mu);
+-    }
+-    const std::string out = commit_pack();
+-    if (out.find("\"ok\":true") == std::string::npos) {
+-        LvglLockGuard lock;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        teardown_ui();
+-        free_pack_locked();
+-        xSemaphoreGive(s_mu);
+-        *why = "The robot could not open one of the pictures. Send the pack again, or use a simpler picture.";
+-        return false;
+-    }
+-    return true;
+-}
+-
+-// Patch SF171: frames composed on the unit (the face kit) go in as raw frames of the picture mode, exactly as a look pack's raw frames do.
+-bool maipai_picface_install_raw(const uint8_t* slots, const uint8_t* const* frames, int n, const char** why)
+-{
+-    *why = "";
+-    auto free_given = [&](int from) { for (int i = from; i < n; i++) heap_caps_free(const_cast<uint8_t*>(frames[i])); };
+-    if (n < 1 || n > PF_MAX_FRAMES) { free_given(0); *why = pf_say(PF_ERR_TOO_MANY_FRAMES, false); return false; }
+-    pf_err_t e = pf_start_ok(PF_MODE_PICTURE, PF_DEFAULT_FPS);
+-    if (e != PF_OK) { free_given(0); *why = pf_say(e, false); return false; }
+-    Pack* np = static_cast<Pack*>(heap_caps_calloc(1, sizeof(Pack), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (np == nullptr) { free_given(0); *why = pf_say(PF_ERR_MEMORY, false); return false; }
+-    new (np) Pack();
+-    pf_plan_init(&np->plan, PF_MODE_PICTURE, PF_DEFAULT_FPS);
+-    np->ov = pf_overlay_default();
+-    for (int i = 0; i < n; i++) {
+-        const int slot = slots[i];
+-        const pf_err_t ae = (slot < 0 || slot >= PF_SLOTS) ? PF_ERR_SLOT : pf_admit(&np->plan, slot, 0, PF_FRAME_BYTES, 0);
+-        if (ae != PF_OK) {
+-            for (int s = 0; s < PF_SLOTS; s++) for (int k = 0; k < PF_MAX_FRAMES_PER_SLOT; k++) free_frame(np->fr[s][k]);
+-            heap_caps_free(np);
+-            free_given(i);
+-            *why = pf_say(ae, false);
+-            return false;
+-        }
+-        Frame& f = np->fr[slot][0];
+-        f.data   = const_cast<uint8_t*>(frames[i]);
+-        f.comp   = PF_FRAME_BYTES;
+-        f.flags  = PF_FLAG_RAW;
+-        f.crc_run = pf_crc32(0, f.data, f.comp);
+-        f.crc_want = f.crc_run;
+-        f.got  = f.comp;
+-        f.done = true;
+-        np->plan.bytes += f.comp;
+-        np->plan.frames[slot] = 1;
+-        np->plan.received[slot][0] = 1;
+-        np->plan.total_frames = total_frames(np->plan);
+-    }
+-    {
+-        LvglLockGuard lock;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        teardown_ui();
+-        free_pack_locked();
+-        s_pack = np;
+-        xSemaphoreGive(s_mu);
+-    }
+-    const std::string out = commit_pack();
+-    if (out.find("\"ok\":true") == std::string::npos) {
+-        LvglLockGuard lock;
+-        xSemaphoreTake(s_mu, portMAX_DELAY);
+-        teardown_ui();
+-        free_pack_locked();
+-        xSemaphoreGive(s_mu);
+-        *why = "The robot could not open the composed faces. Send the recipe again.";
+-        return false;
+-    }
+-    return true;
+-}
+-
+-bool maipai_picface_showing()
+-{
+-    return s_showing.load();
+-}
+-
+-// Patch P13: the picture frame page walks the pack's frames one at a time, on a decode task of its own (the face's task is busy with
+-// the expression changes). The task is made the first time a frame is asked for and kept: its 20 KB stack is in PSRAM, idle it
+-// holds a control block of about 400 bytes of internal RAM.
+-namespace {
+-TaskHandle_t s_fr_task = nullptr;
+-std::atomic<uint8_t*> s_fr_dst{nullptr};
+-std::atomic<int> s_fr_idx{-1};
+-std::atomic<int> s_fr_state{-1};  // 0 working, 1 ready, -1 failed or none
+-std::atomic<uint32_t> s_fr_gen{0};
+-
+-void frame_task(void*)
+-{
+-    for (;;) {
+-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+-        uint8_t* dst   = s_fr_dst.load();
+-        const int idx  = s_fr_idx.load();
+-        const uint32_t gen = s_fr_gen.load();
+-        bool ok = false;
+-        if (dst != nullptr && s_mu != nullptr) {
+-            xSemaphoreTake(s_mu, portMAX_DELAY);
+-            if (s_pack != nullptr && gen == s_fr_gen.load()) {
+-                int k = idx;
+-                for (int s = 0; s < PF_SLOTS && !ok; s++) {
+-                    if (k < s_pack->plan.frames[s]) {
+-                        const Frame& f = s_pack->fr[s][k];
+-                        ok             = f.done && f.data != nullptr && decode_frame(f, dst);
+-                        break;
+-                    }
+-                    k -= s_pack->plan.frames[s];
+-                }
+-            }
+-            xSemaphoreGive(s_mu);
+-        }
+-        if (gen == s_fr_gen.load()) {
+-            s_fr_state.store(ok ? 1 : -1);
+-        }
+-    }
+-}
+-}  // namespace
+-
+-int maipai_picface_frame_total()
+-{
+-    if (s_mu == nullptr || xSemaphoreTake(s_mu, pdMS_TO_TICKS(100)) != pdTRUE) {
+-        return 0;
+-    }
+-    const int n = s_pack != nullptr ? total_frames(s_pack->plan) : 0;
+-    xSemaphoreGive(s_mu);
+-    return n;
+-}
+-
+-bool maipai_picface_frame_request(int index, uint8_t* dst)
+-{
+-    if (dst == nullptr || index < 0 || index >= maipai_picface_frame_total() || s_fr_state.load() == 0) {
+-        return false;
+-    }
+-    if (s_fr_task == nullptr &&
+-        xTaskCreatePinnedToCoreWithCaps(frame_task, "picframe", 20 * 1024, nullptr, 2, &s_fr_task, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+-        s_fr_task = nullptr;
+-        return false;
+-    }
+-    s_fr_idx.store(index);
+-    s_fr_dst.store(dst);
+-    s_fr_state.store(0);
+-    xTaskNotifyGive(s_fr_task);
+-    return true;
+-}
+-
+-int maipai_picface_frame_poll() { return s_fr_state.load(); }
+-
+-// The page closes: a decode that is still running must not write into the buffer after it is freed. This waits for the task (it is
+-// at most one decode, about 40 ms) and bumps the generation so a late answer is dropped.
+-void maipai_picface_frame_cancel()
+-{
+-    s_fr_gen.fetch_add(1);
+-    s_fr_dst.store(nullptr);
+-    for (int i = 0; i < 50 && s_fr_state.load() == 0; i++) {
+-        vTaskDelay(pdMS_TO_TICKS(10));
+-    }
+-    s_fr_state.store(-1);
+-}
+-
+-void maipai_picface_register_tools()
+-{
+-    s_mu        = xSemaphoreCreateMutex();
+-    s_probe_sem = xSemaphoreCreateBinary();
+-    pf_cache_init(&s_cache);
+-    auto& mcp = McpServer::GetInstance();
+-
+-    mcp.AddTool("self.facepic.begin",
+-                "Start a picture face pack from the owner's own pictures, replacing any pack the unit holds. mode is picture "
+-                "(one picture per expression), overlay (a picture with an animated blink and a mouth that follows the voice "
+-                "drawn over it; overlay is a JSON object with the eye and mouth places and a colour) or sequence (up to 6 "
+-                "frames per expression, played at fps 1 to 12). Then send each frame with self.facepic.frame and "
+-                ".data, and finish with .commit. Answers {ok} or {ok:false,code,error,error_es}.",
+-                PropertyList({Property("mode", kPropertyTypeString, std::string("picture")),
+-                              Property("fps", kPropertyTypeInteger, PF_DEFAULT_FPS, 0, 100),
+-                              Property("overlay", kPropertyTypeString, std::string(""))}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    const int mode = pf_mode_by_name(properties["mode"].value<std::string>().c_str());
+-                    const int fps  = properties["fps"].value<int>();
+-                    pf_err_t e     = pf_start_ok(mode, fps);
+-                    if (e != PF_OK) {
+-                        return error_json(e);
+-                    }
+-                    pf_overlay_t ov;
+-                    if (!parse_overlay(properties["overlay"].value<std::string>(), &ov) || !pf_overlay_ok(&ov)) {
+-                        return error_json(PF_ERR_OVERLAY);
+-                    }
+-                    LvglLockGuard lock;
+-                    xSemaphoreTake(s_mu, portMAX_DELAY);
+-                    teardown_ui();
+-                    free_pack_locked();
+-                    s_pack = static_cast<Pack*>(heap_caps_calloc(1, sizeof(Pack), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-                    if (s_pack == nullptr) {
+-                        xSemaphoreGive(s_mu);
+-                        return error_json(PF_ERR_MEMORY);
+-                    }
+-                    new (s_pack) Pack();
+-                    pf_plan_init(&s_pack->plan, mode, fps);
+-                    s_pack->ov = ov;
+-                    xSemaphoreGive(s_mu);
+-                    return std::string("{\"ok\":true,\"max_bytes\":") + std::to_string(PF_MAX_STORE_BYTES) +
+-                           ",\"max_frames\":" + std::to_string(PF_MAX_FRAMES) + ",\"frame_bytes\":" +
+-                           std::to_string(PF_FRAME_BYTES) + "}";
+-                });
+-
+-    mcp.AddTool("self.facepic.frame",
+-                "Declare one frame of the pack being sent: slot (neutral, happy, sad, angry, doubt, sleepy or speaking), "
+-                "index (0; sequence mode up to 5), bytes (the size as it will be sent), crc (8 hex digits, CRC-32 of those "
+-                "bytes) and raw (true when the bytes are the 153600 raw RGB565 bytes, false for zlib). Answers {ok}.",
+-                PropertyList({Property("slot", kPropertyTypeString, std::string("neutral")),
+-                              Property("index", kPropertyTypeInteger, 0, 0, 40),
+-                              Property("bytes", kPropertyTypeInteger, 0, 0, 1000000),
+-                              Property("crc", kPropertyTypeString, std::string("00000000")),
+-                              Property("raw", kPropertyTypeBoolean, false)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    xSemaphoreTake(s_mu, portMAX_DELAY);
+-                    struct Release { ~Release() { xSemaphoreGive(s_mu); } } release;
+-                    if (s_pack == nullptr) {
+-                        return error_json(PF_ERR_NOT_STARTED);
+-                    }
+-                    const int slot  = pf_slot_by_name(properties["slot"].value<std::string>().c_str());
+-                    const int index = properties["index"].value<int>();
+-                    const uint32_t bytes = static_cast<uint32_t>(properties["bytes"].value<int>());
+-                    pf_plan_t& plan = s_pack->plan;
+-                    const uint32_t replaces = (slot >= 0 && index >= 0 && index < PF_MAX_FRAMES_PER_SLOT) ? s_pack->fr[slot][index].comp : 0;
+-                    pf_err_t e = pf_admit(&plan, slot, index, bytes, replaces);
+-                    if (e != PF_OK) {
+-                        return error_json(e);
+-                    }
+-                    Frame& f = s_pack->fr[slot][index];
+-                    free_frame(f);
+-                    f.data = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-                    if (f.data == nullptr) {
+-                        return error_json(PF_ERR_MEMORY);
+-                    }
+-                    f.comp     = bytes;
+-                    f.flags    = properties["raw"].value<bool>() ? PF_FLAG_RAW : PF_FLAG_ZLIB;
+-                    f.crc_want = static_cast<uint32_t>(strtoul(properties["crc"].value<std::string>().c_str(), nullptr, 16));
+-                    plan.bytes = plan.bytes - replaces + bytes;
+-                    if (index >= plan.frames[slot]) {
+-                        plan.frames[slot] = static_cast<uint8_t>(index + 1);
+-                    }
+-                    plan.received[slot][index] = 0;
+-                    plan.total_frames          = total_frames(plan);
+-                    return std::string("{\"ok\":true}");
+-                });
+-
+-    mcp.AddTool("self.facepic.data",
+-                "Send the next piece of a declared frame: slot, index, at (the byte offset, which must equal what the unit "
+-                "already has) and b64 (the bytes as base64). The last piece completes the frame and checks its CRC. "
+-                "Answers {ok, got, done}.",
+-                PropertyList({Property("slot", kPropertyTypeString, std::string("neutral")),
+-                              Property("index", kPropertyTypeInteger, 0, 0, 40),
+-                              Property("at", kPropertyTypeInteger, 0, 0, 1000000),
+-                              Property("b64", kPropertyTypeString, std::string(""))}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    const std::string text = properties["b64"].value<std::string>();
+-                    std::string raw(text.size() * 3 / 4 + 4, '\0');
+-                    size_t n = 0;
+-                    if (!b64_decode(text, reinterpret_cast<uint8_t*>(raw.data()), raw.size(), &n)) {
+-                        return error_json(PF_ERR_ORDER);
+-                    }
+-                    xSemaphoreTake(s_mu, portMAX_DELAY);
+-                    struct Release { ~Release() { xSemaphoreGive(s_mu); } } release;
+-                    if (s_pack == nullptr) {
+-                        return error_json(PF_ERR_NOT_STARTED);
+-                    }
+-                    const int slot  = pf_slot_by_name(properties["slot"].value<std::string>().c_str());
+-                    const int index = properties["index"].value<int>();
+-                    if (slot < 0) {
+-                        return error_json(PF_ERR_SLOT);
+-                    }
+-                    if (index < 0 || index >= PF_MAX_FRAMES_PER_SLOT || s_pack->fr[slot][index].data == nullptr) {
+-                        return error_json(PF_ERR_INDEX);
+-                    }
+-                    Frame& f = s_pack->fr[slot][index];
+-                    if (static_cast<uint32_t>(properties["at"].value<int>()) != f.got || f.got + n > f.comp) {
+-                        return error_json(PF_ERR_ORDER);
+-                    }
+-                    memcpy(f.data + f.got, raw.data(), n);
+-                    f.crc_run = pf_crc32(f.crc_run, f.data + f.got, n);
+-                    f.got += static_cast<uint32_t>(n);
+-                    if (f.got == f.comp) {
+-                        if (f.crc_run != f.crc_want) {
+-                            f.got = 0;
+-                            f.crc_run = 0;
+-                            return error_json(PF_ERR_CRC);
+-                        }
+-                        f.done                                = true;
+-                        s_pack->plan.received[slot][index]    = 1;
+-                    }
+-                    return std::string("{\"ok\":true,\"got\":") + std::to_string(f.got) + ",\"done\":" +
+-                           (f.done ? "true" : "false") + "}";
+-                });
+-
+-    mcp.AddTool("self.facepic.commit",
+-                "Finish the pack: every frame must have arrived and there must be a neutral picture. The face then shows "
+-                "the pictures. Answers {ok, frames, bytes} or {ok:false,code,error,error_es}.",
+-                std::vector<Property>{}, [](const PropertyList&) -> ReturnValue { return commit_pack(); });
+-
+-    mcp.AddTool("self.facepic.clear",
+-                "Remove the picture pack: the face is drawn again and the memory is given back. Answers {ok}.",
+-                std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+-                    LvglLockGuard lock;
+-                    xSemaphoreTake(s_mu, portMAX_DELAY);
+-                    teardown_ui();
+-                    free_pack_locked();
+-                    xSemaphoreGive(s_mu);
+-                    return std::string("{\"ok\":true}");
+-                });
+-
+-    mcp.AddTool("self.facepic.status",
+-                "What picture pack the unit holds: mode, frames per expression, bytes, what is on screen and the memory left. "
+-                "Answers {ok, held, ...}.",
+-                std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+-                    LvglLockGuard lock;
+-                    xSemaphoreTake(s_mu, portMAX_DELAY);
+-                    const std::string out = status_json();
+-                    xSemaphoreGive(s_mu);
+-                    return out;
+-                });
+-
+-#if CONFIG_MAIPAI_FACE_BENCH
+-    mcp.AddTool("self.facepic.bench_force",
+-                "Bench only: show this expression's picture for seconds (0 ends it), whatever the face feels.",
+-                PropertyList({Property("slot", kPropertyTypeString, std::string("neutral")),
+-                              Property("seconds", kPropertyTypeInteger, 30, 0, 600),
+-                              Property("ignore_privacy", kPropertyTypeBoolean, false)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    const int slot = pf_slot_by_name(properties["slot"].value<std::string>().c_str());
+-                    const int secs = properties["seconds"].value<int>();
+-                    if (slot < 0) {
+-                        return error_json(PF_ERR_SLOT);
+-                    }
+-                    const bool ignore = properties["ignore_privacy"].value<bool>();
+-                    s_bench_ignore_privacy.store(ignore);
+-                    LvglLockGuard lock;
+-                    if (ignore) {
+-                        // Look at the overlay on a muted unit: the drawn mute look (shut eyes, flat mouth) would otherwise
+-                        // be copied into the overlay. Display state only; the saved mute and the microphone are untouched.
+-                        auto* face = face_now();
+-                        if (face != nullptr) {
+-                            if (auto* mo = dynamic_cast<DefaultMouth*>(&face->mouth())) {
+-                                mo->setSealed(false);
+-                            }
+-                            if (auto* le = dynamic_cast<DefaultEyes*>(&face->leftEye())) {
+-                                le->setLowered(false);
+-                            }
+-                            if (auto* re = dynamic_cast<DefaultEyes*>(&face->rightEye())) {
+-                                re->setLowered(false);
+-                            }
+-                        }
+-                    }
+-                    if (secs > 0) {
+-                        // The face feels what the picture shows, so the overlay's eyes match it, and no "Zzz" bubble.
+-                        auto* face = face_now();
+-                        if (face != nullptr) {
+-                            using stackchan::avatar::Emotion;
+-                            static const Emotion kFor[PF_SLOTS] = {Emotion::Neutral, Emotion::Happy, Emotion::Sad, Emotion::Angry,
+-                                                                   Emotion::Doubt,   Emotion::Sleepy, Emotion::Neutral};
+-                            face->setEmotion(kFor[slot]);
+-                            face->clearSpeech();
+-                        }
+-                    }
+-                    s_ui.force_key_slot = secs > 0 ? slot : -1;
+-                    s_ui.force_until    = now_ms() + static_cast<uint32_t>(secs) * 1000u;
+-                    return std::string("{\"ok\":true}");
+-                });
+-#endif
+-    ESP_LOGI(TAG, "picture faces ready: nothing is held until a pack is sent");
+-}
+-#endif
+diff --git a/firmware/main/hal/maipai_picface.h b/firmware/main/hal/maipai_picface.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_picface.h
++++ /dev/null
+@@ -1,41 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Picture faces, device side (patch H04). Logic: maipai_picface_core.h. With CONFIG_MAIPAI_PICTURE_FACES off nothing here
+- * is compiled.
+- */
+-#pragma once
+-#include <sdkconfig.h>
+-#include <cstddef>
+-#include <cstdint>
+-
+-#if CONFIG_MAIPAI_PICTURE_FACES
+-// Registers self.facepic.begin, frame, data, commit, clear and status (and the bench tools in a bench build).
+-void maipai_picface_register_tools();
+-// True while a picture pack is on the screen (not hidden by a privacy look, the clock or a ringing timer).
+-bool maipai_picface_showing();
+-// The shared pack loader's look (patch TB02): a zip payload with look.json and frame files, or null/0 to go back to the drawn
+-// face. False, with a plain reason in *why, when the pack cannot be used; the face then stays as it was.
+-bool maipai_picface_apply_look(const uint8_t* payload, size_t len, const char** why);
+-// Patch SF171: a pack of whole frames made on the unit (the face kit). slots[i] is the slot (PF_SLOT_*) of frames[i], each a 320 by 240 RGB565 buffer from PSRAM
+-// (153,600 bytes, raw). The picture mode shows them as the expression changes. The frames belong to this call from the moment it starts, also when it fails
+-// (they are freed). False, with a plain reason in *why, when the pack cannot be used; the face then stays as it was.
+-bool maipai_picface_install_raw(const uint8_t* slots, const uint8_t* const* frames, int n, const char** why);
+-
+-// Patch P13: the frames of the held pack for the picture frame page. total: how many (0 with no pack); request: starts decoding frame
+-// `index` into `dst` (a 320 by 240 RGB565 buffer, 153,600 bytes) on a task of its own; poll: 1 ready, 0 working, -1 failed or none;
+-// cancel: before the buffer is freed.
+-int maipai_picface_frame_total();
+-bool maipai_picface_frame_request(int index, uint8_t* dst);
+-int maipai_picface_frame_poll();
+-void maipai_picface_frame_cancel();
+-#else
+-inline int maipai_picface_frame_total() { return 0; }
+-inline bool maipai_picface_frame_request(int, uint8_t*) { return false; }
+-inline int maipai_picface_frame_poll() { return -1; }
+-inline void maipai_picface_frame_cancel() {}
+-inline void maipai_picface_register_tools() {}
+-inline bool maipai_picface_showing() { return false; }
+-inline bool maipai_picface_apply_look(const uint8_t*, size_t, const char** why) { *why = "This build has no picture faces."; return false; }
+-inline bool maipai_picface_install_raw(const uint8_t*, const uint8_t* const*, int, const char** why) { *why = "This build has no picture faces."; return false; }
+-#endif
+diff --git a/firmware/main/hal/maipai_picface_core.h b/firmware/main/hal/maipai_picface_core.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_picface_core.h
++++ /dev/null
+@@ -1,413 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Picture faces (patch H03): the pure logic. No ESP-IDF, no clock of its own. Header-only plain C99 so a host compiler
+- * can test it; the device side is maipai_picface.cc.
+- *
+- * A picture face pack is the owner's own pictures, one per expression (neutral, happy, sad, angry, doubt, sleepy,
+- * speaking), each 320 by 240, resized by the host. Three modes:
+- *   picture   the picture alone;
+- *   overlay   the picture with an animated blink and a mouth that follows the voice drawn over it;
+- *   sequence  a short run of frames per expression, played in a loop.
+- * The unit keeps the pack compressed in PSRAM (zlib, or raw when that is not smaller), decodes one frame at a time into
+- * a cache of at most three 150 KB buffers, and cross-fades when the expression changes. A pack that does not fit is
+- * refused with a plain sentence in English and in Spanish.
+- */
+-#ifndef MAIPAI_PICFACE_CORE_H
+-#define MAIPAI_PICFACE_CORE_H
+-
+-#include <stddef.h>
+-#include <stdint.h>
+-#include <string.h>
+-
+-#define PF_W 320
+-#define PF_H 240
+-#define PF_FRAME_BYTES (PF_W * PF_H * 2) /* RGB565, 153,600 bytes */
+-
+-#define PF_SLOTS 7
+-#define PF_SLOT_NEUTRAL 0
+-#define PF_SLOT_HAPPY 1
+-#define PF_SLOT_SAD 2
+-#define PF_SLOT_ANGRY 3
+-#define PF_SLOT_DOUBT 4
+-#define PF_SLOT_SLEEPY 5
+-#define PF_SLOT_SPEAKING 6
+-static const char* const PF_SLOT_NAMES[PF_SLOTS] = {"neutral", "happy", "sad", "angry", "doubt", "sleepy", "speaking"};
+-
+-#define PF_MODE_PICTURE 0
+-#define PF_MODE_OVERLAY 1
+-#define PF_MODE_SEQUENCE 2
+-#define PF_MODES 3
+-static const char* const PF_MODE_NAMES[PF_MODES] = {"picture", "overlay", "sequence"};
+-
+-/* Budgets. The compressed pack lives in PSRAM next to at most three decoded frames: 1,000,000 + 460,800 bytes, which keeps
+- * the PSRAM low-water mark above the 6 MB gate on a unit that starts at about 8.1 MB. */
+-#define PF_MAX_STORE_BYTES 1000000u
+-#define PF_CACHE_SLOTS 3
+-#define PF_MAX_FRAMES_PER_SLOT 6
+-#define PF_MAX_FRAMES 14
+-#define PF_MIN_FPS 1
+-#define PF_MAX_FPS 12
+-#define PF_DEFAULT_FPS 6
+-#define PF_FADE_MS 240u
+-#define PF_TICK_MS 33u
+-
+-#define PF_FLAG_RAW 0 /* the frame is stored as 153,600 raw bytes */
+-#define PF_FLAG_ZLIB 1
+-
+-typedef enum {
+-    PF_OK = 0,
+-    PF_ERR_MODE,
+-    PF_ERR_SLOT,
+-    PF_ERR_INDEX,
+-    PF_ERR_FPS,
+-    PF_ERR_OVERLAY,
+-    PF_ERR_TOO_MANY_FRAMES,
+-    PF_ERR_TOO_BIG,
+-    PF_ERR_FRAME_SIZE,
+-    PF_ERR_ORDER,
+-    PF_ERR_CRC,
+-    PF_ERR_NO_NEUTRAL,
+-    PF_ERR_MISSING,
+-    PF_ERR_DECODE,
+-    PF_ERR_MEMORY,
+-    PF_ERR_NOT_STARTED,
+-    PF_ERR_COUNT
+-} pf_err_t;
+-
+-static const char* const PF_ERR_CODES[PF_ERR_COUNT] = {
+-    "ok",       "mode",   "slot",     "index",  "fps",     "overlay",   "too_many_frames", "too_big",
+-    "frame_size", "order", "crc",     "no_neutral", "missing", "decode", "memory",          "not_started"};
+-
+-/* The plain sentence for an error: what went wrong, then what to do. */
+-static inline const char* pf_say(pf_err_t e, int spanish)
+-{
+-    static const char* const en[PF_ERR_COUNT] = {
+-        "Done.",
+-        "That picture mode is not known. Choose picture, overlay or sequence.",
+-        "That expression is not known. Use neutral, happy, sad, angry, doubt, sleepy or speaking.",
+-        "That frame number is not allowed for this mode. Send one picture per expression, or switch to sequence for up to 6.",
+-        "The frame rate must be from 1 to 12 frames a second. Choose a number in that range.",
+-        "The eye and mouth places are not valid. Keep them on the picture and make each at least 4 pixels wide.",
+-        "That is too many frames. A pack holds at most 14 frames and 6 for each expression. Remove some and send again.",
+-        "The pictures are too big for the robot to keep. Use fewer or simpler pictures, or fewer frames, and send again.",
+-        "That picture is too large. Resize it to 320 by 240 and send again.",
+-        "The picture pieces arrived out of order. Send the pack again from the start.",
+-        "A picture was damaged on the way. Send the pack again.",
+-        "The pack needs a neutral picture first. Add one and send again.",
+-        "An expression of the pack has no picture yet. Send every picture, then finish.",
+-        "The robot could not open one of the pictures. Send the pack again, or use a simpler picture.",
+-        "The robot has no room for the pictures right now. Remove the pack or restart the robot, then send again.",
+-        "No picture pack is being sent. Start a new pack first."};
+-    static const char* const es[PF_ERR_COUNT] = {
+-        "Listo.",
+-        "No conozco ese modo de imagen. Elige imagen, superposicion o secuencia.",
+-        "No conozco esa expresion. Usa neutral, happy, sad, angry, doubt, sleepy o speaking.",
+-        "Ese numero de cuadro no esta permitido en este modo. Envia una imagen por expresion, o cambia a secuencia para hasta 6.",
+-        "La velocidad debe ser de 1 a 12 cuadros por segundo. Elige un numero en ese rango.",
+-        "Los lugares de ojos y boca no son validos. Mantenlos dentro de la imagen y de al menos 4 pixeles de ancho.",
+-        "Son demasiados cuadros. Un paquete lleva como maximo 14 cuadros y 6 por expresion. Quita algunos y envia de nuevo.",
+-        "Las imagenes son demasiado grandes para que el robot las guarde. Usa menos imagenes, mas simples, o menos cuadros, y envia de nuevo.",
+-        "Esa imagen es demasiado grande. Ajustala a 320 por 240 y envia de nuevo.",
+-        "Las partes de la imagen llegaron desordenadas. Envia el paquete de nuevo desde el principio.",
+-        "Una imagen se dano en el camino. Envia el paquete de nuevo.",
+-        "El paquete necesita primero una imagen neutral. Agrega una y envia de nuevo.",
+-        "A una expresion del paquete le falta la imagen. Envia todas las imagenes y luego termina.",
+-        "El robot no pudo abrir una de las imagenes. Envia el paquete de nuevo, o usa una imagen mas simple.",
+-        "El robot no tiene espacio para las imagenes ahora. Quita el paquete o reinicia el robot y envia de nuevo.",
+-        "No se esta enviando ningun paquete de imagenes. Empieza un paquete nuevo."};
+-    if ((int)e < 0 || (int)e >= PF_ERR_COUNT) {
+-        e = PF_ERR_DECODE;
+-    }
+-    return spanish ? es[e] : en[e];
+-}
+-
+-static inline int pf_slot_by_name(const char* name)
+-{
+-    if (name == NULL) {
+-        return -1;
+-    }
+-    for (int i = 0; i < PF_SLOTS; i++) {
+-        if (strcmp(name, PF_SLOT_NAMES[i]) == 0) {
+-            return i;
+-        }
+-    }
+-    return -1;
+-}
+-
+-static inline int pf_mode_by_name(const char* name)
+-{
+-    if (name == NULL) {
+-        return -1;
+-    }
+-    for (int i = 0; i < PF_MODES; i++) {
+-        if (strcmp(name, PF_MODE_NAMES[i]) == 0) {
+-            return i;
+-        }
+-    }
+-    return -1;
+-}
+-
+-/* CRC-32 (the one zlib and the host use) over a chunk; start with crc 0, feed the pieces in order. */
+-static inline uint32_t pf_crc32(uint32_t crc, const uint8_t* data, size_t len)
+-{
+-    crc = ~crc;
+-    for (size_t i = 0; i < len; i++) {
+-        crc ^= data[i];
+-        for (int k = 0; k < 8; k++) {
+-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+-        }
+-    }
+-    return ~crc;
+-}
+-
+-/* Where the eyes and the mouth go in overlay mode, in picture pixels (centres), and their drawn colour. */
+-typedef struct {
+-    int16_t lx, ly, rx, ry; /* eye centres */
+-    int16_t eye_w, eye_h;   /* an open eye */
+-    int16_t mx, my;         /* mouth centre */
+-    int16_t mouth_w, mouth_h; /* mouth at its widest and at its tallest */
+-    uint8_t r, g, b;        /* the colour both are drawn in */
+-} pf_overlay_t;
+-
+-static inline int pf_overlay_ok(const pf_overlay_t* o)
+-{
+-    if (o->eye_w < 4 || o->eye_h < 4 || o->mouth_w < 4 || o->mouth_h < 4 || o->eye_w > 160 || o->eye_h > 160 ||
+-        o->mouth_w > 200 || o->mouth_h > 120) {
+-        return 0;
+-    }
+-    if (o->lx < 0 || o->lx >= PF_W || o->rx < 0 || o->rx >= PF_W || o->mx < 0 || o->mx >= PF_W) {
+-        return 0;
+-    }
+-    if (o->ly < 0 || o->ly >= PF_H || o->ry < 0 || o->ry >= PF_H || o->my < 0 || o->my >= PF_H) {
+-        return 0;
+-    }
+-    return 1;
+-}
+-
+-static inline pf_overlay_t pf_overlay_default(void)
+-{
+-    pf_overlay_t o;
+-    o.lx = 112; o.ly = 100; o.rx = 208; o.ry = 100; o.eye_w = 28; o.eye_h = 36;
+-    o.mx = 160; o.my = 170; o.mouth_w = 70; o.mouth_h = 40;
+-    o.r = o.g = o.b = 20;
+-    return o;
+-}
+-
+-/* An eye of the overlay: the lid weight of the face (100 open, about 25 in a blink) as a height in pixels. A closed eye
+- * is a thin line, never nothing, so the overlay still reads as an eye. */
+-static inline int pf_eye_height(int open_h, int lid_weight)
+-{
+-    int open = lid_weight - 20; /* below 20 the lid is shut */
+-    if (open < 0) {
+-        open = 0;
+-    }
+-    if (open > 80) {
+-        open = 80;
+-    }
+-    int h = open_h * open / 80;
+-    return h < 3 ? 3 : h;
+-}
+-
+-/* A mouth of the overlay: the face's mouth weight 0 to 100 as a height; shut is a line. */
+-static inline int pf_mouth_height(int max_h, int mouth_weight)
+-{
+-    if (mouth_weight < 0) {
+-        mouth_weight = 0;
+-    }
+-    if (mouth_weight > 100) {
+-        mouth_weight = 100;
+-    }
+-    return 3 + (max_h - 3) * mouth_weight / 100;
+-}
+-
+-/* The mouth gets a little narrower as it opens, as a real mouth does. */
+-static inline int pf_mouth_width(int w, int mouth_weight)
+-{
+-    if (mouth_weight < 0) {
+-        mouth_weight = 0;
+-    }
+-    if (mouth_weight > 100) {
+-        mouth_weight = 100;
+-    }
+-    return w - w * mouth_weight / 400;
+-}
+-
+-/* ---- what a pack may hold ---------------------------------------------------------------------------------- */
+-
+-typedef struct {
+-    int mode;
+-    int fps;
+-    uint8_t frames[PF_SLOTS];  /* frames declared per slot (all of them complete once committed) */
+-    uint8_t received[PF_SLOTS][PF_MAX_FRAMES_PER_SLOT]; /* 1 when frame i is complete */
+-    uint32_t bytes;            /* stored bytes so far */
+-    int total_frames;
+-} pf_plan_t;
+-
+-static inline void pf_plan_init(pf_plan_t* p, int mode, int fps)
+-{
+-    memset(p, 0, sizeof(*p));
+-    p->mode = mode;
+-    p->fps  = fps;
+-}
+-
+-/* Whether a pack may start with this mode and frame rate. */
+-static inline pf_err_t pf_start_ok(int mode, int fps)
+-{
+-    if (mode < 0 || mode >= PF_MODES) {
+-        return PF_ERR_MODE;
+-    }
+-    if (fps < PF_MIN_FPS || fps > PF_MAX_FPS) {
+-        return PF_ERR_FPS;
+-    }
+-    return PF_OK;
+-}
+-
+-/* Whether a frame of `comp_bytes` for (slot, index) may be added. A frame replaced by a later send counts once. */
+-static inline pf_err_t pf_admit(const pf_plan_t* p, int slot, int index, uint32_t comp_bytes, uint32_t replaces_bytes)
+-{
+-    if (slot < 0 || slot >= PF_SLOTS) {
+-        return PF_ERR_SLOT;
+-    }
+-    const int max_index = p->mode == PF_MODE_SEQUENCE ? PF_MAX_FRAMES_PER_SLOT : 1;
+-    if (index < 0 || index >= max_index) {
+-        return PF_ERR_INDEX;
+-    }
+-    if (comp_bytes == 0 || comp_bytes > PF_FRAME_BYTES) {
+-        return PF_ERR_FRAME_SIZE;
+-    }
+-    const int adds = index >= p->frames[slot] ? (index + 1 - p->frames[slot]) : 0;
+-    if (p->total_frames + adds > PF_MAX_FRAMES) {
+-        return PF_ERR_TOO_MANY_FRAMES;
+-    }
+-    if (p->bytes - replaces_bytes + comp_bytes > PF_MAX_STORE_BYTES) {
+-        return PF_ERR_TOO_BIG;
+-    }
+-    return PF_OK;
+-}
+-
+-/* Whether a pack is complete: a neutral picture, and every declared frame of every slot received. */
+-static inline pf_err_t pf_complete(const pf_plan_t* p)
+-{
+-    if (p->frames[PF_SLOT_NEUTRAL] == 0) {
+-        return PF_ERR_NO_NEUTRAL;
+-    }
+-    for (int s = 0; s < PF_SLOTS; s++) {
+-        for (int i = 0; i < p->frames[s]; i++) {
+-            if (!p->received[s][i]) {
+-                return PF_ERR_MISSING;
+-            }
+-        }
+-    }
+-    return PF_OK;
+-}
+-
+-/* ---- which picture ----------------------------------------------------------------------------------------- */
+-
+-/* The face's Emotion enum (Neutral 0, Happy 1, Angry 2, Sad 3, Doubt 4, Sleepy 5) as a slot. */
+-static inline int pf_slot_for_emotion(int emotion)
+-{
+-    switch (emotion) {
+-        case 1: return PF_SLOT_HAPPY;
+-        case 2: return PF_SLOT_ANGRY;
+-        case 3: return PF_SLOT_SAD;
+-        case 4: return PF_SLOT_DOUBT;
+-        case 5: return PF_SLOT_SLEEPY;
+-        default: return PF_SLOT_NEUTRAL;
+-    }
+-}
+-
+-/* The slot to show: speaking wins while the unit speaks and has that picture; else the emotion's; else neutral.
+- * have_mask has bit s set when slot s holds a picture. */
+-static inline int pf_pick_slot(int emotion, int speaking, unsigned have_mask)
+-{
+-    if (speaking && (have_mask & (1u << PF_SLOT_SPEAKING))) {
+-        return PF_SLOT_SPEAKING;
+-    }
+-    const int s = pf_slot_for_emotion(emotion);
+-    if (have_mask & (1u << s)) {
+-        return s;
+-    }
+-    return PF_SLOT_NEUTRAL;
+-}
+-
+-/* The frame of a sequence at elapsed_ms: frames of equal length, looping. */
+-static inline int pf_seq_index(uint32_t elapsed_ms, int fps, int count)
+-{
+-    if (count <= 1 || fps < PF_MIN_FPS) {
+-        return 0;
+-    }
+-    return (int)((elapsed_ms * (uint32_t)fps / 1000u) % (uint32_t)count);
+-}
+-
+-/* The cross-fade opacity (0 to 255) of the incoming picture, eased (smoothstep). */
+-static inline int pf_fade_opa(uint32_t elapsed_ms)
+-{
+-    if (elapsed_ms >= PF_FADE_MS) {
+-        return 255;
+-    }
+-    const uint32_t t = elapsed_ms * 1024u / PF_FADE_MS; /* 0..1024 */
+-    const uint32_t s = (t * t * (3u * 1024u - 2u * t)) / (1024u * 1024u); /* 0..1024 */
+-    return (int)(s * 255u / 1024u);
+-}
+-
+-/* ---- the decoded-frame cache: at most three, least recently used goes first -------------------------------- */
+-
+-typedef struct {
+-    int16_t key[PF_CACHE_SLOTS];     /* slot * 16 + index, or -1 when empty */
+-    uint32_t used[PF_CACHE_SLOTS];   /* a counter: the larger, the more recent */
+-    uint32_t clock;
+-} pf_cache_t;
+-
+-static inline int pf_key(int slot, int index)
+-{
+-    return slot * 16 + index;
+-}
+-
+-static inline void pf_cache_init(pf_cache_t* c)
+-{
+-    for (int i = 0; i < PF_CACHE_SLOTS; i++) {
+-        c->key[i]  = -1;
+-        c->used[i] = 0;
+-    }
+-    c->clock = 0;
+-}
+-
+-/* The cache position holding `key`, or -1. A hit marks it recently used. */
+-static inline int pf_cache_find(pf_cache_t* c, int key)
+-{
+-    for (int i = 0; i < PF_CACHE_SLOTS; i++) {
+-        if (c->key[i] == key) {
+-            c->used[i] = ++c->clock;
+-            return i;
+-        }
+-    }
+-    return -1;
+-}
+-
+-/* The position to decode into: an empty one, else the least recently used that is not pinned (pinned bit i set:
+- * on screen or being faded to). -1 when all three are pinned (cannot happen with two layers). */
+-static inline int pf_cache_victim(const pf_cache_t* c, unsigned pinned_mask)
+-{
+-    int best = -1;
+-    for (int i = 0; i < PF_CACHE_SLOTS; i++) {
+-        if (pinned_mask & (1u << i)) {
+-            continue;
+-        }
+-        if (c->key[i] < 0) {
+-            return i;
+-        }
+-        if (best < 0 || c->used[i] < c->used[best]) {
+-            best = i;
+-        }
+-    }
+-    return best;
+-}
+-
+-static inline void pf_cache_put(pf_cache_t* c, int pos, int key)
+-{
+-    c->key[pos]  = (int16_t)key;
+-    c->used[pos] = ++c->clock;
+-}
+-
+-#endif
+diff --git a/firmware/main/hal/maipai_decor.cc b/firmware/main/hal/maipai_decor.cc
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_decor.cc
++++ /dev/null
+@@ -1,252 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Face decorators, device side (patch U01). One decorator at a time: up to nine rounded rectangles that are children
+- * of the face, moved by one LVGL timer (every 66 ms) only while a decorator shows. Nothing exists when none shows: no
+- * task, no timer, no objects. The colour is the face colour (so it follows the saved face setting and the evening dim).
+- */
+-#include <sdkconfig.h>
+-#if CONFIG_MAIPAI_FACE_DECOR
+-#include "maipai_decor.h"
+-#include "maipai_decor_core.h"
+-#include "maipai_face.h"
+-#include "maipai_privacy.h"
+-#include "maipai_timers.h"
+-#include "hal.h"
+-#include <mcp_server.h>
+-#include <esp_log.h>
+-#include <esp_timer.h>
+-#include <lvgl.h>
+-#include <stackchan/stackchan.h>
+-#include <stackchan/avatar/skins/default/default.h>
+-#include <cstdio>
+-#include <string>
+-
+-using stackchan::avatar::DefaultAvatar;
+-
+-static const char* TAG = "MAIPAI-DECOR";
+-
+-namespace {
+-struct Live {
+-    lv_obj_t* root                 = nullptr;
+-    lv_obj_t* part[MD_MAX_PARTS]   = {};
+-    lv_timer_t* timer              = nullptr;
+-    int kind                       = MD_NONE;
+-    int count                      = 0;
+-    int arg                        = 3;
+-    uint32_t begin_ms              = 0;
+-    uint32_t end_ms                = 0;
+-} s_live;
+-
+-uint32_t now_ms()
+-{
+-    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+-}
+-
+-void end_live()
+-{
+-    if (s_live.timer != nullptr) {
+-        lv_timer_delete(s_live.timer);
+-    }
+-    if (s_live.root != nullptr) {
+-        lv_obj_delete(s_live.root);
+-    }
+-    s_live = Live();
+-}
+-
+-void paint(lv_timer_t*)
+-{
+-    const uint32_t now = now_ms();
+-    // A mute, vision-off or quiet look, or a ringing timer, appearing while a decorator shows ends it.
+-    if (now >= s_live.end_ms || maipai_privacy_bits() != 0 || maipai_timers_ringing()) {
+-        end_live();
+-        return;
+-    }
+-    md_part_t parts[MD_MAX_PARTS];
+-    const int n = md_parts_n(s_live.kind, now - s_live.begin_ms, parts, MD_MAX_PARTS, s_live.arg);
+-    for (int i = 0; i < n && i < s_live.count; i++) {
+-        lv_obj_t* o = s_live.part[i];
+-        const md_part_t& p = parts[i];
+-        if (p.opa == 0) {
+-            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+-            continue;
+-        }
+-        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+-        lv_obj_set_size(o, p.w, p.h);
+-        lv_obj_set_pos(o, 160 + p.x - p.w / 2, 120 + p.y - p.h / 2);
+-        lv_obj_set_style_bg_opa(o, p.opa, 0);
+-        lv_obj_set_style_radius(o, p.round ? LV_RADIUS_CIRCLE : 1, 0);
+-        lv_obj_set_style_transform_pivot_x(o, p.w / 2, 0);
+-        lv_obj_set_style_transform_pivot_y(o, p.h / 2, 0);
+-        lv_obj_set_style_transform_rotation(o, p.rot_deg10, 0);
+-    }
+-}
+-
+-lv_timer_t* s_gaze_timer = nullptr;  // self.face.gaze's return to the middle (patch MD02)
+-
+-DefaultAvatar* face_now()
+-{
+-    auto& chan = GetStackChan();
+-    return chan.hasAvatar() ? dynamic_cast<DefaultAvatar*>(&chan.avatar()) : nullptr;
+-}
+-}  // namespace
+-
+-int maipai_decor_show(int kind, int seconds)
+-{
+-    return maipai_decor_show_n(kind, seconds, 3);
+-}
+-
+-int maipai_decor_show_n(int kind, int seconds, int arg)
+-{
+-    if (kind == MD_NONE) {
+-        end_live();
+-        return 0;
+-    }
+-    if (kind < 0 || kind >= MD_COUNT || !md_seconds_ok(seconds)) {
+-        return -1;
+-    }
+-    if (maipai_privacy_bits() != 0 || maipai_timers_ringing()) {
+-        return -2;
+-    }
+-    auto* face = face_now();
+-    if (face == nullptr || face->getPanel() == nullptr) {
+-        return -3;
+-    }
+-    if (face->reactionsBlocked()) {
+-        return -4;
+-    }
+-    end_live();
+-    const mf_config_t c = maipai_face_config();
+-    uint8_t r, g, b;
+-    mf_foreground(&c, &r, &g, &b);
+-    s_live.root = lv_obj_create(face->getPanel()->get());
+-    lv_obj_remove_style_all(s_live.root);
+-    lv_obj_remove_flag(s_live.root, LV_OBJ_FLAG_SCROLLABLE);
+-    lv_obj_remove_flag(s_live.root, LV_OBJ_FLAG_CLICKABLE);  // a touch on a decorator is a touch on the face
+-    lv_obj_set_size(s_live.root, 320, 240);
+-    lv_obj_set_pos(s_live.root, 0, 0);
+-    s_live.kind  = kind;
+-    s_live.arg   = arg;
+-    s_live.count = md_part_count(kind);
+-    for (int i = 0; i < s_live.count; i++) {
+-        lv_obj_t* o = lv_obj_create(s_live.root);
+-        lv_obj_remove_style_all(o);
+-        lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+-        lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+-        lv_obj_set_style_bg_color(o, lv_color_make(r, g, b), 0);
+-        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+-        s_live.part[i] = o;
+-    }
+-    s_live.begin_ms = now_ms();
+-    s_live.end_ms   = s_live.begin_ms + static_cast<uint32_t>(seconds) * 1000u;
+-    s_live.timer    = lv_timer_create(paint, MD_TICK_MS, nullptr);
+-    paint(nullptr);
+-    return 0;
+-}
+-
+-void maipai_decor_register_tools()
+-{
+-    auto& mcp = McpServer::GetInstance();
+-    mcp.AddTool("self.face.decorate",
+-                "Draw a small extra on the face for a few seconds: dizzy, heart, anger, tears, sparkles, "
+-                "stars, zzz or notes. name none ends it. seconds is 1 to 60. It never covers a mute, vision-off or quiet look or "
+-                "a ringing timer. Answers {ok} or {ok:false,error}.",
+-                PropertyList({Property("name", kPropertyTypeString, std::string("none")),
+-                              Property("seconds", kPropertyTypeInteger, MD_DEFAULT_S, MD_MIN_S, MD_MAX_S)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    const std::string name = properties["name"].value<std::string>();
+-                    const int kind         = md_from_name(name.c_str());
+-                    if (kind < 0 || md_dropped(kind)) {
+-                        return std::string("{\"ok\":false,\"error\":\"unknown decorator: use dizzy, heart, "
+-                                           "anger, tears, sparkles, stars, zzz or none\"}");
+-                    }
+-                    int rc;
+-                    {
+-                        LvglLockGuard lock;
+-                        rc = maipai_decor_show(kind, properties["seconds"].value<int>());
+-                    }
+-                    if (rc == -2) {
+-                        return std::string("{\"ok\":false,\"error\":\"a mute, vision-off or quiet look or a ringing timer "
+-                                           "is showing: end that first\"}");
+-                    }
+-                    if (rc == -4) {
+-                        return std::string("{\"ok\":false,\"error\":\"A picture or character face is showing: reaction marks are off until the drawn face is back.\"}");
+-                    }
+-                    if (rc != 0) {
+-                        return std::string("{\"ok\":false,\"error\":\"the face is not ready: try again in a moment\"}");
+-                    }
+-                    return std::string("{\"ok\":true}");
+-                });
+-    // Patch MD02: music notes beside the face while it dances (the legacy tool the host already calls). 30 s unless called again.
+-    mcp.AddTool("self.face.music_notes",
+-                "Show 1 to 3 music notes floating up beside the face for 30 seconds (count 0 hides them). Called again it keeps them; "
+-                "it never covers a mute, vision-off or quiet look or a ringing timer. Answers {ok} or {ok:false,error}.",
+-                PropertyList({Property("count", kPropertyTypeInteger, 0, 0, 3)}), [](const PropertyList& properties) -> ReturnValue {
+-                    const int count = properties["count"].value<int>();
+-                    LvglLockGuard lock;
+-                    if (count <= 0) {
+-                        if (s_live.kind == MD_NOTES) {
+-                            end_live();
+-                        }
+-                        return std::string("{\"ok\":true}");
+-                    }
+-                    const int rc = maipai_decor_show_n(MD_NOTES, 30, count);
+-                    if (rc == -4) {
+-                        return std::string("{\"ok\":false,\"error\":\"A picture or character face is showing: reaction marks are off until the drawn face is back.\"}");
+-                    }
+-                    return std::string(rc == 0 ? "{\"ok\":true}"
+-                                               : "{\"ok\":false,\"error\":\"a mute, vision-off or quiet look or a ringing timer is "
+-                                                 "showing, or the face is not ready: try again in a moment\"}");
+-                });
+-    // Patch MD02: where the eyes look. x and y are -100 to 100 (100 is 10 px, the widest the face zone allows); they return to the
+-    // middle after ms. The dance holds the eyes itself while it runs.
+-    mcp.AddTool("self.face.gaze",
+-                "Look somewhere for a moment: x -100 (left) to 100 (right), y -100 (up) to 100 (down), back to the middle after ms "
+-                "(100 to 10000). Answers {ok}.",
+-                PropertyList({Property("x", kPropertyTypeInteger, 0, -100, 100), Property("y", kPropertyTypeInteger, 0, -100, 100),
+-                              Property("ms", kPropertyTypeInteger, 1500, 100, 10000)}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    LvglLockGuard lock;
+-                    auto& chan = GetStackChan();
+-                    if (!chan.hasAvatar()) {
+-                        return std::string("{\"ok\":false,\"error\":\"the face is not ready: try again in a moment\"}");
+-                    }
+-                    const int x = properties["x"].value<int>(), y = properties["y"].value<int>();
+-                    chan.avatar().leftEye().setPosition(uitk::Vector2i(x, y));
+-                    chan.avatar().rightEye().setPosition(uitk::Vector2i(x, y));
+-                    if (s_gaze_timer != nullptr) {
+-                        lv_timer_delete(s_gaze_timer);
+-                        s_gaze_timer = nullptr;
+-                    }
+-                    s_gaze_timer = lv_timer_create(
+-                        [](lv_timer_t*) {
+-                            auto& c = GetStackChan();
+-                            if (c.hasAvatar()) {
+-                                c.avatar().leftEye().setPosition(uitk::Vector2i(0, 0));
+-                                c.avatar().rightEye().setPosition(uitk::Vector2i(0, 0));
+-                            }
+-                            lv_timer_delete(s_gaze_timer);
+-                            s_gaze_timer = nullptr;
+-                        },
+-                        static_cast<uint32_t>(properties["ms"].value<int>()), nullptr);
+-                    lv_timer_set_repeat_count(s_gaze_timer, 1);
+-                    return std::string("{\"ok\":true}");
+-                });
+-    mcp.AddTool("self.face.decor_list", "The decorator names this build can draw.", std::vector<Property>{},
+-                [](const PropertyList&) -> ReturnValue {
+-                    std::string out = "{\"ok\":true,\"decorators\":[";
+-                    bool first = true;
+-                    for (int i = 1; i < MD_COUNT; i++) {
+-                        if (md_dropped(i)) {
+-                            continue;
+-                        }
+-                        out += first ? "\"" : ",\"";
+-                        first = false;
+-                        out += MD_NAMES[i];
+-                        out += "\"";
+-                    }
+-                    return out + "]}";
+-                });
+-    ESP_LOGI(TAG, "decorators ready");
+-}
+-#endif
+diff --git a/firmware/main/hal/maipai_decor.h b/firmware/main/hal/maipai_decor.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_decor.h
++++ /dev/null
+@@ -1,23 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Face decorators, device side (patch U01). Logic: maipai_decor_core.h. With CONFIG_MAIPAI_FACE_DECOR off nothing here
+- * is compiled.
+- */
+-#pragma once
+-#include <sdkconfig.h>
+-
+-#if CONFIG_MAIPAI_FACE_DECOR
+-// Shows one decorator (a MD_* kind) for `seconds`, replacing any other. MD_NONE ends it. Returns 0 shown, -1 unknown
+-// kind or seconds out of range, -2 a mute, vision-off or quiet look or a ringing timer is showing (not covered), -3 no
+-// face yet. The caller holds the LVGL lock.
+-int maipai_decor_show(int kind, int seconds);
+-// The same with a count for the decorators that take one (patch MD02: the music notes, 1 to 3).
+-int maipai_decor_show_n(int kind, int seconds, int arg);
+-// Registers self.face.decorate and self.face.decor_list.
+-void maipai_decor_register_tools();
+-#else
+-inline int maipai_decor_show(int, int) { return -3; }
+-inline int maipai_decor_show_n(int, int, int) { return -3; }
+-inline void maipai_decor_register_tools() {}
+-#endif
+diff --git a/firmware/main/hal/maipai_decor_core.h b/firmware/main/hal/maipai_decor_core.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_decor_core.h
++++ /dev/null
+@@ -1,269 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Face decorators (patch U01): small drawn extras on the face (a sweat drop, blush, dizzy stars, hearts, an anger
+- * mark, tears, sparkles, stars, sleeping Zs). The pure logic: the names, the length limits and, for each decorator, where
+- * its parts are at any moment. Header-only plain C99 so a host compiler can test it; the device side is
+- * maipai_decor.cc. Every part is a plain rounded rectangle (a circle is a square with full rounding, a diagonal is a
+- * rotated bar): no image, no font, no new flash. Positions are in pixels from the centre of the 320 by 240 screen.
+- */
+-#ifndef MAIPAI_DECOR_CORE_H
+-#define MAIPAI_DECOR_CORE_H
+-
+-#include <stdint.h>
+-#include <string.h>
+-
+-#define MD_NONE 0
+-#define MD_SWEAT 1
+-#define MD_SHY 2
+-#define MD_DIZZY 3
+-#define MD_HEART 4
+-#define MD_ANGER 5
+-#define MD_TEARS 6
+-#define MD_SPARKLES 7
+-#define MD_STARS 8
+-#define MD_ZZZ 9
+-#define MD_NOTES 10 /* patch MD02: music notes floating beside the face while it dances; arg 1 to 3 is how many */
+-#define MD_COUNT 11
+-
+-#define MD_MIN_S 1
+-#define MD_MAX_S 60
+-#define MD_DEFAULT_S 6
+-#define MD_MAX_PARTS 9
+-#define MD_TICK_MS 66
+-
+-static const char* const MD_NAMES[MD_COUNT] = {"none",  "sweat", "shy",      "dizzy", "heart", "anger",
+-                                               "tears", "sparkles", "stars", "zzz", "notes"};
+-
+-typedef struct {
+-    int16_t x, y;      /* centre of the part, pixels from the screen centre */
+-    int16_t w, h;      /* size in pixels */
+-    int16_t rot_deg10; /* rotation in tenths of a degree */
+-    uint8_t round;     /* 1: fully rounded (a dot or a drop) */
+-    uint8_t opa;       /* 0 to 255; 0 hides the part */
+-} md_part_t;
+-
+-/* The kinds the face no longer offers (patch X02). Their ids stay so the painter and its tests keep them. */
+-static inline int md_dropped(int kind) { return kind == MD_SWEAT || kind == MD_SHY; }
+-
+-/* The kind for a name, or -1. "none" is a kind (it ends a decorator). */
+-static inline int md_from_name(const char* name)
+-{
+-    if (name == NULL) {
+-        return -1;
+-    }
+-    for (int i = 0; i < MD_COUNT; i++) {
+-        if (md_dropped(i)) {
+-            continue; /* the sweat drop and the blush are dropped (patch X02): their names are unknown now */
+-        }
+-        if (strcmp(name, MD_NAMES[i]) == 0) {
+-            return i;
+-        }
+-    }
+-    return -1;
+-}
+-
+-static inline int md_seconds_ok(int s) { return s >= MD_MIN_S && s <= MD_MAX_S; }
+-
+-/* Sine of an angle in degrees, scaled by 256 (so -256 to 256). A 10 degree table with a straight line between. */
+-static inline int md_sin256(int deg)
+-{
+-    static const int16_t t[19] = {0,   44,  87,  128, 165, 197, 222, 241, 253, 256,
+-                                  253, 241, 222, 197, 165, 128, 87,  44,  0};
+-    deg %= 360;
+-    if (deg < 0) {
+-        deg += 360;
+-    }
+-    int sign = 1;
+-    if (deg >= 180) {
+-        deg -= 180;
+-        sign = -1;
+-    }
+-    const int i = deg / 10;
+-    const int f = deg % 10;
+-    return sign * (t[i] + (t[i + 1] - t[i]) * f / 10);
+-}
+-
+-static inline int md_cos256(int deg) { return md_sin256(deg + 90); }
+-
+-/* A triangle wave 0 to 255 over `period_ms`. */
+-static inline int md_tri(uint32_t t_ms, uint32_t period_ms)
+-{
+-    const uint32_t p = t_ms % period_ms;
+-    const uint32_t h = period_ms / 2;
+-    const uint32_t v = p < h ? p : period_ms - p;
+-    return (int)(v * 255u / h);
+-}
+-
+-/* A star on the near side of its orbit is bright, on the far side dim (255 down to 90). */
+-static inline int sin_front(int deg) { return 172 + md_sin256(deg) * 83 / 256; }
+-
+-/* How many parts a kind draws. */
+-static inline int md_part_count(int kind)
+-{
+-    switch (kind) {
+-        case MD_SWEAT: return 2;
+-        case MD_SHY: return 2;
+-        case MD_DIZZY: return 6;
+-        case MD_HEART: return 3;
+-        case MD_ANGER: return 4;
+-        case MD_TEARS: return 4;
+-        case MD_SPARKLES: return 6;
+-        case MD_STARS: return 5;
+-        case MD_ZZZ: return 9;
+-        case MD_NOTES: return 9;
+-        default: return 0;
+-    }
+-}
+-
+-static inline md_part_t md_part(int x, int y, int w, int h, int rot_deg10, int round, int opa)
+-{
+-    md_part_t p;
+-    p.x = (int16_t)x;
+-    p.y = (int16_t)y;
+-    p.w = (int16_t)w;
+-    p.h = (int16_t)h;
+-    p.rot_deg10 = (int16_t)rot_deg10;
+-    p.round = (uint8_t)round;
+-    p.opa = (uint8_t)(opa < 0 ? 0 : (opa > 255 ? 255 : opa));
+-    return p;
+-}
+-
+-/* A drop that falls from (x, y0) down to y1 over `period_ms` and fades near the end; `phase_ms` shifts it. */
+-static inline md_part_t md_falling_drop(uint32_t t_ms, uint32_t period_ms, uint32_t phase_ms, int x, int y0, int y1,
+-                                        int w, int h)
+-{
+-    const uint32_t p = (t_ms + phase_ms) % period_ms;
+-    const int y = y0 + (int)((int64_t)(y1 - y0) * p / period_ms);
+-    int opa = 255;
+-    if (p * 4 > period_ms * 3) { /* the last quarter fades out */
+-        opa = (int)(255 - (int64_t)255 * (p * 4 - period_ms * 3) / period_ms);
+-    }
+-    return md_part(x, y, w, h, 0, 1, opa);
+-}
+-
+-/*
+- * The parts of a decorator `t_ms` after it began. Returns how many were written (at most `cap`); the rest of `out` is
+- * left alone. A kind with no parts (none, or an unknown one) writes nothing.
+- */
+-static inline int md_parts_n(int kind, uint32_t t_ms, md_part_t* out, int cap, int arg)
+-{
+-    const int n = md_part_count(kind);
+-    if (n == 0 || cap < n) {
+-        return 0;
+-    }
+-    switch (kind) {
+-        case MD_SWEAT:
+-            out[0] = md_falling_drop(t_ms, 1600, 0, 104, -66, -8, 12, 18);
+-            out[1] = md_falling_drop(t_ms, 1600, 800, 124, -56, 4, 8, 12);
+-            break;
+-        case MD_SHY: {
+-            const int opa = 110 + md_tri(t_ms, 1800) * 70 / 255; /* a slow pulse, 110 to 180 */
+-            out[0] = md_part(-70, 22, 52, 20, 0, 1, opa);
+-            out[1] = md_part(70, 22, 52, 20, 0, 1, opa);
+-            break;
+-        }
+-        case MD_DIZZY: {
+-            const int base = (int)(t_ms * 360u / 1400u); /* a full turn in 1.4 seconds */
+-            for (int e = 0; e < 2; e++) {
+-                for (int k = 0; k < 3; k++) {
+-                    const int a = base * (e ? -1 : 1) + k * 120;
+-                    out[e * 3 + k] = md_part((e ? 70 : -70) + md_cos256(a) * 26 / 256, -16 + md_sin256(a) * 26 / 256, 8,
+-                                             8, 0, 1, 255);
+-                }
+-            }
+-            break;
+-        }
+-        case MD_HEART: {
+-            const uint32_t p = t_ms % 2000u;
+-            const int cy = -52 - (int)(p * 44u / 2000u);
+-            int opa = 255;
+-            if (p > 1400u) {
+-                opa = (int)(255 - (p - 1400u) * 255u / 600u);
+-            }
+-            const int cx = 104;
+-            out[0] = md_part(cx - 6, cy - 4, 14, 14, 0, 1, opa);
+-            out[1] = md_part(cx + 6, cy - 4, 14, 14, 0, 1, opa);
+-            out[2] = md_part(cx, cy + 3, 14, 14, 450, 0, opa);
+-            break;
+-        }
+-        case MD_ANGER: {
+-            const int g = 18 + md_tri(t_ms, 700) * 4 / 255; /* the mark throbs by 4 pixels */
+-            out[0] = md_part(94, -86, 4, g, 0, 0, 255);
+-            out[1] = md_part(104, -86, 4, g, 0, 0, 255);
+-            out[2] = md_part(99, -91, g, 4, 0, 0, 255);
+-            out[3] = md_part(99, -81, g, 4, 0, 0, 255);
+-            break;
+-        }
+-        case MD_TEARS:
+-            out[0] = md_falling_drop(t_ms, 1500, 0, -74, 6, 70, 8, 14);
+-            out[1] = md_falling_drop(t_ms, 1500, 750, -70, 6, 70, 6, 10);
+-            out[2] = md_falling_drop(t_ms, 1500, 250, 74, 6, 70, 8, 14);
+-            out[3] = md_falling_drop(t_ms, 1500, 1000, 70, 6, 70, 6, 10);
+-            break;
+-        case MD_SPARKLES: {
+-            static const int16_t sx[3] = {-104, 100, 24};
+-            static const int16_t sy[3] = {-74, -62, -100};
+-            for (int s = 0; s < 3; s++) {
+-                const int v = md_tri(t_ms + (uint32_t)s * 500u, 1500); /* 0 to 255, a twinkle */
+-                const int len = 6 + v * 12 / 255;
+-                const int opa = 60 + v * 195 / 255;
+-                out[s * 2] = md_part(sx[s], sy[s], 3, len, 0, 0, opa);
+-                out[s * 2 + 1] = md_part(sx[s], sy[s], len, 3, 0, 0, opa);
+-            }
+-            break;
+-        }
+-        case MD_STARS: {
+-            const int base = (int)(t_ms * 360u / 3600u);
+-            for (int k = 0; k < 5; k++) {
+-                const int a = base + k * 72;
+-                out[k] = md_part(md_cos256(a) * 88 / 256, -78 + md_sin256(a) * 14 / 256, 10, 10, 450, 0,
+-                                 sin_front(a));
+-            }
+-            break;
+-        }
+-        case MD_ZZZ: {
+-            for (int z = 0; z < 3; z++) {
+-                const uint32_t p = (t_ms + (uint32_t)z * 800u) % 2400u;
+-                const int s = 8 + z * 4;               /* the three letters grow */
+-                const int x = 92 + (int)(p * 24u / 2400u);
+-                const int y = -40 - z * 14 - (int)(p * 34u / 2400u);
+-                int opa = 255;
+-                if (p > 1800u) {
+-                    opa = (int)(255 - (p - 1800u) * 255u / 600u);
+-                }
+-                out[z * 3] = md_part(x, y - s, s * 2, 3, 0, 0, opa);       /* top bar */
+-                out[z * 3 + 1] = md_part(x, y, s * 2 + 4, 3, -480, 0, opa); /* the slash */
+-                out[z * 3 + 2] = md_part(x, y + s, s * 2, 3, 0, 0, opa);    /* bottom bar */
+-            }
+-            break;
+-        }
+-        case MD_NOTES: {
+-            /* Up to three eighth notes (a head, a stem and a flag each) float up the sides of the face, a third of a cycle apart, and fade
+-             * in the last quarter. arg is how many show (1 to 3); the others are hidden. */
+-            static const int16_t nx[3] = {-138, 138, -120};
+-            for (int k = 0; k < 3; k++) {
+-                const uint32_t p = (t_ms + (uint32_t)k * 800u) % 2400u;
+-                const int x = nx[k] + md_sin256((int)(p * 360u / 1200u)) * 6 / 256;
+-                const int y = 40 - (int)(p * 100u / 2400u);
+-                int opa = 255;
+-                if (p > 1800u) {
+-                    opa = (int)(255 - (p - 1800u) * 255u / 600u);
+-                }
+-                if (k >= arg) {
+-                    opa = 0;
+-                }
+-                out[k * 3] = md_part(x, y, 12, 9, -200, 1, opa);          /* the head */
+-                out[k * 3 + 1] = md_part(x + 5, y - 11, 3, 20, 0, 0, opa); /* the stem */
+-                out[k * 3 + 2] = md_part(x + 9, y - 19, 9, 3, 450, 0, opa); /* the flag */
+-            }
+-            break;
+-        }
+-        default: return 0;
+-    }
+-    return n;
+-}
+-
+-static inline int md_parts(int kind, uint32_t t_ms, md_part_t* out, int cap) { return md_parts_n(kind, t_ms, out, cap, 3); }
+-
+-#endif
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ /dev/null
+@@ -1,203 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Connects installed style assets to the face. Recipe bytes are read into a fixed stack buffer.
+- */
+-#include "maipai_style_assets.h"
+-
+-#include <sdkconfig.h>
+-#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+-#include "maipai_assets.h"
+-#include "maipai_face.h"
+-#include "maipai_look_core.h"
+-#include <application.h>
+-#include <esp_log.h>
+-#include <cstring>
+-#include <mutex>
+-#include <string>
+-#include <settings.h>
+-
+-namespace {
+-constexpr int kStyleKind = 2;  // schema/asset-kinds.json: style
+-constexpr size_t kRecipeBytes = ML_RECIPE_BYTES;
+-const char* TAG = "MAIPAI-STYLES";
+-
+-std::mutex s_want_mu;
+-char s_active[13] = "";      // patch SF123: the name of the recipe the face draws now ("" none), for the config answer
+-std::string s_want;          // patch SF119: "" first installed recipe, "none" the base style, else the recipe name chosen
+-bool s_want_loaded = false;
+-bool s_want_dirty  = false;
+-
+-// The slot holding the installed recipe called `name` (-1: none), its bytes in `recipe`.
+-int find_recipe(const char* name, uint8_t* recipe)
+-{
+-    uint8_t slots[8] = {};
+-    const int count = maipai_assets_slots(kStyleKind, slots);
+-    for (int i = 0; i < count; ++i) {
+-        uint32_t size = 0;
+-        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr) || size != kRecipeBytes) continue;
+-        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, kRecipeBytes)) continue;
+-        ml_style_t parsed;
+-        char rname[13];
+-        const char* why = nullptr;
+-        if (ml_recipe_parse(recipe, kRecipeBytes, &parsed, rname, &why) != 0) continue;
+-        if (strcmp(rname, name) == 0) return slots[i];
+-    }
+-    return -1;
+-}
+-
+-void refresh_on_main()
+-{
+-    {
+-        std::lock_guard<std::mutex> lock(s_want_mu);
+-        Settings st("mp_recipe", s_want_dirty);
+-        if (s_want_dirty) {
+-            st.SetString("want", s_want);
+-            s_want_dirty = false;
+-            s_want_loaded = true;
+-        } else if (!s_want_loaded) {
+-            s_want = st.GetString("want", "");
+-            s_want_loaded = true;
+-        }
+-    }
+-    std::string want;
+-    {
+-        std::lock_guard<std::mutex> lock(s_want_mu);
+-        want = s_want;
+-    }
+-    if (want == "none") {
+-        ESP_LOGW(TAG, "face recipe: the base style is chosen");   // patch SF125: a visible line (the console shows warnings), to see what a refresh decided
+-        s_active[0] = 0;
+-        maipai_face_set_recipe_active(false);
+-        return;
+-    }
+-    if (!want.empty()) {
+-        uint8_t recipe[kRecipeBytes];
+-        const char* why = nullptr;
+-        if (find_recipe(want.c_str(), recipe) >= 0 && ml_recipe_apply(recipe, sizeof(recipe), &why) == 0) {
+-            snprintf(s_active, sizeof(s_active), "%s", want.c_str());
+-            ESP_LOGW(TAG, "face recipe: %s is drawn", s_active);
+-            maipai_face_set_recipe_active(true);
+-            return;
+-        }
+-        // the chosen recipe is gone (removed): fall back to the first installed one, as before
+-    }
+-    uint8_t slots[8] = {};
+-    const int count = maipai_assets_slots(kStyleKind, slots);
+-    for (int i = 0; i < count; ++i) {
+-        uint32_t size = 0;
+-        uint8_t recipe[kRecipeBytes];
+-        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr)) continue;
+-        if (size != kRecipeBytes) {
+-            ESP_LOGW(TAG, "This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.");
+-            continue;
+-        }
+-        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, sizeof(recipe))) continue;
+-        const char* why = nullptr;
+-        ml_style_t parsed;
+-        char name[13];
+-        if (ml_recipe_parse(recipe, sizeof(recipe), &parsed, name, &why) != 0) {
+-            ESP_LOGW(TAG, "%s", why != nullptr ? why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
+-            continue;
+-        }
+-        if (ml_recipe_apply(recipe, sizeof(recipe), &why) != 0) {
+-            ESP_LOGW(TAG, "%s", why != nullptr ? why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
+-            continue;
+-        }
+-        snprintf(s_active, sizeof(s_active), "%s", name);
+-        ESP_LOGW(TAG, "face recipe: %s is drawn (first installed)", s_active);
+-        maipai_face_set_recipe_active(true);
+-        return;
+-    }
+-    ESP_LOGW(TAG, "face recipe: none installed, the base style is drawn");
+-    s_active[0] = 0;
+-    maipai_face_set_recipe_active(false);
+-}
+-}  // namespace
+-
+-void maipai_style_assets_refresh()
+-{
+-    Application::GetInstance().Schedule([]() { refresh_on_main(); });
+-}
+-
+-void maipai_style_assets_choose(const char* name)
+-{
+-    std::string want = "none";
+-    if (name != nullptr && strcmp(name, "big_eyes") != 0 && strcmp(name, "stock") != 0 && strcmp(name, "minimal") != 0) {
+-        uint8_t recipe[kRecipeBytes];
+-        if (find_recipe(name, recipe) >= 0) want = name;
+-    }
+-    {
+-        std::lock_guard<std::mutex> lock(s_want_mu);
+-        s_want = want;
+-        s_want_dirty = true;
+-    }
+-    maipai_style_assets_refresh();
+-}
+-
+-const char* maipai_style_assets_active_name()
+-{
+-    return s_active;   // read from other tasks: a short string, written only on the main task; a torn read at worst shows an old name once
+-}
+-
+-// Patch SF126: the names of the installed recipes as a JSON list ("[\"hose\",\"cartoon\"]"), at most n bytes; "[]" when none or too long.
+-void maipai_style_assets_installed_json(char* out, size_t n)
+-{
+-    if (n < 3) { if (n > 0) out[0] = 0; return; }
+-    size_t len = 0;
+-    out[len++] = '[';
+-    uint8_t slots[8] = {};
+-    const int count = maipai_assets_slots(kStyleKind, slots);
+-    bool first = true;
+-    char seen[8][13] = {};
+-    int seen_n = 0;
+-    for (int i = 0; i < count; ++i) {
+-        uint32_t size = 0;
+-        uint8_t recipe[kRecipeBytes];
+-        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr) || size != kRecipeBytes) continue;
+-        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, sizeof(recipe))) continue;
+-        ml_style_t parsed;
+-        char name[13];
+-        const char* why = nullptr;
+-        if (ml_recipe_parse(recipe, sizeof(recipe), &parsed, name, &why) != 0) continue;
+-        bool dup = false;   // patch SF128: the same recipe installed twice (an old install kept across a flash) is listed once
+-        for (int j = 0; j < seen_n; ++j) if (strcmp(seen[j], name) == 0) dup = true;
+-        if (dup) continue;
+-        if (seen_n < 8) snprintf(seen[seen_n++], sizeof(seen[0]), "%s", name);
+-        const size_t need = strlen(name) + 3 + (first ? 0 : 1);   // quotes, the comma and the closing bracket
+-        if (len + need + 1 > n) break;
+-        if (!first) out[len++] = ',';
+-        out[len++] = '"';
+-        memcpy(out + len, name, strlen(name));
+-        len += strlen(name);
+-        out[len++] = '"';
+-        first = false;
+-    }
+-    out[len++] = ']';
+-    out[len] = 0;
+-}
+-
+-bool maipai_style_assets_has(const char* name)
+-{
+-    if (name == nullptr) return false;
+-    uint8_t recipe[kRecipeBytes];
+-    return find_recipe(name, recipe) >= 0;
+-}
+-
+-bool maipai_style_assets_preview(const char* name)
+-{
+-    if (name == nullptr) return false;
+-    uint8_t recipe[kRecipeBytes];
+-    if (find_recipe(name, recipe) < 0) return false;
+-    const char* why = nullptr;
+-    if (ml_recipe_apply(recipe, sizeof(recipe), &why) != 0) return false;
+-    return true;   // the caller selects ML_STYLE_RECIPE on the face under the LVGL lock
+-}
+-#else
+-void maipai_style_assets_refresh() {}
+-void maipai_style_assets_choose(const char*) {}
+-bool maipai_style_assets_preview(const char*) { return false; }
+-bool maipai_style_assets_has(const char*) { return false; }
+-void maipai_style_assets_installed_json(char* out, size_t n) { if (n > 2) { out[0] = '['; out[1] = ']'; out[2] = 0; } else if (n > 0) out[0] = 0; }
+-const char* maipai_style_assets_active_name() { return ""; }
+-#endif
+diff --git a/firmware/main/hal/maipai_style_assets.h b/firmware/main/hal/maipai_style_assets.h
+deleted file mode 100644
+--- a/firmware/main/hal/maipai_style_assets.h
++++ /dev/null
+@@ -1,26 +0,0 @@
+-/*
+- * SPDX-License-Identifier: MIT
+- *
+- * Installed face recipe wiring. Reads only the fixed 44-byte recipe body.
+- */
+-#pragma once
+-#include <stddef.h>
+-
+-// Queue a refresh on the main task. The refresh reads the store and updates the face under its LVGL lock.
+-void maipai_style_assets_refresh();
+-
+-// Patch SF119: the face config chose a style by name. A recipe name that matches an installed recipe selects that recipe (saved, so the next boot picks it);
+-// any other name (the base styles big_eyes, stock, minimal, or a recipe name that is not installed) selects the base style. Runs the refresh.
+-void maipai_style_assets_choose(const char* name);
+-
+-// Patch SF119: shows the installed recipe called `name` on the face now, for a bench snapshot. Nothing is saved. False when no installed recipe has that name.
+-bool maipai_style_assets_preview(const char* name);
+-
+-// Patch SF119: true when an installed recipe has this name.
+-bool maipai_style_assets_has(const char* name);
+-
+-// Patch SF123: the name of the recipe the face draws now, or "" (a base style).
+-const char* maipai_style_assets_active_name();
+-
+-// Patch SF126: the installed recipe names as a JSON list of strings, "[]" when none (at most n bytes written, terminated).
+-void maipai_style_assets_installed_json(char* out, size_t n);

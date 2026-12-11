@@ -1,0 +1,154 @@
+# Intent: Diagnostics on the unit (components diag.checks and diag.bundle): the tool self.diag.run runs the unit's first self-checks (internal memory, external memory, image confirmed) and answers the support bundle. It is refused while a turn is going and holds nothing private. It is a read; nothing runs until it is called.
+# Placement: unit (the robot's diagnostics layer; the core logic is tested on the host in DG01 and DG02)
+# Upstream: new files and one include and one call in hal_mcp.cpp
+# Check after a flash: self.diag.run answers ok with worst and a text of build, uptime and three check lines; during a turn it answers the busy error.
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 9881ed8..62173ca 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -23,6 +23,7 @@ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_se
+ #include "maipai_nettest.h"
+ #include "maipai_version.h"
+ #include "maipai_crash.h"   // patch SF200
++#include "maipai_diag.h"    // patch DG03
+ #include "maipai_update.h"
+ #include "maipai_tailnet.h"
+ #include "maipai_music.h"
+@@ -817,6 +818,9 @@ void Hal::xiaozhi_mcp_init()
+     // self.system.crash_info (patch SF200).
+     maipai_crash_register_tools();
+ 
++    // self.diag.run (patch DG03): the self-checks and the support bundle.
++    maipai_diag_register_tools();
++
+     // self.logs.read (patch FM07, development images only).
+     maipai_logring_register_tools();
+ 
+diff --git a/firmware/main/hal/maipai_diag.cc b/firmware/main/hal/maipai_diag.cc
+new file mode 100644
+index 0000000..0927bb4
+--- /dev/null
++++ b/firmware/main/hal/maipai_diag.cc
+@@ -0,0 +1,101 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Diagnostics on the unit (patch DG03). Each system adds its checks here at start; the first checks are the unit's memory and
++ * the state of the running image. A run is refused while a turn is going, and the answer holds no private data (see maipai_diag_bundle.h).
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_VERSION
++#include "maipai_diag.h"
++#include "maipai_diag_core.h"
++#include "maipai_diag_bundle.h"
++#include <application.h>
++#include <mcp_server.h>
++#include <cJSON.h>
++#include <esp_heap_caps.h>
++#include <esp_ota_ops.h>
++#include <esp_timer.h>
++#include <cstdio>
++
++namespace {
++
++mdg_level_t check_internal(char* detail, size_t size)
++{
++    const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
++    snprintf(detail, size, "largest free block %u bytes", static_cast<unsigned>(big));
++    return big < 8 * 1024 ? MDG_FAIL : (big < 24 * 1024 ? MDG_WARN : MDG_OK);
++}
++
++mdg_level_t check_psram(char* detail, size_t size)
++{
++    const size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
++    snprintf(detail, size, "%u KB free", static_cast<unsigned>(free_bytes / 1024));
++    return free_bytes < 256 * 1024 ? MDG_FAIL : (free_bytes < 1024 * 1024 ? MDG_WARN : MDG_OK);
++}
++
++mdg_level_t check_image(char* detail, size_t size)
++{
++    const esp_partition_t* run = esp_ota_get_running_partition();
++    esp_ota_img_states_t state;
++    if (run == nullptr || esp_ota_get_state_partition(run, &state) != ESP_OK) {
++        snprintf(detail, size, "image state unknown");
++        return MDG_WARN;
++    }
++    if (state == ESP_OTA_IMG_PENDING_VERIFY || state == ESP_OTA_IMG_NEW) {
++        snprintf(detail, size, "new image not confirmed yet");
++        return MDG_WARN;
++    }
++#if CONFIG_HEAP_POISONING_COMPREHENSIVE
++    snprintf(detail, size, "image confirmed (debug image: heap poisoning on, internal memory reads lower)");
++#else
++    snprintf(detail, size, "image confirmed (release image)");
++#endif
++    return MDG_OK;
++}
++
++mdg_list_t g_list;
++bool g_ready = false;
++
++void ensure_list()
++{
++    if (g_ready) return;
++    mdg_init(&g_list);
++    mdg_add(&g_list, "mem", "internal", check_internal);
++    mdg_add(&g_list, "mem", "psram", check_psram);
++    mdg_add(&g_list, "ota", "image", check_image);
++    g_ready = true;
++}
++
++}  // namespace
++
++void maipai_diag_register_tools()
++{
++    McpServer::GetInstance().AddTool(
++        "self.diag.run",
++        "Run the unit's self-checks and answer the support bundle: the build, the uptime and one line per check. Refused while a "
++        "turn is going. Holds no network names, keys or transcripts. Answers {ok,worst,text} or {ok:false,error}.",
++        std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
++            ensure_list();
++            cJSON* root = cJSON_CreateObject();
++            const bool busy = Application::GetInstance().GetDeviceState() != kDeviceStateIdle;
++            mdg_result_t results[MDG_MAX_CHECKS];
++            const int n = mdg_run(&g_list, busy ? 1 : 0, results, MDG_MAX_CHECKS);
++            if (n < 0) {
++                cJSON_AddBoolToObject(root, "ok", false);
++                cJSON_AddStringToObject(root, "error", "A turn is going. Wait until the unit is idle, then run the self-check again.");
++            } else {
++                static char page[1024];
++                const esp_app_desc_t* d = esp_app_get_description();
++                mdb_build(page, sizeof(page), d ? d->version : "unknown", static_cast<unsigned long>(esp_timer_get_time() / 1000000), results, n);
++                cJSON_AddBoolToObject(root, "ok", true);
++                cJSON_AddStringToObject(root, "worst", mdb_level_word(mdg_worst(results, n)));
++                cJSON_AddStringToObject(root, "text", page);
++            }
++            char* s = cJSON_PrintUnformatted(root);
++            std::string out(s);
++            cJSON_free(s);
++            cJSON_Delete(root);
++            return out;
++        });
++}
++#endif
+diff --git a/firmware/main/hal/maipai_diag.h b/firmware/main/hal/maipai_diag.h
+new file mode 100644
+index 0000000..0d743e5
+--- /dev/null
++++ b/firmware/main/hal/maipai_diag.h
+@@ -0,0 +1,15 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Diagnostics on the unit (patch DG03): the self-check list (maipai_diag_core.h) filled with the unit's own checks, and the tool
++ * self.diag.run that runs them and answers the support bundle (maipai_diag_bundle.h). Nothing runs until the tool is called.
++ */
++#pragma once
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_VERSION
++// Registers self.diag.run.
++void maipai_diag_register_tools();
++#else
++inline void maipai_diag_register_tools() {}
++#endif

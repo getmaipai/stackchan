@@ -1,0 +1,484 @@
+# Intent: The twelve kit frames are kept run-length compressed in PSRAM (about 5 to 15 KB each instead of 153,600 bytes) and one is decoded into a display buffer when it is shown, so the PSRAM stays above its gate.
+# Placement: unit (kit face)
+# Upstream: main/hal/maipai_kitface.cc and maipai_kit.cc of patches SF181b, SF172 in this tree (MIT)
+# Check after a flash: self.character.status answers frames_bytes well under 400,000 for twelve frames; the face changes between frames as before; psram_free after the compose is about 0.4 MB lower than before it, not 1.8 MB.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+index 9d1e005cb65e21f88ec4aae1003d74f344ea3c93..2e11ec30fce14c268da2cc65d1da0ac95f41566d 100644
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -123,6 +123,7 @@ void run_job(Job& job)
+     struct FreeKit { Job& j; ~FreeKit() { heap_caps_free(j.kit); j.kit = nullptr; } } free_kit{job};
+     maipai_kitface_clear();
+     maipai_kitface_compose_begin();
++    struct EndCompose { ~EndCompose() { maipai_kitface_compose_end(); } } end_compose;
+     mpp_pack_t pk;
+     const int pr = mpp_parse(job.kit, job.kit_size, &pk);
+     if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
+@@ -131,7 +132,7 @@ void run_job(Job& job)
+     const int64_t t_all = esp_timer_get_time();
+     for (int i = 0; i < MK_ALL_FRAMES; i++) {
+         const int frame = MKF_COMPOSE_ORDER[i];
+-        uint8_t* canvas = static_cast<uint8_t*>(maipai_kitface_frame_buffer(frame));
++        uint16_t* canvas = maipai_kitface_canvas();
+         if (canvas == nullptr) {
+             if (s_state.load() == kIdle) return;
+             maipai_kitface_clear();
+@@ -139,30 +140,34 @@ void run_job(Job& job)
+             return;
+         }
+         const int64_t t0 = esp_timer_get_time();
+-        const int n = mk_render_frame12(&pk, &job.recipe, frame, reinterpret_cast<uint16_t*>(canvas));
++        const int n = mk_render_frame12(&pk, &job.recipe, frame, canvas);
+         s_ms[frame] = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
+         const uint32_t big = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+         if (big < s_internal_big_min) s_internal_big_min = big;
+         if (n < 0) {
+-            maipai_kitface_frame_cancel(frame);
+             maipai_kitface_clear();
+             set_error(MPP_ERR_EN[MPP_E_MISSING]);
+             return;
+         }
+-        maipai_kitface_frame_ready(frame);
+-        ESP_LOGW(TAG, "frame %s: %u layers in %u ms (lowest internal block so far %u bytes)", MK_ALL_FRAME_NAME[frame], static_cast<unsigned>(n),
+-                 static_cast<unsigned>(s_ms[frame]), static_cast<unsigned>(s_internal_big_min));
++        const uint32_t bytes_before = maipai_kitface_frames_bytes();
++        if (!maipai_kitface_frame_store(frame)) {
++            maipai_kitface_clear();
++            set_error("The robot is low on large memory. Restart it and send the recipe again.");
++            return;
++        }
++        ESP_LOGW(TAG, "frame %s: %u layers in %u ms, %u bytes compressed (lowest internal block so far %u bytes)", MK_ALL_FRAME_NAME[frame], static_cast<unsigned>(n),
++                 static_cast<unsigned>(s_ms[frame]), static_cast<unsigned>(maipai_kitface_frames_bytes() - bytes_before), static_cast<unsigned>(s_internal_big_min));
+         vTaskDelay(pdMS_TO_TICKS(10));
+     }
+     s_total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_all) / 1000);
+     s_state = kReady;
+-    ESP_LOGW(TAG, "character on: %d frames in %u ms, lowest internal block %u bytes", MK_ALL_FRAMES, static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_internal_big_min));
++    ESP_LOGW(TAG, "character on: %d frames in %u ms, %u bytes compressed, lowest internal block %u bytes", MK_ALL_FRAMES, static_cast<unsigned>(s_total_ms),
++             static_cast<unsigned>(maipai_kitface_frames_bytes()), static_cast<unsigned>(s_internal_big_min));
+     // Saving writes flash: hand it to the main task, and only now that all twelve frames were composed.
+     std::string ids = job.ids, pal = job.pal;
+     const bool save = job.save;
+     Application::GetInstance().Schedule([ids, pal, save]() { save_recipe_on_main(ids, pal, save); });
+ }
+-
+ void worker(void*)
+ {
+     for (;;) {
+@@ -272,16 +277,16 @@ void maipai_kit_register_tools()
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the twelve frames took, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), and mode (kit or style). Answers {ok, state, mode, error, ms, total_ms, kit_bytes, internal_big_min, saved, boot}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, and mode (kit or style). Answers {ok, state, mode, error, ms, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+                     char out[800];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
+                              names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style", s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]), static_cast<unsigned>(s_ms[3]),
+                              static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_ms[5]), static_cast<unsigned>(s_ms[6]), static_cast<unsigned>(s_ms[7]),
+                              static_cast<unsigned>(s_ms[8]), static_cast<unsigned>(s_ms[9]), static_cast<unsigned>(s_ms[10]), static_cast<unsigned>(s_ms[11]),
+-                             static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
++                             static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes), static_cast<unsigned>(maipai_kitface_frames_bytes()),
+                              static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
+                     return std::string(out);
+                 });
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+index 650ff84e2b1a57109d367f5e656654bc1d5db208..39886d2c61547eee1159eb7c7fa1a3a2ce63057c 100644
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -1,16 +1,18 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The kit face on the unit: twelve whole-face frames in PSRAM, one raw image on the display.
++ * The kit face on the unit: twelve compressed frames in PSRAM and two raw display buffers.
+  */
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
++#include "maipai_rle16_core.h"
+ #include "maipai_face.h"
+ #include "maipai_privacy.h"
+ #include "maipai_timers.h"
+ #include <esp_heap_caps.h>
++#include <esp_log.h>
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+@@ -25,25 +27,31 @@ using stackchan::avatar::DefaultAvatar;
+ 
+ namespace {
+ constexpr size_t kFrameBytes = 320u * 240u * 2u;
++constexpr size_t kRleCapacity = RLE16_WORST_BYTES(320, 240);
+ constexpr uint32_t kTickMs = 100;
++const char* TAG = "MAIPAI-KITFACE";
+ std::atomic<uint8_t*> s_frames[MKF_FRAME_COUNT] = {};
++std::atomic<size_t> s_frame_lengths[MKF_FRAME_COUNT] = {};
++std::atomic<uint32_t> s_frames_bytes{0};
+ std::atomic<unsigned> s_ready{0};
+ std::atomic<unsigned> s_writers{0};
+ std::atomic<int> s_emotion{0}, s_speaking{0}, s_listening{0}, s_thinking{0}, s_error{0};
+ std::atomic<bool> s_clear_requested{false};
+ std::atomic<bool> s_cancelled{false};
++uint16_t* s_canvas = nullptr;
++uint8_t* s_encode_buffer = nullptr;
++uint16_t* s_display[2] = {};
+ lv_obj_t* s_root = nullptr;
+ lv_obj_t* s_image = nullptr;
+ lv_timer_t* s_timer = nullptr;
+ lv_image_dsc_t s_dsc = {};
+ mkf_blink_t s_blink = {};
+ int s_shown = -1;
++int s_display_index = -1;
+ bool s_hidden = true;
++bool s_decode_warning = false;
+ 
+-uint32_t now_ms()
+-{
+-    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+-}
++uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+ 
+ DefaultAvatar* current_face()
+ {
+@@ -54,18 +62,26 @@ DefaultAvatar* current_face()
+ void set_parts_suppressed(bool suppressed)
+ {
+     auto* face = current_face();
+-    if (face != nullptr) {
+-        if (suppressed) face->setPartsSuppressed(true);
+-        else face->setPartsSuppressed(false);
+-    }
++    if (face != nullptr) face->setPartsSuppressed(suppressed);
+ }
+ 
+ void free_frames()
+ {
+-    for (auto& slot : s_frames) {
+-        uint8_t* p = slot.exchange(nullptr);
++    for (int i = 0; i < MKF_FRAME_COUNT; ++i) {
++        uint8_t* p = s_frames[i].exchange(nullptr);
++        if (p != nullptr) heap_caps_free(p);
++        s_frames_bytes.fetch_sub(static_cast<uint32_t>(s_frame_lengths[i].exchange(0)));
++    }
++    s_frames_bytes.store(0);
++}
++
++void free_display()
++{
++    for (auto& p : s_display) {
+         if (p != nullptr) heap_caps_free(p);
++        p = nullptr;
+     }
++    s_display_index = -1;
+ }
+ 
+ void remove_ui()
+@@ -76,6 +92,7 @@ void remove_ui()
+     s_image = nullptr;
+     s_shown = -1;
+     s_hidden = true;
++    free_display();
+     set_parts_suppressed(false);
+ }
+ 
+@@ -91,6 +108,12 @@ bool build_ui()
+ {
+     auto* face = current_face();
+     if (face == nullptr || face->getPanel() == nullptr) return false;
++    s_display[0] = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    s_display[1] = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (s_display[0] == nullptr || s_display[1] == nullptr) {
++        free_display();
++        return false;
++    }
+     s_root = lv_obj_create(face->getPanel()->get());
+     lv_obj_remove_style_all(s_root);
+     lv_obj_remove_flag(s_root, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
+@@ -148,12 +171,22 @@ void tick(lv_timer_t*)
+     state.blink = mkf_blink_closed(&s_blink, now_ms());
+     const int frame = mkf_pick_available(mkf_choose(&state), ready);
+     if (frame < 0 || frame == s_shown) return;
+-    uint8_t* data = s_frames[frame].load();
+-    if (data == nullptr) return;
++    uint8_t* blob = s_frames[frame].load();
++    const size_t length = s_frame_lengths[frame].load();
++    if (blob == nullptr || length == 0) return;
++    const int next = s_display_index == 0 ? 1 : 0;
++    if (rle16_decode(blob, length, s_display[next]) < 0) {
++        if (!s_decode_warning) {
++            ESP_LOGW(TAG, "frame %d has invalid compressed data; keeping the current image", frame);
++            s_decode_warning = true;
++        }
++        return;
++    }
+     lv_image_cache_drop(&s_dsc);
+-    s_dsc.data = data;
++    s_dsc.data = reinterpret_cast<const uint8_t*>(s_display[next]);
+     lv_image_set_src(s_image, &s_dsc);
+     lv_obj_invalidate(s_image);
++    s_display_index = next;
+     s_shown = frame;
+     set_parts_suppressed(true);
+ }
+@@ -164,38 +197,58 @@ void maipai_kitface_attach()
+     if (s_timer == nullptr) s_timer = lv_timer_create(tick, kTickMs, nullptr);
+ }
+ 
+-void* maipai_kitface_frame_buffer(int id)
++uint16_t* maipai_kitface_canvas()
++{
++    if (s_cancelled.load() || s_clear_requested.load()) return nullptr;
++    if (s_canvas == nullptr) {
++        s_canvas = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        s_encode_buffer = static_cast<uint8_t*>(heap_caps_malloc(kRleCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (s_canvas == nullptr || s_encode_buffer == nullptr) {
++            if (s_canvas != nullptr) heap_caps_free(s_canvas);
++            if (s_encode_buffer != nullptr) heap_caps_free(s_encode_buffer);
++            s_canvas = nullptr;
++            s_encode_buffer = nullptr;
++            return nullptr;
++        }
++    }
++    return s_canvas;
++}
++
++bool maipai_kitface_frame_store(int id)
+ {
+-    if (id < 0 || id >= MKF_FRAME_COUNT || s_cancelled.load()) return nullptr;
+-    for (;;) {
+-        while (s_clear_requested.load()) vTaskDelay(1);
+-        if (s_cancelled.load()) return nullptr;
+-        s_writers.fetch_add(1);
+-        if (!s_clear_requested.load()) break;
++    if (id < 0 || id >= MKF_FRAME_COUNT || s_cancelled.load() || s_clear_requested.load() || s_canvas == nullptr || s_encode_buffer == nullptr) return false;
++    s_writers.fetch_add(1);
++    if (s_clear_requested.load() || s_cancelled.load()) {
++        s_writers.fetch_sub(1);
++        return false;
++    }
++    const size_t encoded = rle16_encode(s_canvas, 320, 240, s_encode_buffer, kRleCapacity);
++    if (encoded == 0 || s_clear_requested.load() || s_cancelled.load()) {
+         s_writers.fetch_sub(1);
++        return false;
+     }
+-    uint8_t* next = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    if (next == nullptr) {
++    uint8_t* exact = static_cast<uint8_t*>(heap_caps_malloc(encoded, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (exact == nullptr) {
+         s_writers.fetch_sub(1);
+-        return nullptr;
++        return false;
+     }
+-    uint8_t* old = s_frames[id].exchange(next);
++    std::memcpy(exact, s_encode_buffer, encoded);
++    if (s_clear_requested.load() || s_cancelled.load()) {
++        heap_caps_free(exact);
++        s_writers.fetch_sub(1);
++        return false;
++    }
++    const size_t old_size = s_frame_lengths[id].exchange(encoded);
++    uint8_t* old = s_frames[id].exchange(exact);
+     if (old != nullptr) heap_caps_free(old);
+-    s_ready.fetch_and(~(1u << id));
+-    return next;
+-}
+-
+-void maipai_kitface_frame_ready(int id)
+-{
+-    if (id < 0 || id >= MKF_FRAME_COUNT) return;
+-    if (!s_clear_requested.load() && !s_cancelled.load()) s_ready.fetch_or(1u << id);
++    if (old_size <= s_frames_bytes.load()) s_frames_bytes.fetch_sub(static_cast<uint32_t>(old_size));
++    s_frames_bytes.fetch_add(static_cast<uint32_t>(encoded));
++    s_ready.fetch_or(1u << id);
+     s_writers.fetch_sub(1);
++    return true;
+ }
+ 
+-void maipai_kitface_frame_cancel(int id)
+-{
+-    if (id >= 0 && id < MKF_FRAME_COUNT) s_writers.fetch_sub(1);
+-}
++uint32_t maipai_kitface_frames_bytes() { return s_frames_bytes.load(); }
+ 
+ void maipai_kitface_clear()
+ {
+@@ -215,6 +268,14 @@ void maipai_kitface_compose_begin()
+     s_cancelled.store(false);
+ }
+ 
++void maipai_kitface_compose_end()
++{
++    if (s_canvas != nullptr) heap_caps_free(s_canvas);
++    if (s_encode_buffer != nullptr) heap_caps_free(s_encode_buffer);
++    s_canvas = nullptr;
++    s_encode_buffer = nullptr;
++}
++
+ void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); }
+ void maipai_kitface_set_speaking(bool on) { s_speaking.store(on ? 1 : 0); }
+ void maipai_kitface_set_listening(bool on) { s_listening.store(on ? 1 : 0); }
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+index 2c7a9ebd13438cd2c13af0756e223b0b68ae9b73..d61e02cfc882c700aa557b00c0ff5e2e22e20217 100644
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -5,11 +5,12 @@
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
+ void maipai_kitface_attach();
+-void* maipai_kitface_frame_buffer(int id);
+-void maipai_kitface_frame_ready(int id);
+-void maipai_kitface_frame_cancel(int id);
++uint16_t* maipai_kitface_canvas();
++bool maipai_kitface_frame_store(int id);
++uint32_t maipai_kitface_frames_bytes();
+ void maipai_kitface_clear();
+ void maipai_kitface_compose_begin();
++void maipai_kitface_compose_end();
+ void maipai_kitface_set_emotion(int emotion);
+ void maipai_kitface_set_speaking(bool on);
+ void maipai_kitface_set_listening(bool on);
+@@ -17,11 +18,12 @@ void maipai_kitface_set_thinking(bool on);
+ void maipai_kitface_set_error(bool on);
+ #else
+ inline void maipai_kitface_attach() {}
+-inline void* maipai_kitface_frame_buffer(int) { return nullptr; }
+-inline void maipai_kitface_frame_ready(int) {}
+-inline void maipai_kitface_frame_cancel(int) {}
++inline uint16_t* maipai_kitface_canvas() { return nullptr; }
++inline bool maipai_kitface_frame_store(int) { return false; }
++inline uint32_t maipai_kitface_frames_bytes() { return 0; }
+ inline void maipai_kitface_clear() {}
+ inline void maipai_kitface_compose_begin() {}
++inline void maipai_kitface_compose_end() {}
+ inline void maipai_kitface_set_emotion(int) {}
+ inline void maipai_kitface_set_speaking(bool) {}
+ inline void maipai_kitface_set_listening(bool) {}
+diff --git a/firmware/main/hal/maipai_rle16_core.h b/firmware/main/hal/maipai_rle16_core.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..25457a712a09c2c82bffe62080220cd958816d47
+--- /dev/null
++++ b/firmware/main/hal/maipai_rle16_core.h
+@@ -0,0 +1,116 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef MAIPAI_RLE16_CORE_H
++#define MAIPAI_RLE16_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <limits.h>
++
++#define RLE16_WORST_BYTES(w, h) (8u + 4u * (size_t)(h) + 3u * (size_t)(w) * (size_t)(h))
++
++enum { RLE16_HEADER_BYTES = 8, RLE16_ERR_MAGIC = -1, RLE16_ERR_SIZE = -2, RLE16_ERR_OFFSET = -3, RLE16_ERR_ROW = -4 };
++
++static inline uint16_t rle16_get16(const uint8_t* p) { return (uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8); }
++static inline uint32_t rle16_get32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
++static inline void rle16_put16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
++static inline void rle16_put32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
++
++static inline size_t rle16_bound(int w, int h)
++{
++    if (w <= 0 || h <= 0 || w > UINT16_MAX || h > UINT16_MAX) return 0;
++    if ((size_t)h > (SIZE_MAX - 8u) / 4u || (size_t)h > SIZE_MAX / 3u) return 0;
++    size_t base = 8u + 4u * (size_t)h;
++    size_t per_width = 3u * (size_t)h;
++    if ((size_t)w > (SIZE_MAX - base) / per_width) return 0;
++    return base + per_width * (size_t)w;
++}
++
++static inline size_t rle16_encode(const uint16_t* px, int w, int h, uint8_t* out, size_t cap)
++{
++    size_t bound = rle16_bound(w, h);
++    if (!px || !out || !bound || bound > UINT32_MAX || cap < 8u + 4u * (size_t)h) return 0;
++    out[0] = 'R'; out[1] = '1'; rle16_put16(out + 2, (uint16_t)w); rle16_put16(out + 4, (uint16_t)h); out[6] = 0; out[7] = 0;
++    const size_t data_start = 8u + 4u * (size_t)h;
++    size_t pos = data_start;
++    for (int y = 0; y < h; ++y) {
++        if (pos > UINT32_MAX || pos > cap) return 0;
++        rle16_put32(out + 8u + 4u * (size_t)y, (uint32_t)pos);
++        const uint16_t* row = px + (size_t)y * (size_t)w;
++        int x = 0;
++        while (x < w) {
++            uint16_t color = row[x];
++            int count = 1;
++            while (x + count < w && count < 255 && row[x + count] == color) ++count;
++            if (cap - pos < 3u) return 0;
++            out[pos++] = (uint8_t)count;
++            rle16_put16(out + pos, color);
++            pos += 2u;
++            x += count;
++        }
++    }
++    return pos;
++}
++
++static inline int rle16_header(const uint8_t* blob, size_t len, int* w, int* h)
++{
++    if (!blob || len < RLE16_HEADER_BYTES || blob[0] != 'R' || blob[1] != '1') return RLE16_ERR_MAGIC;
++    if (len > UINT32_MAX) return RLE16_ERR_SIZE;
++    if (blob[6] != 0 || blob[7] != 0) return RLE16_ERR_SIZE;
++    uint16_t width = rle16_get16(blob + 2), height = rle16_get16(blob + 4);
++    if (!width || !height || (size_t)height > (SIZE_MAX - 8u) / 4u) return RLE16_ERR_SIZE;
++    size_t table_end = 8u + 4u * (size_t)height;
++    if (table_end > len || (size_t)width > SIZE_MAX / (size_t)height) return RLE16_ERR_SIZE;
++    if (w) *w = width;
++    if (h) *h = height;
++    return 0;
++}
++
++static inline int rle16_width(const uint8_t* blob)
++{
++    if (!blob || blob[0] != 'R' || blob[1] != '1' || blob[6] != 0 || blob[7] != 0) return 0;
++    return rle16_get16(blob + 2);
++}
++static inline int rle16_height(const uint8_t* blob)
++{
++    if (!blob || blob[0] != 'R' || blob[1] != '1' || blob[6] != 0 || blob[7] != 0) return 0;
++    return rle16_get16(blob + 4);
++}
++
++static inline int rle16_decode_rows(const uint8_t* blob, size_t len, int y0, int y1, uint16_t* dst)
++{
++    int w = 0, h = 0;
++    int hr = rle16_header(blob, len, &w, &h);
++    if (hr < 0) return hr;
++    if (!dst || y0 < 0 || y1 < y0 || y1 > h) return RLE16_ERR_SIZE;
++    size_t table_end = 8u + 4u * (size_t)h;
++    uint32_t prev = (uint32_t)table_end;
++    for (int y = 0; y < h; ++y) {
++        uint32_t off = rle16_get32(blob + 8u + 4u * (size_t)y);
++        uint32_t end = y + 1 < h ? rle16_get32(blob + 8u + 4u * (size_t)(y + 1)) : (uint32_t)len;
++        if (off < table_end || off < prev || off >= len || end <= off || end > len) return RLE16_ERR_OFFSET;
++        prev = off;
++        if (y < y0 || y >= y1) continue;
++        size_t pos = off;
++        int x = 0;
++        while (pos < end) {
++            if (end - pos < 3u) return RLE16_ERR_ROW;
++            unsigned count = blob[pos++];
++            uint16_t color = rle16_get16(blob + pos); pos += 2u;
++            if (count == 0 || count > (unsigned)(w - x)) return RLE16_ERR_ROW;
++            for (unsigned i = 0; i < count; ++i) dst[(size_t)y * (size_t)w + (size_t)x + i] = color;
++            x += (int)count;
++        }
++        if (pos != end || x != w) return RLE16_ERR_ROW;
++    }
++    return 0;
++}
++
++static inline int rle16_decode(const uint8_t* blob, size_t len, uint16_t* dst)
++{
++    int h = 0;
++    int hr = rle16_header(blob, len, 0, &h);
++    if (hr < 0) return hr;
++    return rle16_decode_rows(blob, len, 0, h, dst);
++}
++
++#endif

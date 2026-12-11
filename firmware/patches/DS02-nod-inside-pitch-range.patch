@@ -1,0 +1,88 @@
+# Intent: The nod never moved the head. The pitch servo reaches only 30 to 870 tenths of a degree (home 0, hal_servo.cpp angleLimit) and Servo::update_angle_anim_target clamps every target to it, but the dance poses asked for pitch -170, -40, -100 and -30 (an old base had a different range), so every one clamped to 30 and the head stayed put. Evidence: the unit's motion status after a start_stage 2 dance on build 12522 showed a lifetime pitch peak of 0 dps (owner 2026-11-25: no head bob first). DS01's ramp scaled those values toward 0, which clamped as well. Fix: nod targets 50 (the floor the idle motion uses) and 200, sway holds 100, the full step 50 and 200, the bob-only dance 50 and 200; the ramp shrinks the swing toward 50 (mdl_ramp_pitch) and starts at 65 percent (first nod about 10 degrees) instead of 35, full size from the ninth move. The Happy dance's own pitch (-120 and -80 in beat_sway.h, a yaw-led move) is left alone. Yaw is unchanged.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_dance_ladder_core.h (MD01, DS01), firmware/main/stackchan/modifiers/beat_dance.h (DS01), beat_sway.h (128, 131) (ours)
+# Check after a flash: asking "Let's dance" nods the head visibly within a second (about 10 degrees, growing to 15 over eight beats); self.motion.status shows a pitch peak above 0 after the dance. Tested by host/tests/firmware/dance_ladder_test.c (DS02 blocks: every head pose inside the servo range).
+
+diff --git a/firmware/main/hal/maipai_dance_ladder_core.h b/firmware/main/hal/maipai_dance_ladder_core.h
+--- a/firmware/main/hal/maipai_dance_ladder_core.h
++++ b/firmware/main/hal/maipai_dance_ladder_core.h
+@@ -210,6 +210,8 @@
+ 
+ /* `side` is +1 or -1 and flips every beat; `beat` counts beats (the nod and the figure eight read it); `span_ms` is the time
+  * one head move has (a beat, or two beats above about 133 BPM); `loud` is 1 at a high level. Stage 0 stands still. */
++#define MDL_PITCH_MIN 30
++#define MDL_PITCH_REST 50
+ static inline mdl_pose_t mdl_pose(int stage, int side, int beat, uint32_t span_ms, int loud)
+ {
+     mdl_pose_t p;
+@@ -226,13 +228,13 @@
+         case 2:
+             p.eye_x = side * MDL_EYE_SMALL;
+             p.head = 1;
+-            p.pitch = side > 0 ? -170 : -40; /* the nod */
++            p.pitch = side > 0 ? 200 : MDL_PITCH_REST; /* the nod (patch DS02: inside the servo's pitch range, 30 to 870) */
+             break;
+         case 3:
+             p.eye_x = side * MDL_EYE_FULL;
+             p.head = 1;
+             p.yaw = side * swing;
+-            p.pitch = -100;
++            p.pitch = 100; /* patch DS02: in range */
+             break;
+         case 4: {
+             const int up = ((beat >> 1) & 1) != 0; /* the tilt turns over every two beats: yaw and tilt trace a small figure eight */
+@@ -240,7 +242,7 @@
+             p.eye_y = up ? -MDL_EYE_TILT : MDL_EYE_TILT;
+             p.head = 1;
+             p.yaw = side * swing;
+-            p.pitch = up ? -170 : -30;
++            p.pitch = up ? 200 : MDL_PITCH_REST; /* patch DS02: in range */
+             if (loud) {
+                 speed = speed + speed / 10;
+                 p.speed = speed > 600 ? 600 : speed;
+@@ -256,9 +258,18 @@
+ static inline int mdl_head_ramp_pct(int moves_so_far)
+ {
+     const int n = moves_so_far < 0 ? 0 : (moves_so_far > 8 ? 8 : moves_so_far);
+-    return 35 + 65 * n / 8;
++    return 65 + 35 * n / 8; /* patch DS02: 65, not 35: a 35 percent nod is 5 degrees and cannot be seen */
+ }
+ 
++/* Patch DS02: the pitch servo only reaches 30 to 870 (tenths of a degree, home 0; hal_servo.cpp angleLimit), and Servo::update_angle_anim_target clamps
++ * every target to it. DS01 and the older nods asked for -170 and -40, so both clamped to 30 and the head never nodded (owner 2026-11-25; the
++ * status showed a lifetime pitch peak of 0). Nod targets now sit at 50 (the floor the idle motion uses) and 200, and the ramp shrinks the swing
++ * toward that floor, never below the servo's range. */
++static inline int mdl_ramp_pitch(int pitch, int pct)
++{
++    return MDL_PITCH_REST + (pitch - MDL_PITCH_REST) * pct / 100;
++}
++
+ /* A step that has lost the beat for a while may not show the full dance: no lock for 3 s, nod only. */
+ static inline int mdl_effective_stage(int stage, uint32_t no_beat_ms)
+ {
+diff --git a/firmware/main/stackchan/modifiers/beat_dance.h b/firmware/main/stackchan/modifiers/beat_dance.h
+--- a/firmware/main/stackchan/modifiers/beat_dance.h
++++ b/firmware/main/stackchan/modifiers/beat_dance.h
+@@ -92,7 +92,7 @@
+                 if (mdl_budget_take(&_budget, now)) {
+                     // Patch DS01: the head starts gentle and grows to the full swing over the first 8 moves, in every entry point.
+                     const int pct = mdl_head_ramp_pct(_head_moves);
+-                    MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(hp.yaw * pct / 100, hp.pitch * pct / 100, hp.speed));
++                    MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(hp.yaw * pct / 100, mdl_ramp_pitch(hp.pitch, pct), hp.speed));
+                     if (_head_moves < 1000) _head_moves++;
+                     _head_moved = true;
+                 }
+diff --git a/firmware/main/stackchan/modifiers/beat_sway.h b/firmware/main/stackchan/modifiers/beat_sway.h
+--- a/firmware/main/stackchan/modifiers/beat_sway.h
++++ b/firmware/main/stackchan/modifiers/beat_sway.h
+@@ -74,8 +74,8 @@
+         int speed              = static_cast<int>(240000U / span_ms);
+         speed                  = speed < 220 ? 220 : (speed > 600 ? 600 : speed);
+         if (_bob_only) {
+-            // Up and down only: the head nods on every beat (0.1 degree units, level is about -100).
+-            MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(0, side > 0 ? -170 : -40, speed));
++            // Up and down only: the head nods on every beat (0.1 degree units; the pitch servo reaches 30 to 870, so the nod is 50 to 200, patch DS02).
++            MP_MOVE_AS(MSRC_DANCE, stackchan.motion().moveWithSpeed(0, side > 0 ? 200 : 50, speed));
+             return;
+         }
+         const int swing = span_ms < 600 ? 200 : 300;  // smaller swings for quick songs

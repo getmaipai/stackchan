@@ -1,0 +1,614 @@
+# Docs index (generated, do not edit)
+
+Every page under `docs/`; dated notes that were retired live in the history section. Regenerate: `python3 scripts/repo-map.py`.
+
+- `docs/.docs-gate-baseline.json` (102): no header
+- `docs/STYLE.md` (71): Writing style
+- `docs/decisions/0001-no-shared-robot-code-repo.md` (28): Shared host code comes only from the pinned bot-host package
+- `docs/decisions/0002-rebase-firmware-before-v1.md` (27): Rebase the firmware onto M5Stack's pin before v1
+- `docs/decisions/0003-no-content-filter-with-your-own-llm.md` (31): The robot adds no content filter of its own
+- `docs/decisions/0004-zero-phone-home.md` (32): The robot and host never phone home
+- `docs/decisions/0005-core-basics-and-home-extras.md` (29): Basics stay in the core, extras connect to MaiPai Home
+- `docs/decisions/how-it-works.md` (27): How MaiPai for StackChan works
+- `docs/decisions/index.md` (21): Decision records
+- `docs/design/CODEMAP.md` (57): Code map
+- `docs/design/accelerometer-games.md` (100): Accelerometer games: the design
+- `docs/design/adoption-screens.md` (62): Adoption screens on the robot (design note, 2026-11-21)
+- `docs/design/app-map.md` (196): app.py map (generated, do not edit)
+- `docs/design/architecture*` (2 files, .md): Architecture layers: kernel, modules, assets, host (design, 2026-11-18) (first: `architecture-layers.md`)
+- `docs/design/balance.md` (27): Balance
+- `docs/design/base-kit-recipes.json` (2939): no header
+- `docs/design/boundary-debt.txt` (116): no header
+- `docs/design/brain*` (2 files, .md): The brain routes on the unit (owner decision 34) (first: `brain-routes.md`)
+- `docs/design/character*` (4 files, .md): Illustrated character packs (first: `character-pack-format.md`)
+- `docs/design/characters.md` (71): Characters
+- `docs/design/clock-styles.md` (74): Clock styles, the tap and the sleep sign
+- `docs/design/cloud-label-allow.txt` (0): no header
+- `docs/design/config.md` (24): Host configuration
+- `docs/design/content-pantry.md` (186): Content pantry: jokes, riddles, trivia and stories the unit keeps (design, 2026-11-18)
+- `docs/design/core-extras-modules.md` (35): Host modules: core or extras
+- `docs/design/dashboard-wizards.md` (146): Dashboard wizards, sheets, confirm dialogs and locked rows
+- `docs/design/decisions.md` (156): Owner decisions and corrections
+- `docs/design/dev*` (2 files, .md): Dev OTA: flash a dev image over the air, no esptool resets (design, 2026-11-21) (first: `dev-ota.md`)
+- `docs/design/dice-poker.md` (32): Dice Poker
+- `docs/design/earcons-and-power-key.md` (40): Earcons, power key, update ring and the offline look
+- `docs/design/egress-audit.md` (39): Firmware egress audit
+- `docs/design/emotions-snapshot.json` (475): no header
+- `docs/design/encrypted-link.md` (78): Encrypted link between the unit and the host
+- `docs/design/fable-memory-review-2026-11-16.md` (174): Memory and risk review of the merged firmware, 2026-11-16
+- `docs/design/face*` (6 files, .md): Color face set and parts kit (first: `face-color-set.md`)
+- `docs/design/faces-and-lights-status.md` (103): Faces and lights: what the plan says and what is built
+- `docs/design/feature-gap-2026-11-16.md` (128): Feature gap: promised against built and flashed, 2026-11-16
+- `docs/design/features.md` (142): Feature map and build order
+- `docs/design/firmware*` (5 files, .md): Firmware base and rebase plan (first: `firmware-base.md`)
+- `docs/design/first*` (2 files, .md): Setup screens (design) (first: `first-boot-screens.md`)
+- `docs/design/fleet-hunt.md` (17): Fleet Hunt
+- `docs/design/flyer.md` (19): Tap-to-flap flyer
+- `docs/design/flying.md` (31): Flying
+- `docs/design/game*` (5 files, .md): Game engine note (Train 3 item 15, design only, 2026-11-16) (first: `game-engine-note.md`)
+- `docs/design/games*` (4 files, .json, .md): Games: the engine and three games in the core firmware, 2026-11-16 (first: `games-2026-11-16.md`)
+- `docs/design/hearing-speaking-icons.md` (97): Top-row icons: camera, face, microphone, speaker, brain
+- `docs/design/higher-or-lower.md` (27): Higher or Lower
+- `docs/design/host*` (2 files, .md): Host discovery: how a robot can find this computer (first: `host-discovery.md`)
+- `docs/design/hotspot-setup.md` (70): Hotspot setup: captive portal, QR cover, Improv over USB
+- `docs/design/install-wizard.md` (140): Install is setup: one wizard, then a robot that boots fully set up
+- `docs/design/intent-router.md` (112): Intent router (Smarter understanding)
+- `docs/design/internal-block-drop.md` (34): The largest internal block: why it falls from 36,864 to 25,600 bytes
+- `docs/design/ios-host.md` (18): An iPhone app as the robot's host
+- `docs/design/kit*` (9 files, .json, .md): Kit face animation, firmware side of version 2 (design note) (first: `kit-animation-firmware-v2.md`)
+- `docs/design/languages.md` (48): Languages
+- `docs/design/light-palette.md` (37): One palette for the icons and the light ring
+- `docs/design/link-proof.md` (24): The link proof (pairing trust B)
+- `docs/design/local*` (2 files, .md): Set up an AI on this computer (first: `local-ai-setup.md`)
+- `docs/design/lock-and-radio-2026-11-17.md` (53): Two new features: passcode lock and streaming radio (2026-11-17)
+- `docs/design/maipai_kit_anim_const.h` (293): Generated by scripts/kit-anim-const-gen.py from docs/design/kit-animation-spec.json. Do not edit: change the J
+- `docs/design/maze.md` (27): Maze
+- `docs/design/memory*` (2 files, .md): Memory and CPU budget: why the unit freezes, and the redesign (first: `memory-and-cpu-budget.md`)
+- `docs/design/mini*` (5 files, .md): Mini AI configuration validation (first: `mini-config-validation.md`)
+- `docs/design/model-games.md` (145): Model-powered games: jokes, riddles, trivia, 20 Questions, word chain (design, 2026-11-18)
+- `docs/design/monitoring.md` (48): Monitoring modes and cues
+- `docs/design/offline*` (2 files, .md): Offline lines on the screen (first: `offline-lines-screens.md`)
+- `docs/design/overlays-2026-11-17.md` (145): Overlay readability pass, 2026-11-17 (patches O01 and O02)
+- `docs/design/own-llm-brain.md` (21): Own-LLM brain
+- `docs/design/packs-fillers-languages-2026-11-17.md` (230): Packs for fillers, languages and offline phrases, 2026-11-17
+- `docs/design/paddle-ball.md` (19): Paddle Ball
+- `docs/design/pages-2026-11-17.md` (151): Swipe gestures, the control sheet and swipe pages, 2026-11-17 (patches P10 to P13)
+- `docs/design/performance-and-latency.md` (68): Performance and latency
+- `docs/design/picture-faces-2026-11-16.md` (5): Picture-face feature status after SF209
+- `docs/design/power*` (2 files, .md): Power cut from the keyboard (Stage 4 step 27, 2026-11-23) (first: `power-cycle.md`)
+- `docs/design/provisioning.md` (118): Provisioning record (install-time setup)
+- `docs/design/qa-game-screens.md` (51): Screens for the question and answer games
+- `docs/design/racing.md` (31): Racing
+- `docs/design/reachy-migration-plan.md` (238): Reachy Mini migration and retiring `bot`
+- `docs/design/recipes.md` (58): Recipes: where do I change X
+- `docs/design/release-and-updates.md` (88): Release and updates
+- `docs/design/repo-boundaries.md` (111): Repo boundaries: what lives where
+- `docs/design/reversi.md` (19): Reversi
+- `docs/design/robot-lease.md` (21): Robot lease
+- `docs/design/safety-and-privacy.md` (74): Safety and privacy
+- `docs/design/screen*` (2 files, .json, .md): no header (first: `screen-audit-baseline.json`)
+- `docs/design/sealed-key.md` (22): The sealed tailnet key
+- `docs/design/serial-over-network.md` (29): Serial port over the network (Stage 4 step 29, 2026-11-23)
+- `docs/design/shortcuts.md` (54): Shortcuts page (built, host half; owner's idea 2026-11-20)
+- `docs/design/spelling-aliases.md` (39): Spelling aliases (owner rule, 2026-11-16)
+- `docs/design/stop-words.md` (60): One spotter, a summary per reply, a replay tool (2026-12-07)
+- `docs/design/strip-results.md` (90): Strip results
+- `docs/design/stt-models.md` (53): Local speech model comparison
+- `docs/design/stuck-boot-risks.md` (9): Stuck boots and the risks left (2026-11-21)
+- `docs/design/time-source.md` (14): Time source (patch SF135)
+- `docs/design/train6-2026-11-16.md` (81): Train 6: offline phrases, music dance and dance extras, 2026-11-16
+- `docs/design/travel-2026-11-16.md` (68): Travel with the private network, 2026-11-16
+- `docs/design/twenty-questions-library.md` (62): Twenty questions from the library (state S1 and S0)
+- `docs/design/unit*` (9 files, .md): Unit panic and hang, 2026-12-07 (first: `unit-panic-2026-12-07.md`)
+- `docs/design/upstream-review.md` (71): Upstream firmware review
+- `docs/design/voices.md` (136): Voices: Piper, Kokoro and Kitten
+- `docs/design/wake-miss-log.md` (7): Wake miss log
+- `docs/design/web-search-engines.md` (96): Web search engines
+- `docs/design/wifi-join-failure-screen.md` (23): Wi-Fi join failure screen (patch WD01)
+- `docs/design/faces/README.md` (93): Faces: Twin Eyes
+- `docs/design/faces/board-face.json` (33): no header
+- `docs/design/faces/glass-fidelity-plan.md` (52): Glass fidelity: the face on the robot is the face that was approved
+- `docs/design/faces/demo/index.html` (1237): Layout: one column of face sections, each a live player (state buttons) over a grid of every state; a sticky b
+- `docs/design/faces/rubber-hose/README.md` (112): Faces: Rubber hose
+- `docs/design/faces/rubber-hose/angry.md` (52): Rubber hose: Angry
+- `docs/design/faces/rubber-hose/crying.md` (55): Rubber hose: Crying
+- `docs/design/faces/rubber-hose/dizzy.md` (51): Rubber hose: Dizzy
+- `docs/design/faces/rubber-hose/grumpy.md` (52): Rubber hose: Grumpy
+- `docs/design/faces/rubber-hose/happy.md` (56): Rubber hose: Happy
+- `docs/design/faces/rubber-hose/laugh.md` (58): Rubber hose: Laugh
+- `docs/design/faces/rubber-hose/listening.md` (52): Rubber hose: Listening
+- `docs/design/faces/rubber-hose/love.md` (56): Rubber hose: Love
+- `docs/design/faces/rubber-hose/low_battery.md` (52): Rubber hose: Low battery
+- `docs/design/faces/rubber-hose/neutral.md` (51): Rubber hose: Neutral
+- `docs/design/faces/rubber-hose/offline.md` (54): Rubber hose: Offline
+- `docs/design/faces/rubber-hose/parts-and-presets.md` (79): Rubber hose: parts, palette, channels, easing
+- `docs/design/faces/rubber-hose/preview.html` (462): no header
+- `docs/design/faces/rubber-hose/rubber-hose.json` (1467): no header
+- `docs/design/faces/rubber-hose/sad.md` (52): Rubber hose: Sad
+- `docs/design/faces/rubber-hose/scared.md` (53): Rubber hose: Scared
+- `docs/design/faces/rubber-hose/sick.md` (52): Rubber hose: Sick
+- `docs/design/faces/rubber-hose/sleeping.md` (52): Rubber hose: Sleeping
+- `docs/design/faces/rubber-hose/sleepy.md` (55): Rubber hose: Sleepy
+- `docs/design/faces/rubber-hose/smug.md` (52): Rubber hose: Smug
+- `docs/design/faces/rubber-hose/speaking.md` (56): Rubber hose: Speaking
+- `docs/design/faces/rubber-hose/surprised.md` (53): Rubber hose: Surprised
+- `docs/design/faces/rubber-hose/thinking.md` (53): Rubber hose: Thinking
+- `docs/design/faces/rubber-hose/tired.md` (54): Rubber hose: Tired
+- `docs/design/faces/rubber-hose/wink.md` (58): Rubber hose: Wink
+- `docs/design/faces/twin-eyes/angry.md` (62): Twin Eyes: Angry
+- `docs/design/faces/twin-eyes/blink*` (2 files, .md): Twin Eyes: Blink (first: `blink.md`)
+- `docs/design/faces/twin-eyes/bored.md` (63): Twin Eyes: Bored (flat lines)
+- `docs/design/faces/twin-eyes/confused.md` (65): Twin Eyes: Confused
+- `docs/design/faces/twin-eyes/crying.md` (65): Twin Eyes: Crying (tear)
+- `docs/design/faces/twin-eyes/dizzy.md` (66): Twin Eyes: Dizzy (spirals)
+- `docs/design/faces/twin-eyes/engine-needs.md` (94): Twin Eyes: what the engine must support
+- `docs/design/faces/twin-eyes/excited.md` (65): Twin Eyes: Excited (dance face)
+- `docs/design/faces/twin-eyes/groove.md` (55): Twin Eyes: Dance groove
+- `docs/design/faces/twin-eyes/grumpy.md` (62): Twin Eyes: Grumpy
+- `docs/design/faces/twin-eyes/happy.md` (63): Twin Eyes: Happy arcs
+- `docs/design/faces/twin-eyes/idle*` (3 files, .md): Twin Eyes: Idle (first: `idle.md`)
+- `docs/design/faces/twin-eyes/laugh.md` (65): Twin Eyes: Laugh
+- `docs/design/faces/twin-eyes/listening.md` (61): Twin Eyes: Listening
+- `docs/design/faces/twin-eyes/look*` (5 files, .md): Twin Eyes: Look around (first: `look_around.md`)
+- `docs/design/faces/twin-eyes/love.md` (65): Twin Eyes: Love (heart eyes)
+- `docs/design/faces/twin-eyes/low_battery.md` (65): Twin Eyes: Low battery
+- `docs/design/faces/twin-eyes/parts-and-presets.md` (105): Twin Eyes: parts, palette, channels, easing
+- `docs/design/faces/twin-eyes/preview.html` (352): no header
+- `docs/design/faces/twin-eyes/proud.md` (63): Twin Eyes: Proud
+- `docs/design/faces/twin-eyes/quiet.md` (62): Twin Eyes: Quiet (muted or camera off)
+- `docs/design/faces/twin-eyes/sad.md` (62): Twin Eyes: Sad
+- `docs/design/faces/twin-eyes/scared.md` (66): Twin Eyes: Scared
+- `docs/design/faces/twin-eyes/second-face.md` (32): Twin Eyes: second face from the same parts (Bramble)
+- `docs/design/faces/twin-eyes/shy.md` (62): Twin Eyes: Shy
+- `docs/design/faces/twin-eyes/sick.md` (67): Twin Eyes: Sick
+- `docs/design/faces/twin-eyes/side_look.md` (62): Twin Eyes: Side look
+- `docs/design/faces/twin-eyes/silly.md` (61): Twin Eyes: Silly (dance face)
+- `docs/design/faces/twin-eyes/sleeping.md` (65): Twin Eyes: Sleeping (floating z)
+- `docs/design/faces/twin-eyes/sleepy.md` (63): Twin Eyes: Sleepy (zz marks)
+- `docs/design/faces/twin-eyes/snooze.md` (65): Twin Eyes: Snooze (bubble)
+- `docs/design/faces/twin-eyes/speaking.md` (53): Twin Eyes: Speaking
+- `docs/design/faces/twin-eyes/starstruck.md` (67): Twin Eyes: Star-struck
+- `docs/design/faces/twin-eyes/surprised.md` (62): Twin Eyes: Surprised
+- `docs/design/faces/twin-eyes/tall-eyes.md` (98): Tall eyes: the former default live face
+- `docs/design/faces/twin-eyes/thinking.md` (65): Twin Eyes: Thinking (question mark)
+- `docs/design/faces/twin-eyes/twin-eyes.json` (4160): no header
+- `docs/design/faces/twin-eyes/wake.md` (59): Twin Eyes: Wake
+- `docs/design/faces/twin-eyes/wink.md` (56): Twin Eyes: Wink
+- `docs/design/faces/twin-eyes/x_eyes.md` (64): Twin Eyes: X eyes
+- `docs/design/faces/twin-eyes/yawn.md` (55): Twin Eyes: Yawn
+- `docs/design/faces/twin-eyes/parked/README.md` (12): Parked: tall-eyes silhouettes, glow, pale cyan, squash
+- `docs/design/faces/twin-eyes/parked/SF255-tall-eyes-silhouettes.patch.txt` (451): PARKED, not in firmware/patches/ORDER (the default face is the original Big eyes; the owner has not asked for 
+- `docs/design/faces/twin-eyes/parked/kit_real.parked.cc` (255): include <lvgl.h>
+- `docs/design/faces/twin-eyes/parked/twineyes_core_test.parked.c` (595): Host test for the tall eyes core (patch SF249): the proportions (taller than wide, never round), no mouth, the
+- `docs/design/foundation/00*` (2 files, .md): How the robot works: the map (first: `00-how-it-works.md`)
+- `docs/design/foundation/05-feature-list-and-stock-disables.md` (101): Feature list in tiers, and what the stock firmware does that we switch off
+- `docs/design/foundation/10-movement-system.md` (161): Movement system: one door to the servos
+- `docs/design/foundation/20-animation-system.md` (114): Animation system: one engine for the face and the screen
+- `docs/design/foundation/40-updates-usb-and-ota.md` (99): 40 Updates: USB, over the air, rollback
+- `docs/design/foundation/50-adoption-and-pairing.md` (99): 50 Adoption and pairing
+- `docs/design/foundation/60-logging-and-safeguards.md` (87): 60 Logging and safeguards
+- `docs/design/foundation/70-voice-wake-and-listening.md` (124): 70 Voice: wake word and listening
+- `docs/design/foundation/80-test-and-bench-strategy.md` (81): 80 Test and bench strategy
+- `docs/design/foundation/90-system-and-component-model.md` (216): 90 System and component model
+- `docs/design/foundation/95-face-parts-vs-stock.md` (62): Face parts: what is true today and the route to the goal
+- `docs/design/foundation/ARCHITECTURE.md` (209): Firmware architecture: the one-page picture
+- `docs/design/foundation/architecture.mmd` (69): no header
+- `docs/design/foundation/results-2026-11-25-touch-ends-a-dance.md` (28): Results of 2026-11-25: touch ends a dance, build 12526
+- `docs/design/foundation/systems*` (5 files, .json, .mmd): no header (first: `systems-diagram.mmd`)
+- `docs/design/foundation/how-it-works/battery-and-charging.md` (64): How it works: Battery and charging
+- `docs/design/foundation/how-it-works/character-and-behavior.md` (73): How it works: Character and behavior
+- `docs/design/foundation/how-it-works/dance.md` (70): How it works: Dance and music
+- `docs/design/foundation/how-it-works/diagnostics.md` (73): How it works: Diagnostics and logs
+- `docs/design/foundation/how-it-works/face-and-animation.md` (224): How it works: Face and animation
+- `docs/design/foundation/how-it-works/firmware-build.md` (68): How it works: Firmware build and patch order
+- `docs/design/foundation/how-it-works/games-and-pages.md` (144): How it works: Games and swipe pages
+- `docs/design/foundation/how-it-works/head-motion.md` (74): How it works: Head and servo motion
+- `docs/design/foundation/how-it-works/host.md` (46): How it works: Host program, lab host and dashboard
+- `docs/design/foundation/how-it-works/lights-and-notices.md` (91): How it works: Lights and screen notices
+- `docs/design/foundation/how-it-works/network-and-pairing.md` (153): How it works: Networking and pairing
+- `docs/design/foundation/how-it-works/ota-and-flashing.md` (107): How it works: Updates and flashing rules
+- `docs/design/foundation/how-it-works/packages-and-memory.md` (84): How it works: Packages and the memory gate
+- `docs/design/foundation/how-it-works/power-and-boot.md` (81): How it works: Power and boot
+- `docs/design/foundation/how-it-works/tests-and-proof.md` (68): How it works: Tests and how to prove a change
+- `docs/design/foundation/how-it-works/timers-and-sounds.md` (97): How it works: Timers, clock and sounds
+- `docs/design/foundation/how-it-works/touch-and-sensors.md` (95): How it works: Touch and sensors
+- `docs/design/foundation/how-it-works/voice-turn.md` (61): How it works: Voice turn pipeline
+- `docs/design/foundation/how-it-works/wake-and-audio.md` (93): How it works: Wake word and audio front end
+- `docs/design/mini-models-raw/cpu-results.json` (125): no header
+- `docs/design/mini-models-raw/gpu-results.json` (765): no header
+- `docs/dev/anim*` (7 files, .html, .json): no header (first: `anim-audit.html`)
+- `docs/dev/battery-and-power.md` (67): Battery and power: what the unit can measure, how to log a drain and a charge, and the tables to fill
+- `docs/dev/bench*` (2 files, .md): Running a voice benchmark (first: `bench-benchmark.md`)
+- `docs/dev/benchmark-factory-vs-ours.md` (44): Benchmark: factory firmware against MaiPai for StackChan
+- `docs/dev/brand.md` (30): Brand art, sponsor line and the docs-site header
+- `docs/dev/build-from-source.md` (53): Build from source
+- `docs/dev/camera-quality.md` (87): Camera quality: what the CoreS3 StackChan camera can record or stream
+- `docs/dev/choices-rule.md` (15): The choices rule (owner decision 20)
+- `docs/dev/contributing.md` (30): Contributing
+- `docs/dev/cross-review-status.md` (45): Cross-review bugs: fixed and still open
+- `docs/dev/dance-entry-points.md` (211): Dance entry points on the real unit, and what each one runs
+- `docs/dev/dev-test-release.md` (93): Dev test release
+- `docs/dev/display*` (2 files, .md): What this display can do (first: `display-capabilities.md`)
+- `docs/dev/draft-names.md` (131): Draft names to confirm
+- `docs/dev/e2e-virtual-unit.md` (91): End to end on the virtual unit (the spoken-turn check without hardware)
+- `docs/dev/egress-table.md` (49): Generated egress table
+- `docs/dev/es7210-mic-gain-and-slots.md` (9): ES7210 microphone gain and TDM slots on the CoreS3 (measured 2026-11-18)
+- `docs/dev/face*` (30 files, .html): no header (first: `face-kit-anim.html`)
+- `docs/dev/feature*` (2 files, .html, .md): no header (first: `feature-ledger.html`)
+- `docs/dev/first*` (2 files, .md): First run, step by step: the path of a brand-new customer (first: `first-run-walkthrough.md`)
+- `docs/dev/firstrun-art-sheet.html` (45): Blink for the hero picture. Stack the three screen frames over hero-body-light.svg (or -dark) and play this.
+- `docs/dev/four-users-review.md` (41): Four users review of the robot's screens (2026-11-18)
+- `docs/dev/fuzzing-and-hostile-peer.md` (31): Fuzzing the unit's parsers, and a hostile peer against the host
+- `docs/dev/games*` (3 files, .json, .md): no header (first: `games-audit.json`)
+- `docs/dev/gate-numbers.md` (29): Gate numbers (2026-11-18)
+- `docs/dev/hardware-reference.md` (238): Hardware reference (what we know about the StackChan unit, and how we know it)
+- `docs/dev/head*` (2 files, .md): Recording head moves on the unit (for the physics calibration) (first: `head-recording.md`)
+- `docs/dev/heap-map-b47.md` (54): The internal heap map of b47 (bench window 14): what holds the largest block, and what would move it above 36 
+- `docs/dev/home-robots.md` (29): How a robot appears on Home
+- `docs/dev/host*` (2 files, .md): Host and brains (first: `host-and-brains.md`)
+- `docs/dev/index.md` (108): MaiPai for StackChan: developer guide
+- `docs/dev/install*` (3 files, .html, .md): no header (first: `install-art-sheet.html`)
+- `docs/dev/internal-ram-tasks.md` (53): Internal RAM: tasks with an internal stack, and what could move (static reading, 2026-11-18)
+- `docs/dev/measure-a-game.md` (57): How to measure a game
+- `docs/dev/memory-budget.md` (181): Memory budget of the optional features (owner decision 11, 2026-11-18)
+- `docs/dev/off-cost.md` (15): Cost of a switched-off feature in the plain image
+- `docs/dev/open-questions.md` (15): Open questions for the owner
+- `docs/dev/overview.md` (56): How MaiPai for StackChan fits together
+- `docs/dev/owner-test-plan.md` (63): Owner test plan: try the robot yourself before any release
+- `docs/dev/pantry-seed.md` (11): Pantry seed library
+- `docs/dev/playground-remote.md` (24): Remote playground over Tailscale
+- `docs/dev/pre-publish-checklist.md` (34): Before the repository goes public
+- `docs/dev/process.md` (45): Process sheet: land a change without reading the scripts
+- `docs/dev/recovery-paths.md` (26): Recovery paths: the old ways to set up a robot
+- `docs/dev/release.md` (100): Release dry run (2026-11-19)
+- `docs/dev/resource-budget.md` (49): Resource budget: what each feature costs and what can run together
+- `docs/dev/saved-settings-migrations.md` (8): Saved settings that move when a default changes
+- `docs/dev/scope-core-vs-home.md` (74): Scope: the core robot and MaiPai Home
+- `docs/dev/screen*` (2 files, .json, .md): no header (first: `screen-audit.json`)
+- `docs/dev/screens-contact-sheets.md` (38): Screens contact sheets
+- `docs/dev/second-robot-adapter.md` (16): Adding a second robot behind the seam
+- `docs/dev/security-notes.md` (5): Security notes
+- `docs/dev/seek-cue-policy.md` (38): The face-turning seeker and the camera-on cue: why the cue is lit most of the time, and a quieter policy
+- `docs/dev/settings-justification.md` (72): Settings justification (owner decision 20)
+- `docs/dev/software-only-protection.md` (50): Protecting the lock code, tokens and link key with software only (owner decision 14: no eFuse, ever)
+- `docs/dev/speech-server-supervision.md` (43): Speech server supervision (lab machine)
+- `docs/dev/stackchan*` (8 files, .md): StackChan face vocabulary, 2026-11-14 (first: `stackchan-faces-2026-11-14.md`)
+- `docs/dev/test-speed.md` (42): Suite speed (2026-11-18)
+- `docs/dev/third-party-indirect.md` (107): Third-party packages pulled in by the host
+- `docs/dev/ui-lights-sheet.html` (48): no header
+- `docs/dev/unassigned-components.md` (104): Unassigned components: questions for the owner
+- `docs/dev/unit-choices-audit.md` (153): Unit choices audit (decision 20 of 2026-11-18)
+- `docs/dev/update-checks.md` (30): Every check that rejects a bad update image (2026-11-18)
+- `docs/dev/updater.md` (96): Flasher and updater
+- `docs/dev/user-docs-claims-audit.md` (524): User docs claims audit
+- `docs/dev/v2-acceptance.md` (32): Judging the robot's V2 animation by script
+- `docs/dev/version-page-fit.md` (18): Does the version page fit with the affiliation notice (patch SF69)? Measured 2026-11-18
+- `docs/dev/virtual*` (9 files, .md): The 3D virtual unit: body, power, axes (first: `virtual-unit-3d.md`)
+- `docs/dev/watchdog-inventory.md` (41): Unit watchdog inventory and the several-robots rules (owner decision 16)
+- `docs/dev/bench-evidence/bench*` (12 files, .md): Bench b15 window (2026-11-18) (first: `bench-b15.md`)
+- `docs/dev/dashboard-screens/README.md` (5): Dashboard screens
+- `docs/dev/first-boot-ui-sheet/first*` (11 files, .html): no header (first: `first-boot-ui-sheet-1.html`)
+- `docs/dev/game-sounds/README.md` (10): Game sounds: what the robot plays and the sketches
+- `docs/dev/game-sounds/chip*` (6 files, .ulaw): no header (first: `chip_land_1.ulaw`)
+- `docs/dev/game-sounds/draw.ulaw` (21): no header
+- `docs/dev/game-sounds/drop_whoosh.ulaw` (4): no header
+- `docs/dev/game-sounds/flip.ulaw` (3): no header
+- `docs/dev/game-sounds/hangman*` (2 files, .ulaw): no header (first: `hangman_bad.ulaw`)
+- `docs/dev/game-sounds/illegal_thud.ulaw` (1): no header
+- `docs/dev/game-sounds/lose.ulaw` (31): no header
+- `docs/dev/game-sounds/loudness.md` (26): Game sounds: loudness report
+- `docs/dev/game-sounds/manifest.json` (307): no header
+- `docs/dev/game-sounds/match_found.ulaw` (13): no header
+- `docs/dev/game-sounds/mine_flag.ulaw` (5): no header
+- `docs/dev/game-sounds/move_unit.ulaw` (8): no header
+- `docs/dev/game-sounds/pop.ulaw` (6): no header
+- `docs/dev/game-sounds/slide.ulaw` (1): no header
+- `docs/dev/game-sounds/tap_tick.ulaw` (2): no header
+- `docs/dev/game-sounds/win_fanfare.ulaw` (15): no header
+- `docs/dev/game-sounds/on-the-robot/manifest.json` (129): no header
+- `docs/dev/mumble/samples.json` (673): no header
+- `docs/dev/releases/b13.md` (45): Build report: b13
+- `docs/dev/releases/b33-plain.md` (45): Build report: b33-plain
+- `docs/dev/stackchan-faces-preview-2026-11-13/gen.py` (118): Draw the StackChan mint face stills from the same parameters as mint.cpp (320x240 panel, 1.35 scale).
+- `docs/dev/systems/anim.md` (58): Animation
+- `docs/dev/systems/baselink.md` (28): Base link
+- `docs/dev/systems/bus.md` (31): Events and logging
+- `docs/dev/systems/character.md` (30): Character
+- `docs/dev/systems/dance.md` (30): Dance and music
+- `docs/dev/systems/diag.md` (29): Diagnostics
+- `docs/dev/systems/games.md` (38): Games
+- `docs/dev/systems/guard.md` (33): Safeguards
+- `docs/dev/systems/hear.md` (31): Hearing
+- `docs/dev/systems/ident.md` (29): Identity and pairing
+- `docs/dev/systems/index.md` (33): Systems
+- `docs/dev/systems/lights.md` (30): Lights
+- `docs/dev/systems/link.md` (32): Link to the host
+- `docs/dev/systems/looks.md` (30): Extra faces and overlays
+- `docs/dev/systems/motion.md` (30): Motion
+- `docs/dev/systems/net.md` (32): Network
+- `docs/dev/systems/power.md` (31): Power
+- `docs/dev/systems/screen.md` (35): Display and touch
+- `docs/dev/systems/sense.md` (32): Body sense
+- `docs/dev/systems/speech.md` (35): Speech
+- `docs/dev/systems/store.md` (31): Storage
+- `docs/dev/systems/timers.md` (28): Timers
+- `docs/dev/systems/turn.md` (29): Turn state
+- `docs/dev/systems/unassigned.md` (131): Unassigned findings
+- `docs/dev/systems/update.md` (35): Updater
+- `docs/dev/systems/vision.md` (33): Vision
+- `docs/dev/translation-review/README.md` (22): Translation review pack
+- `docs/dev/translation-review/STATUS.md` (18): Translation status
+- `docs/dev/translation-review/cs.csv` (1914): no header
+- `docs/dev/translation-review/da.csv` (1914): no header
+- `docs/dev/translation-review/de.csv` (1914): no header
+- `docs/dev/translation-review/es.csv` (1914): no header
+- `docs/dev/translation-review/fr.csv` (1914): no header
+- `docs/dev/translation-review/it.csv` (1914): no header
+- `docs/dev/translation-review/nb.csv` (1914): no header
+- `docs/dev/translation-review/nl.csv` (1914): no header
+- `docs/dev/translation-review/pl.csv` (1914): no header
+- `docs/dev/translation-review/pt.csv` (1914): no header
+- `docs/dev/translation-review/status.json` (74): no header
+- `docs/dev/translation-review/sv.csv` (1914): no header
+- `docs/dev/translation-review/tr.csv` (1914): no header
+- `docs/images/face-sprites/boxes.json` (643): no header
+- `docs/images/on-glass/motion/v1-blink-ts.txt` (1): no header
+- `docs/images/on-glass/motion/v1-speak-ts.txt` (1): no header
+- `docs/images/on-glass/motion/v2-blink-ts.txt` (1): no header
+- `docs/images/on-glass/motion/v2-speak-ts.txt` (1): no header
+- `docs/images/on-glass/motion/v3-blink-ts.txt` (1): no header
+- `docs/images/on-glass/motion/v3-speak-ts.txt` (1): no header
+- `docs/legal/affiliation.json` (7): no header
+- `docs/plan/OPEN-DECISIONS.md` (23): Open decisions (2026-11-18)
+- `docs/plan/agent-speed-fixes.md` (242): Agent speed, accuracy and no-cable plan
+- `docs/plan/arcade*` (2 files, .md): Arcade engine spike: the data tables (first: `arcade-engine-spike-data.md`)
+- `docs/plan/ask-assistant.md` (23): Ask: the question-mark tile becomes an assistant (backlog)
+- `docs/plan/bug-claims.md` (10): Bug claims
+- `docs/plan/camera-frames-path.md` (62): Camera frames to the host (feature 8g): the path today, where it breaks, the smallest fix
+- `docs/plan/cloud-brain-firmware-test.md` (102): Cloud brain test: can our firmware use the vendor's hosted servers?
+- `docs/plan/coding-companion-package.md` (36): Coding companion and agent tools (package design, for review before building)
+- `docs/plan/custom-wake-word.md` (42): A wake word the family chooses (feature 8e): what the unit needs
+- `docs/plan/dance-vectors.md` (40): Dance vectors for the host director (from the virtual unit's session, patch SF51)
+- `docs/plan/dashboard-structure.md` (38): Dashboard pages follow the robot's screen structure (for the app track)
+- `docs/plan/doc-screenshots.md` (25): Doc screenshots from the virtual unit
+- `docs/plan/docs-site.md` (47): Documentation site
+- `docs/plan/downgrade-protection.md` (7): Downgrade protection for signed updates (note for the firmware track, 2026-11-18)
+- `docs/plan/estop-request.md` (7): Request to the firmware track: an emergency stop (estop)
+- `docs/plan/first*` (2 files, .md): First release notes draft (2026-11-18) (first: `first-release-notes-draft.md`)
+- `docs/plan/firstrun-wiring.md` (11): First-run flow: what the firmware track wires (2026-11-18)
+- `docs/plan/friend-test-path-2026-11-18.md` (25): The friend-test path: what exists and what is missing (2026-11-18)
+- `docs/plan/funding-and-sponsorship.md` (78): Funding and sponsorship
+- `docs/plan/game-over-art-review.md` (88): Game-over art: numbers and the resource statement
+- `docs/plan/games*` (4 files, .md): The data-pack games drawn by one draw callback (patch UX29) (first: `games-pack-engine.md`)
+- `docs/plan/history-scan-2026-11-18.md` (17): Secret scan, 2026-11-18
+- `docs/plan/home*` (2 files, .md): What Home must send or accept for StackChan (spec-first record, 2026-11-18) (first: `home-contract.md`)
+- `docs/plan/host-layer.md` (30): The host layer (for `docs/design/architecture-layers.md`)
+- `docs/plan/installed-set.md` (398): The installed set: slots, signed assets, language and font packs (design, 2026-11-18)
+- `docs/plan/ir*` (2 files, .md): Does the base StackChan have infrared and NFC hardware? (first: `ir-and-nfc-hardware.md`)
+- `docs/plan/lang-tier1-report.md` (21): Tier 1 language report (machine drafts)
+- `docs/plan/language-coach-and-interpreter.md` (38): Language coach and interpreter (two host packages)
+- `docs/plan/languages-tiers.md` (33): Language tiers
+- `docs/plan/link-key-exchange.md` (71): Link key exchange for the encrypted link (design, 2026-11-18)
+- `docs/plan/m5stack-cloud-research.md` (202): M5Stack cloud and Xiaozhi service: research paper
+- `docs/plan/memory-budget-model.md` (36): The memory budget as data (decision 15): the agreement between the firmware track and the playground track
+- `docs/plan/mini-model-speech-and-personality.md` (23): Mini model: bigger speech model and the warm cloud personality (backlog)
+- `docs/plan/minimal-stack.md` (67): Initial plan: the minimal local stack
+- `docs/plan/monetization-options.md` (46): Monetization options
+- `docs/plan/more*` (2 files, .md): More games: what the unit's engine can and cannot do (firmware track) (first: `more-games-engine.md`)
+- `docs/plan/mouth-cues-append.md` (16): Mouth cues for replies of more than one sentence
+- `docs/plan/offline*` (3 files, .md): Offline audit, the unit half (firmware track, 2026-11-18) (first: `offline-audit-unit.md`)
+- `docs/plan/offload-to-host.md` (50): Offload to the host: what the unit does that the host could serve or compute
+- `docs/plan/optimization.md` (122): Optimization: the image diet, the patch series cleanup, and the host side
+- `docs/plan/pantry-reader-firmware.md` (42): Content pantry on the unit: the reader, the size budget and the heard list (firmware track, 2026-11-18)
+- `docs/plan/parent-view.md` (32): Parent view on the settings page (plan step 7)
+- `docs/plan/per-unit-behavior.md` (34): Per-unit behavior (decision 16, many robots)
+- `docs/plan/physics-playground.md` (24): Physics playground (plan and status, 2026-11-18)
+- `docs/plan/playground-live.md` (33): The host API for a live playground (owner decision 21)
+- `docs/plan/privacy-sentence.md` (13): One privacy sentence for the settings page and the robot's first-run screen
+- `docs/plan/public-readme-draft.md` (92): Public README draft (2026-11-18)
+- `docs/plan/qa*` (2 files, .md): Question and answer games on the unit: the interface and the rules (firmware track, 2026-11-18) (first: `qa-games-firmware.md`)
+- `docs/plan/reachy-virtual-unit-readiness.md` (34): Reachy Mini: what the virtual unit gives a second robot (2026-11-18)
+- `docs/plan/release*` (2 files, .md): First release prep (2026-12-08) (first: `release-prep-2026-12-08.md`)
+- `docs/plan/screen-standards-audit.md` (45): Every unit screen against the UX13 standard (audit and fix list)
+- `docs/plan/seam-refactor.md` (39): Put StackChan behind the robot seam (plan step 4), proposal 2026-11-18
+- `docs/plan/service-and-supervision.md` (117): The host as a managed service, with supervised parts
+- `docs/plan/settings-simplification.md` (70): Settings simplification and the dashboard makeover
+- `docs/plan/signed*` (2 files, .md): Signed update with a build number (proposal for the app track, 2026-11-18) (first: `signed-update-anti-rollback.md`)
+- `docs/plan/spec-vendor-drift.md` (6): Vendored spec drift check, owner: playground track, 2026-11-17
+- `docs/plan/stage2-handoff-to-stage1.md` (36): Stage 2 hand-off to Stage 1 (owner of scripts/, .githooks/ and AGENTS.md)
+- `docs/plan/stop-word-barge-in.md` (17): Stop while the robot talks (backlog)
+- `docs/plan/tilt-games-racing-flying.md` (49): Tilt games: Racing and Flying
+- `docs/plan/trademark-and-affiliation.md` (61): Names, marks and affiliation
+- `docs/plan/two-usb-ports.md` (73): Two USB-C ports: what feeds what, and a limiter that measures the supply
+- `docs/plan/undefined-host-calls-2026-11-18.md` (23): Host calls with no firmware definition (2026-11-18)
+- `docs/plan/unit-settings-simplification.md` (79): The robot's own settings, simpler
+- `docs/plan/ux13-batches.md` (14): UX13: the screens at finger size, in batches (playground track)
+- `docs/plan/ux13c-control-sheet-brief.md` (20): UX13c brief: the control sheet at finger size (for a Codex lane, read by the playground track before it lands)
+- `docs/plan/view-requests.md` (93): Requests for the 3D view (scripts/virtual-unit/view3d.js, view.html, view.py)
+- `docs/plan/wasm*` (2 files, .md): WebAssembly port: the virtual robot in a browser, no server (first: `wasm-port-report.md`)
+- `docs/plan/spec-proposals/README.md` (14): Shared-spec proposals (step 4, 2026-11-18)
+- `docs/plan/spec-proposals/brain-capabilities.schema.json` (9): no header
+- `docs/plan/spec-proposals/indicator-row.schema.json` (14): no header
+- `docs/plan/spec-proposals/memory*` (3 files, .json, .md): no header (first: `memory-admission.schema.json`)
+- `docs/plan/spec-proposals/movement-limiter-state.schema.json` (12): no header
+- `docs/plan/spec-proposals/robot*` (2 files, .json, .md): Proposal: robot description for the physics playground (first: `robot-description.md`)
+- `docs/plan/spec-proposals/fixtures/brain*` (2 files, .json): no header (first: `brain-capabilities.invalid.feature.json`)
+- `docs/plan/spec-proposals/fixtures/indicator*` (2 files, .json): no header (first: `indicator-row.invalid.red.json`)
+- `docs/plan/spec-proposals/fixtures/memory*` (5 files, .json): no header (first: `memory-admission.invalid.children.json`)
+- `docs/plan/spec-proposals/fixtures/movement*` (4 files, .json): no header (first: `movement-limiter-state.invalid.battery.json`)
+- `docs/plan/spec-proposals/fixtures/robot*` (2 files, .json): no header (first: `robot-description.invalid.role.json`)
+- `docs/playground/dances-and-lights.md` (15): Dances and the light show
+- `docs/playground/dev*` (6 files, .md): Architecture of the virtual unit (first: `dev-architecture.md`)
+- `docs/playground/faces-and-review.md` (39): The playground tabs and the face review
+- `docs/playground/faults.md` (11): Faults: when the host is away
+- `docs/playground/games-and-sounds.md` (36): Games and sounds
+- `docs/playground/index.md` (36): MaiPai for StackChan: the playground
+- `docs/playground/keyboard-and-mouse.md` (38): Keyboard and mouse cheat sheet
+- `docs/playground/languages.md` (5): Languages
+- `docs/playground/live-mode-and-safety.md` (36): Live mode and safety
+- `docs/playground/scenarios-and-recording.md` (46): Scenarios and recording
+- `docs/playground/screen-tour.md` (38): The screen tour
+- `docs/playground/start-here.md` (39): Start here
+- `docs/playground/systems-tab.md` (16): The Systems tab
+- `docs/playground/talk-to-the-virtual-robot.md` (36): Talk to the virtual robot
+- `docs/playground/the-3d-robot.md` (13): The 3D robot
+- `docs/playground/troubleshooting.md` (11): Troubleshooting
+- `docs/playground/utilization.md` (31): The utilization panel
+- `docs/site/.gitignore` (10): generated from ../ by scripts/sync-docs.ts
+- `docs/site/README.md` (61): Run the MaiPai for StackChan site
+- `docs/site/features.json` (17): no header
+- `docs/site/next.config.mjs` (15): GitHub Pages serves a project site under /<repo>. Set DOCS_BASE_PATH for it.
+- `docs/site/package.json` (33): no header
+- `docs/site/postcss.config.mjs` (7): no header
+- `docs/site/tsconfig.json` (49): no header
+- `docs/site/scripts/sync-docs.ts` (196): Builds content/docs and content/release.json from the repo's own files, so the site never holds a second copy.
+- `docs/site/scripts/sync-kit.ts` (16): Copies the pinned @maipai/docs-kit sources into .kit/ (git-ignored, regenerated every build).
+- `docs/site/src/app/about/page.tsx` (36): AI transparency page (org standard, user audience). Edit CHECKS to match this repo's docs/VERIFICATION.md.
+- `docs/site/src/app/api/search/route.ts` (9): https://docs.orama.com/docs/orama-js/supported-languages
+- `docs/site/src/app/docs/[[...slug]]/page.tsx` (55): no header
+- `docs/site/src/app/docs/layout.tsx` (11): no header
+- `docs/site/src/app/global.css` (41): System font stack: nothing is fetched. */
+- `docs/site/src/app/layout.tsx` (13): System fonts only: no next/font/google, so the built site never calls a font host.
+- `docs/site/src/app/page.tsx` (65): The landing page is built from data: features.json (hero and feature cards) and
+- `docs/site/src/app/legal/page.tsx` (25): Word for word from the org docs/TRADEMARKS.md. Do not reword it.
+- `docs/site/src/components/SiteNav.tsx` (30): The kit's Nav plus one "demo" link next to Docs. The kit has no slot for it yet, so this copy
+- `docs/site/src/components/mdx.tsx` (12): no header
+- `docs/site/src/components/provider.tsx` (9): Fumadocs' provider supplies the light and dark theme and the docs search.
+- `docs/site/src/components/search.tsx` (35): no header
+- `docs/site/src/lib/layout.shared.tsx` (25): Docs nav: the same links as the landing nav. One Docs link, Sponsor, and View on GitHub.
+- `docs/site/src/lib/shared.ts` (10): no header
+- `docs/site/src/lib/site.ts` (22): The demo link shown next to Docs in the nav and on the landing hero. It is a static page outside the Next app 
+- `docs/site/src/lib/source.ts` (30): See https://fumadocs.dev/docs/headless/source-api for more info
+- `docs/templates/lane-brief.md` (17): Lane brief: <slice name>
+- `docs/user/about.md` (34): About and legal
+- `docs/user/bench-listening.md` (11): Listen longer on the bench (developers)
+- `docs/user/camera.md` (82): Use the camera
+- `docs/user/character-packs.md` (25): Character packs
+- `docs/user/characters.md` (9): Characters
+- `docs/user/choose-a-brain.md` (63): Choose your AI
+- `docs/user/coding-companion.md` (44): Use the robot as a coding companion (optional package)
+- `docs/user/compare.md` (77): Compare MaiPai for StackChan
+- `docs/user/face-and-look.md` (93): Change how the robot looks
+- `docs/user/faq.md` (56): Questions people ask
+- `docs/user/features.md` (170): What the robot can do
+- `docs/user/find-and-remote.md` (85): Find the robot and control it remotely
+- `docs/user/first-setup.md` (48): Set up your first robot
+- `docs/user/games-and-pet.md` (126): Play games and care for your pet
+- `docs/user/getting-started.md` (147): Getting started with MaiPai for StackChan
+- `docs/user/glossary.md` (27): Glossary
+- `docs/user/hardware-and-models.md` (62): Pick hardware and a model
+- `docs/user/home*` (2 files, .md): Home Assistant (optional package) (first: `home-assistant.md`)
+- `docs/user/index.md` (77): MaiPai for StackChan: user guide
+- `docs/user/install-the-host.md` (55): Install, update and remove the host
+- `docs/user/interpreter.md` (39): Interpreter (optional package)
+- `docs/user/jokes-and-games-content.md` (45): Jokes and games content (optional package)
+- `docs/user/language-coach.md` (45): Language coach (optional package)
+- `docs/user/languages.md` (32): Switch the language
+- `docs/user/lights-and-sounds.md` (74): Lights and sounds
+- `docs/user/local*` (2 files, .md): Install MaiPai Mini AI (first: `local-stack.md`)
+- `docs/user/lock.md` (42): Lock the robot with a code
+- `docs/user/memory-notes.md` (38): Memory notes (optional package)
+- `docs/user/mini-ai-updates.md` (42): Update MaiPai Mini AI
+- `docs/user/more-games.md` (42): New games: what works and what is coming
+- `docs/user/moves-and-moods.md` (97): How the robot reacts
+- `docs/user/music-and-dance.md` (44): Music and dance
+- `docs/user/mute-and-camera-off.md` (75): Mute, turn off the camera, or go fully quiet
+- `docs/user/no-stealth.md` (24): The robot never monitors in secret
+- `docs/user/offline*` (2 files, .md): What the robot says when it cannot reach home (first: `offline-lines.md`)
+- `docs/user/parent-view.md` (45): Check on the robot from your phone
+- `docs/user/personalize.md` (89): Personalize your robot
+- `docs/user/privacy.md` (84): What stays private
+- `docs/user/question-games.md` (50): Twenty Questions, riddles, jokes and trivia
+- `docs/user/release-notes.md` (51): Release notes
+- `docs/user/remember-things.md` (29): Remember things I say
+- `docs/user/run-as-a-service.md` (84): Keep the host running
+- `docs/user/security.md` (71): Keep the robot secure
+- `docs/user/settings.md` (185): Change a setting
+- `docs/user/status-and-health.md` (36): See what is running
+- `docs/user/stop-words.md` (17): Stop words
+- `docs/user/swipe-pages.md` (117): Swipe pages and the control sheet
+- `docs/user/switch-from-the-factory-firmware.md` (46): Switch from the factory firmware, or go back
+- `docs/user/time.md` (32): Time
+- `docs/user/timers-and-alarms.md` (63): Set a timer or alarm
+- `docs/user/troubleshooting.md` (51): Troubleshooting
+- `docs/user/try*` (2 files, .md): Try the virtual playground (first: `try-the-virtual-playground.md`)
+- `docs/user/updates.md` (70): Update the robot
+- `docs/user/use*` (2 files, .md): Use the robot away from home (first: `use-it-anywhere.md`)
+- `docs/user/voice.md` (112): Talk to the robot
+- `docs/user/voices.md` (52): Pick and test the robot's voice
+- `docs/user/wake-word-maker.md` (28): Make your own wake word (optional)
+- `docs/user/watch*` (2 files, .md): Watch your room and get alerts (first: `watch-and-alerts.md`)
+- `docs/user/web-flasher.md` (26): Flash the robot from a web page
+- `docs/user/which-setup.md` (54): Which setup is right for me?
+- `docs/user/with-maipai-home.md` (69): Use MaiPai Home as the AI
+
+## History (dated notes, kept for the record)
+
+- `docs/design/history/banner-row-2026-11-16.md` (67): Fixed zones, the banner row and the subtitle strip (patches N01 to N04)
+- `docs/design/history/consolidation-2026-11-16.md` (81): One consolidated image, 2026-11-16
+- `docs/design/history/dance-ladder-2026-11-17.md` (55): Music dance ladder and the movement limiter, 2026-11-17
+- `docs/design/history/egress-proof-2026-11-15.md` (32): Egress proof attempt, 2026-11-15
+- `docs/design/history/fast-eyes-2026-11-16.md` (141): Fast eyes: why the face stutters and what was changed, 2026-11-16
+- `docs/design/history/final-integration-2-2026-11-17.md` (103): Final integration 2 (2026-11-17)
+- `docs/design/history/final-integration-2026-11-16.md` (111): Final integration, 2026-11-16
+- `docs/design/history/firmware-busy-gate-2026-11-15.md` (40): Firmware tools and busy gate, 2026-11-15
+- `docs/design/history/firmware-first-flash-2026-11-15.md` (44): First flash of the rebased firmware, 2026-11-15
+- `docs/design/history/firmware-gate-gaps-2026-11-15.md` (60): Firmware gate gaps, 2026-11-15
+- `docs/design/history/firmware-spike-2026-11-15.md` (18): Firmware spike on unit, 2026-11-15
+- `docs/design/history/games-v2-2026-11-17.md` (124): Games v2 and a readable dim, 2026-11-17
+- `docs/design/history/handoff-roaming-tailnet-2026-11-17.md` (18): Handoff from the old bot firmware session: roaming, private network, updates (2026-11-17)
+- `docs/design/history/hardware-and-declarative-system-2026-11-17.md` (171): Hardware, and a proposed declarative dialog and object system (2026-11-17)
+- `docs/design/history/integration2-2026-11-17.md` (48): Integration 2, 2026-11-17
+- `docs/design/history/integration3-2026-11-17.md` (75): Integration 3 (2026-11-17)
+- `docs/design/history/latency-2026-11-16.md` (70): Response latency, false wakes and head movement, 2026-11-16 (partial)
+- `docs/design/history/legacy-regression-audit-2026-11-16.md` (89): Legacy regression audit (2026-11-16)
+- `docs/design/history/llm-display-control-2026-11-17.md` (556): One command channel, many sources: how the model shows and feels, 2026-11-17
+- `docs/design/history/local-vs-home-features-2026-11-17.md` (50): Local mode and Home mode: what you get in each (2026-11-17)
+- `docs/design/history/merge-2026-11-16.md` (86): Merge of tracks A and B, the token gate and the anime face, 2026-11-16
+- `docs/design/history/next-games-2026-11-17.md` (17): Next games (2026-11-17)
+- `docs/design/history/next-network-tools-2026-11-17.md` (25): Next: network and security tools on the robot (owner idea, 2026-11-17)
+- `docs/design/history/next-ui-countdown-2026-11-17.md` (42): Next UI: full-screen countdown (owner idea, 2026-11-17)
+- `docs/design/history/next-unit-voice-commands-2026-11-17.md` (43): Next: more offline voice commands on the unit (review suggestion, 2026-11-17)
+- `docs/design/history/next-wake-word-2026-11-17.md` (19): Custom and alternate wake words (owner question, 2026-11-17)
+- `docs/design/history/ota-update-2026-11-16.md` (41): Wireless update, 2026-11-16
+- `docs/design/history/owner-round-nx-2026-11-17.md` (33): Owner round NX (patches NX01 to NX09), 2026-11-17
+- `docs/design/history/patch-map.md` (259): Firmware patch map
+- `docs/design/history/portal-status-2026-11-16.md` (48): Wi-Fi portal, status 2026-11-16
+- `docs/design/history/screen-stays-dim-2026-11-16.md` (25): The screen that stayed dim, 2026-11-16
+- `docs/design/history/stock-vs-ours-2026-11-16.md` (58): Stock firmware against ours, 2026-11-16
+- `docs/design/history/train1-2026-11-16.md` (48): Train 1 firmware: reset, restart guard, link looks (2026-11-16)
+- `docs/design/history/train2-and-gate-2026-11-16.md` (59): Train 2 and the gate, 2026-11-16
+- `docs/design/history/train3-2026-11-16.md` (80): Train 3 and the unit verification run, 2026-11-16
+- `docs/design/history/train4-2026-11-16.md` (90): Train 4: the stock features we lacked, 2026-11-16
+- `docs/design/history/voice-path-architecture-2026-11-16.md` (117): Voice path: connections, model options, measurements and the low-latency design (2026-11-16)
+- `docs/design/history/wake-word-licensing-2026-11-17.md` (49): Wake word models and redistribution: position after review (2026-11-17)
+- `docs/dev/history/bench-dry-run-2026-11-17.md` (25): Bench checks: virtual dry run
+- `docs/dev/history/experiment-iphone-llm-2026-11-15.md` (68): Experiment: run the language model on an iPhone
+- `docs/dev/history/frame-cost-baseline-2026-11-18.md` (31): Frame cost baseline from the virtual unit (2026-11-18)
+- `docs/dev/history/stackchan-anywhere-network-2026-11-14.md` (209): StackChan anywhere network: the robot joins the tailnet itself, and keeps a list of Wi-Fi networks
+- `docs/dev/history/stackchan-away-trip-and-permanent-2026-11-14.md` (150): StackChan away from home: the trip stopgap and the permanent design (2026-11-14)
+- `docs/dev/history/stackchan-combined-image-proposal-2026-11-14.md` (89): StackChan firmware images: proposal (2026-11-14, revised after the independent security review)
+- `docs/dev/history/stackchan-control-panel-2026-10-21.md` (193): StackChan brightness, default levels and the swipe-down control panel (2026-10-21)
+- `docs/dev/history/stackchan-face-gaze-spec-2026-10-21.md` (43): StackChan face and gaze by state (spec, 2026-10-21)
+- `docs/dev/history/stackchan-face-watching-2026-10-21.md` (55): StackChan idle face watching (2026-10-21)
+- `docs/dev/history/stackchan-faces-and-link-2026-11-13.md` (87): StackChan: listening and thinking faces, the shared link screen, the offline look, the power key (2026-11-13)
+- `docs/dev/history/stackchan-firmware-strip-2026-11-13.md` (175): StackChan firmware strip (2026-11-13)
+- `docs/dev/history/stackchan-gaze-and-idle-face-2026-10-21.md` (31): StackChan idle face and the gaze answer (2026-10-21)
+- `docs/dev/history/stackchan-head-motion-audit-2026-10-20.md` (42): StackChan head motion audit (2026-10-20)
+- `docs/dev/history/stackchan-image1-flash-plan-2026-11-14.md` (143): StackChan firmware image 1: what is in it and how it is flashed (2026-11-14)
+- `docs/dev/history/stackchan-little-dance-2026-11-13.md` (67): StackChan little dance (2026-11-13)
+- `docs/dev/history/stackchan-music-dance-2026-11-13.md` (193): StackChan music detection and the automatic dance (2026-11-13)
+- `docs/dev/history/stackchan-mute-2026-11-13.md` (178): StackChan mute, vision off and full quiet (2026-11-13)
+- `docs/dev/history/stackchan-orientation-2026-10-21.md` (18): Orientation reactions (0.2.36)
+- `docs/dev/history/stackchan-permanent-away-and-management-plan-2026-11-14.md` (116): StackChan: the permanent away-from-home experience and bot management, stage plan (2026-11-14)
+- `docs/dev/history/stackchan-person-then-face-2026-11-12.md` (167): StackChan: find the person, then find the face (2026-11-12)
+- `docs/dev/history/stackchan-sound-direction-2026-11-12.md` (151): StackChan sound direction (2026-11-12)
+- `docs/dev/history/stackchan-sounds-2026-11-13.md` (138): StackChan sounds: the earcon family and the local offline phrases (2026-11-13)
+- `docs/dev/history/stackchan-spoken-stop-2026-10-21.md` (166): StackChan: "StackChan, stop" while it is talking (design, 2026-10-21)
+- `docs/dev/history/stackchan-timers-and-announcements-2026-11-13.md` (79): StackChan timers, alarms and hub announcements (2026-11-13)
+- `docs/dev/history/stackchan-touch-and-hearts-2026-10-21.md` (66): StackChan touch, shake and the heart (2026-10-21)
+- `docs/dev/history/stackchan-trip-card-2026-11-14.md` (80): StackChan trip card: using the robot away from home (2026-11-14)
+- `docs/dev/history/stackchan-vision-channel-2026-10-21.md` (72): Why the StackChan could not see (2026-10-21)
+- `docs/dev/history/stackchan-vision-post-2026-10-22.md` (65): Robot vision, bot side (0.2.44)
+- `docs/dev/history/stackchan-voice-measurements-2026-10-20.md` (71): StackChan voice path: what to measure (2026-10-20)
+- `docs/dev/history/stackchan-wireless-update-2026-11-14.md` (63): StackChan wireless firmware update (design, 2026-11-14)

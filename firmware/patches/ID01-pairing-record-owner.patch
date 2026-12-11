@@ -1,0 +1,127 @@
+# Intent: Identity and pairing (component ident.pairing) becomes the one owner of the pairing record: saving, loading and forgetting the link key move out of Link's file into maipai_ident_pairing.cc. The flash layout is identical (namespace mp_link, key k, enc reset to 0 with a new key), so a paired unit keeps its key.
+# Placement: unit (the robot's identity layer; trust safety)
+# Upstream: none (new files, three function bodies in maipai_linkpsk.cc)
+# Check after a flash: a unit paired before the flash still connects with its key; self.link.forget removes the key and the unit asks to be adopted again; host test test_ident_pairing_owner.py.
+diff --git a/firmware/main/hal/maipai_ident_pairing.cc b/firmware/main/hal/maipai_ident_pairing.cc
+new file mode 100644
+index 0000000..7999d70
+--- /dev/null
++++ b/firmware/main/hal/maipai_ident_pairing.cc
+@@ -0,0 +1,39 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Identity and pairing (component ident.pairing): the pairing record in flash. Moved here from maipai_linkpsk.cc, byte for byte the same
++ * flash layout (namespace mp_link, key k, and the enc byte reset to 0 with every new key), so a unit that is already paired keeps its key.
++ */
++#include "maipai_ident_pairing.h"
++
++#if CONFIG_MAIPAI_LINK_PSK
++#include <nvs.h>
++
++bool maipai_ident_pair_save(const uint8_t k[32])
++{
++    nvs_handle_t h;
++    if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return false;
++    const bool ok = nvs_set_blob(h, "k", k, 32) == ESP_OK && nvs_set_u8(h, "enc", 0) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok;
++}
++
++bool maipai_ident_pair_load(uint8_t k[32])
++{
++    nvs_handle_t h;
++    if (nvs_open("mp_link", NVS_READONLY, &h) != ESP_OK) return false;
++    size_t n = 32;
++    const bool ok = nvs_get_blob(h, "k", k, &n) == ESP_OK && n == 32;
++    nvs_close(h);
++    return ok;
++}
++
++void maipai_ident_pair_forget()
++{
++    nvs_handle_t h;
++    if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return;
++    nvs_erase_all(h);
++    nvs_commit(h);
++    nvs_close(h);
++}
++#endif
+diff --git a/firmware/main/hal/maipai_ident_pairing.h b/firmware/main/hal/maipai_ident_pairing.h
+new file mode 100644
+index 0000000..3b888d5
+--- /dev/null
++++ b/firmware/main/hal/maipai_ident_pairing.h
+@@ -0,0 +1,19 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Identity and pairing (component ident.pairing): the one owner of the pairing record, the 32-byte link key kept in flash
++ * (namespace mp_link, key k). Link reads the key through maipai_ident_pair_load and never writes it; only this file saves or removes it.
++ * With CONFIG_MAIPAI_LINK_PSK off nothing here is compiled.
++ */
++#pragma once
++#include <sdkconfig.h>
++#include <stdint.h>
++
++#if CONFIG_MAIPAI_LINK_PSK
++// Saves a newly paired key, replacing any older one. A new key leaves the link plain until the owner asks for the encrypted link (patch SF128).
++bool maipai_ident_pair_save(const uint8_t k[32]);
++// True and fills k when a key is stored.
++bool maipai_ident_pair_load(uint8_t k[32]);
++// Forgets the pairing: removes the key and the link settings that belong to it. Nothing is left in flash for this unit's trust.
++void maipai_ident_pair_forget();
++#endif
+diff --git a/firmware/main/hal/maipai_linkpsk.cc b/firmware/main/hal/maipai_linkpsk.cc
+index 828215f..c4cb2af 100644
+--- a/firmware/main/hal/maipai_linkpsk.cc
++++ b/firmware/main/hal/maipai_linkpsk.cc
+@@ -6,6 +6,7 @@
+  * dip of free internal RAM, so the cost of the exchange is measured on the unit before the pairing screen is built.
+  */
+ #include "maipai_linkpsk.h"
++#include "maipai_ident_pairing.h"
+ 
+ #if CONFIG_MAIPAI_LINK_PSK
+ #include "maipai_linkkey_core.h"
+@@ -70,11 +71,8 @@ static std::atomic<int> s_enc{-1};   // cached: -1 not read yet, 0 plain, 1 encr
+ 
+ bool maipai_link_key_save(const uint8_t k[32])
+ {
+-    nvs_handle_t h;
+-    if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return false;
+-    // patch SF128: a newly paired key leaves the link plain until self.link.set_encrypted: the setting is written with the key
+-    const bool ok = nvs_set_blob(h, "k", k, 32) == ESP_OK && nvs_set_u8(h, "enc", 0) == ESP_OK && nvs_commit(h) == ESP_OK;
+-    nvs_close(h);
++    // The pairing record belongs to Identity and pairing (ident.pairing); Link only keeps its cached setting in step.
++    const bool ok = maipai_ident_pair_save(k);
+     if (ok) s_enc.store(0);
+     return ok;
+ }
+@@ -115,12 +113,7 @@ bool maipai_link_set_encrypted(bool on)
+ 
+ bool maipai_link_key_load(uint8_t k[32])
+ {
+-    nvs_handle_t h;
+-    if (nvs_open("mp_link", NVS_READONLY, &h) != ESP_OK) return false;
+-    size_t n = 32;
+-    const bool ok = nvs_get_blob(h, "k", k, &n) == ESP_OK && n == 32;
+-    nvs_close(h);
+-    return ok;
++    return maipai_ident_pair_load(k);
+ }
+ 
+ std::string maipai_link_secure_url(const std::string& url)
+@@ -176,11 +169,7 @@ bool maipai_link_psk_for_tls(int port, psk_hint_key_t* out)
+ 
+ void maipai_link_key_erase()
+ {
+-    nvs_handle_t h;
+-    if (nvs_open("mp_link", NVS_READWRITE, &h) != ESP_OK) return;
+-    nvs_erase_all(h);
+-    nvs_commit(h);
+-    nvs_close(h);
++    maipai_ident_pair_forget();
+     s_enc.store(-1);
+ }
+ 

@@ -1,0 +1,209 @@
+# Intent: the avatar tasks cost no internal RAM. SF44b made the unit create the avatar service at every boot: an `avatar_remote` task with an 8,192 byte internal stack, and, while the host socket is connected, an `avatar_rx` task with a 4,096 byte stack, about 12 KB of internal RAM against a largest free block of 34,816 bytes (line 24,576). Both tasks are now created with their stacks in PSRAM (xTaskCreatePinnedToCoreWithCaps, MALLOC_CAP_SPIRAM, deleted with vTaskDeleteWithCaps), pinned to core 1 at priority 1: below the touch strip task (10), and clear of audio_input on core 0. Only the task control blocks stay in internal RAM (about 0.4 KB each). A PSRAM stack must never reach flash or saved settings (patches TC02 and FM05), so: the saved voice address, token and link mode are read by maipai_avatar_tick() on the update task every 5 s into a mutex-guarded copy the avatar task reads; and the host's SetDeviceName and GetDeviceName messages, which used saved settings, are ignored in this build (the host never sends them).
+# Placement: unit (the avatar worker of the robot firmware)
+# Verdict: REBUILD (stack placement and one settings hand-off; no behavior change otherwise)
+# Kconfig: MAIPAI_AVATAR_TO_HOST (patch SF44).
+# Upstream: m5stack/StackChan firmware/main/hal/hal_ws_avatar.cpp, hal.cpp and utils/local_network/avatar_socket.cpp (MIT).
+# Memory: app image +208 bytes; internal RAM about 1.5 KB (two task control blocks, the service object, the settings copy) instead of about 12 KB; the two stacks (12 KB) are PSRAM. Expected largest free internal block after boot: unchanged within about 1.5 KB. Not measured on a unit.
+# Check after a flash: self.avatar.status says why connected within a minute; the unit's largest free internal block after boot is within 2 KB of the same image with CONFIG_MAIPAI_AVATAR_TO_HOST off; no restart in the first hour (a flash call on a PSRAM stack would assert); no int_wdt in audio_input.
+
+diff --git a/firmware/main/hal/hal_ws_avatar.cpp b/firmware/main/hal/hal_ws_avatar.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal_ws_avatar.cpp
++++ b/firmware/main/hal/hal_ws_avatar.cpp
+@@ -50,6 +50,12 @@
+ std::atomic<bool> s_streaming{false};
+ std::atomic<const char*> s_why{"not_started"};
+ std::atomic<uint32_t> s_failures{0};
++// The saved voice address, token and link mode, read from the saved settings by maipai_avatar_tick() on the update task. The avatar task runs on a PSRAM
++// stack and must never reach flash or saved settings (psram-stack-lint, patches TC02 and FM05), so it only reads this copy.
++std::mutex s_cfg_mu;
++std::string s_cfg_url;
++std::string s_cfg_token;
++bool s_cfg_encrypted = false;
+ }  // namespace
+ #endif
+ 
+@@ -333,16 +339,22 @@
+                         std::string payload(msg.data.begin() + 5, msg.data.end());
+                         ESP_LOGI(_tag.c_str(), "SetDeviceName received, payload size: %u", (unsigned)payload.size());
+ 
++#if !CONFIG_MAIPAI_AVATAR_TO_HOST  // patch SF44: this task has a PSRAM stack and must not write saved settings
+                         Settings settings(_setting_ns, true);
+                         settings.SetString(_setting_device_name_key, payload);
++#endif
+                     }
+                     break;
+                 }
+                 case DataType::GetDeviceName: {
+                     ESP_LOGI(_tag.c_str(), "GetDeviceName");
+ 
++#if CONFIG_MAIPAI_AVATAR_TO_HOST  // patch SF44: no saved settings from this task
++                    std::string device_name = "StackChan";
++#else
+                     Settings settings(_setting_ns, false);
+                     auto device_name = settings.GetString(_setting_device_name_key, "StackChan");
++#endif
+ 
+                     sendPacket(msg.channel, DataType::GetDeviceName, (const uint8_t*)device_name.c_str(),
+                                device_name.size());
+@@ -528,18 +540,22 @@
+     // test route's). Sets why the socket is not opened when it cannot be. Never the stock constant token or server address.
+     bool hostEndpoint(std::string& token)
+     {
+-        Settings saved("websocket", false);
+-        std::string voice = saved.GetString("url");
+-        token             = saved.GetString("token");
+-#if CONFIG_MAIPAI_TAILNET
+-        voice = maipai_tailnet_route_url(voice);
+-#endif
++        std::string voice;
++        bool encrypted = false;
++        {
++            std::lock_guard<std::mutex> lock(s_cfg_mu);
++            voice     = s_cfg_url;
++            token     = s_cfg_token;
++            encrypted = s_cfg_encrypted;
++        }
+         s_configured = !voice.empty() && !token.empty();
+         if (voice.empty()) return refuse("no_address");
+         if (token.empty()) return refuse("no_token");
+ #if CONFIG_MAIPAI_LINK_PSK
+         // The avatar socket is plain TCP: a unit on the encrypted link sends no frames in the clear (the host would refuse a plain socket then anyway).
+-        if (maipai_link_encrypted()) return refuse("encrypted_link");
++        if (encrypted) return refuse("encrypted_link");
++#else
++        (void)encrypted;
+ #endif
+         char url[160];
+         if (!mav_url(voice.c_str(), url, sizeof(url))) return refuse("address_not_plain");
+@@ -615,7 +631,11 @@
+     {
+         _remote_stopped = xSemaphoreCreateBinary();
+         if (_remote_stopped == nullptr) return;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        if (xTaskCreatePinnedToCoreWithCaps(
++#else
+         if (xTaskCreate(
++#endif
+                 [](void* argument) {
+                     auto* service         = static_cast<WebSocketAvatar*>(argument);
+                     bool first_attempt    = true;
+@@ -639,9 +659,18 @@
+ #endif
+                     }
+                     xSemaphoreGive(service->_remote_stopped);
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                    vTaskDeleteWithCaps(nullptr);
++#else
+                     vTaskDelete(nullptr);
++#endif
+                 },
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                // Patch SF44c: the stack is in PSRAM (8 KB of internal RAM saved), on core 1 at priority 1: below the touch strip task (10), clear of audio_input on core 0.
++                "avatar_remote", 8192, this, 1, &_remote_task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
++#else
+                 "avatar_remote", 8192, this, 2, &_remote_task) != pdPASS) {
++#endif
+             vSemaphoreDelete(_remote_stopped);
+             _remote_stopped = nullptr;
+             _remote_task    = nullptr;
+@@ -795,3 +824,31 @@
+     service->init();
+ }
+ #endif
++
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++// Patch SF44c: called every 20 ms from the update task (internal stack, may read saved settings). Every 5 s it copies the saved voice address, token and
++// link mode for the avatar task, whose PSRAM stack must not reach saved settings.
++void maipai_avatar_tick()
++{
++    static uint32_t last = 0;
++    static bool first    = true;
++    const uint32_t now   = GetHAL().millis();
++    if (!first && now - last < 5000) return;
++    first = false;
++    last  = now;
++    Settings saved("websocket", false);
++    std::string url   = saved.GetString("url");
++    std::string token = saved.GetString("token");
++#if CONFIG_MAIPAI_TAILNET
++    url = maipai_tailnet_route_url(url);
++#endif
++    bool encrypted = false;
++#if CONFIG_MAIPAI_LINK_PSK
++    encrypted = maipai_link_encrypted();
++#endif
++    std::lock_guard<std::mutex> lock(s_cfg_mu);
++    s_cfg_url       = std::move(url);
++    s_cfg_token     = std::move(token);
++    s_cfg_encrypted = encrypted;
++}
++#endif
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -221,6 +221,7 @@
+         tools::update_reminders();
+         maipai_timers_tick();  // on-unit timers and alarms (patch 091)
+         maipai_lock_tick();    // the auto lock and the lock screen (patch LK02)
++        maipai_avatar_tick();  // patch SF44c: the saved address and token for the avatar task
+         maipai_daily_tick();   // the daily rules: low battery and the rest (patches T01 to T05)
+         maipai_packs_boot_poll(hal_bridge::is_xiaozhi_ready());  // patch FM04: the saved look and filler, once, at the first standby
+         maipai_firstrun_boot_poll(hal_bridge::is_xiaozhi_ready());  // patch SF09: the first-run flow, once, when no answers are saved
+diff --git a/firmware/main/hal/maipai_avatar.h b/firmware/main/hal/maipai_avatar.h
+index 1111111..2222222 100644
+--- a/firmware/main/hal/maipai_avatar.h
++++ b/firmware/main/hal/maipai_avatar.h
+@@ -11,7 +11,10 @@
+ void maipai_avatar_register_tools();
+ // Starts the avatar service (the paired host's avatar socket and the frame loop). Called once from Hal::startXiaozhi.
+ void maipai_avatar_start();
++// Every 20 ms from the update task: refreshes the saved address and token copy the avatar task reads (it has a PSRAM stack and must not read saved settings).
++void maipai_avatar_tick();
+ #else
+ inline void maipai_avatar_register_tools() {}
+ inline void maipai_avatar_start() {}
++inline void maipai_avatar_tick() {}
+ #endif
+diff --git a/firmware/main/hal/utils/local_network/avatar_socket.cpp b/firmware/main/hal/utils/local_network/avatar_socket.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/utils/local_network/avatar_socket.cpp
++++ b/firmware/main/hal/utils/local_network/avatar_socket.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "avatar_socket.h"
++#include <sdkconfig.h>
+ #include <network_interface.h>
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+@@ -83,14 +84,28 @@
+         _stream_ready     = false;
+         _disconnect_ready = false;
+         TaskHandle_t task = nullptr;
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++        // Patch SF44c: the receive task's 4 KB stack is in PSRAM, on core 1 at priority 1 (below the touch strip task). It only reads the socket and queues
++        // the bytes; it never reaches saved settings or flash.
++        if (xTaskCreatePinnedToCoreWithCaps(
++#else
+         if (xTaskCreate(
++#endif
+                 [](void* argument) {
+                     auto* tcp = static_cast<BoundedTcp*>(argument);
+                     tcp->receive();
+                     xSemaphoreGive(tcp->_stopped);
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                    vTaskDeleteWithCaps(nullptr);
++#else
+                     vTaskDelete(nullptr);
++#endif
+                 },
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                "avatar_rx", 4096, this, 1, &task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
++#else
+                 "avatar_rx", 4096, this, 1, &task) != pdPASS) {
++#endif
+             _running = false;
+             return connectFailed(ENOMEM);
+         }

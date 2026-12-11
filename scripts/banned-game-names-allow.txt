@@ -1,0 +1,15 @@
+# Paths exempt from scripts/banned-names-check.py. One glob per line. A trailing "  # reason" is ignored.
+# 1. The one doc that explains the rule and the data file that maps old names to plain titles.
+docs/design/game-names.md
+schema/game-names.json
+scripts/banned-game-names.txt
+scripts/banned-names-check.py
+scripts/rename-game-names.py
+# 2. Internal alias tables (old ids kept as hidden aliases for saved scores and voice recognition, never shown).
+host/maipai_body/bodies/stackchan/game_voice.py
+firmware/patches/SF134-game-score-aliases.patch  # hidden aliases so saved scores keep working; carries the one alias data header; never shown
+# 3. Debt: files the firmware and app tracks rename with schema/game-names.json (ids in the unit patches, packs, host body and the tests and
+#    renderer commands that follow them). This list may only shrink. Adding a path here needs the owner.
+docs/design/games-audit-baseline.json
+docs/dev/games-audit.json
+host/maipai_body/bodies/stackchan/firmware/patches/058-internal-ram-trims.patch

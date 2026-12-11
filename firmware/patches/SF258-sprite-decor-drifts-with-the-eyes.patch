@@ -1,0 +1,697 @@
+# Intent: One shared idle drift for every face, and the mouth takes part (owner brief 2026-11-30: the eyes, and sometimes the mouth, move a little on Big eyes and it brings the face to life; every face should, the mouth a little less, from one shared animation). New pure core maipai_drift_core.h (mdr_t): every 0.7 to 2.2 s a new target inside the caller's reach, followed by a critically damped spring (MDR_OMEGA 7 per second, no jump in speed when a target changes) plus a faint continuous wander (0.35 px, never holds a pixel; it fades with the scale and while an eye is shut), every part adding its share of the one unrounded value and rounding once, the mouth taking MDR_MOUTH_SHARE (60 percent) of the same x and y, a scale floor (MDR_FLOOR 0.2) so no awake face goes still, and a hold while an eye is shut so a blink does not jerk the face. The three drifts that lived apart (the kit layer view and live Big eyes in maipai_kitmotion_core.h, the tall eyes in maipai_twineyes_core.h, the sprite faces in maipai_facesprite_core.h) now read it; each keeps its own reach in pixels and its own wide look. The mouth of the kit and Big eyes faces takes the drift on top of the gaze follow, silent or speaking; the sprite decor follows the sprite gaze at the same share; the loving and tired poses drift at the floor or more, only a sleeping or closing face is still. The tall eyes have no mouth (TWE_HAS_MOUTH 0): they read the shared schedule and expose it for a recipe that lists one. Costs no heap: one 28 byte struct per face.
+# Patch SF258b (same patch): the eyes and the brows take all of the drift, the cheeks and the hair MDR_FACE_SHARE (80 percent), the mouth 60 percent; the kit layer view gets the two new layers MKL_TOP (hair) and MKL_CHEEKS, static sprites of the neutral poses on live faces (kept in the background when a hat, neck piece or headphones sit over them); overlays, text zones, status icons and banners are untouched.
+# Placement: unit (pure shared core and its callers; the host only picks the face)
+# Upstream: none (MaiPai own code).
+# Check after a flash: on Big eyes, the tall eyes and both sprite faces the eyes shift a few pixels every second or two and the mouth moves with them by less, also while it speaks; love and tired move a little, sleeping stays still; with "still":1 nothing moves; self.character.status layers_why stays ok and internal_big stays at or above 24,000 B.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_drift_core.h b/firmware/main/hal/maipai_drift_core.h
+new file mode 100644
+index 0000000..6c8993f
+--- /dev/null
++++ b/firmware/main/hal/maipai_drift_core.h
+@@ -0,0 +1,103 @@
++#ifndef MAIPAI_DRIFT_CORE_H
++#define MAIPAI_DRIFT_CORE_H
++/* The shared idle drift (patch SF258): the small wandering of a face that brings it to life, written once and read by every face renderer
++ * (the kit layer view and the live Big eyes in maipai_kitmotion_core.h, the tall eyes in maipai_twineyes_core.h, the sprite faces in
++ * maipai_facesprite_core.h). Pure logic in plain C99 with floats, no heap, no clock, no LVGL: the caller passes the time.
++ *
++ * Every 0.7 to 2.2 s the drift picks a new target within the caller's amplitude (x and y, in pixels) times a scale, and the drift follows it
++ * with a critically damped spring (MDR_OMEGA) plus a faint continuous wander. The eyes add the drift to their gaze; the mouth adds MDR_MOUTH_SHARE of the same x and y, so the whole face
++ * moves together and the mouth less than the eyes, whatever style the face has and while it speaks. The scale of a pose never reaches zero
++ * except while the face sleeps (mdr_scale), so a resting, loving or tired face keeps a faint life. A closed or hidden eye holds the drift
++ * where it is (hold) instead of snapping it back: a blink does not jerk the face. */
++#include <math.h>
++#include <stdint.h>
++
++#define MDR_INTERVAL_MIN_MS 700u
++#define MDR_INTERVAL_MAX_MS 2200u
++#define MDR_OMEGA 7.0f          /* the spring's natural rate, rad/s: critically damped, so no overshoot and no jump in speed when a target changes */
++#define MDR_WANDER_PX 0.35f     /* the faint continuous wander, px, times the scale (at most 1): the face never holds a pixel */
++#define MDR_WANDER_X_RAD_S 0.838f   /* 7.5 s a turn */
++#define MDR_WANDER_Y_RAD_S 1.047f   /* 6.0 s a turn */
++#define MDR_GAIN_TAU_MS 400.0f  /* the wander fades in and out over this, so a pose change or sleep starts and stops softly */
++#define MDR_MOUTH_SHARE 0.60f   /* the mouth drifts this share of the eyes' drift */
++#define MDR_FACE_SHARE 0.80f    /* the cheeks and the hair drift this share of the eyes' drift */
++#define MDR_FLOOR 0.20f         /* the faintest scale of a face that is awake */
++
++typedef struct {
++    uint32_t rng, next_ms;
++    float tx, ty;   /* the target now, px */
++    float x, y;     /* the drift now, px, unrounded: every part takes its share of this and the caller rounds once (spring plus wander) */
++    float sx, sy, vx, vy;   /* the spring alone, px and px/s */
++    float gain, ph_x, ph_y; /* the wander's fade (0 to 1) and its two phases, rad */
++    unsigned starts;
++} mdr_t;
++
++static inline uint32_t mdr_rand(mdr_t* d)
++{
++    uint32_t x = d->rng;
++    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
++    d->rng = x ? x : 0x2545f491u;
++    return d->rng;
++}
++static inline uint32_t mdr_between(mdr_t* d, uint32_t lo, uint32_t hi) { return lo + mdr_rand(d) % (hi - lo + 1u); }
++static inline float mdr_unit(mdr_t* d) { return ((float)(mdr_rand(d) % 2001u) - 1000.0f) / 1000.0f; }   /* -1 to 1 */
++
++static inline void mdr_init(mdr_t* d, uint32_t seed, uint32_t now_ms)
++{
++    d->rng = seed ? seed : 0x2545f491u;
++    d->tx = d->ty = d->x = d->y = d->sx = d->sy = d->vx = d->vy = d->gain = d->ph_x = d->ph_y = 0.0f;
++    d->starts = 0;
++    d->next_ms = now_ms + mdr_between(d, MDR_INTERVAL_MIN_MS, MDR_INTERVAL_MAX_MS);
++}
++
++/* Back to rest now: no drift, the schedule armed from now. */
++static inline void mdr_rest(mdr_t* d, uint32_t now_ms)
++{
++    d->tx = d->ty = d->x = d->y = d->sx = d->sy = d->vx = d->vy = d->gain = 0.0f;
++    if ((int32_t)(d->next_ms - now_ms) <= 0) d->next_ms = now_ms + mdr_between(d, MDR_INTERVAL_MIN_MS, MDR_INTERVAL_MAX_MS);
++}
++
++/* The scale a pose gives the drift: its own factor, never under the floor while awake; asleep: none. */
++static inline float mdr_scale(float pose_scale, int asleep)
++{
++    if (asleep) return 0.0f;
++    return pose_scale < MDR_FLOOR ? MDR_FLOOR : pose_scale;
++}
++
++/* One step. amp_x, amp_y: the face's own reach in px; scale: from mdr_scale (0 sends the drift home); hold: 1 while the eye is shut or hidden
++ * (no new target, the drift stays where it is). dt_ms is the time since the last step. */
++static inline void mdr_step(mdr_t* d, uint32_t now_ms, uint32_t dt_ms, float amp_x, float amp_y, float scale, int hold)
++{
++    if (scale <= 0.0f) {
++        d->tx = d->ty = 0.0f;
++    } else if (!hold && (int32_t)(now_ms - d->next_ms) >= 0) {
++        d->next_ms = now_ms + mdr_between(d, MDR_INTERVAL_MIN_MS, MDR_INTERVAL_MAX_MS);
++        d->starts++;
++        d->tx = mdr_unit(d) * amp_x * scale;
++        d->ty = mdr_unit(d) * amp_y * scale;
++    }
++    /* the spring, solved exactly so its curve does not depend on the step (a stalled frame counts as at most 100 ms) */
++    const float dt = (float)(dt_ms > 100u ? 100u : dt_ms) / 1000.0f;
++    const float e = expf(-MDR_OMEGA * dt);
++    float rx = d->sx - d->tx, ry = d->sy - d->ty;
++    float cx = d->vx + MDR_OMEGA * rx, cy = d->vy + MDR_OMEGA * ry;
++    d->sx = d->tx + (rx + cx * dt) * e;  d->vx = (d->vx - MDR_OMEGA * cx * dt) * e;
++    d->sy = d->ty + (ry + cy * dt) * e;  d->vy = (d->vy - MDR_OMEGA * cy * dt) * e;
++    if (scale <= 0.0f && fabsf(d->sx) < 0.01f && fabsf(d->vx) < 0.05f && fabsf(d->sy) < 0.01f && fabsf(d->vy) < 0.05f) { d->sx = d->sy = d->vx = d->vy = 0.0f; }
++    /* the faint wander, faded in and out; it is shut off with the scale (a sleeping face is still) */
++    const float want = (scale <= 0.0f || hold) ? 0.0f : (scale > 1.0f ? 1.0f : scale);   /* a shut eye holds still: no wander either */
++    d->gain += (want - d->gain) * (1.0f - expf(-(float)dt_ms / MDR_GAIN_TAU_MS));
++    if (want == 0.0f && d->gain < 0.002f) d->gain = 0.0f;
++    d->ph_x = fmodf(d->ph_x + MDR_WANDER_X_RAD_S * dt, 6.2831853f);
++    d->ph_y = fmodf(d->ph_y + MDR_WANDER_Y_RAD_S * dt, 6.2831853f);
++    d->x = d->sx + MDR_WANDER_PX * d->gain * sinf(d->ph_x);
++    d->y = d->sy + MDR_WANDER_PX * d->gain * sinf(d->ph_y);
++}
++
++/* What the mouth takes of the drift, px. */
++static inline float mdr_mouth_x(const mdr_t* d) { return d->x * MDR_MOUTH_SHARE; }
++static inline float mdr_mouth_y(const mdr_t* d) { return d->y * MDR_MOUTH_SHARE; }
++/* What the cheeks and the hair take of the drift, px. */
++static inline float mdr_face_x(const mdr_t* d) { return d->x * MDR_FACE_SHARE; }
++static inline float mdr_face_y(const mdr_t* d) { return d->y * MDR_FACE_SHARE; }
++#endif
+diff --git a/firmware/main/hal/maipai_facesprite_core.h b/firmware/main/hal/maipai_facesprite_core.h
+index 5458ef6..390c107 100644
+--- a/firmware/main/hal/maipai_facesprite_core.h
++++ b/firmware/main/hal/maipai_facesprite_core.h
+@@ -11,6 +11,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include "maipai_bigeye_core.h"
++#include "maipai_drift_core.h"   /* patch SF258: the one idle drift every face reads */
+ #include "maipai_facesprite_data.h"
+ 
+ /* The state numbers are the exporter's order (MFS_STATE_NAMES); the test checks every name here against that table. */
+@@ -29,8 +30,6 @@ enum {
+ #define MFS_BLINK_SLOW_CLOSE_MS 120u   /* sleepy, low battery, quiet */
+ #define MFS_BLINK_SLOW_OPEN_MS 200u
+ #define MFS_BLINK_DOUBLE_PCT 0     /* no random double blink (the spec has none) */
+-#define MFS_DRIFT_MIN_MS 700u
+-#define MFS_DRIFT_MAX_MS 2200u
+ #define MFS_LOOK_MIN_MS 5000u
+ #define MFS_LOOK_MAX_MS 9000u
+ #define MFS_BREATH_MS 4000u
+@@ -169,13 +168,15 @@ typedef struct {
+     uint32_t blink_next, blink_t0;   /* blink_t0 0: no blink running */
+     uint32_t close_ms, open_ms;
+     int blink_double;
+-    uint32_t drift_next, look_next;
++    uint32_t look_next, look_hold_until;
++    mdr_t drift;   /* patch SF258: the shared drift; the decor takes mdr_mouth_x and mdr_mouth_y of it */
+     int32_t gx10, gy10, gtx10, gty10;   /* gaze now and target, tenths of a pixel */
+     int host_gaze, host_x, host_y;
+     uint32_t blinks;
+ } mfs_t;
+ 
+-typedef struct { int sprite[MFS_LAYERS]; int dx, dy; int blink_level; } mfs_out_t;
++/* The decor (the mouth of a face that has one) drifts with the eyes by MDR_MOUTH_SHARE of their gaze (patch SF258). */
++typedef struct { int sprite[MFS_LAYERS]; int dx, dy; int mdx, mdy; int blink_level; } mfs_out_t;
+ 
+ static inline uint32_t mfs_rand(mfs_t* e) { uint32_t x = e->rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; e->rng = x ? x : 1u; return e->rng; }
+ static inline uint32_t mfs_between(mfs_t* e, uint32_t a, uint32_t b) { return a + (b > a ? mfs_rand(e) % (b - a + 1u) : 0u); }
+@@ -190,7 +191,8 @@ static inline int mfs_drift_pct(int state)   /* the Board's dr */
+         case MFS_LISTENING: return 35;
+         case MFS_LOWBAT: return 40;
+         case MFS_OFFLINE: case MFS_QUIET: return 30;
+-        case MFS_LOVE: case MFS_DIZZY: case MFS_SLEEPING: return 0;
++        case MFS_LOVE: return 30;   /* a loving face drifts a little (patch SF258) */
++        case MFS_DIZZY: case MFS_SLEEPING: return 0;
+         default: return 100;
+     }
+ }
+@@ -202,7 +204,8 @@ static inline void mfs_init(mfs_t* e, int style, uint32_t seed)
+     e->style = style < 0 || style >= MFS_STYLE_COUNT ? 0 : style;
+     e->state = e->shown = MFS_NEUTRAL;
+     e->blink_next = mfs_between(e, 1000u, 3000u);
+-    e->drift_next = mfs_between(e, 300u, 1200u);
++    mdr_init(&e->drift, seed ^ 0x9e3779b9u, 0);
++    e->look_hold_until = 0;
+     e->look_next = mfs_between(e, MFS_LOOK_MIN_MS, MFS_LOOK_MAX_MS);
+ }
+ 
+@@ -266,20 +269,22 @@ static inline void mfs_step(mfs_t* e, uint32_t dt_ms, mfs_out_t* o)
+             e->blink_next = e->t + BLINK_FIXED_INTERVAL_MS;   /* patch SF256: rearm with the fixed gap */
+         }
+         /* gaze: a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s, eased; the host's gaze leads while it lasts */
++        /* patch SF258: the shared drift picks the spots; a wider look overrides them for about a second */
+         const int32_t r10 = (int32_t)MFS_STYLE_DRIFT[e->style] * 10 * mfs_drift_pct(e->state) / 100;
+-        if ((int32_t)(e->t - e->drift_next) >= 0) {
+-            e->drift_next = e->t + mfs_between(e, MFS_DRIFT_MIN_MS, MFS_DRIFT_MAX_MS);
+-            e->gtx10 = mfs_spread(e, r10);
+-            e->gty10 = mfs_spread(e, r10 * 6 / 10);
+-        }
++        mdr_step(&e->drift, e->t, dt_ms, (float)MFS_STYLE_DRIFT[e->style], (float)MFS_STYLE_DRIFT[e->style] * 0.6f,
++                 mdr_scale((float)mfs_drift_pct(e->state) / 100.0f, e->state == MFS_SLEEPING), 0);
+         if ((int32_t)(e->t - e->look_next) >= 0) {
+             e->look_next = e->t + mfs_between(e, MFS_LOOK_MIN_MS, MFS_LOOK_MAX_MS);
+             if (mfs_drift_pct(e->state) > 50) {
+                 e->gtx10 = (mfs_rand(e) & 1u ? 1 : -1) * r10 * 22 / 10;
+                 e->gty10 = mfs_spread(e, r10);
+-                e->drift_next = e->t + mfs_between(e, 900u, 1400u);
++                e->look_hold_until = e->t + mfs_between(e, 900u, 1400u);
+             }
+         }
++        if ((int32_t)(e->t - e->look_hold_until) >= 0) {
++            e->gtx10 = (int32_t)lroundf(e->drift.tx * 10.0f);
++            e->gty10 = (int32_t)lroundf(e->drift.ty * 10.0f);
++        }
+         int32_t tx = e->gtx10, ty = e->gty10;
+         if (e->host_gaze) { tx = (int32_t)e->host_x * MFS_HOST_GAZE_PX * 10 / 100; ty = (int32_t)e->host_y * MFS_HOST_GAZE_PX * 10 / 100; }
+         const int32_t k = (int32_t)(dt_ms * 1000u / (MFS_GAZE_FOLLOW_MS + dt_ms));
+@@ -301,6 +306,11 @@ static inline void mfs_step(mfs_t* e, uint32_t dt_ms, mfs_out_t* o)
+     o->blink_level = level;
+     o->dx = (int)((e->gx10 >= 0 ? e->gx10 + 5 : e->gx10 - 5) / 10);
+     o->dy = (int)((e->gy10 + breath10 >= 0 ? e->gy10 + breath10 + 5 : e->gy10 + breath10 - 5) / 10);
++    {   /* the decor follows the gaze, not the breath (patch SF258) */
++        const int32_t mx10 = e->gx10 * (int32_t)(MDR_MOUTH_SHARE * 100.0f) / 100, my10 = e->gy10 * (int32_t)(MDR_MOUTH_SHARE * 100.0f) / 100;
++        o->mdx = (int)((mx10 >= 0 ? mx10 + 5 : mx10 - 5) / 10);
++        o->mdy = (int)((my10 >= 0 ? my10 + 5 : my10 - 5) / 10);
++    }
+     for (int l = 0; l < MFS_LAYERS; l++) o->sprite[l] = mfs_pick(e->style, l == 2 ? e->state : e->shown, l, l == 2 ? 0 : level);
+ }
+ 
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+index 2a63fdc..b64be67 100644
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -150,8 +150,8 @@ std::atomic<uint32_t> s_gaze_until{0};
+ std::atomic<bool> s_gaze_fresh{false};          // patch SF247: a new gaze arrived: its first step is a short one, so the eyes ease instead of jumping
+ std::atomic<int> s_dbg_mouth_pm{0}, s_dbg_lid_pm{1000}, s_dbg_mouth_on{0};
+ uint32_t s_mot_last = 0;
+-mkm_part_out_t s_mot_applied[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
+-const int kPartLayer[MKM_PARTS] = {MKL_EYE_L, MKL_EYE_R, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH};
++mkm_part_out_t s_mot_applied[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
++const int kPartLayer[MKM_PARTS] = {MKL_EYE_L, MKL_EYE_R, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH, MKL_CHEEKS, MKL_TOP};
+ void motion_reset(bool apply);
+ void live_free();
+ void live_hide();
+@@ -415,7 +415,7 @@ void motion_reset(bool apply)
+     s_mot_last = 0;
+     if (s_mot != nullptr) mkm_rest(s_mot);
+     if (apply) {
+-        static const mkm_part_out_t rest[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
++        static const mkm_part_out_t rest[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
+         motion_apply(rest);
+     }
+     for (auto& a : s_mot_applied) a = mkm_part_out_t{0, 0, 1000, 1000};
+@@ -435,8 +435,9 @@ void motion_run(uint32_t now)
+     // patch SF238: what the state asks of the motion. Emotion numbers as mkf_emotion_frame: 5 sleepy, 7 tired, 8 closing, 9 sleeping, 10 loving, 13 excited.
+     const int emo = s_emotion.load();
+     tg.lid_mode = emo == 5 ? MKM_LID_SLEEPY : (emo == 7 ? MKM_LID_TIRED : (emo == 8 ? MKM_LID_SHUT : MKM_LID_AWAKE));
+-    tg.drift_scale = emo == 5 ? MKA_DRIFT_SCALE_BY_STATE_SLEEPY : emo == 7 ? MKA_DRIFT_SCALE_BY_STATE_TIRED : emo == 13 ? MKA_DRIFT_SCALE_BY_STATE_EXCITED
+-                     : emo == 10 ? MKA_DRIFT_SCALE_BY_STATE_LOVE : (emo == 8 || emo == 9) ? MKA_DRIFT_SCALE_BY_STATE_SLEEPING : MKA_DRIFT_SCALE_BY_STATE_NEUTRAL;
++    tg.drift_scale = mdr_scale(emo == 5 ? MKA_DRIFT_SCALE_BY_STATE_SLEEPY : emo == 7 ? MKA_DRIFT_SCALE_BY_STATE_TIRED : emo == 13 ? MKA_DRIFT_SCALE_BY_STATE_EXCITED
++                     : emo == 10 ? MKA_DRIFT_SCALE_BY_STATE_LOVE : (emo == 8 || emo == 9) ? MKA_DRIFT_SCALE_BY_STATE_SLEEPING : MKA_DRIFT_SCALE_BY_STATE_NEUTRAL,
++                     emo == 8 || emo == 9);   // patch SF258: the shared drift keeps a faint floor unless the face sleeps
+     tg.love = emo == 10;
+     tg.speaking = s_speaking.load();
+     tg.yawn = emo == 7 && !tg.speaking;
+@@ -598,6 +599,42 @@ bool live_parts_ensure()
+     return true;
+ }
+ 
++// Patch SF258b: the hair and the cheeks of a live face are two static sprites over the background (built with the live set); they take their share of the shared drift
++// (and the head sway) from whichever core runs the face. Each position is rounded once from the unrounded drift.
++const int kDecorLayer[2] = {MKL_TOP, MKL_CHEEKS};   // hair, cheeks
++int s_decor_ox[2] = {0, 0}, s_decor_oy[2] = {0, 0};
++
++void decor_show()
++{
++    for (int i = 0; i < 2; ++i) {
++        const int l = kDecorLayer[i];
++        s_decor_ox[i] = s_decor_oy[i] = 0;
++        if (s_layers == nullptr || s_layer_obj[l] == nullptr) continue;
++        const Slot& sl = s_layers->slot[l][0];
++        s_layer_data[l] = nullptr;
++        if (sl.used && sl.data != nullptr) bind_slot(l, sl.data, sl.box); else bind_slot(l, nullptr, mkl_box_t{0, 0, 0, 0});
++    }
++}
++
++void decor_set(int hair_dx, int hair_dy, int cheek_dx, int cheek_dy)
++{
++    const int dx[2] = {hair_dx, cheek_dx}, dy[2] = {hair_dy, cheek_dy};
++    for (int i = 0; i < 2; ++i) {
++        const int l = kDecorLayer[i];
++        lv_obj_t* obj = s_layer_obj[l];
++        const mkl_box_t box = s_cur_box[l];
++        if (obj == nullptr || box.w <= 0 || box.h <= 0) continue;
++        if (dx[i] != s_decor_ox[i] || dy[i] != s_decor_oy[i]) { lv_obj_set_pos(obj, box.x + dx[i], box.y + dy[i]); s_decor_ox[i] = dx[i]; s_decor_oy[i] = dy[i]; }
++    }
++}
++
++// The tall eyes and the sprite faces: the hair and the cheeks take MDR_FACE_SHARE of that core's drift.
++void decor_follow(const mdr_t& d)
++{
++    const int x = mkm_round(mdr_face_x(&d)), y = mkm_round(mdr_face_y(&d));
++    decor_set(x, y, x, y);
++}
++
+ // Puts the live face on screen: the background shows, the five live objects take their reach and lose their picture, the whole-frame image hides. False when it cannot.
+ bool live_show()
+ {
+@@ -622,7 +659,7 @@ bool live_show()
+     }
+     if (s_boxes_variant >= 2) {   // patch SF255b: the sprite face: three picture layers, the rest hidden; sprite_step binds the pictures
+         for (int l = 0; l < MKL_LAYERS; ++l) {
+-            if (l == MKL_BG || s_layer_obj[l] == nullptr) continue;
++            if (l == MKL_BG || l == MKL_TOP || l == MKL_CHEEKS || s_layer_obj[l] == nullptr) continue;   // SF258b: the hair and the cheeks stay
+             lv_obj_t* obj = s_layer_obj[l];
+             lv_image_set_src(obj, nullptr);
+             s_layer_data[l] = nullptr;
+@@ -630,6 +667,7 @@ bool live_show()
+             lv_obj_set_size(obj, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+             if (!lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+         }
++        decor_show();
+         s_live_on = true;
+         s_live_status.store(true);
+         return true;
+@@ -645,6 +683,7 @@ bool live_show()
+         mbe_part_show(obj, live_part_of(s_lf, b.layer), true);
+     }
+     if (s_layer_obj[MKL_FRONT] != nullptr) lv_obj_add_flag(s_layer_obj[MKL_FRONT], LV_OBJ_FLAG_HIDDEN);
++    decor_show();
+     s_live_on = true;
+     s_live_status.store(true);
+     return true;
+@@ -696,7 +735,7 @@ void live_step(uint32_t now)
+     mkm_targets_t& tg = lf->tg;
+     memset(&tg, 0, sizeof(tg));
+     tg.lid_mode = lk.lid_mode;
+-    tg.drift_scale = mbe_drift_scale(lk.emotion);
++    tg.drift_scale = mdr_scale(mbe_drift_scale(lk.emotion), lk.emotion == MBE_CLOSING || lk.emotion == MBE_SLEEPING);   // patch SF258
+     tg.love = lk.love;
+     tg.yawn = lk.yawn;
+     tg.speaking = s_speaking.load();
+@@ -730,6 +769,7 @@ void live_step(uint32_t now)
+     mkm_part_out_t out[MKM_PARTS];
+     mkm_live_t& lv = lf->lv;
+     mkm_step_live(s_mot, dt, &tg, out, &lv);
++    decor_set(out[MKM_HAIR].dx, out[MKM_HAIR].dy, out[MKM_CHEEK].dx, out[MKM_CHEEK].dy);   // patch SF258b
+ 
+     mbe_palette_t cur;
+     for (int i = 0; i < 3; ++i) { cur.fg[i] = cur.hl[i] = static_cast<uint8_t>(lv.tint[i]); cur.bg[i] = s_layers->screen_rgb[i]; }
+@@ -824,6 +864,7 @@ bool twin_step(uint32_t now)
+     const bool gz = s_gaze_until.load() != 0 && static_cast<int32_t>(s_gaze_until.load() - now) > 0;
+     twe_host_gaze(&tw, gz ? 1 : 0, s_gaze_x.load(), s_gaze_y.load());   // the host's gaze (SF247) leads while it lasts: a target the eyes spring to, 100 is 16 px across
+     twe_step(&tw, static_cast<float>(dt) / 1000.0f, speaking ? 1 : 0, voice, lk.wink);
++    decor_follow(tw.drift);   // patch SF258b
+     mbe_palette_t cur;
+     twe_fg(&tw, s_layers->eye_rgb, cur.fg);
+     twe_blush(&tw, s_layers->eye_rgb, cur.hl);   // the highlight slot is the blush of a happy face
+@@ -954,12 +995,13 @@ bool sprite_step(uint32_t now)
+     sf->mf.host_y = s_gaze_y.load();
+     mfs_out_t o;
+     mfs_step(&sf->mf, dt, &o);
++    decor_follow(sf->mf.drift);   // patch SF258b
+     const uint16_t color = s_night_on.load() ? static_cast<uint16_t>(((120 >> 3) << 11) | ((108 >> 2) << 5) | (92 >> 3)) : static_cast<uint16_t>(MFS_FACE_RGB565);
+     bool changed = false;
+     for (int l = 0; l < MFS_LAYERS; ++l) {
+         const int idx = o.sprite[l];
+-        const int x = idx >= 0 ? MFS_SPRITES[idx].x + (l < 2 ? o.dx : 0) : 0;
+-        const int y = idx >= 0 ? MFS_SPRITES[idx].y + (l < 2 ? o.dy : 0) : 0;
++        const int x = idx >= 0 ? MFS_SPRITES[idx].x + (l < 2 ? o.dx : o.mdx) : 0;
++        const int y = idx >= 0 ? MFS_SPRITES[idx].y + (l < 2 ? o.dy : o.mdy) : 0;
+         changed |= sprite_bind(l, idx, x, y, color);
+     }
+     s_motion_ticks.fetch_add(1);
+@@ -1419,6 +1461,24 @@ static bool layers_build_live(const mpp_pack_t* pk, const mk_recipe_t* r)
+         ok = set->bg != nullptr && mkl_render_bg(pk, r, set->bg) >= 0;
+         if (!ok) why = "the background could not be drawn";
+     }
++    if (ok && mkl_split_decor(r)) {   // patch SF258b: the hair and the cheeks as two static sprites (the neutral poses) so they can drift with the eyes
++        uint16_t* ta = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps));
++        uint8_t* tb = static_cast<uint8_t*>(heap_caps_malloc(320u * 240u, caps));
++        if (ta == nullptr || tb == nullptr || mkl_fit_mask(pk, r, &set->boxes, ta, tb, (1u << MKL_TOP) | (1u << MKL_CHEEKS)) < 0) { ok = false; why = "the hair and cheek sprites could not be drawn"; }
++        if (ta != nullptr) heap_caps_free(ta);
++        if (tb != nullptr) heap_caps_free(tb);
++        for (int i = 0; ok && i < 2; ++i) {
++            const int l = i == 0 ? MKL_TOP : MKL_CHEEKS;
++            const unsigned bytes = mkl_sprite_bytes(&set->boxes, l);
++            if (bytes == 0) continue;
++            uint8_t* data = static_cast<uint8_t*>(heap_caps_malloc(bytes, caps));
++            int pose = 0, pose_b = 0;
++            mkl_poses(0, l, &pose, &pose_b);
++            const int res = data != nullptr ? mkl_render_sprite(pk, r, &set->boxes, l, pose, pose_b, data) : -1;
++            if (res > 0) { Slot& sl = set->slot[l][0]; sl.data = data; sl.box = set->boxes.b[l]; sl.used = true; sl.key = mkl_key(pose, pose_b); set->bytes += bytes; }
++            else { if (data != nullptr) heap_caps_free(data); if (res < 0) { ok = false; why = "the hair and cheek sprites could not be drawn"; } }
++        }
++    }
+     if (ok && (s_cancelled.load() || s_clear_requested.load() || s_layers_abort.load())) { ok = false; why = "the face was cleared while the layers were drawn"; }
+     if (ok) {
+         const uint16_t eye = r->pal[3], screen = r->pal[0];   // the white and the background of the recipe's palette
+@@ -1621,7 +1681,7 @@ bool maipai_kitface_layers_build(const void* pack, const void* recipe)
+ size_t maipai_kitface_layers_json(char* out, size_t cap)
+ {
+     if (out == nullptr || cap == 0) return 0;
+-    static const char* const names[MKL_LAYERS] = {"bg", "props", "eye_l", "eye_r", "front", "brow_l", "brow_r", "mouth"};
++    static const char* const names[MKL_LAYERS] = {"bg", "top", "props", "cheeks", "eye_l", "eye_r", "front", "brow_l", "brow_r", "mouth"};
+     const bool built = s_layers_built.load();
+     int n = snprintf(out, cap, ",\"layers_built\":%s,\"layers_bytes\":%u,\"layers_on\":%s,\"layers_live\":%s,\"layers_why\":\"%s\",\"layers_boxes\":[", built ? "true" : "false",
+                      static_cast<unsigned>(s_layers_bytes.load()), s_layers_shown.load() ? "true" : "false", s_live_status.load() ? "true" : "false", s_layers_why.load());
+@@ -1636,6 +1696,9 @@ size_t maipai_kitface_layers_json(char* out, size_t cap)
+                       (level != MKM_OFF && s_layers_shown.load()) ? "true" : "false", s_motion_ticks.load());
+         for (int l = 0; l < MKL_LAYERS && n > 0 && static_cast<size_t>(n) < cap; ++l) n += snprintf(out + n, cap - n, "%s\"%s\"", l ? "," : "", names[l]);
+         if (n > 0 && static_cast<size_t>(n) < cap) n += snprintf(out + n, cap - n, "]");
++        if (n > 0 && static_cast<size_t>(n) < cap && s_mot != nullptr)   // patch SF258b: the drift now and what each part shows (one read proves it)
++            n += snprintf(out + n, cap - n, ",\"drift_x\":%d,\"drift_y\":%d,\"drift_starts\":%u,\"drift_lid\":%d,\"drift_applied\":\"%d,%d %d,%d %d,%d\"", static_cast<int>(s_mot->drift.x * 100.0f), static_cast<int>(s_mot->drift.y * 100.0f),
++                          s_mot->drift.starts, static_cast<int>(s_mot->lid), s_mot_applied[MKM_EYE_L].dx, s_mot_applied[MKM_EYE_L].dy, s_mot_applied[MKM_MOUTH].dx, s_mot_applied[MKM_MOUTH].dy, s_mot_applied[MKM_HAIR].dx, s_mot_applied[MKM_HAIR].dy);
+         if (n > 0 && static_cast<size_t>(n) < cap) {   // patch SF250: which live face draws (one read proves it): variant 0 tall eyes, 1 Big eyes; the eye box and what is lit now
+             const bool twe = s_live_status.load() && s_boxes_variant == 0;
+             n += snprintf(out + n, cap - n, ",\"face_variant\":%d,\"twe_active\":%s,\"twe_eye\":\"%dx%d\",\"twe_lit\":\"%dx%d\",\"twe_state\":%d,\"twe_steps\":%u,\"face_mouth\":%s,\"face_brows\":%s,\"face_night\":%s",
+diff --git a/firmware/main/hal/maipai_kitlayer_core.h b/firmware/main/hal/maipai_kitlayer_core.h
+index 5c71db2..3f3043c 100644
+--- a/firmware/main/hal/maipai_kitlayer_core.h
++++ b/firmware/main/hal/maipai_kitlayer_core.h
+@@ -14,7 +14,8 @@
+ #include <string.h>
+ #include "maipai_kit_core.h"
+ 
+-enum { MKL_BG, MKL_PROPS, MKL_EYE_L, MKL_EYE_R, MKL_FRONT, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH, MKL_LAYERS };
++/* Patch SF258b: the top of the head (hair) and the cheeks are their own layers so they can drift with the eyes; the enum order is still the stacking order. */
++enum { MKL_BG, MKL_TOP, MKL_PROPS, MKL_CHEEKS, MKL_EYE_L, MKL_EYE_R, MKL_FRONT, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH, MKL_LAYERS };
+ #define MKL_SPRITE_BUDGET 409600u   /* the most sprite bytes the unit holds for the layers; more than this and the whole-frame image keeps showing */
+ 
+ typedef struct { int x, y, w, h; } mkl_box_t;   /* a window in face pixels, clipped to 320 by 240; w or h 0: the layer has nothing to draw */
+@@ -28,10 +29,16 @@ static inline int mkl_shelf(int layer)
+         case MKL_BROW_L: case MKL_BROW_R: return MPP_SH_BROWS;
+         case MKL_MOUTH: return MPP_SH_MOUTH;
+         case MKL_PROPS: return MPP_SH_PROPS;
++        case MKL_TOP: return MPP_SH_TOP;
++        case MKL_CHEEKS: return MPP_SH_CHEEKS;
+         default: return -1;
+     }
+ }
+ 
++/* Patch SF258b: the hair and the cheeks are drawn after the background, so a recipe whose hat, neck piece or headphones sit over them keeps them in the background
++ * (the face then drifts without those two parts). */
++static inline int mkl_split_decor(const mk_recipe_t* r) { return r->ids[MPP_SH_HAT] == 0 && r->ids[MPP_SH_NECK] == 0 && r->ids[MPP_SH_PHONES] == 0; }
++
+ /* The recipe's part on the layer's shelf, or 0 when the recipe has none (a kit without the mood marks still draws: a missing props part is none). */
+ static inline unsigned mkl_part_id(const mpp_pack_t* pk, const mk_recipe_t* r, int layer)
+ {
+@@ -45,16 +52,19 @@ static inline unsigned mkl_part_id(const mpp_pack_t* pk, const mk_recipe_t* r, i
+ /* The tight windows of this recipe: for each layer the bounding box of every pixel its part draws over all its poses (the left half of the face for the left
+  * eye and brow, the right half for the right one), clipped to the face. bg is the whole face. px (320 by 240 pixels) and alpha (320 by 240 bytes) are the caller's
+  * scratch. Returns 0, or the negative shelf number when the kit lacks a part the recipe names. */
+-static inline int mkl_fit(const mpp_pack_t* pk, const mk_recipe_t* r, mkl_boxes_t* out, uint16_t* px, uint8_t* alpha)
++static inline int mkl_fit_mask(const mpp_pack_t* pk, const mk_recipe_t* r, mkl_boxes_t* out, uint16_t* px, uint8_t* alpha, unsigned layer_mask)
+ {
+     memset(out, 0, sizeof(*out));
+     out->b[MKL_BG].x = 0; out->b[MKL_BG].y = 0; out->b[MKL_BG].w = MPP_FACE_W; out->b[MKL_BG].h = MPP_FACE_H;
+     int x0[MKL_LAYERS], y0[MKL_LAYERS], x1[MKL_LAYERS], y1[MKL_LAYERS];
+     for (int l = 0; l < MKL_LAYERS; l++) { x0[l] = MPP_FACE_W; y0[l] = MPP_FACE_H; x1[l] = -1; y1[l] = -1; }
+-    static const int SHELF_LAYERS[5][3] = {{MPP_SH_EYES, MKL_EYE_L, MKL_EYE_R}, {MPP_SH_BROWS, MKL_BROW_L, MKL_BROW_R}, {MPP_SH_MOUTH, MKL_MOUTH, MKL_MOUTH},
+-                                           {MPP_SH_GLASSES, MKL_FRONT, MKL_FRONT}, {MPP_SH_PROPS, MKL_PROPS, MKL_PROPS}};
+-    for (int k = 0; k < 5; k++) {
++    static const int SHELF_LAYERS[7][3] = {{MPP_SH_EYES, MKL_EYE_L, MKL_EYE_R}, {MPP_SH_BROWS, MKL_BROW_L, MKL_BROW_R}, {MPP_SH_MOUTH, MKL_MOUTH, MKL_MOUTH},
++                                           {MPP_SH_GLASSES, MKL_FRONT, MKL_FRONT}, {MPP_SH_PROPS, MKL_PROPS, MKL_PROPS},
++                                           {MPP_SH_TOP, MKL_TOP, MKL_TOP}, {MPP_SH_CHEEKS, MKL_CHEEKS, MKL_CHEEKS}};
++    for (int k = 0; k < 7; k++) {
+         const int la = SHELF_LAYERS[k][1], lb = SHELF_LAYERS[k][2];
++        if ((layer_mask & (1u << la)) == 0) continue;
++        if ((la == MKL_TOP || la == MKL_CHEEKS) && !mkl_split_decor(r)) continue;
+         const unsigned id = mkl_part_id(pk, r, la);
+         if (id == 0) continue;
+         mpp_part_t part;
+@@ -86,6 +96,11 @@ static inline int mkl_fit(const mpp_pack_t* pk, const mk_recipe_t* r, mkl_boxes_
+     return 0;
+ }
+ 
++static inline int mkl_fit(const mpp_pack_t* pk, const mk_recipe_t* r, mkl_boxes_t* out, uint16_t* px, uint8_t* alpha)
++{
++    return mkl_fit_mask(pk, r, out, px, alpha, 0xFFFFu);
++}
++
+ /* Bytes of one sprite: the RGB565 plane then the alpha plane (3 bytes a pixel). 0 for a bad layer or an empty window. */
+ static inline unsigned mkl_sprite_bytes(const mkl_boxes_t* bx, int layer)
+ {
+@@ -118,7 +133,7 @@ static inline int mkl_frame_layerable(int frame)
+     mk_frame_poses(frame, p);
+     mk_frame_poses(0, n);
+     for (int s = 0; s < MPP_SHELVES; s++) {
+-        if (s == MPP_SH_EYES || s == MPP_SH_BROWS || s == MPP_SH_MOUTH || s == MPP_SH_PROPS) continue;
++        if (s == MPP_SH_EYES || s == MPP_SH_BROWS || s == MPP_SH_MOUTH || s == MPP_SH_PROPS || s == MPP_SH_TOP || s == MPP_SH_CHEEKS) continue;
+         if (p[s] != n[s]) return 0;
+     }
+     return 1;
+@@ -147,6 +162,7 @@ static inline int mkl_render_bg(const mpp_pack_t* pk, const mk_recipe_t* r, uint
+     uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES], poses_b[MPP_SHELVES];
+     memcpy(ids, r->ids, MPP_SHELVES);
+     ids[MPP_SH_EYES] = ids[MPP_SH_BROWS] = ids[MPP_SH_MOUTH] = ids[MPP_SH_GLASSES] = ids[MPP_SH_PROPS] = 0;
++    if (mkl_split_decor(r)) ids[MPP_SH_TOP] = ids[MPP_SH_CHEEKS] = 0;   /* patch SF258b */
+     mk_frame_poses(0, poses);
+     mk_frame_poses_b(0, poses_b);
+     mpp_canvas_t cv = {canvas, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+index 95b0c9c..254b2d2 100644
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -35,8 +35,9 @@
+ #include <string.h>
+ #include "maipai_kit_anim_const.h"
+ #include "maipai_bigeye_core.h"   /* patch SF256: BLINK_FIXED_INTERVAL_MS lives here */
++#include "maipai_drift_core.h"    /* patch SF258: the one idle drift every face reads */
+ 
+-enum { MKM_EYE_L, MKM_EYE_R, MKM_BROW_L, MKM_BROW_R, MKM_MOUTH, MKM_PARTS };
++enum { MKM_EYE_L, MKM_EYE_R, MKM_BROW_L, MKM_BROW_R, MKM_MOUTH, MKM_CHEEK, MKM_HAIR, MKM_PARTS };   /* patch SF258b: the cheeks and the hair move with the head sway and take their share of the drift */
+ enum { MKM_OFF = 0, MKM_LOW = 1, MKM_NORMAL = 2 };
+ #define MKM_QUEUE 4          /* target changes waiting out their lag delay, per axis */
+ #define MKM_MAX_DT_MS MKA_POSE_SPRING_DT_CAP_MS     /* time past this in one call counts for the schedulers but not for the springs (the dt cap) */
+@@ -64,9 +65,8 @@ typedef struct {
+     uint32_t rng;
+     int level;
+     /* gaze drift: one target for both eyes, followed exponentially */
+-    uint32_t drift_next;
+-    float drift_tx, drift_ty, drift_x, drift_y;
+-    unsigned drift_starts;
++    mdr_t drift;   /* patch SF258: the shared drift (maipai_drift_core.h) */
++    float amp_last;   /* the motion setting's factor of the latest step (the live numbers add the drift times it) */
+     /* blink */
+     int blink_phase;                    /* 0 none, 1 closing, 2 held (only when the spec has a hold), 3 opening */
+     uint32_t blink_t0;
+@@ -105,7 +105,7 @@ typedef struct {
+ typedef struct { float x, y; } mkm_vec_t;
+ /* part: where each part should be, in px from its rest place. sway: the head sway target. blink_start: 1 asks for one eased blink (consumed; ignored while the lid
+  * nods, which replaces blinking). lid_mode: MKM_LID_*. wake: one shot, the waking stretch from shut. kick: one shot, a pose change. speaking and level: the voice
+- * (level 0 to 100, -1 when there is no fresh level). love, yawn: the heart beat and the tired yawn. drift_scale: the state's gaze drift factor (0 stops it). */
++ * (level 0 to 100, -1 when there is no fresh level). love, yawn: the heart beat and the tired yawn. drift_scale: the state's gaze drift factor from mdr_scale (0 stops it: only a sleeping face). */
+ /* The live Big eyes inputs (patch SF245). on 0 leaves the whole block idle (a caller that zero-fills mkm_targets_t is unchanged). pose: the emotion's targets (mkm_pose_rest
+  * fills a neutral one); mouth: its resting stroke after the style's scale; tint: the state's face colour, 0 to 255 per channel; lid_open_pct: the emotion's own lid in percent
+  * open for awake, tired and sleepy (0 keeps the mode's default), lid_cap_pct: a ceiling (the thinking cap, time of day; 0 none), lid_drop_pct: taken off (tired at low battery);
+@@ -193,7 +193,7 @@ static inline void mkm_init(mkm_state_t* s, uint32_t seed, int level)
+     s->blink_h = 1.0f;
+     s->lid = 100.0f;
+     s->lid_target = 100.0f;
+-    s->drift_next = mkm_range(s, MKA_DRIFT_INTERVAL_MS_0, MKA_DRIFT_INTERVAL_MS_1);
++    mdr_init(&s->drift, seed ? seed ^ 0x9e3779b9u : 0x9e3779b9u, 0);
+ }
+ 
+ /* The whole-frame pose kick on (1, the default) or off (0): the live Big eyes kit moves its pose by the pose spring and wants no kick. */
+@@ -210,14 +210,13 @@ static inline void mkm_live_snap(mkm_state_t* s) { s->live_init = 0; }
+ static inline void mkm_rest(mkm_state_t* s)
+ {
+     memset(s->ax, 0, sizeof(s->ax));
+-    s->drift_tx = s->drift_ty = s->drift_x = s->drift_y = 0.0f;
+     s->blink_phase = 0; s->blink_pending = 0; s->blink_h = 1.0f; s->blink_b = 0.0f;
+     s->kick_pos = s->kick_vel = 0.0f;
+     s->lid = 100.0f; s->lid_target = 100.0f; s->lid_phase = MKM_LP_FREE; s->lid_mode = MKM_LID_AWAKE; s->wake_stage = 0;
+     s->mouth_open = 0.0f; s->mouth_on = 0;
+     s->live_init = 0; s->blink_next = 0; s->idle_next = 0; s->wink_until = 0; s->dots_on = 0; s->snore_on = 0; s->drool_at = 0;
+     s->idle_x = s->idle_y = 0.0f;
+-    if (s->drift_next <= s->t) s->drift_next = s->t + mkm_range(s, MKA_DRIFT_INTERVAL_MS_0, MKA_DRIFT_INTERVAL_MS_1);
++    mdr_rest(&s->drift, s->t);
+ }
+ 
+ static inline void mkm_set_level(mkm_state_t* s, int level)
+@@ -331,7 +330,7 @@ static inline int mkm_busy(const mkm_state_t* s)
+     if (s->level == MKM_OFF) return 0;
+     if (s->blink_phase != 0 || s->blink_pending || s->lid_phase != MKM_LP_FREE || s->lid_mode == MKM_LID_SLEEPY || s->beating || s->mouth_open > 0.002f) return 1;
+     if (fabsf(s->kick_pos) > 0.002f || fabsf(s->kick_vel) > 0.02f || fabsf(s->lid - s->lid_target) > MKA_LIDS_SNAP_PCT) return 1;
+-    if (fabsf(s->drift_x - s->drift_tx) >= 0.3f || fabsf(s->drift_y - s->drift_ty) >= 0.3f) return 1;
++    if (fabsf(s->drift.sx - s->drift.tx) >= 0.3f || fabsf(s->drift.sy - s->drift.ty) >= 0.3f) return 1;   /* the wander alone (under half a pixel) is not busy */
+     for (int p = 0; p <= MKM_PARTS; p++)
+         for (int a = 0; a < 2; a++)
+             if (s->ax[p][a].qn > 0 || fabsf(s->ax[p][a].pos - s->ax[p][a].tgt) >= MKM_REST_PX || fabsf(s->ax[p][a].vel) >= MKM_REST_SPEED) return 1;
+@@ -547,9 +546,9 @@ static inline void mkm_live_out(const mkm_state_t* s, const mkm_targets_t* tg, i
+         lv->gaze_x = gx * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS; lv->gaze_y = gy * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS;
+         lv->mouth_dx = lv->gaze_x * MKA_GAZE_MOUTH_FOLLOW_X; lv->mouth_dy = lv->gaze_y * MKA_GAZE_MOUTH_FOLLOW_Y;
+     } else {
+-        lv->gaze_x = s->ax[MKM_EYE_L][0].pos + s->ax[MKM_PARTS][0].pos; lv->gaze_y = s->ax[MKM_EYE_L][1].pos + s->ax[MKM_PARTS][1].pos;
+-        lv->drift_x = s->drift_x; lv->drift_y = s->drift_y;
+-        lv->mouth_dx = s->ax[MKM_MOUTH][0].pos + s->ax[MKM_PARTS][0].pos; lv->mouth_dy = s->ax[MKM_MOUTH][1].pos + s->ax[MKM_PARTS][1].pos;
++        lv->gaze_x = s->ax[MKM_EYE_L][0].pos + s->ax[MKM_PARTS][0].pos + s->drift.x * s->amp_last; lv->gaze_y = s->ax[MKM_EYE_L][1].pos + s->ax[MKM_PARTS][1].pos + s->drift.y * s->amp_last;
++        lv->drift_x = s->drift.x; lv->drift_y = s->drift.y;
++        lv->mouth_dx = s->ax[MKM_MOUTH][0].pos + s->ax[MKM_PARTS][0].pos + mdr_mouth_x(&s->drift) * s->amp_last; lv->mouth_dy = s->ax[MKM_MOUTH][1].pos + s->ax[MKM_PARTS][1].pos + mdr_mouth_y(&s->drift) * s->amp_last;
+     }
+     for (int i = 0; i < MKM_MS_N; i++) lv->mouth[i] = s->mo_cur[i];
+     lv->open = s->mouth_open > 1.0f ? 1.0f : s->mouth_open;
+@@ -599,13 +598,14 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+         for (int p = 0; p < MKM_PARTS; p++) { out[p].dx = 0; out[p].dy = 0; out[p].sx = 1000; out[p].sy = 1000; }
+         if (live) {   /* off draws the still pose: every number on its target, nothing moving */
+             s->lid_mode = tg->lid_mode; s->lid_phase = MKM_LP_FREE; s->lid = s->lid_target = base_lid;
+-            s->blink_phase = 0; s->blink_pending = 0; s->blink_b = 0.0f; s->blink_h = 1.0f; s->drift_x = s->drift_y = 0.0f; s->mouth_open = 0.0f; s->wink_until = 0;
++            s->blink_phase = 0; s->blink_pending = 0; s->blink_b = 0.0f; s->blink_h = 1.0f; mdr_rest(&s->drift, s->t); s->mouth_open = 0.0f; s->wink_until = 0;
+             mkm_live_run(s, dt_ms, tg, 0.0f, 1);
+             if (lv != NULL) mkm_live_out(s, tg, 1, lv);
+         }
+         return;
+     }
+     const float amp = s->level == MKM_LOW ? MKA_MOTION_SETTING_LOW_AMPLITUDE_FACTOR : 1.0f;
++    s->amp_last = amp;
+     const uint32_t t = s->t;
+ 
+     s->beating = tg->love || tg->yawn;
+@@ -613,22 +613,8 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+     /* the lid first: the drift and the blink look at it */
+     mkm_lid_step(s, dt_ms, tg->lid_mode, tg->wake, base_lid);
+ 
+-    /* the gaze drift: a new shared target now and then, followed exponentially; no drift while the lid is low */
+-    const int gate = s->lid > MKM_DRIFT_GATE_PCT && tg->drift_scale > 0.0f;
+-    if ((int32_t)(t - s->drift_next) >= 0) {
+-        s->drift_next = t + mkm_range(s, MKA_DRIFT_INTERVAL_MS_0, MKA_DRIFT_INTERVAL_MS_1);
+-        s->drift_starts++;
+-        s->drift_tx = mkm_unit(s) * (float)MKA_DRIFT_AMPLITUDE_X_PX * tg->drift_scale;
+-        s->drift_ty = mkm_unit(s) * (float)MKA_DRIFT_AMPLITUDE_Y_PX * tg->drift_scale;
+-    }
+-    if (!gate) { s->drift_tx = 0.0f; s->drift_ty = 0.0f; }
+-    {
+-        const float k = 1.0f - expf(-(float)dt_ms / (float)MKA_DRIFT_TAU_MS);
+-        s->drift_x += (s->drift_tx - s->drift_x) * k;
+-        s->drift_y += (s->drift_ty - s->drift_y) * k;
+-        if (fabsf(s->drift_x - s->drift_tx) < 0.02f) s->drift_x = s->drift_tx;
+-        if (fabsf(s->drift_y - s->drift_ty) < 0.02f) s->drift_y = s->drift_ty;
+-    }
++    /* the gaze drift (patch SF258): the shared drift core; it holds while the lid is low and never falls under its floor while the face is awake */
++    mdr_step(&s->drift, t, dt_ms, (float)MKA_DRIFT_AMPLITUDE_X_PX, (float)MKA_DRIFT_AMPLITUDE_Y_PX, tg->drift_scale, s->lid <= MKM_DRIFT_GATE_PCT);
+ 
+     /* the idle face jitter (only while idle): every 2 to 6 s the eyes move a little (70 percent), stay (10), or go back to the middle (20) */
+     if (live && L->idle) {
+@@ -713,8 +699,10 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+     for (int p = 0; p < MKM_PARTS; p++) {
+         const int eye = p == MKM_EYE_L || p == MKM_EYE_R;
+         float tx = tg->part[p].x * amp, ty = tg->part[p].y * amp;
+-        if (eye) { tx = (tg->part[p].x + s->drift_x + s->idle_x) * amp + hgx; ty = (tg->part[p].y + s->drift_y + s->idle_y) * amp + hgy; }
+-        else if (p == MKM_MOUTH && live) { tx += (hgx + s->idle_x * amp) * MKA_GAZE_MOUTH_FOLLOW_X; ty += (hgy + s->idle_y * amp) * MKA_GAZE_MOUTH_FOLLOW_Y; }
++        if (eye) { tx = (tg->part[p].x + s->idle_x) * amp + hgx; ty = (tg->part[p].y + s->idle_y) * amp + hgy; }   /* the drift is added after the springs (below), one value for every part */
++        else if (p == MKM_MOUTH) {   /* the mouth takes its share of the same drift on every face, speaking or not (patch SF258) */
++            if (live) { tx += (hgx + s->idle_x * amp) * MKA_GAZE_MOUTH_FOLLOW_X; ty += (hgy + s->idle_y * amp) * MKA_GAZE_MOUTH_FOLLOW_Y; }
++        }
+         mkm_axis_in(&s->ax[p][0], tx, t, mkm_delay(p));
+         mkm_axis_in(&s->ax[p][1], ty, t, mkm_delay(p));
+     }
+@@ -763,6 +751,10 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+         const int eye = p == MKM_EYE_L || p == MKM_EYE_R;
+         const int brow = p == MKM_BROW_L || p == MKM_BROW_R;
+         float x = s->ax[p][0].pos + swx, y = s->ax[p][1].pos + swy;
++        /* patch SF258b: the shared drift, one unrounded value, added after the springs so every part moves in step and each rounds once: eyes and brows all of it, the mouth its share */
++        if (eye || brow) { x += s->drift.x * amp; y += s->drift.y * amp; }
++        else if (p == MKM_MOUTH) { x += mdr_mouth_x(&s->drift) * amp; y += mdr_mouth_y(&s->drift) * amp; }
++        else if (p == MKM_CHEEK || p == MKM_HAIR) { x += mdr_face_x(&s->drift) * amp; y += mdr_face_y(&s->drift) * amp; }
+         if (brow) y -= MKA_POSE_SPRING_BROW_PX * kp;
+         out[p].dx = mkm_round(x);
+         out[p].dy = mkm_round(y);
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+index 04d6cb9..8c53d05 100644
+--- a/firmware/main/hal/maipai_twineyes_core.h
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -20,6 +20,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include "maipai_bigeye_core.h"
++#include "maipai_drift_core.h"   /* patch SF258: the one idle drift every face reads */
+ 
+ /* ---------------------------------------------------------------- the one place for every number */
+ #define TWE_EW 80           /* eye width, pixels (owner, 2026-11-26: "definitely smaller": 20 percent under the first 100 by 172) */
+@@ -223,7 +224,8 @@ typedef struct {
+     twe_spec_t spec;
+     float P[TWE_K_N], V[TWE_K_N], T[TWE_K_N];
+     float t, speed;
+-    float gx, gy, gtx, gty, gnext, bignext;   /* gx gy: the mean gaze of the two eyes; gtx gty: the drift target */
++    float gx, gy, gtx, gty, look_hold, bignext;   /* gx gy: the mean gaze of the two eyes; gtx gty: the drift target; look_hold: seconds a wide look still lasts */
++    mdr_t drift;       /* patch SF258: the shared drift (maipai_drift_core.h): the schedule and the reach; a face with a mouth takes mdr_mouth_x and mdr_mouth_y of it */
+     float gxp[2], gxv[2], gyp[2], gyv[2], tgx[2], tgy[2], lagt[2], ptx, pty, movx, movy;   /* the gaze springs, one per eye (0 left, 1 right) */
+     float hgx, hgy;
+     uint8_t hg_on;     /* the host holds a gaze (a dance, self.face.gaze) */
+@@ -268,7 +270,8 @@ static inline void twe_init(twe_t* e, uint32_t seed)
+     twe_targets(&e->spec, e->T);
+     memcpy(e->P, e->T, sizeof(e->P));
+     e->speed = 1.0f;
+-    e->gnext = twe_rand(e, 0.3f, 1.2f);
++    e->look_hold = 0.0f;
++    mdr_init(&e->drift, seed ^ 0x9e3779b9u, 0);
+     e->bignext = twe_rand(e, TWE_LOOK_EVERY_MIN, TWE_LOOK_EVERY_MAX);
+     e->bstart = -1.0f;
+     e->bnext = twe_rand(e, 1.0f, 3.0f);
+@@ -381,21 +384,19 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+     } else {
+         e->v += (0.0f - e->v) * dt / (0.1f + dt);
+     }
+-    /* the gaze: a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s */
++    /* the gaze (patch SF258): the shared drift picks a new spot every 0.7 to 2.2 s and never falls silent while the face is awake; a wider look comes every 5 to 9 s */
+     const float R = e->hg_on ? 0.0f : TWE_DRIFT_PX * sp->dr;
+-    e->gnext -= dt;
+-    if (e->gnext <= 0.0f) {
+-        e->gnext = twe_rand(e, TWE_DRIFT_EVERY_MIN, TWE_DRIFT_EVERY_MAX);
+-        e->gtx = twe_rand(e, -R, R);
+-        e->gty = twe_rand(e, -R * 0.6f, R * 0.6f);
+-    }
++    mdr_step(&e->drift, (uint32_t)(e->t * 1000.0f), (uint32_t)(dt * 1000.0f + 0.5f), TWE_DRIFT_PX, TWE_DRIFT_PX * 0.6f,
++             e->hg_on ? 0.0f : mdr_scale(sp->dr, e->state == TWE_SLEEPING), 0);
++    if (e->look_hold > 0.0f) e->look_hold -= dt;
+     e->bignext -= dt;
+     if (e->bignext <= 0.0f && sp->dr > 0.5f) {
+         e->bignext = twe_rand(e, TWE_LOOK_EVERY_MIN, TWE_LOOK_EVERY_MAX);
+         e->gtx = (twe_rand01(e) < 0.5f ? -1.0f : 1.0f) * R * TWE_LOOK_WIDE;
+         e->gty = twe_rand(e, -R, R);
+-        e->gnext = twe_rand(e, 0.9f, 1.4f);
++        e->look_hold = twe_rand(e, 0.9f, 1.4f);
+     }
++    if (e->look_hold <= 0.0f) { e->gtx = e->drift.tx; e->gty = e->drift.ty; }
+     {   /* the gaze: one spring per eye toward the target (drift, the state's own look, a sweep, or the host's gaze), the eye on the side of travel leading by 40 ms */
+         const float sweep = sp->sweep_s > 0.0f ? sp->sweep_amp * sinf(e->t * 6.2831853f / sp->sweep_s) : 0.0f;
+         float Tx = (e->hg_on ? e->hgx : e->gtx + sweep) + sp->gx, Ty = (e->hg_on ? e->hgy : e->gty) + sp->gy;

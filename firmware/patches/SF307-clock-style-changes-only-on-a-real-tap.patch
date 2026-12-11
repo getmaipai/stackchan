@@ -1,0 +1,76 @@
+# Intent: Owner report 2026-12-03: the clock changed style by itself. LVGL also sends a click when a finger swipes across a page that does not scroll, so every swipe over the clock cycled its style. A style change now needs a finger that went down on the page, moved at most 12 px and lifted within 500 ms (mgs_is_tap).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages.cc, firmware/main/hal/maipai_gesture_core.h (ours)
+# Check after a flash: swipe across the clock page both ways and up: the style stays; a plain tap still changes it.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_gesture_core.h b/firmware/main/hal/maipai_gesture_core.h
+index 42777f7..979360b 100644
+--- a/firmware/main/hal/maipai_gesture_core.h
++++ b/firmware/main/hal/maipai_gesture_core.h
+@@ -156,6 +156,13 @@ static inline void mgs_move(mgs_t* g, int x, int y, uint32_t now_ms)
+ 
+ static inline int mgs_abs(int v) { return v < 0 ? -v : v; }
+ 
++/* Patch SF307: did a finger make a tap (it moved at most MGS_TAP_MAX_PX and lifted within MGS_TAP_MAX_MS)? A swipe over a page that does not scroll still sends the page a click;
++ * a page that changes something on a tap asks this first. */
++static inline int mgs_is_tap(int x0, int y0, uint32_t t0, int x1, int y1, uint32_t t1)
++{
++    return mgs_abs(x1 - x0) <= MGS_TAP_MAX_PX && mgs_abs(y1 - y0) <= MGS_TAP_MAX_PX && (uint32_t)(t1 - t0) <= (uint32_t)MGS_TAP_MAX_MS;
++}
++
+ typedef enum { MGS_SW_NONE = 0, MGS_SW_UP, MGS_SW_DOWN, MGS_SW_LEFT, MGS_SW_RIGHT } mgs_swipe_t;
+ 
+ /* The swipe a finished touch made, if any (direction is where the finger went). Pure: no state. */
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 1837106..866302d 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -408,9 +408,38 @@ void flip_cb(lv_timer_t*)
+ // Patch UX14b: with the flip; a tap during a flip is ignored.
+ // Patch UX14c: a closed page's root lives until the next display pass and still gets the release of the finger that closed it (a swipe down, a tap as another screen opens).
+ // That tap is not for the clock: with no clock page up, or from a root that is not the page, nothing changes.
++// Patch SF307: LVGL also sends CLICKED when a finger swiped across the page (the page does not scroll), so every swipe over the clock changed its style. A style change needs a real tap:
++// this finger went down on this page, moved at most MGS_TAP_MAX_PX and lifted within MGS_TAP_MAX_MS.
++bool s_tap_down = false;
++lv_point_t s_tap_p0 = {0, 0};
++uint32_t s_tap_t0 = 0;
++
++void on_clock_press(lv_event_t* e)
++{
++    lv_indev_t* in = lv_event_get_indev(e);
++    s_tap_down = false;
++    if (in == nullptr) return;
++    lv_indev_get_point(in, &s_tap_p0);
++    s_tap_t0 = now_ms();
++    s_tap_down = true;
++}
++
++bool clock_was_a_tap(lv_event_t* e)
++{
++    const bool down = s_tap_down;
++    s_tap_down = false;
++    lv_indev_t* in = lv_event_get_indev(e);
++    if (in == nullptr) return true;  // a click made by code (the bench and the renderer), not by a finger
++    if (!down) return false;         // the finger went down on another screen and lifted here
++    lv_point_t p = {0, 0};
++    lv_indev_get_point(in, &p);
++    return mgs_is_tap(s_tap_p0.x, s_tap_p0.y, s_tap_t0, p.x, p.y, now_ms());
++}
++
+ void on_clock_tap(lv_event_t* e)
+ {
+     if (!flip_page_ok() || lv_event_get_current_target(e) != s_page) return;
++    if (!clock_was_a_tap(e)) return;
+     if (s_host == nullptr || s_host->asleep() || s_flip != nullptr) return;
+     s_host->clock_set_style(mpg_clock_style_next(s_host->clock_style()));
+     Flip* f = new (std::nothrow) Flip();
+@@ -540,6 +569,8 @@ void build_clock(lv_obj_t* root)
+         lv_obj_t* z = text(root, "Zz", kSmall, w);
+         lv_obj_set_pos(z, l.icon_x + 26, l.icon_y);
+     }
++    s_tap_down = false;
++    lv_obj_add_event_cb(root, on_clock_press, LV_EVENT_PRESSED, nullptr);  // patch SF307: where and when the finger went down
+     lv_obj_add_event_cb(root, on_clock_tap, LV_EVENT_CLICKED, nullptr);  // a tap on the clock changes its style
+     clock_paint();
+ }

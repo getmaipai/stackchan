@@ -1,0 +1,109 @@
+# Intent: On the devgap image, report once a second whether the AFE reference carries the speaker and whether ESP-SR refused input-ring bytes. RMS covers fed microphone/reference frames and fetched AFE output; feed_drops counts feed calls that return 0 or less (the ring refused the chunk); feed_ret reports the raw return value because the library header does not say whether it is samples or bytes. No audio behavior or gain changes.
+# Placement: unit (the AFE owns interleaved input, feed writes and fetch results)
+# Upstream: firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+# Check after a flash: while audio is active, inspect aec_trace events for mic_rms, ref_rms, out_rms and feed_drops; when no frames arrive, no event is sent.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -16,6 +16,8 @@
+ #include <cstdio>
+ #include <hal/device_events.h>
+ #include <atomic>
++#include <mutex>
++#include <cmath>
+ 
+ #include "audio_service.h"
+ #include "wake_words/custom_wake_word.h"
+@@ -72,10 +74,64 @@
+                  e.mark ? "mark" : "speech", e.speech_ms, e.peak_rms, e.since_wake_ms);
+         device_events_push("wake_miss", extra);
+         s_miss_tail = (s_miss_tail + 1) % 24; --s_miss_count; s_last_flush = now;
++    }
++}
++}  // namespace
++
++// WM02: fixed counters shared by Feed and ProcessingTask; no trace event is
++// emitted until input frames arrive and at least one second has elapsed.
++namespace {
++struct AecTrace {
++    uint64_t mic_sq = 0, ref_sq = 0, out_sq = 0;
++    uint32_t in_n = 0, out_n = 0, feed_drops = 0;
++    int feed_ret = 0;
++    int64_t second_started = 0;
++    std::mutex mutex;
++};
++static AecTrace s_aec_trace;
++
++static int trace_rms(uint64_t square_sum, uint32_t count) {
++    return count ? static_cast<int>(sqrt(static_cast<double>(square_sum) / count)) : 0;
++}
++
++static void aec_trace_input(const int16_t* data, size_t count, int channels) {
++    if (channels < 2) return;
++    std::lock_guard<std::mutex> lock(s_aec_trace.mutex);
++    for (size_t i = 0; i + 1 < count; i += static_cast<size_t>(channels)) {
++        const int32_t mic = data[i], ref = data[i + 1];
++        s_aec_trace.mic_sq += static_cast<uint64_t>(mic * mic);
++        s_aec_trace.ref_sq += static_cast<uint64_t>(ref * ref);
++        ++s_aec_trace.in_n;
++    }
++}
++
++static void aec_trace_output(const int16_t* data, size_t count) {
++    std::lock_guard<std::mutex> lock(s_aec_trace.mutex);
++    for (size_t i = 0; i < count; ++i) {
++        const int32_t sample = data[i];
++        s_aec_trace.out_sq += static_cast<uint64_t>(sample * sample);
++        ++s_aec_trace.out_n;
+     }
++}
++
++static void aec_trace_emit_if_due() {
++    std::lock_guard<std::mutex> lock(s_aec_trace.mutex);
++    if (s_aec_trace.in_n == 0) return;
++    const int64_t now = esp_timer_get_time();
++    if (s_aec_trace.second_started == 0) s_aec_trace.second_started = now;
++    if (now - s_aec_trace.second_started < 1000000) return;
++    char extra[128];
++    snprintf(extra, sizeof(extra), "\"mic_rms\":%d,\"ref_rms\":%d,\"out_rms\":%d,\"feed_drops\":%u,\"fed\":%u,\"feed_ret\":%d",
++             trace_rms(s_aec_trace.mic_sq, s_aec_trace.in_n), trace_rms(s_aec_trace.ref_sq, s_aec_trace.in_n),
++             trace_rms(s_aec_trace.out_sq, s_aec_trace.out_n), static_cast<unsigned>(s_aec_trace.feed_drops), static_cast<unsigned>(s_aec_trace.in_n), s_aec_trace.feed_ret);
++    device_events_push("aec_trace", extra);
++    s_aec_trace.mic_sq = s_aec_trace.ref_sq = s_aec_trace.out_sq = 0;
++    s_aec_trace.in_n = s_aec_trace.out_n = s_aec_trace.feed_drops = 0;
++    s_aec_trace.second_started = now;
+ }
+ }  // namespace
+ 
++
+ AfeAudioEngine::AfeAudioEngine() { event_group_ = xEventGroupCreate(); }
+ 
+ AfeAudioEngine::~AfeAudioEngine() {
+@@ -357,9 +413,16 @@
+     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
+     size_t chunk_size = afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();
+     while (input_buffer_.size() >= chunk_size) {
+-        afe_iface_->feed(afe_data_, input_buffer_.data());
++        const int written = afe_iface_->feed(afe_data_, input_buffer_.data());
++        s_aec_trace.feed_ret = written;  // the library header does not say samples or bytes: report the raw value
++        if (written <= 0) {
++            std::lock_guard<std::mutex> trace_lock(s_aec_trace.mutex);
++            ++s_aec_trace.feed_drops;
++        }
+         input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunk_size);
+     }
++    aec_trace_input(data.data(), data.size(), codec_->input_channels());
++    aec_trace_emit_if_due();
+ }
+ 
+ void AfeAudioEngine::EnableWakeWordDetection(bool enable) {
+@@ -509,6 +572,7 @@
+         }
+         const uint32_t generation = control_generation_.load();
+         auto* result = afe_iface_->fetch_with_delay(afe_data_, portMAX_DELAY);
++        if (result != nullptr && result->data != nullptr) aec_trace_output(result->data, result->data_size / sizeof(int16_t));
+ #if CONFIG_MAIPAI_TALK_OVER_AEC && CONFIG_MAIPAI_SERIAL_TOOLS
+         if (result != nullptr && result->data != nullptr) maipai_aec_trace_out(result->data, result->data_size / sizeof(int16_t));
+ #endif

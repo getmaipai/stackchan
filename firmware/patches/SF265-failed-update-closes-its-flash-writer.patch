@@ -1,0 +1,111 @@
+# Intent: a failed over-the-air update no longer blocks every later one (owner brief 2026-12-01). When the download failed after the flash writer began (the host went away at 52 percent), the read-failure path of Ota::Upgrade returned without aborting the writer, and ESP-IDF refuses a second esp_ota_begin ("OTA operation already in progress on partition ota_1") until the unit restarts; every later push then failed in the same way with a vague "could not download or write the image" until the robot was power cycled. Now the read-failure path aborts its own writer, the failed-begin path no longer aborts a handle that was never set, and the handle of an open writer is kept (new pure core maipai_otahandle_core.h) so the next update closes a stale one first and goes through.
+# Placement: unit (the update path of the firmware; no Home code)
+# Upstream: firmware/xiaozhi-esp32/main/ota.cc (the stock updater; the SF25 and SF40 patches already change it).
+# Check after a flash: push an update, stop the host while it downloads, push again: the second push begins and finishes; the robot log shows "Closing the update writer an earlier failed update left open" only if a writer was left open.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/ota.cc b/firmware/xiaozhi-esp32/main/ota.cc
+index 2635b43..580392b 100644
+--- a/firmware/xiaozhi-esp32/main/ota.cc
++++ b/firmware/xiaozhi-esp32/main/ota.cc
+@@ -29,6 +29,7 @@
+ #include <hal/maipai_cloudtest.h>
+ #include <hal/maipai_ota_version_core.h>
+ #include <hal/maipai_hosted.h>
++#include <hal/maipai_otahandle_core.h>
+ 
+ #define TAG "Ota"
+ 
+@@ -289,6 +290,9 @@ void Ota::MarkCurrentVersionValid() {
+     }
+ }
+ 
++// Patch SF265: the flash writer an earlier update left open (a download that failed after it began), closed before the next one begins.
++static mot_t s_open_writer = {0, 0};
++
+ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progress, size_t speed)> callback) {
+     ESP_LOGI(TAG, "Upgrading firmware from %s", firmware_url.c_str());
+     UpdateSetRefusal("");
+@@ -301,6 +305,13 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+             return false;
+         }
+     }
++    {
++        uint32_t stale = 0;
++        if (mot_take_stale(&s_open_writer, &stale)) {   // patch SF265
++            ESP_LOGW(TAG, "Closing the update writer an earlier failed update left open");
++            esp_ota_abort(static_cast<esp_ota_handle_t>(stale));
++        }
++    }
+     esp_ota_handle_t update_handle = 0;
+     auto update_partition = esp_ota_get_next_update_partition(NULL);
+     if (update_partition == NULL) {
+@@ -419,6 +430,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+         auto ret = http->Read(buffer + buffer_offset, PAGE_SIZE - buffer_offset);
+         if (!ret) {
+             ESP_LOGE(TAG, "Failed to read HTTP data: %s", ret.error().ToString().c_str());
++            if (image_header_checked) { esp_ota_abort(update_handle); mot_closed(&s_open_writer); }   // patch SF265: the writer began, so close it, or no later update can begin
+             heap_caps_free(buffer);
+             return false;
+         }
+@@ -446,11 +458,11 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+                 memcpy(&new_app_info, image_header.data() + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), sizeof(esp_app_desc_t));
+ 
+                 if (esp_ota_begin(update_partition, OTA_WITH_SEQUENTIAL_WRITES, &update_handle)) {
+-                    esp_ota_abort(update_handle);
+-                    ESP_LOGE(TAG, "Failed to begin OTA");
++                    ESP_LOGE(TAG, "Failed to begin OTA");   // patch SF265: no writer began, so there is nothing to abort (the handle is not set)
+                     heap_caps_free(buffer);
+                     return false;
+                 }
++                mot_opened(&s_open_writer, static_cast<uint32_t>(update_handle));   // patch SF265
+ 
+                 image_header_checked = true;
+                 std::string().swap(image_header);
+@@ -464,6 +476,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+             if (err != ESP_OK) {
+                 ESP_LOGE(TAG, "Failed to write OTA data: %s", esp_err_to_name(err));
+                 esp_ota_abort(update_handle);
++                mot_closed(&s_open_writer);   // patch SF265
+                 heap_caps_free(buffer);
+                 return false;
+             }
+@@ -478,6 +491,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
+     http->Close();
+     heap_caps_free(buffer);
+ 
++    mot_closed(&s_open_writer);   // patch SF265: esp_ota_end closes the writer whatever it answers
+     esp_err_t err = esp_ota_end(update_handle);
+     if (err != ESP_OK) {
+         if (err == ESP_ERR_OTA_VALIDATE_FAILED) {
+diff --git a/firmware/main/hal/maipai_otahandle_core.h b/firmware/main/hal/maipai_otahandle_core.h
+new file mode 100644
+index 0000000..3932ba4
+--- /dev/null
++++ b/firmware/main/hal/maipai_otahandle_core.h
+@@ -0,0 +1,25 @@
++#ifndef MAIPAI_OTAHANDLE_CORE_H
++#define MAIPAI_OTAHANDLE_CORE_H
++/* The open update handle (patch SF265): the flash writer of an over-the-air update (esp_ota_begin) stays open until it is ended or aborted, and a second one
++ * is refused ("OTA operation already in progress on partition") until the unit restarts. A download that failed after the writer began (the host went away
++ * at 52 percent) used to leave it open, so every later update failed the same way until someone power cycled the robot. This records the open handle so the
++ * next update closes a stale one first, and so every failing path closes its own. Pure logic in plain C99, no heap: the ESP-IDF calls stay in ota.cc. */
++#include <stdint.h>
++
++typedef struct { uint32_t handle; int open; } mot_t;
++
++/* The writer began with this handle. */
++static inline void mot_opened(mot_t* m, uint32_t handle) { m->handle = handle; m->open = 1; }
++
++/* The writer was ended or aborted by the caller: nothing is open. */
++static inline void mot_closed(mot_t* m) { m->handle = 0; m->open = 0; }
++
++/* The handle a stale writer still holds, to abort before a new update begins: 1 and the handle in *handle, or 0 when nothing is open. Marks it closed. */
++static inline int mot_take_stale(mot_t* m, uint32_t* handle)
++{
++    if (!m->open) return 0;
++    *handle = m->handle;
++    mot_closed(m);
++    return 1;
++}
++#endif

@@ -1,0 +1,167 @@
+# Intent: After a crash the boot event names the last hook that ran. The unit keeps one small "note" (a code and the clock in tenths of a second) that the wake-word hit, the hear and speak events and every icon hook leave behind; the motion task copies it into the RTC breadcrumb every 100 ms and the boot event shows it as note "code@seconds" next to last_task, so a watchdog reset says whether a banner or listen hook ran in the last 100 ms (evidence for the build 12529 int_wdt in audio_input, where last_task alone could not tell).
+# Placement: unit (reset diagnostics; header only, so the host face renderer still builds the banner)
+# Upstream: firmware/main/hal/maipai_heal.cc (ours, patches Z01, RR01), maipai_banner.cc (ours, HS02), maipai_listen.cc (ours), maipai_resetdiag_core.h (RR01)
+# Check after a flash: a normal boot shows note "" in the boot line; after a forced watchdog reset the line shows note "code@seconds" where code 1 is a banner kick, 2 the wake hit, 16 plus n a hear or speak event n.
+
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+index 2f30786..62c5ed6 100644
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -11,6 +11,7 @@
+  * and one 0.7 KB state in PSRAM.
+  */
+ #include "maipai_banner.h"
++#include "maipai_note.h"
+ #include "maipai_status_core.h"
+ #include <atomic>
+ 
+@@ -345,6 +346,7 @@ void hout(lv_obj_t* o, lv_color_t c, int w, lv_opa_t a)
+ // Patch HS02: an event wakes the banner's timer at once, so the icon is drawn on the next LVGL pass (a few ms) instead of at its own 33 or 100 ms step.
+ void kick()
+ {
++    maipai_note(MN_BANNER_KICK, now_ms());  // patch Z02: what ran last, for the crash breadcrumb
+     if (s_timer != nullptr) lv_timer_ready(s_timer);
+ }
+ 
+@@ -1004,6 +1006,7 @@ void maipai_banner_hs_event(int ev)
+         std::lock_guard<std::mutex> lock(s_mu);
+         mhs_ev_apply(&s_ev, ev, now_ms());
+     }
++    maipai_note(static_cast<uint8_t>(MN_HS_EVENT + ev), now_ms());  // patch Z02
+     kick();
+ }
+ 
+diff --git a/firmware/main/hal/maipai_heal.cc b/firmware/main/hal/maipai_heal.cc
+index f8492de..9131202 100644
+--- a/firmware/main/hal/maipai_heal.cc
++++ b/firmware/main/hal/maipai_heal.cc
+@@ -10,6 +10,8 @@
+ 
+ #include "device_events.h"
+ #include "maipai_heal_core.h"
++#include "maipai_note.h"
++#include "maipai_resetdiag_core.h"
+ 
+ #include <esp_attr.h>
+ #include <esp_core_dump.h>
+@@ -51,6 +53,7 @@ struct Crumb {
+     uint32_t up_s;
+     char task[16];
+     uint32_t core;
++    uint32_t note;  // patch Z02: the last note (maipai_note.h)
+     uint32_t sum;
+ };
+ constexpr uint32_t kCrumbMagic = 0x5A01C0DE;
+@@ -58,7 +61,7 @@ RTC_NOINIT_ATTR Crumb s_crumb;
+ 
+ uint32_t crumb_sum(const Crumb& c)
+ {
+-    uint32_t sum = c.magic ^ (c.up_s * 2654435761u) ^ c.core;
++    uint32_t sum = c.magic ^ (c.up_s * 2654435761u) ^ c.core ^ (c.note * 40503u);
+     for (size_t i = 0; i < sizeof(c.task); ++i) {
+         sum = sum * 31 + static_cast<uint8_t>(c.task[i]);
+     }
+@@ -319,6 +322,7 @@ void maipai_heal_watch()
+         c.up_s  = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+         strncpy(c.task, name != nullptr ? name : "?", sizeof(c.task) - 1);
+         c.core = here == 0 ? 1 : 0;
++        c.note = maipai_note_slot().load(std::memory_order_relaxed);  // patch Z02
+         c.sum  = crumb_sum(c);
+         s_crumb = c;
+     }
+@@ -373,6 +377,7 @@ void maipai_heal_boot_report()
+     const bool crash = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT ||
+                        rr == ESP_RST_BROWNOUT || rr == ESP_RST_CPU_LOCKUP || rr == ESP_RST_PWR_GLITCH;
+     char last[40] = "";
++    char note[24] = "";  // patch Z02
+     if (crash && s_crumb.magic == kCrumbMagic && s_crumb.sum == crumb_sum(s_crumb)) {
+         char task[16];
+         memcpy(task, s_crumb.task, sizeof(task));
+@@ -384,12 +389,13 @@ void maipai_heal_boot_report()
+         }
+         snprintf(last, sizeof(last), "%s@c%u+%us", task, static_cast<unsigned>(s_crumb.core),
+                  static_cast<unsigned>(s_crumb.up_s));
++        mrd_note_text(note, sizeof(note), s_crumb.note);
+     }
+     memset(&s_crumb, 0, sizeof(s_crumb));
+     char extra[240];
+     snprintf(extra, sizeof(extra),
+-             "\"reason\":%d,\"reason_name\":\"%s\",\"last_task\":\"%s\",\"boot_n\":%lu,\"heal_n\":%d,\"heal_hold\":%d,\"heal_why\":\"%s\"",
+-             static_cast<int>(rr), reset_name(rr), last, s_boot_n, count, hold ? 1 : 0, why);
++             "\"reason\":%d,\"reason_name\":\"%s\",\"last_task\":\"%s\",\"note\":\"%s\",\"boot_n\":%lu,\"heal_n\":%d,\"heal_hold\":%d,\"heal_why\":\"%s\"",
++             static_cast<int>(rr), reset_name(rr), last, note, s_boot_n, count, hold ? 1 : 0, why);
+     ESP_LOGI(kTag, "boot: %s", extra);
+     device_events_push("boot", extra);
+ #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
+diff --git a/firmware/main/hal/maipai_listen.cc b/firmware/main/hal/maipai_listen.cc
+index d115911..82b560e 100644
+--- a/firmware/main/hal/maipai_listen.cc
++++ b/firmware/main/hal/maipai_listen.cc
+@@ -19,6 +19,7 @@
+ #include "maipai_remote.h"
+ #include "maipai_pages.h"
+ #include "maipai_banner.h"
++#include "maipai_note.h"
+ #include "maipai_face.h"
+ #include "maipai_status_core.h"
+ #include "maipai_lat.h"
+@@ -174,6 +175,7 @@ void maipai_listen_wake(int within_ms)
+     s_wake_us.store(now);
+     maipai_pages_event(MGS_EV_WAKE);  // patch P13: the face comes back from a page or the sheet at the wake word
+     maipai_banner_mic(true);          // patch UI04: the mic glyph at once, not at the next 2 s poll
++    maipai_note(MN_LISTEN_WAKE, static_cast<uint32_t>(esp_timer_get_time() / 1000));  // patch Z02
+     maipai_banner_hs_event(MHS_EV_WAKE);  // patch HS02: the microphone icon shows listening now, on the wake-word hit
+     maipai_banner_status(MST_WAKE, maipai_face_config().lang == MF_LANG_ES);  // only while the status icons are on
+     MAIPAI_LAT("listen_wake_in");
+diff --git a/firmware/main/hal/maipai_note.h b/firmware/main/hal/maipai_note.h
+new file mode 100644
+index 0000000..c7afa88
+--- /dev/null
++++ b/firmware/main/hal/maipai_note.h
+@@ -0,0 +1,28 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch Z02: the last "note" any task left for the crash breadcrumb: a small code and the unit's clock in tenths of a second. Header only, no ESP
++ * call, so the banner (which the host renderer also builds) can write it. The motion task copies it into the RTC breadcrumb every 100 ms
++ * (maipai_heal.cc), and the boot event names it after a crash ("note":"code@seconds").
++ */
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++enum MaipaiNoteCode : uint8_t {
++    MN_NONE        = 0,
++    MN_BANNER_KICK = 1,   // an icon hook woke the banner timer (any task)
++    MN_LISTEN_WAKE = 2,   // the wake-word hit in the listen path (audio task)
++    MN_HS_EVENT    = 16,  // + the hear/speak event number (maipai_banner_hs_event)
++};
++
++inline std::atomic<uint32_t>& maipai_note_slot()
++{
++    static std::atomic<uint32_t> slot{0};
++    return slot;
++}
++
++inline void maipai_note(uint8_t code, uint32_t now_ms)
++{
++    maipai_note_slot().store((((now_ms / 100u) & 0xFFFFFFu) << 8) | code, std::memory_order_relaxed);
++}
+diff --git a/firmware/main/hal/maipai_resetdiag_core.h b/firmware/main/hal/maipai_resetdiag_core.h
+index 7becdbd..15adfd6 100644
+--- a/firmware/main/hal/maipai_resetdiag_core.h
++++ b/firmware/main/hal/maipai_resetdiag_core.h
+@@ -67,3 +67,13 @@ static inline void mrd_detail(char *out, size_t n, int code, unsigned long boot_
+     }
+     out[n - 1] = '\0';
+ }
++
++/* Patch Z02: the breadcrumb's last note ((tenths of a second << 8) | code, 0 for none) as the boot event's text "code@seconds", empty for none. */
++static inline void mrd_note_text(char *out, size_t n, unsigned long note)
++{
++    if (n == 0) return;
++    out[0] = '\0';
++    if (note == 0) return;
++    snprintf(out, n, "%lu@%lu.%lus", note & 0xFFul, (note >> 8) / 10ul, (note >> 8) % 10ul);
++    out[n - 1] = '\0';
++}

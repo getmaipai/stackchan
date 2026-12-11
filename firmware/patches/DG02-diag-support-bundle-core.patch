@@ -1,0 +1,63 @@
+# Intent: The support bundle of Diagnostics (component diag.bundle): one plain-text page built from the self-check results (build id, uptime, one line per check). It carries nothing private: no network names, keys, transcripts or addresses. The core only; nothing sends it yet, so nothing changes on the unit.
+# Placement: unit (the robot's diagnostics layer; pure code, tested on the host)
+# Upstream: none (new file)
+# Check after a flash: none yet (not wired); host test diag_bundle_test.c
+diff --git a/firmware/main/hal/maipai_diag_bundle.h b/firmware/main/hal/maipai_diag_bundle.h
+new file mode 100644
+index 0000000..7a83780
+--- /dev/null
++++ b/firmware/main/hal/maipai_diag_bundle.h
+@@ -0,0 +1,53 @@
++/*
++ * The support bundle of Diagnostics (component diag.bundle): one plain-text page built from the self-check results.
++ * It holds the build id, the uptime, and one line per check. Nothing else goes in: no network names, no keys, no
++ * transcripts, no addresses. A check's text is cleaned so one line stays one line. No allocation; pure code.
++ */
++#pragma once
++#include <stddef.h>
++#include <stdio.h>
++#include "maipai_diag_core.h"
++
++#define MDB_ERR_BAD (-1)
++
++static inline const char *mdb_level_word(mdg_level_t l) { return l == MDG_OK ? "ok" : l == MDG_WARN ? "warn" : "FAIL"; }
++
++/* Appends to out[*len]; once the page is full the rest is dropped and the page ends with a cut mark. */
++static inline void mdb_put(char *out, size_t size, size_t *len, const char *s)
++{
++    for (; *s; s++) {
++        if (*len + 1 >= size) return;
++        out[(*len)++] = *s;
++    }
++    out[*len] = 0;
++}
++
++/* Builds the page. Returns its length, or MDB_ERR_BAD for a missing buffer. The text always ends in a newline. */
++static inline int mdb_build(char *out, size_t size, const char *build_id, unsigned long uptime_s, const mdg_result_t *r, int n)
++{
++    if (!out || size < 64 || n < 0 || (n > 0 && !r)) return MDB_ERR_BAD;
++    size_t len = 0;
++    char line[MDG_DETAIL_MAX + 64];
++    out[0] = 0;
++    snprintf(line, sizeof line, "build %.24s\nuptime %lu s\n", build_id && build_id[0] ? build_id : "unknown", uptime_s);
++    mdb_put(out, size, &len, line);
++    mdb_put(out, size, &len, mdb_level_word(mdg_worst(r, n)));
++    mdb_put(out, size, &len, " overall\n");
++    for (int i = 0; i < n; i++) {
++        char d[MDG_DETAIL_MAX];
++        size_t k = 0;
++        for (; k + 1 < sizeof d && r[i].detail[k]; k++) {
++            unsigned char c = (unsigned char)r[i].detail[k];
++            d[k] = (c < 32 || c == 127) ? ' ' : (char)c; /* a newline or control byte in a check's text must not split the line */
++        }
++        d[k] = 0;
++        snprintf(line, sizeof line, "%s.%.20s %s %s\n", r[i].system, r[i].name, mdb_level_word(r[i].level), d);
++        mdb_put(out, size, &len, line);
++    }
++    if (len + 1 >= size - 8 && size > 8) { /* the page filled up: end it on a whole line with a mark */
++        while (len > 0 && out[len - 1] != '\n') len--;
++        out[len] = 0;
++        mdb_put(out, size, &len, "[cut]\n");
++    }
++    return (int)len;
++}

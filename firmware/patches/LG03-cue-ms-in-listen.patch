@@ -1,0 +1,77 @@
+# Intent: The unit tells the host how long its own wake cue tone still plays when a listen opens: listen start and detect messages carry cue_ms (0 when no tone plays). The host drops exactly that many milliseconds of uplink audio instead of a fixed first 0.3 s, so a question said right after the wake word keeps its first word. Cost: one atomic and one int function, no allocation.
+# Placement: unit (listen messages; the wake cue owner is maipai_listen.cc)
+# Upstream: none
+# Check after a flash: the lab host log shows cue_ms in the listen lines, 0 for a follow-up listen and about 480 right after a wake word with the chime on.
+diff --git a/firmware/main/hal/maipai_listen.cc b/firmware/main/hal/maipai_listen.cc
+--- a/firmware/main/hal/maipai_listen.cc
++++ b/firmware/main/hal/maipai_listen.cc
+@@ -45,6 +45,8 @@
+ size_t s_mm_n        = 0;
+ TaskHandle_t s_task  = nullptr;
+ std::atomic<int64_t> s_wake_us{0};
++std::atomic<int64_t> s_cue_end_us{0};  // patch LG03: when the wake cue tone ends (0: none playing)
++
+ std::atomic<bool> s_thinking{false};
+ std::atomic<int64_t> s_think_us{0};
+ std::atomic<int> s_test{0};      // 0 none; else the test step started at s_test_us
+@@ -178,6 +180,7 @@
+     const tl_effective_t eff  = effective_now(prefs.listen);
+     if (eff.sound != TL_SOUND_OFF) {
+         play_sound(eff.sound);  // first: nothing before this waits for the network
++        s_cue_end_us.store(esp_timer_get_time() + static_cast<int64_t>(eff.sound == TL_SOUND_CHIME ? 480 : TL_MM_MS) * 1000);  // patch LG03
+         MAIPAI_LAT("listen_cue_queued");  // bench builds only: the wake to first sound time with effects on or off
+     }
+     if (eff.face) {
+@@ -190,6 +193,12 @@
+ 
+ bool maipai_listen_ring_active() { return s_lit.load(); }
+ 
++int maipai_listen_cue_ms_left()  // patch LG03
++{
++    const int64_t left = s_cue_end_us.load() - esp_timer_get_time();
++    return left > 0 ? static_cast<int>(left / 1000) : 0;
++}
++
+ void maipai_listen_thinking(bool on)
+ {
+     if (on) {
+diff --git a/firmware/main/hal/maipai_listen.h b/firmware/main/hal/maipai_listen.h
+--- a/firmware/main/hal/maipai_listen.h
++++ b/firmware/main/hal/maipai_listen.h
+@@ -17,3 +17,7 @@
+ 
+ // True while the listening light is on the ring (the remote tint waits for it to go dark).
+ bool maipai_listen_ring_active();
++
++// Patch LG03: milliseconds of the wake cue tone still playing now (0 when none): the unit tells the host in its listen messages (`cue_ms`)
++// so the host drops exactly the frames that overlap the tone instead of a fixed first 0.3 s.
++int maipai_listen_cue_ms_left();
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.cc b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+@@ -3,6 +3,7 @@
+ 
+ #include <esp_log.h>
+ #include <hal/maipai_listen_guard.h>
++#include <hal/maipai_listen.h>
+ 
+ #define TAG "Protocol"
+ 
+@@ -76,13 +77,15 @@
+ void Protocol::SendWakeWordDetected(const std::string& wake_word) {
+     std::string json = "{\"session_id\":\"" + session_id_ +
+                        "\",\"type\":\"listen\",\"state\":\"detect\",\"turn_id\":" +
+-                       std::to_string(maipai_listen_open(true)) + ",\"text\":\"" + wake_word + "\"}";  // patch LG02
++                       std::to_string(maipai_listen_open(true)) + ",\"cue_ms\":" + std::to_string(maipai_listen_cue_ms_left()) +
++                       ",\"text\":\"" + wake_word + "\"}";  // patches LG02, LG03
+     SendText(json);
+ }
+ 
+ void Protocol::SendStartListening(ListeningMode mode) {
+     std::string message = "{\"session_id\":\"" + session_id_ + "\"";
+-    message += ",\"type\":\"listen\",\"state\":\"start\",\"turn_id\":" + std::to_string(maipai_listen_open(false));  // patch LG02
++    message += ",\"type\":\"listen\",\"state\":\"start\",\"turn_id\":" + std::to_string(maipai_listen_open(false)) +
++               ",\"cue_ms\":" + std::to_string(maipai_listen_cue_ms_left());  // patches LG02, LG03
+     if (mode == kListeningModeRealtime) {
+         message += ",\"mode\":\"realtime\"";
+     } else if (mode == kListeningModeAutoStop) {

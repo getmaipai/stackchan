@@ -1,0 +1,65 @@
+# Intent: The Updating screen says what the owner can act on and shows the channel. Wireless (over the air): the Wi-Fi mark and "Do not turn me off" (no cable is involved, so "Do not unplug" was wrong for a robot on its stand). A new screen id, update_usb, for an update that arrives over the USB cable: the cable icon and "Over the cable, do not unplug". Both captions are in the strings table with the six languages. The screen id is drawn by the same function; only the screen owner and these two strings and icons differ.
+# Placement: unit (screen strings and screen owner)
+# Upstream: none (our boot screens, patch UX36)
+# Check after a flash: start a wireless update (scripts/fw-ship-dev.sh) and capture the screen: Updating, the percent, the Wi-Fi mark and "Do not turn me off". The cable screen is checked by the golden boot-ui-update-usb-62 (no USB write is made on a robot).
+diff --git a/firmware/main/hal/maipai_boot_ui_core.h b/firmware/main/hal/maipai_boot_ui_core.h
+--- a/firmware/main/hal/maipai_boot_ui_core.h
++++ b/firmware/main/hal/maipai_boot_ui_core.h
+@@ -100,7 +100,8 @@
+     X(CONN_TITLE, 20, 0, "Connecting", "Conectando", "Connexion", "Verbinde", "Conectando", "Connessione")                                                                                        \
+     X(CON_HOME, 20, 0, "Reaching Home...", "Conectando con Home...", "Connexion à Home...", "Verbinde mit Home...", "Conectando ao Home...", "Mi collego a Home...")                              \
+     X(UPD_TITLE, 20, 0, "Updating", "Actualizando", "Mise à jour", "Aktualisiere", "Atualizando", "Aggiorno")                                                                                     \
+-    X(UPD_CAPTION, 20, 0, "Do not unplug", "No me desenchufes", "Ne me débranchez pas", "Nicht ausstecken", "Não me desligue", "Non scollegarmi")                                                 \
++    X(UPD_CAPTION, 20, 0, "Do not turn me off", "No me apagues", "Ne m'éteignez pas", "Nicht ausschalten", "Não me desligue", "Non spegnermi") \
++    X(UPD_CAPTION_USB, 16, 0, "Over the cable, do not unplug", "Por cable, no me desenchufes", "Par câble, ne me débranchez pas", "Per Kabel, nicht ausstecken", "Pelo cabo, não me desligue", "Via cavo, non scollegarmi") \
+     X(UPD_DONE_TITLE, 20, 0, "Update installed", "Actualización lista", "Mise à jour installée", "Update installiert", "Atualização instalada", "Aggiornamento installato")                      \
+     X(UPD_DONE_CAPTION, 16, 0, "Restarting...", "Reiniciando...", "Redémarrage...", "Starte neu...", "Reiniciando...", "Riavvio...")                                                              \
+     X(UPD_REFUSED_TITLE, 20, 0, "Update refused", "Actualización rechazada", "Mise à jour refusée", "Update abgelehnt", "Atualização recusada", "Aggiornamento rifiutato")                       \
+@@ -250,6 +251,7 @@
+     MBU_SCR_BOOT, MBU_SCR_CONN_WIFI, MBU_SCR_CONN_HOME, MBU_SCR_UPDATE, MBU_SCR_UPDATE_DONE, MBU_SCR_UPDATE_REFUSED, MBU_SCR_ERROR, MBU_SCR_WIFI_LIST, MBU_SCR_SETTINGS,
+     MBU_SCR_QUICK_SETTINGS, MBU_SCR_RESET, MBU_SCR_CHANGE_WIFI,
+     MBU_SCR_WAIT_ADOPT, /* the waiting sub-state of setup screen 3 (plugged in, the dashboard has not started the install): its own id so it has its own registry entry and animation */
++    MBU_SCR_UPDATE_USB, /* the Updating screen of an update that arrives over the USB cable: cable icon and its own caption (the wireless one shows the Wi-Fi icon) */
+     MBU_SCR_COUNT
+ };
+ #define MBU_SETUP_SCREENS 3 /* the first three ids are the setup screens of the owner's final list; nothing else is a setup screen (Change Wi-Fi and Reset are system screens of Settings) */
+@@ -288,6 +290,7 @@
+     {"reset", 2, {MBU_S_RESET_TITLE, MBU_S_RESET_CAPTION}, MBU_S_RESET_TITLE, MBU_S_RESET_CAPTION, NULL, 1, 2, MBU_ANIM_RESET_RING},
+     {"change_wifi", 4, {MBU_S_CHANGE_WIFI_TITLE, MBU_S_WIFI_SCAN, MBU_S_WIFI_RETRY, MBU_S_CANCEL_BTN}, MBU_S_CHANGE_WIFI_TITLE, MBU_S_WIFI_SCAN, NULL, 1, 4, MBU_ANIM_WIFI_PULSE},
+     {"wait_adopt", 2, {MBU_S_WAIT_TITLE, MBU_S_WAIT_LINE}, MBU_S_WAIT_TITLE, MBU_S_WAIT_LINE, NULL, 1, 2, MBU_ANIM_WAIT_DOTS},
++    {"update_usb", 2, {MBU_S_UPD_TITLE, MBU_S_UPD_CAPTION_USB}, MBU_S_UPD_TITLE, MBU_S_UPD_CAPTION_USB, NULL, 1, 2, MBU_ANIM_UPDATE_SHINE},
+ };
+ 
+ static inline int mbu_screen_by_name(const char* name)
+diff --git a/firmware/main/hal/maipai_boot_ui.h b/firmware/main/hal/maipai_boot_ui.h
+--- a/firmware/main/hal/maipai_boot_ui.h
++++ b/firmware/main/hal/maipai_boot_ui.h
+@@ -198,7 +198,10 @@
+     digits(p, num, x0, 56, dw, 48, bw, gap, gap, false, kText);
+     text(p, "%", f20(), kText2, x0 + nw + 6, 56 + 48 - line_h(f20()), pw);
+     bar(p, MBU_BAR_X, MBU_BAR_Y, MBU_BAR_W, MBU_BAR_H, mum_upd_fill_w(u.pct), u.on != 0, u.x);
+-    caption(p, s, MBU_S_UPD_CAPTION);
++    // The channel the update arrives by: the Wi-Fi mark for the air, the cable for USB (patch UX37).
++    const bool cable = s->scr == MBU_SCR_UPDATE_USB;
++    icon(p, cable ? kIconUsbCable : kIconWifi, MBU_DISC_CX - 14, MBU_CAP_Y - 44, 28, kAccent);
++    caption(p, s, cable ? MBU_S_UPD_CAPTION_USB : MBU_S_UPD_CAPTION);
+ }
+ inline void draw_update_done(const Pen& p, const State* s)
+ {
+@@ -290,6 +293,7 @@
+         case MBU_SCR_CONN_WIFI: case MBU_SCR_CONN_HOME: draw_connecting(p, s); break;
+         case MBU_SCR_BOOT: draw_boot(p, s); break;
+         case MBU_SCR_UPDATE: draw_update(p, s); break;
++        case MBU_SCR_UPDATE_USB: draw_update(p, s); break;
+         case MBU_SCR_UPDATE_DONE: draw_update_done(p, s); break;
+         case MBU_SCR_UPDATE_REFUSED: draw_update_refused(p, s); break;
+         case MBU_SCR_ERROR: draw_error(p, s); break;
+@@ -463,7 +467,7 @@
+ inline void set_percent(const Screen& s, int percent)
+ {
+     State* st = s.st;
+-    if (st == nullptr || st->scr != MBU_SCR_UPDATE) return;
++    if (st == nullptr || (st->scr != MBU_SCR_UPDATE && st->scr != MBU_SCR_UPDATE_USB)) return;
+     st->prm.percent = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
+     advance(s, st->t);
+ }

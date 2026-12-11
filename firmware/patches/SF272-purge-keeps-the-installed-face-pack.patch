@@ -1,0 +1,126 @@
+# Intent: the unit keeps the one installed face pack across reboots, and only the host replacing it removes it (owner words 2026-12-01: "the last face installed doesn't go away on reboot, only goes away with a replacement of a new face from the server"). The boot purge of SF242 erased every kit whose hash was not the one built into the app, so a pack installed by the host (a tab pack named tab-<pack>) vanished at every restart. The new rule (maipai_facepurge_core.h): a listed kit stays when its first 12 bytes read as a pack this reader can show (MPK2, format 2, kit version 12 up to MPP_KIT_MAX_VERSION); an unreadable, old-format or too-new kit is erased; of more than one listed kit (a damaged directory) the active one stays, else the lowest slot. Styles, looks and the saved first frames of a kit that went (or of no kit) are still erased, in flash, in the same power-cut-safe order. mfd_purge/mfd_plan lose the embedded hash and take the kit version range.
+# Placement: unit (maipai_facepurge_core.h pure core; maipai_assets.cc calls it with MPP_KIT_MAX_VERSION).
+# Upstream: none (MaiPai own code).
+# Check after a flash: install a pack from the host, restart the robot with self.reboot (the host stopped), and self.assets.list still holds the same kit name and sha8; the face still shows after boot; install another pack and the first is gone; host/tests/firmware/facepurge_core_test.c passes.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+index 30f2e6f..899ece1 100644
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -11,6 +11,7 @@
+ #if CONFIG_MAIPAI_ASSET_STORE
+ #include "maipai_assets_core.h"
+ #include "maipai_facepurge_core.h"   // patch SF242
++#include "maipai_parts_core.h"   // patch SF272: MPP_KIT_MAX_VERSION, the newest kit the reader shows
+ #include "maipai_basekit_core.h"   // patch SF201: the rule for the unsigned store call
+ #include "maipai_basekit_data.h"   // patch SF201: the compiled-in hash of the embedded kit
+ #include "maipai_games.h"
+@@ -357,8 +358,8 @@ bool maipai_assets_put_image(int kind, const char* name, const uint8_t* body, si
+     return true;
+ }
+ 
+-// Patch SF242: the one purge of stale face data (the logic and its order of steps are in maipai_facepurge_core.h). The face shows only the kit built into this app, so
+-// every other kit, every style and look item and the first frames saved from a gone kit are erased in flash, once per boot, before the kit is composed. It runs on the
++// Patch SF242: the one purge of stale face data (the logic and its order of steps are in maipai_facepurge_core.h). The unit keeps the one installed pack (SF272), so
++// an unreadable or unsupported kit, every style and look item and the first frames saved from a gone kit are erased in flash, once per boot, before the kit is composed. It runs on the
+ // 8 KB task like a remove (the directory copy needs the stack) and reads the directory again only when it changed something.
+ int maipai_assets_purge_stale_face_data()
+ {
+@@ -368,7 +369,7 @@ int maipai_assets_purge_stale_face_data()
+     if (s_installing || ensure_locked()[0] != '\0') { s_purged.store(false); return -1; }
+     mfd_report_t rep = {};
+     int r = MAS_E_FLASH;
+-    if (!maipai_assets_big_stack([&]() { r = mfd_purge(&OPS, nullptr, s_mem->scratch, &s_mem->dir, MBK_KIT_SHA256_BYTES, &rep); if (r != MAS_OK || rep.items > 0) s_scanned = false; })) {
++    if (!maipai_assets_big_stack([&]() { r = mfd_purge(&OPS, nullptr, s_mem->scratch, &s_mem->dir, MFD_KIT_MIN_VERSION, MPP_KIT_MAX_VERSION, &rep); if (r != MAS_OK || rep.items > 0) s_scanned = false; })) {
+         s_scanned = false;
+         s_purged.store(false);
+         return -1;
+diff --git a/firmware/main/hal/maipai_facepurge_core.h b/firmware/main/hal/maipai_facepurge_core.h
+index 3c482bc..60c75e4 100644
+--- a/firmware/main/hal/maipai_facepurge_core.h
++++ b/firmware/main/hal/maipai_facepurge_core.h
+@@ -1,10 +1,10 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The purge of stale face data at boot, pure logic (patch SF242). The unit shows faces from one pack only: the face kit that is embedded in the app image. Every other
+- * piece of face data in the asset store is erased at boot, once, before the kit is composed: a kit whose content hash is not exactly the embedded pack, every style
+- * item and every look item (neither kind is used by any face any more), and the saved first frames of a recipe (they were drawn from a kit that is gone with it).
+- * There is no migration and no copy: nothing is read from an erased item. Other kinds (language, font, game, sound, phrase, pantry, heard) are never touched.
++ * The purge of stale face data at boot, pure logic (patches SF242, SF272). The unit has no face kit of its own: the host installs one face pack and it stays across
++ * reboots until the host installs another. Once per boot, before the kit is composed, every style item and every look item (neither kind is used by any face any more),
++ * every kit that is not a readable pack this reader can show, a second kit when more than one is listed, and the saved first frames of a kit that went (or of no kit) are
++ * erased. There is no migration and no copy: nothing is read from an erased item. Other kinds (language, font, game, sound, phrase, pantry, heard) are never touched.
+  *
+  * "Erased" means erased in flash, not only unlisted. Order of the steps, so that a power cut at any point leaves either the old set or the new one:
+  *   1. every data sector of every stale item is erased (a cut here leaves the items listed with damaged bytes; the next boot finds them stale again and goes on),
+@@ -31,20 +31,44 @@ typedef struct {
+ 
+ static inline int mfd_is_face_kind(int kind) { return kind == MFD_KIND_STYLE || kind == MFD_KIND_LOOK || kind == MFD_KIND_KIT || kind == MFD_KIND_KITFIRST; }
+ 
+-/* Marks the entries to erase in stale[] (by directory index) and returns how many. embedded_sha is the SHA-256 of the pack in the app image.
+- * A kit is kept only when its hash equals it. A style and a look never are the embedded pack. Saved first frames go when any kit goes (the frames came from it). */
+-static inline unsigned mfd_plan(const mas_dir_t* d, const uint8_t embedded_sha[32], uint8_t stale[MAS_MAX_ENTRIES])
++/* Patch SF272: the unit holds exactly one installed face pack and has no kit of its own. The host installs it; nothing but another install replaces it. The kit store has one
++ * slot, so at most one kit is listed. It is kept when its first 12 bytes read as a pack this reader can show: "MPK2", format 2, kit version (byte 6) from kit_min to kit_max.
++ * A listed kit that fails the check (damaged, an old format, newer than the reader) is erased. A second kit entry (a damaged directory) goes: the active one is kept,
++ * else the lowest slot. The reader's own refusal text stays the host's guide; this only keeps a pack that could never be shown out of the store. */
++#define MFD_KIT_MIN_VERSION 12   /* the oldest kit version this unit ever composed from (the pack it once carried) */
++#define MFD_PACK_HEAD 12u
++
++static inline int mfd_kit_readable(const tpc_ops_t* ops, void* ctx, const mas_entry_t* e, unsigned kit_min, unsigned kit_max, int* ok)
++{
++    uint8_t head[MFD_PACK_HEAD];
++    *ok = 0;
++    if (e->size < MFD_PACK_HEAD) return 0;
++    if (ops->read(ctx, (uint32_t)(MAS_RING + e->first) * MAS_SECTOR, head, sizeof(head)) != 0) return MAS_E_FLASH;
++    *ok = memcmp(head, "MPK2", 4) == 0 && head[4] == 2 && head[6] >= kit_min && head[6] <= kit_max;
++    return 0;
++}
++
++/* Marks the entries to erase in stale[] (by directory index) and returns how many, or -1 when a kit's first bytes could not be read (nothing is erased then).
++ * Styles and looks always go. Of the kits, the one readable active (else lowest slot) kit stays and every other goes. The saved first frames go when a kit went
++ * or when no kit is left (the frames were drawn from a kit that is not there). */
++static inline int mfd_plan(const tpc_ops_t* ops, void* ctx, const mas_dir_t* d, unsigned kit_min, unsigned kit_max, uint8_t stale[MAS_MAX_ENTRIES])
+ {
+-    unsigned n = 0;
+-    int kit_gone = 0;
++    int n = 0, kit_gone = 0, keep = -1;
+     memset(stale, 0, MAS_MAX_ENTRIES);
+     for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) {
+         if (!d->used[i]) continue;
+         const int kind = d->e[i].kind;
+-        if (kind == MFD_KIND_STYLE || kind == MFD_KIND_LOOK) stale[i] = 1;
+-        else if (kind == MFD_KIND_KIT && memcmp(d->e[i].sha, embedded_sha, 32) != 0) { stale[i] = 1; kit_gone = 1; }
++        if (kind == MFD_KIND_STYLE || kind == MFD_KIND_LOOK) { stale[i] = 1; continue; }
++        if (kind != MFD_KIND_KIT) continue;
++        int ok;
++        if (mfd_kit_readable(ops, ctx, &d->e[i], kit_min, kit_max, &ok) != 0) return -1;
++        if (!ok) { stale[i] = 1; kit_gone = 1; continue; }
++        if (keep < 0 || (d->e[i].active && !d->e[keep].active) || (d->e[i].active == d->e[keep].active && d->e[i].slot < d->e[keep].slot)) {
++            if (keep >= 0) { stale[keep] = 1; kit_gone = 1; }
++            keep = (int)i;
++        } else { stale[i] = 1; kit_gone = 1; }
+     }
+-    if (kit_gone) {
++    if (kit_gone || keep < 0) {
+         for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) if (d->used[i] && d->e[i].kind == MFD_KIND_KITFIRST) stale[i] = 1;
+     }
+     for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) n += stale[i];
+@@ -53,11 +77,13 @@ static inline unsigned mfd_plan(const mas_dir_t* d, const uint8_t embedded_sha[3
+ 
+ /* Erases the stale face data. 0 (MAS_OK) when nothing is left or everything stale is gone; MAS_E_FLASH when a flash call failed (the directory is then unchanged for
+  * what was not dropped, and the next boot tries again). `sector` is a caller-owned scratch of MAS_SECTOR bytes. */
+-static inline int mfd_purge(const tpc_ops_t* ops, void* ctx, uint8_t* sector, mas_dir_t* d, const uint8_t embedded_sha[32], mfd_report_t* rep)
++static inline int mfd_purge(const tpc_ops_t* ops, void* ctx, uint8_t* sector, mas_dir_t* d, unsigned kit_min, unsigned kit_max, mfd_report_t* rep)
+ {
+     uint8_t stale[MAS_MAX_ENTRIES];
+     if (rep != NULL) memset(rep, 0, sizeof(*rep));
+-    if (mfd_plan(d, embedded_sha, stale) == 0) return MAS_OK;
++    const int planned = mfd_plan(ops, ctx, d, kit_min, kit_max, stale);
++    if (planned < 0) return MAS_E_FLASH;
++    if (planned == 0) return MAS_OK;
+     mas_dir_t next = *d;
+     unsigned sectors = 0, items = 0;
+     for (unsigned i = 0; i < MAS_MAX_ENTRIES; i++) {

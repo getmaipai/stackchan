@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Hygiene over the whole tree, then the lint gate over the staged Python files (an unused import fails the commit).
+ROOT="$(git rev-parse --show-toplevel)"
+bash "$ROOT/scripts/hygiene-check.sh" || exit 1
+# Regenerate the repo and script indexes so no commit leaves them stale (they are staged with the commit).
+python3 "$ROOT/scripts/make-script-index.py" >/dev/null 2>&1 && python3 "$ROOT/scripts/repo-map.py" >/dev/null 2>&1 && git add -- "$ROOT/scripts/INDEX.md" "$ROOT/docs/design/INDEX.md" "$ROOT/docs/design/index" 2>/dev/null
+STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')"
+[ -z "$STAGED" ] && exit 0
+# shellcheck disable=SC2086
+python3 "$ROOT/scripts/lint-check.py" --files $STAGED

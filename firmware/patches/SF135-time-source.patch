@@ -1,0 +1,409 @@
+# Intent: A unit setting for where the time comes from. Default "host": the paired host sets the clock (self.clock.set) and no time server is contacted (as before: SNTP stays off unless chosen). self.time.set_source {"source":"host"} or {"source":"<name or IP, at most 63 characters>"} is saved in NVS and applied at once (SNTP restarted against that one server, no reboot); self.time.get_source and self.time.status answer {source,last_sync_age_s,offset_ms,error}; the feature word time_source is in self.version.get features.
+# Placement: unit (the body's own clock source; the host's picker of public servers is the app track's)
+# Check after a flash: self.time.get_source says host and the unit sends no NTP packet; set_source to a server name shows a sync age after a minute and no_reply for a dead name; a bad address is refused with a plain word; set_source host stops the lookups.
+
+diff --git a/firmware/main/hal/maipai_timesrc_core.h b/firmware/main/hal/maipai_timesrc_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_timesrc_core.h
+@@ -0,0 +1,107 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Time source (patch SF135), pure C: where the unit takes the time from. "host" (the default) means the paired host sets it
++ * (self.clock.set) and no time server is contacted. Anything else is an address the owner chose: a server name or an IP.
++ * This core checks the address, says which words the status shows, and works out the offset of a sync. No hardware here.
++ */
++#pragma once
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MTS_MAX_ADDR 63
++#define MTS_NO_REPLY_S 120     /* a server chosen, the network up, and no answer after this long: no_reply */
++#define MTS_STALE_S (3 * 3600) /* the last sync is older than three poll rounds (the poll is hourly): stale */
++
++typedef enum {
++    MTS_OK = 0,
++    MTS_ERR_EMPTY,
++    MTS_ERR_LONG,
++    MTS_ERR_CHAR,
++    MTS_ERR_SHAPE,
++} mts_err_t;
++
++static inline const char* mts_err_word(mts_err_t e)
++{
++    switch (e) {
++        case MTS_OK: return "none";
++        case MTS_ERR_EMPTY: return "source_empty";
++        case MTS_ERR_LONG: return "source_too_long";
++        case MTS_ERR_CHAR: return "source_bad_character";
++        case MTS_ERR_SHAPE: return "source_not_an_address";
++    }
++    return "source_not_an_address";
++}
++
++static inline bool mts_is_host(const char* s)
++{
++    return s != NULL && (s[0] == 'h' || s[0] == 'H') && (s[1] == 'o' || s[1] == 'O') && (s[2] == 's' || s[2] == 'S') &&
++           (s[3] == 't' || s[3] == 'T') && s[4] == '\0';
++}
++
++static inline bool mts_is_alnum(char c)
++{
++    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++}
++
++static inline bool mts_is_hex(char c)
++{
++    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
++}
++
++/* "host" or an address: a server name (labels of letters, digits and hyphens, none starting or ending with a hyphen, each at most 63),
++ * an IPv4 address, or an IPv6 address (hex digits, colons and an optional dotted tail). At most MTS_MAX_ADDR characters. */
++static inline mts_err_t mts_validate(const char* s)
++{
++    if (s == NULL || s[0] == '\0') return MTS_ERR_EMPTY;
++    const size_t n = strlen(s);
++    if (n > MTS_MAX_ADDR) return MTS_ERR_LONG;
++    if (mts_is_host(s)) return MTS_OK;
++    int colons = 0;
++    for (size_t i = 0; i < n; i++) {
++        const char c = s[i];
++        if (c == ':') colons++;
++        else if (!(mts_is_alnum(c) || c == '.' || c == '-')) return MTS_ERR_CHAR;
++    }
++    if (colons > 0) { /* IPv6: at least two colons; letters only a to f; no hyphen */
++        if (colons < 2) return MTS_ERR_SHAPE;
++        for (size_t i = 0; i < n; i++) {
++            const char c = s[i];
++            if (c == '-' || (mts_is_alnum(c) && !mts_is_hex(c))) return MTS_ERR_SHAPE;
++        }
++        return MTS_OK;
++    }
++    size_t label = 0;
++    for (size_t i = 0; i <= n; i++) {
++        const char c = s[i];
++        if (c == '.' || c == '\0') {
++            if (label == 0 || label > 63 || s[i - 1] == '-') return MTS_ERR_SHAPE;
++            label = 0;
++        } else {
++            if (label == 0 && c == '-') return MTS_ERR_SHAPE;
++            label++;
++        }
++    }
++    return MTS_OK;
++}
++
++/* The word for the error field: "none", "no_reply" (a server chosen, no sync yet after MTS_NO_REPLY_S), "stale" (the last sync is
++ * older than MTS_STALE_S), "network_down" (a server chosen and no network). Host: always "none". */
++static inline const char* mts_status_error(bool host, bool net_up, bool synced, int64_t since_start_s, int64_t since_sync_s)
++{
++    if (host) return "none";
++    if (!net_up) return "network_down";
++    if (!synced) return since_start_s >= MTS_NO_REPLY_S ? "no_reply" : "none";
++    return since_sync_s > MTS_STALE_S ? "stale" : "none";
++}
++
++/* How far the clock moved at a sync, in milliseconds (positive: the clock was behind). Known only when a clock was running before:
++ * `prev_epoch_ms` is the clock at the last sync, `elapsed_ms` the monotonic time since, `new_epoch_ms` the time the server gave. */
++static inline bool mts_offset_ms(bool had_prev, int64_t prev_epoch_ms, int64_t elapsed_ms, int64_t new_epoch_ms, int64_t* out)
++{
++    if (!had_prev) return false;
++    *out = new_epoch_ms - (prev_epoch_ms + elapsed_ms);
++    return true;
++}
+diff --git a/firmware/main/hal/maipai_timesrc.h b/firmware/main/hal/maipai_timesrc.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_timesrc.h
+@@ -0,0 +1,16 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Time source (patch SF135): where the unit takes the time from. Logic: maipai_timesrc_core.h. "host" is the default: the paired host sets the
++ * clock (self.clock.set) and the unit contacts no time server. A time server is contacted only after the owner chose one.
++ */
++#pragma once
++#include <string>
++
++// Starts what the saved source says (called when the network is up): "host" starts nothing; an address starts SNTP against it.
++// `fallback` is the build-time server (STACKCHAN_NTP_SERVER, empty by default), used only while nothing is saved.
++void maipai_timesrc_start(const char* fallback);
++// The status as one JSON object: {"ok":true,"source","last_sync_age_s","offset_ms","error"} (null when unknown).
++std::string maipai_timesrc_status_json();
++// Registers self.time.get_source, self.time.set_source and self.time.status.
++void maipai_timesrc_register_tools();
+diff --git a/firmware/main/hal/maipai_timesrc.cc b/firmware/main/hal/maipai_timesrc.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_timesrc.cc
+@@ -0,0 +1,171 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Time source (patch SF135), device side. The default is "host": the paired host sets the clock (self.clock.set) and no time server is
++ * contacted. self.time.set_source {"source":"host"} or {"source":"<address>"} (a server name or an IP, at most 63 characters) saves the
++ * choice in NVS and applies it at once, without a restart. An address is contacted by SNTP only after the owner chose it.
++ */
++#include "maipai_timesrc.h"
++#include "maipai_timesrc_core.h"
++#include "hal.h"
++#include <mcp_server.h>
++#include <wifi_manager.h>
++#include <esp_log.h>
++#include <esp_sntp.h>
++#include <esp_timer.h>
++#include <nvs.h>
++#include <sys/time.h>
++#include <cstdio>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++static const char* TAG = "MAIPAI-TIMESRC";
++
++namespace {
++std::mutex s_mu;
++char s_addr[MTS_MAX_ADDR + 1] = "";  // the address SNTP uses ("" while the source is the host); the SNTP client keeps this pointer
++bool s_loaded = false;
++bool s_saved = false;     // a source is saved in NVS (else the build-time fallback decides)
++bool s_host = true;
++bool s_running = false;   // SNTP was started by this module
++int64_t s_start_us = 0;
++bool s_synced = false;
++int64_t s_sync_us = 0;
++int64_t s_sync_epoch_ms = 0;
++bool s_offset_known = false;
++int64_t s_offset_ms = 0;
++
++int64_t now_us()
++{
++    return esp_timer_get_time();
++}
++
++void on_sync(struct timeval* tv)
++{
++    const int64_t mono   = now_us();
++    const int64_t epoch  = static_cast<int64_t>(tv->tv_sec) * 1000 + tv->tv_usec / 1000;
++    {
++        std::lock_guard<std::mutex> lk(s_mu);
++        int64_t off = 0;
++        s_offset_known = mts_offset_ms(s_synced, s_sync_epoch_ms, (mono - s_sync_us) / 1000, epoch, &off);
++        s_offset_ms    = off;
++        s_synced       = true;
++        s_sync_us      = mono;
++        s_sync_epoch_ms = epoch;
++    }
++    ESP_LOGI(TAG, "time synchronized");
++    GetHAL().syncSystemTimeToRtc();  // the clock chip keeps it through a restart
++}
++
++void load_locked(const char* fallback)
++{
++    if (s_loaded) return;
++    s_loaded = true;
++    char buf[MTS_MAX_ADDR + 1] = "";
++    nvs_handle_t h;
++    if (nvs_open("mp_time", NVS_READONLY, &h) == ESP_OK) {
++        size_t n = sizeof(buf);
++        if (nvs_get_str(h, "src", buf, &n) == ESP_OK && mts_validate(buf) == MTS_OK) s_saved = true;
++        else buf[0] = '\0';
++        nvs_close(h);
++    }
++    if (!s_saved && fallback != nullptr && mts_validate(fallback) == MTS_OK) snprintf(buf, sizeof(buf), "%s", fallback);
++    s_host = buf[0] == '\0' || mts_is_host(buf);
++    snprintf(s_addr, sizeof(s_addr), "%s", s_host ? "" : buf);
++}
++
++void stop_locked()
++{
++    if (s_running || esp_sntp_enabled()) esp_sntp_stop();
++    s_running = false;
++}
++
++void start_locked()
++{
++    stop_locked();
++    s_synced        = false;
++    s_offset_known  = false;
++    s_start_us      = now_us();
++    if (s_host || s_addr[0] == '\0') return;  // the host sets the clock: no time server is contacted
++    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
++    esp_sntp_setservername(0, s_addr);
++    sntp_set_time_sync_notification_cb(on_sync);
++    esp_sntp_init();
++    s_running = true;
++    ESP_LOGI(TAG, "time source: %s", s_addr);
++}
++
++bool save(const char* value)
++{
++    nvs_handle_t h;
++    if (nvs_open("mp_time", NVS_READWRITE, &h) != ESP_OK) return false;
++    const bool ok = nvs_set_str(h, "src", value) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok;
++}
++
++std::string err_json(const char* word)
++{
++    return std::string("{\"ok\":false,\"error\":\"") + word + "\"}";
++}
++}  // namespace
++
++void maipai_timesrc_start(const char* fallback)
++{
++    std::lock_guard<std::mutex> lk(s_mu);
++    load_locked(fallback);
++    if (s_running) return;
++    start_locked();
++}
++
++std::string maipai_timesrc_status_json()
++{
++    std::lock_guard<std::mutex> lk(s_mu);
++    load_locked(nullptr);
++    const int64_t now     = now_us();
++    const int64_t since_start = s_start_us > 0 ? (now - s_start_us) / 1000000 : 0;
++    const int64_t since_sync  = s_synced ? (now - s_sync_us) / 1000000 : 0;
++    const char* err = mts_status_error(s_host, WifiManager::GetInstance().IsConnected(), s_synced, since_start, since_sync);
++    char buf[200];
++    char age[24] = "null", off[24] = "null";
++    if (s_synced) snprintf(age, sizeof(age), "%lld", static_cast<long long>(since_sync));
++    if (s_synced && s_offset_known) snprintf(off, sizeof(off), "%lld", static_cast<long long>(s_offset_ms));
++    snprintf(buf, sizeof(buf), "{\"ok\":true,\"source\":\"%s\",\"last_sync_age_s\":%s,\"offset_ms\":%s,\"error\":\"%s\"}",
++             s_host ? "host" : s_addr, age, off, err);
++    return buf;
++}
++
++void maipai_timesrc_register_tools()
++{
++    auto& mcp = McpServer::GetInstance();
++    auto status = [](const PropertyList&) -> ReturnValue { return maipai_timesrc_status_json(); };
++    mcp.AddTool("self.time.get_source",
++                "Where the unit takes the time from: \"host\" (the paired host sets the clock; no time server is contacted) or the address of a time "
++                "server the owner chose. Answers {ok,source,last_sync_age_s,offset_ms,error}; the age and offset are null until a server answered.",
++                std::vector<Property>{}, status);
++    mcp.AddTool("self.time.status",
++                "The same answer as self.time.get_source: {ok,source,last_sync_age_s,offset_ms,error}. error is none, network_down, no_reply or stale.",
++                std::vector<Property>{}, status);
++    mcp.AddTool("self.time.set_source",
++                "Choose where the time comes from: \"host\" (the default: the paired host sets the clock and no time server is contacted) or an "
++                "address, a server name or an IP of at most 63 characters (the unit then asks that server and no other). Saved on the unit and "
++                "applied now, no restart. Answers the status or {ok:false,error}.",
++                PropertyList({Property("source", kPropertyTypeString, std::string("host"))}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    const std::string src = properties["source"].value<std::string>();
++                    const mts_err_t e     = mts_validate(src.c_str());
++                    if (e != MTS_OK) return err_json(mts_err_word(e));
++                    const std::string value = mts_is_host(src.c_str()) ? std::string("host") : src;
++                    if (!save(value.c_str())) return err_json("source_not_saved");
++                    {
++                        std::lock_guard<std::mutex> lk(s_mu);
++                        s_loaded = true;
++                        s_saved  = true;
++                        s_host   = value == "host";
++                        snprintf(s_addr, sizeof(s_addr), "%s", s_host ? "" : value.c_str());
++                        start_locked();
++                    }
++                    return maipai_timesrc_status_json();
++                });
++}
+diff --git a/firmware/main/hal/hal_network.cpp b/firmware/main/hal/hal_network.cpp
+--- a/firmware/main/hal/hal_network.cpp
++++ b/firmware/main/hal/hal_network.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "hal.h"
++#include "maipai_timesrc.h"  // patch SF135
+ #include <stackchan/stackchan.h>
+ #include <mooncake.h>
+ #include <mooncake_log.h>
+@@ -20,12 +21,6 @@
+ 
+ static std::string _tag = "Network";
+ 
+-static void time_sync_notification_cb(struct timeval*)
+-{
+-    mclog::tagInfo(_tag, "SNTP time synchronized");
+-    GetHAL().syncSystemTimeToRtc();
+-}
+-
+ void Hal::startSntp()
+ {
+     mclog::tagInfo(_tag, "SNTP init");
+@@ -34,20 +29,12 @@ void Hal::startSntp()
+         return;
+     }
+ 
++    // Patch SF135: the saved time source decides ("host" by default: no time server is contacted); the build-time server is only the fallback.
+ #ifdef CONFIG_STACKCHAN_NTP_SERVER
+-    const char* ntp_server = CONFIG_STACKCHAN_NTP_SERVER;
++    maipai_timesrc_start(CONFIG_STACKCHAN_NTP_SERVER);
+ #else
+-    const char* ntp_server = "";
++    maipai_timesrc_start("");
+ #endif
+-    if (ntp_server[0] == '\0') {
+-        mclog::tagInfo(_tag, "SNTP disabled; configure STACKCHAN_NTP_SERVER to enable it");
+-        return;
+-    }
+-
+-    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+-    esp_sntp_setservername(0, const_cast<char*>(ntp_server));
+-    sntp_set_time_sync_notification_cb(time_sync_notification_cb);
+-    esp_sntp_init();
+ }
+ 
+ void Hal::startNetwork(std::function<void(std::string_view)> onLog)
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -17,6 +17,7 @@
+ #include "maipai_decor.h"
+ #include "maipai_react.h"
+ #include "maipai_tz.h"
++#include "maipai_timesrc.h"  // patch SF135
+ #include "maipai_nettest.h"
+ #include "maipai_version.h"
+ #include "maipai_update.h"
+@@ -777,6 +778,9 @@ void Hal::xiaozhi_mcp_init()
+     // self.clock.get, set_zone, zones and set (patch U03).
+     maipai_tz_register_tools();
+ 
++    // self.time.get_source, set_source and status (patch SF135).
++    maipai_timesrc_register_tools();
++
+     // self.network.test (patch U04).
+     maipai_nettest_register_tools();
+ 
+diff --git a/firmware/main/hal/maipai_version.cc b/firmware/main/hal/maipai_version.cc
+--- a/firmware/main/hal/maipai_version.cc
++++ b/firmware/main/hal/maipai_version.cc
+@@ -102,16 +102,18 @@ void maipai_version_register_tools()
+                     0));
+ #endif
+             }
++            {   // Patch SF135: the feature words of this image; time_source: self.time.set_source / get_source / status exist
++                cJSON* feats = cJSON_AddObjectToObject(root, "features");
++                if (feats != nullptr) cJSON_AddBoolToObject(feats, "time_source", true);
+ #if CONFIG_MAIPAI_LINK_PSK
+-            {   // Patch SF133: the same feature word the hello announces: the unit holds the pairing key and sends the first-frame proof on every connection
++                // Patch SF133: the same feature word the hello announces: the unit holds the pairing key and sends the first-frame proof on every connection
+                 uint8_t lk[32];
+-                if (maipai_link_key_load(lk)) {
+-                    cJSON* feats = cJSON_AddObjectToObject(root, "features");
+-                    if (feats != nullptr) cJSON_AddBoolToObject(feats, "link_proof", true);
++                if (feats != nullptr && maipai_link_key_load(lk)) {
++                    cJSON_AddBoolToObject(feats, "link_proof", true);
+                     memset(lk, 0, sizeof(lk));
+                 }
+-            }
+ #endif
++            }
+             {   // Patch SF49: why the unit last restarted itself and what the supervisor did since boot
+                 int heal_count = 0;
+                 bool heal_hold = false;

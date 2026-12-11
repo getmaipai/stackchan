@@ -1,0 +1,342 @@
+# Intent: Report the successfully composed character look in self.character.status.
+# Placement: unit (kit status).
+# Upstream: Rebuild on SF181, SF183, SF198, SF199 and SF204; b218 includes patches through SF209.
+# Check after a flash: self.character.status recipe, ids, palette, palette_hash, pack_version and source match the visible face.
+# Kconfig: CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG.
+
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -35,11 +35,13 @@
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ #include <mcp_server.h>
++#include "maipai_updatehdr_core.h"
+ #include <settings.h>
+ #include <atomic>
+ #include <cstdio>
+ #include <cstring>
+ #include <string>
++#include <mutex>
+ 
+ namespace {
+ 
+@@ -60,11 +62,20 @@
+ bool s_boot_job = false;
+ bool s_tint = false;                      // the frames on screen were composed with a tint (SF192)
+ bool s_saved = false;                     // a recipe is stored (set at registration and after a save; read by status, which must not read flash itself... it may, on its own stack)
++std::mutex s_look_mu;
++char s_look_name[25] = "";
++char s_look_ids[96] = "";
++char s_look_palette[120] = "";
++char s_look_hash[9] = "";
++mk_source_t s_look_source = MK_SOURCE_NONE;
++uint32_t s_look_pack_version = 0;
+ 
+ struct Job {
+     mk_recipe_t recipe;
++    char name[25];
+     char ids[96];
+     char pal[160];
++    mk_source_t source;
+     mk_tint_t tint;                       // SF192: the slots the angry frame composes with when tint_on
+     bool tint_on;
+     bool save;
+@@ -105,12 +116,40 @@
+     xTaskNotifyGive(s_worker);
+ }
+ 
+-void save_recipe_on_main(std::string ids, std::string pal, bool save)
++void format_recipe(const mk_recipe_t& recipe, char ids[96], char palette[160])
++{
++    size_t used = 0;
++    for (unsigned i = 0; i < 13; ++i) {
++        const int n = snprintf(ids + used, 96 - used, "%s%u", i ? "," : "", static_cast<unsigned>(recipe.ids[i]));
++        if (n < 0 || static_cast<size_t>(n) >= 96 - used) { ids[0] = '\0'; break; }
++        used += static_cast<size_t>(n);
++    }
++    used = 0;
++    for (unsigned i = 0; i < MPP_COLORS; ++i) {
++        char color[7];
++        mk_rgb565_to_hex(recipe.pal[i], color);
++        const int n = snprintf(palette + used, 160 - used, "%s%s", i ? "," : "", color);
++        if (n < 0 || static_cast<size_t>(n) >= 160 - used) { palette[0] = '\0'; break; }
++        used += static_cast<size_t>(n);
++    }
++}
++
++void clear_look_record()
++{
++    std::lock_guard<std::mutex> lock(s_look_mu);
++    s_look_name[0] = s_look_ids[0] = s_look_palette[0] = s_look_hash[0] = '\0';
++    s_look_source = MK_SOURCE_NONE;
++    s_look_pack_version = 0;
++    s_kit_version = 0;
++}
++
++void save_recipe_on_main(std::string ids, std::string pal, std::string name, bool save)
+ {
+     Settings st("mp_char", true);
+     if (save) {
+         st.SetString("ids", ids);
+         st.SetString("pal", pal);
++        st.SetString("name", name);
+         s_saved = true;
+     }
+     st.EraseKey("pending");   // the after-boot compose finished (or this was a set): the boot-loop marker goes
+@@ -133,7 +172,6 @@
+     struct EndCompose { ~EndCompose() { maipai_kitface_compose_end(); } } end_compose;
+     mpp_pack_t pk;
+     const int pr = mpp_parse(job.kit, job.kit_size, &pk);
+-    if (pr == MPP_OK || pr == MPP_E_VERSION) s_kit_version = job.kit_size >= 7 ? job.kit[6] : 0;   // patch SF199
+     if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
+ 
+     s_internal_big_min = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+@@ -172,13 +210,33 @@
+     }
+     s_total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_all) / 1000);
+     s_tint = job.tint_on;
++    {
++        std::lock_guard<std::mutex> lock(s_look_mu);
++        snprintf(s_look_name, sizeof(s_look_name), "%s", job.name);
++        snprintf(s_look_ids, sizeof(s_look_ids), "%s", job.ids);
++        snprintf(s_look_palette, sizeof(s_look_palette), "%.119s", job.pal);
++        uint8_t digest[32];
++        static const char hex[] = "0123456789abcdef";
++        muh_sha_t sha;
++        muh_sha_begin(&sha);
++        muh_sha_update(&sha, reinterpret_cast<const uint8_t*>(job.pal), strlen(job.pal));
++        muh_sha_end(&sha, digest);
++        for (unsigned i = 0; i < 4; ++i) {
++            s_look_hash[i * 2] = hex[digest[i] >> 4];
++            s_look_hash[i * 2 + 1] = hex[digest[i] & 15];
++        }
++        s_look_hash[8] = '\0';
++        s_look_source = job.source;
++        s_look_pack_version = job.kit_size >= 7 ? job.kit[6] : 0;
++        s_kit_version = s_look_pack_version;
++    }
+     s_state = kReady;
+     ESP_LOGW(TAG, "character on: %d frames in %u ms, %u bytes compressed, lowest internal block %u bytes", MK_ALL_FRAMES, static_cast<unsigned>(s_total_ms),
+              static_cast<unsigned>(maipai_kitface_frames_bytes()), static_cast<unsigned>(s_internal_big_min));
+     // Saving writes flash: hand it to the main task, and only now that all twelve frames were composed.
+-    std::string ids = job.ids, pal = job.pal;
++    std::string ids = job.ids, pal = job.pal, name = job.name;
+     const bool save = job.save;
+-    Application::GetInstance().Schedule([ids, pal, save]() { save_recipe_on_main(ids, pal, save); });
++    Application::GetInstance().Schedule([ids, pal, name, save]() { save_recipe_on_main(ids, pal, name, save); });
+ }
+ void worker(void*)
+ {
+@@ -209,6 +267,7 @@
+ {
+     maipai_kitface_clear();
+     s_tint = false;
++    clear_look_record();
+     if (s_state != kReady && !s_saved) {
+         s_state = kIdle;
+         s_error[0] = '\0';
+@@ -228,14 +287,16 @@
+ }
+ 
+ // Patch SF198: the base recipe of a robot with no saved one: composed after a 2 second boot delay like a saved recipe (the boot-loop marker covers it), not saved. Main task only.
+-bool maipai_kit_start_default(const uint8_t ids[13], const uint16_t pal[17])
++bool maipai_kit_start_default(const uint8_t ids[13], const uint16_t pal[17], const char* name)
+ {
+     if (s_state.load() == kComposing || !ensure_worker()) return false;
+     memset(&s_job.recipe, 0, sizeof(s_job.recipe));
+     memcpy(s_job.recipe.ids, ids, 13);
+     s_job.recipe.ids[MPP_SH_PROPS] = 1;   // the mood marks are part of the kit, as in mk_parse_recipe
+     memcpy(s_job.recipe.pal, pal, sizeof(s_job.recipe.pal));
+-    s_job.ids[0] = s_job.pal[0] = '\0';
++    snprintf(s_job.name, sizeof(s_job.name), "%s", name ? name : "");
++    format_recipe(s_job.recipe, s_job.ids, s_job.pal);
++    s_job.source = MK_SOURCE_DEFAULT;
+     s_job.save = false;
+     s_job.tint_on = false;
+     s_job.boot = true;
+@@ -256,7 +317,7 @@
+                 });
+     {   // a saved recipe is composed again after a restart, unless the boot-loop safety says no (read here, on the registering task's own stack)
+         Settings st("mp_char", true);
+-        const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", "");
++        const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", ""), name = st.GetString("name", "");
+         const bool saved = !ids.empty() && !pal.empty() && ids.size() < sizeof(s_job.ids) && pal.size() < sizeof(s_job.pal);
+         const bool pending = st.GetInt("pending", 0) != 0;
+         const esp_reset_reason_t rr = esp_reset_reason();
+@@ -272,8 +333,13 @@
+         } else if (d == MK_BOOT_COMPOSE) {
+             const char* why = "";
+             if (mk_parse_recipe(ids.c_str(), pal.c_str(), &s_job.recipe, &why) == 0 && ensure_worker()) {
+-                snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
+-                snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
++                if (!name.empty() && !mk_recipe_name_ok(name.c_str())) {
++                    s_job.name[0] = '\0';
++                } else {
++                    snprintf(s_job.name, sizeof(s_job.name), "%s", name.c_str());
++                }
++                format_recipe(s_job.recipe, s_job.ids, s_job.pal);
++                s_job.source = MK_SOURCE_SAVED;
+                 s_job.save = false;
+                 s_job.tint_on = false;   // a tint is not saved: after a restart the angry frame uses the recipe palette
+                 s_job.boot = true;
+@@ -288,8 +354,8 @@
+                 "Show an assembled face from the installed face kit. ids: 13 part ids separated by commas, one for each shelf (eyes, brows, mouth, nose, top, glasses, cheeks, hat, "
+                 "facial, ears, neck, phones, head), 0 for none. palette: 17 colors as six hex digits separated by commas (bg, back, shade, white, iris, pupil, spark, brow, mouth, "
+                 "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes twelve kit faces in a few seconds and then "
+-                "switches between them with the expression. tint (optional): slot=rrggbb pairs separated by commas, like sig=ff7043,white=ffb199, that replace those palette slots in the angry face only. save keeps it across restarts (only once the face is on the screen). Answers {ok, composing}; poll self.character.status.",
+-                PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true), Property("tint", kPropertyTypeString, std::string(""))}),
++                "switches between them with the expression. tint (optional): slot=rrggbb pairs separated by commas, like sig=ff7043,white=ffb199, that replace those palette slots in the angry face only. save keeps it across restarts (only once the face is on the screen). name (optional, 1 to 24 letters, digits or hyphens) labels the look. Answers {ok, composing}; poll self.character.status.",
++                PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true), Property("tint", kPropertyTypeString, std::string("")), Property("name", kPropertyTypeString, std::string(""))}),
+                 [](const PropertyList& properties) -> ReturnValue {
+                     const std::string ids = properties["ids"].value<std::string>(), pal = properties["palette"].value<std::string>();
+                     if (ids.size() >= sizeof(s_job.ids) || pal.size() >= sizeof(s_job.pal)) {
+@@ -299,19 +365,23 @@
+                     mk_recipe_t probe;
+                     const char* why = "";
+                     if (mk_parse_recipe(ids.c_str(), pal.c_str(), &probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
++                    const std::string name = properties["name"].value<std::string>();
++                    if (!name.empty() && !mk_recipe_name_ok(name.c_str())) return std::string(R"({"ok":false,"error":"The recipe name must be 1 to 24 letters, digits or hyphens. Fix it and send the recipe again."})");
+                     if (!ensure_worker()) return std::string(R"({"ok":false,"error":"The robot is low on memory for a task. Restart it and send the recipe again."})");
+                     const std::string tint = properties["tint"].value<std::string>();
+                     mk_tint_t tint_probe;
+                     if (!tint.empty() && mk_parse_tint(tint.c_str(), &tint_probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
+                     s_job.recipe = probe;
++                    snprintf(s_job.name, sizeof(s_job.name), "%s", name.c_str());
++                    format_recipe(s_job.recipe, s_job.ids, s_job.pal);
++                    s_job.source = MK_SOURCE_SET;
+                     s_job.tint_on = !tint.empty();
+                     if (s_job.tint_on) s_job.tint = tint_probe;
+-                    snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
+-                    snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
+                     s_job.save = properties["save"].value<bool>();
+                     s_job.boot = false;
+                     s_job.kit = nullptr;
+                     maipai_kitface_clear();
++                    clear_look_record();
+                     s_state = kComposing;
+                     s_error[0] = '\0';
+                     Application::GetInstance().Schedule([]() { load_kit_on_main(); });   // the flash read runs on the main task; it wakes the worker
+@@ -320,7 +390,7 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the first twelve frames took, ready and total frame counts, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. kit_version is the version of the face kit last read, kit_max_version the newest this unit can compose and pose_max the most poses a part may have: install a kit only when its version is not above kit_max_version. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint, kit_version, kit_max_version, pose_max}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. kit_version is the version of the face kit last read, kit_max_version the newest this unit can compose and pose_max the most poses a part may have: install a kit only when its version is not above kit_max_version. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint, kit_version, kit_max_version, pose_max, recipe, ids, palette, palette_hash, pack_version, source}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+                     char out[1280];
+@@ -336,7 +406,18 @@
+                              static_cast<unsigned>(s_frames_ready.load()), static_cast<unsigned>(MK_ALL_FRAMES), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes), static_cast<unsigned>(maipai_kitface_frames_bytes()),
+                              static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false", s_tint ? "true" : "false",
+                              static_cast<unsigned>(s_kit_version.load()), static_cast<unsigned>(MPP_KIT_MAX_VERSION), static_cast<unsigned>(MPP_MAX_POSES));
+-                    return std::string(out);
++                    std::string result(out);
++                    if (!result.empty() && result.back() == '}') result.pop_back();
++                    {
++                        std::lock_guard<std::mutex> lock(s_look_mu);
++                        result += ",\"recipe\":\""; result += s_look_name;
++                        result += "\",\"ids\":\""; result += s_look_ids;
++                        result += "\",\"palette\":\""; result += s_look_palette;
++                        result += "\",\"palette_hash\":\""; result += s_look_hash;
++                        result += "\",\"pack_version\":"; result += std::to_string(s_look_pack_version);
++                        result += ",\"source\":\""; result += mk_source_name(s_look_source); result += "\"}";
++                    }
++                    return result;
+                 });
+ #if CONFIG_MAIPAI_DEV_CAPTURE
+     mcp.AddTool("self.character.pose", "Hold one kit face pose on screen for development checks.",
+@@ -365,5 +446,5 @@
+ #else
+ void maipai_kit_register_tools() {}
+ void maipai_kit_style_chosen() {}
+-bool maipai_kit_start_default(const uint8_t*, const uint16_t*) { return false; }
++bool maipai_kit_start_default(const uint8_t*, const uint16_t*, const char*) { return false; }
+ #endif
+diff --git a/firmware/main/hal/maipai_kit.h b/firmware/main/hal/maipai_kit.h
+--- a/firmware/main/hal/maipai_kit.h
++++ b/firmware/main/hal/maipai_kit.h
+@@ -11,4 +11,4 @@
+ void maipai_kit_register_tools();
+ void maipai_kit_style_chosen();
+ // Patch SF198: composes the base recipe (13 part ids, 17 RGB565 colors) after a short wait, without saving it. Main task only. False when it could not start.
+-bool maipai_kit_start_default(const uint8_t ids[13], const uint16_t pal[17]);
++bool maipai_kit_start_default(const uint8_t ids[13], const uint16_t pal[17], const char* name);
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -11,6 +11,7 @@
+ #define MAIPAI_KIT_CORE_H
+ 
+ #include <stdint.h>
++#include <stdio.h>
+ #include <string.h>
+ #include "maipai_parts_core.h"
+ #include "maipai_emotions_table.h"
+@@ -28,6 +29,37 @@
+ } mk_recipe_t;
+ 
+ static inline uint16_t mk_rgb565(unsigned rgb) { return (uint16_t)((((rgb >> 19) & 31) << 11) | (((rgb >> 10) & 63) << 5) | ((rgb >> 3) & 31)); }
++
++/* A status source describes where the successfully composed recipe came from. */
++typedef enum { MK_SOURCE_NONE = 0, MK_SOURCE_SAVED, MK_SOURCE_DEFAULT, MK_SOURCE_SET } mk_source_t;
++
++static inline int mk_recipe_name_ok(const char* name)
++{
++    if (name == NULL) return 0;
++    unsigned n = 0;
++    for (; name[n]; ++n) {
++        const char c = name[n];
++        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return 0;
++        if (n == 24) return 0;
++    }
++    return n >= 1;
++}
++
++static inline const char* mk_source_name(mk_source_t source)
++{
++    static const char* const names[] = {"none", "saved", "default", "set"};
++    return source >= MK_SOURCE_NONE && source <= MK_SOURCE_SET ? names[source] : "none";
++}
++
++/* Expand RGB565 with the same bit replication used by the host's look records. */
++static inline void mk_rgb565_to_hex(uint16_t color, char out[7])
++{
++    static const char hex[] = "0123456789abcdef";
++    const unsigned r5 = (color >> 11) & 31, g6 = (color >> 5) & 63, b5 = color & 31;
++    const unsigned rgb = ((r5 << 3 | r5 >> 2) << 16) | ((g6 << 2 | g6 >> 4) << 8) | (b5 << 3 | b5 >> 2);
++    for (int i = 5; i >= 0; --i) out[5 - i] = hex[(rgb >> (i * 4)) & 15];
++    out[6] = '\0';
++}
+ 
+ /* Reads "a,b,c,..." as 13 part ids (0 to 255) and "rrggbb,..." as 17 colors. Returns 0, or -1 with a plain sentence in *why. */
+ static inline int mk_parse_recipe(const char* ids, const char* pal, mk_recipe_t* r, const char** why)
+diff --git a/firmware/main/hal/maipai_basekit.cc b/firmware/main/hal/maipai_basekit.cc
+--- a/firmware/main/hal/maipai_basekit.cc
++++ b/firmware/main/hal/maipai_basekit.cc
+@@ -38,7 +38,7 @@
+     }
+     if (act == MBK_INSTALL_KIT_ONLY) return;
+     ESP_LOGW(TAG, "no saved character: showing the base recipe %s", MBK_DEFAULT_RECIPE_NAME);
+-    if (!maipai_kit_start_default(MBK_DEFAULT_RECIPE.ids, MBK_DEFAULT_RECIPE.pal))
++    if (!maipai_kit_start_default(MBK_DEFAULT_RECIPE.ids, MBK_DEFAULT_RECIPE.pal, MBK_DEFAULT_RECIPE_NAME))
+         ESP_LOGW(TAG, "the base recipe could not start: the robot keeps the drawn face. Restart it to try again.");
+ }
+ }  // namespace
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -165,10 +165,12 @@
+             if (nvs_open("mp_char", NVS_READWRITE, &w) == ESP_OK) {
+                 const esp_err_t ids_rc = nvs_set_str(w, "ids", r->kit_ids);
+                 const esp_err_t pal_rc = nvs_set_str(w, "pal", r->kit_pal);
+-                const esp_err_t save_rc = (ids_rc == ESP_OK && pal_rc == ESP_OK) ? nvs_commit(w) : ESP_FAIL;
++                const esp_err_t name_rc = nvs_set_str(w, "name", r->kit_recipe);
++                const esp_err_t save_rc = (ids_rc == ESP_OK && pal_rc == ESP_OK && name_rc == ESP_OK) ? nvs_commit(w) : ESP_FAIL;
+                 if (save_rc != ESP_OK) {
+                     nvs_erase_key(w, "ids");
+                     nvs_erase_key(w, "pal");
++                    nvs_erase_key(w, "name");
+                     nvs_commit(w);
+                     ESP_LOGW(TAG, "Setup record kit face could not be saved. The robot will use its saved face or Stock.");
+                 }

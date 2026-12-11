@@ -1,0 +1,48 @@
+# Intent: The data of the standing offline look (muted palette, eyes a little lowered, corner strip "Offline" with a slash glyph) in one small const table file, for the helper that owns the tall-eyes and status code to hook (docs/design/offline-look-brief.md).
+# Placement: unit
+# Upstream: new firmware/main/hal/maipai_offline_look_core.h (ours)
+# Check after a flash: none yet; the hook is not in this patch.
+# Kconfig: none
+# Memory cost: flash about 100 bytes of strings; internal RAM 0; no task, no buffer.
+
+diff --git a/firmware/main/hal/maipai_offline_look_core.h b/firmware/main/hal/maipai_offline_look_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_offline_look_core.h
+@@ -0,0 +1,36 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The standing offline look as data (patch EC03): while Home is unreachable the normal face stays and still reacts, muted, eyes a
++ * little lowered, with a corner strip "Offline" and a Wi-Fi glyph with a slash instead of the bubble. This file is only the numbers
++ * and words; the drawing hook (SetLinkLook case 2, the HS banner strip, the tall-eyes engine) belongs to the helper that owns those
++ * files (docs/design/offline-look-brief.md). Const data in flash, no state, no task, no buffer: internal RAM 0 bytes.
++ */
++#pragma once
++#include <stdint.h>
++
++#define MOL_LANGS 6 /* en es fr de pt it, the order of MCV_LANGS */
++
++/* Colour scale for the muted palette: each channel is multiplied by num/256 (about 60 percent of the saturation, the same
++ * brightness), applied to the face colors only, never to the privacy cues or the ring. */
++#define MOL_SATURATION_NUM 154 /* 60 percent of 256 */
++
++/* The eyes sit this many pixels lower than neutral (a little lowered, not sad). */
++#define MOL_EYE_DROP_PX 6
++
++/* The strip glyph: the Wi-Fi mark with a slash. The ids are the banner's own glyph ids once the helper adds one (0 = Wi-Fi, 1 = slash). */
++#define MOL_GLYPH_WIFI 0
++#define MOL_GLYPH_SLASH 1
++
++static const char* const MOL_STRIP_TEXT[MOL_LANGS] = {"Offline", "Sin conexion", "Hors ligne", "Offline", "Sem conexao", "Offline"};
++
++static inline uint8_t mol_scale(uint8_t channel, int grey)
++{
++    /* Pull a channel toward the grey of the color: mute, not darken. */
++    return (uint8_t)(((int)channel * MOL_SATURATION_NUM + grey * (256 - MOL_SATURATION_NUM)) >> 8);
++}
++
++static inline const char* mol_strip_text(int lang)
++{
++    return MOL_STRIP_TEXT[(lang >= 0 && lang < MOL_LANGS) ? lang : 0];
++}

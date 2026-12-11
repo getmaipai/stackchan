@@ -1,0 +1,360 @@
+# Intent: The seven missing earcons (needs_you, plug_in, charged, unplug, offline, goodbye, shutter) play on the unit: embedded in the app image from the repo's assets, chosen by the pure rules of maipai_earcon_core.h (charger edge to plug-in, unplug, charged once; Home down 10 s to offline once per outage; approval wait to needs_you once; Wi-Fi setup screen to needs_you urgent once; a picture to shutter), and judged by the existing sound policy (day only except goodbye, shutter, urgent needs_you).
+# Placement: unit (the sounds must work with the host down)
+# Upstream: firmware/main/hal/maipai_sounds.{cc,h}, maipai_daily.cc, maipai_setupqr.cc, maipai_snap.cc, board/stackchan_camera.cc, main/CMakeLists.txt (ours); new hal/maipai_earcon_core.h
+# Check after a flash: self.audio.play_sound {"name":"plug_in","test":true} answers {"ok":true} (no longer missing) for all seven names; plugging the charger in by day plays two rising notes, unplugging one falling note, full three rising notes once; at night all three stay silent; a photo plays the click also at night; Home down for 10 s plays two falling notes once.
+# Kconfig: none (the files are embedded when MAIPAI_EARCONS_DIR names them; scripts/fw-env.sh sets it)
+# Memory cost: flash about 7.4 KB (7 Ogg Opus files from scripts/render-earcons.py) plus about 1 KB code; internal RAM 3 bytes (once flags) plus 8 bytes (charger state, static), no task, no heap, no buffer.
+
+diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
+--- a/firmware/main/CMakeLists.txt
++++ b/firmware/main/CMakeLists.txt
+@@ -628,6 +628,26 @@
+     message(STATUS "Offline phrases: pack only (no clips in the image)")
+ else()
+     message(STATUS "Offline phrases: off (the wake tone only)")
++endif()
++
++# The seven earcons (patch EC01): short Ogg Opus files (about 7 KB in all) ride in the app image as flash data, read in place, no RAM. They
++# are data files of the MaiPai repo, made by scripts/render-earcons.py; `source scripts/fw-env.sh` points MAIPAI_EARCONS_DIR at them.
++# Without them the sounds answer "missing" (as before this patch) and the configure step says so.
++set(MAIPAI_EARCON_FILES snd_needs_you.ogg snd_plug_in.ogg snd_charged.ogg snd_unplug.ogg snd_offline.ogg snd_goodbye.ogg snd_shutter.ogg)
++set(MAIPAI_EARCONS_FOUND TRUE)
++foreach(f ${MAIPAI_EARCON_FILES})
++    if(NOT DEFINED ENV{MAIPAI_EARCONS_DIR} OR NOT EXISTS "$ENV{MAIPAI_EARCONS_DIR}/${f}")
++        set(MAIPAI_EARCONS_FOUND FALSE)
++    endif()
++endforeach()
++if(MAIPAI_EARCONS_FOUND)
++    foreach(f ${MAIPAI_EARCON_FILES})
++        target_add_binary_data(${COMPONENT_LIB} "$ENV{MAIPAI_EARCONS_DIR}/${f}" BINARY)
++    endforeach()
++    target_compile_definitions(${COMPONENT_LIB} PRIVATE MAIPAI_EARCONS_EMBEDDED=1)
++    message(STATUS "Earcons: 7 files from $ENV{MAIPAI_EARCONS_DIR}")
++else()
++    message(WARNING "Earcons: not embedded (MAIPAI_EARCONS_DIR not set or a file is missing). Run `source scripts/fw-env.sh` from the repo; the seven new sounds will answer missing.")
+ endif()
+ 
+ # Games (patch G01): the three game packs ride in the app image as flash data (read in place, no RAM). The packs are data
+diff --git a/firmware/main/hal/maipai_sounds.cc b/firmware/main/hal/maipai_sounds.cc
+--- a/firmware/main/hal/maipai_sounds.cc
++++ b/firmware/main/hal/maipai_sounds.cc
+@@ -9,6 +9,7 @@
+ #include "maipai_lines.h"
+ #include <settings.h>
+ #include "maipai_sounds_core.h"
++#include "maipai_earcon_core.h"
+ #include "maipai_phrasepack.h"
+ #include "maipai_hourly_core.h"
+ #include "maipai_privacy.h"
+@@ -47,8 +48,36 @@
+ }  // extern "C"
+ #endif
+ 
++#ifdef MAIPAI_EARCONS_EMBEDDED
++// The seven earcons (patch EC01), embedded in the app image from the files of the repo (CMakeLists.txt): flash, read in place.
++extern "C" {
++#define EC_DECL(n) extern const uint8_t _binary_snd_##n##_ogg_start[]; extern const uint8_t _binary_snd_##n##_ogg_end[];
++EC_DECL(needs_you) EC_DECL(plug_in) EC_DECL(charged) EC_DECL(unplug) EC_DECL(offline) EC_DECL(goodbye) EC_DECL(shutter)
++}  // extern "C"
++#endif
++
+ namespace {
+ 
++#ifdef MAIPAI_EARCONS_EMBEDDED
++#define EC_VIEW(n) std::string_view(reinterpret_cast<const char*>(_binary_snd_##n##_ogg_start), static_cast<size_t>(_binary_snd_##n##_ogg_end - _binary_snd_##n##_ogg_start))
++// The embedded earcon for `snd`, or an empty view (a name that is a shipped tone, or a build without the files).
++std::string_view earcon_data(int snd)
++{
++    switch (snd) {
++        case MS_SND_NEEDS_YOU: return EC_VIEW(needs_you);
++        case MS_SND_PLUG_IN: return EC_VIEW(plug_in);
++        case MS_SND_CHARGED: return EC_VIEW(charged);
++        case MS_SND_UNPLUG: return EC_VIEW(unplug);
++        case MS_SND_OFFLINE: return EC_VIEW(offline);
++        case MS_SND_GOODBYE: return EC_VIEW(goodbye);
++        case MS_SND_SHUTTER: return EC_VIEW(shutter);
++        default: return std::string_view();
++    }
++}
++#else
++std::string_view earcon_data(int) { return std::string_view(); }
++#endif
++
+ std::mutex s_mutex;
+ ms_policy_t s_policy;
+ bool s_loaded            = false;
+@@ -133,10 +162,13 @@
+         case MS_SND_SUCCESS: return Lang::Sounds::OGG_SUCCESS;
+         case MS_SND_POPUP: return Lang::Sounds::OGG_POPUP;
+         case MS_SND_VIBRATION: return Lang::Sounds::OGG_VIBRATION;
+-        case MS_SND_OFFLINE: return Lang::Sounds::OGG_VIBRATION;  // patch T04: the offline tone is the shipped tap tone
+         case MS_SND_EXCLAMATION: return Lang::Sounds::OGG_EXCLAMATION;
+         case MS_SND_LOW_BATTERY: return Lang::Sounds::OGG_LOW_BATTERY;
+-        default: return std::string_view();
++        case MS_SND_OFFLINE: {  // patch T04 played the shipped tap tone; patch EC01 has its own earcon, the tap tone stays the fallback
++            const std::string_view own = earcon_data(snd);
++            return own.empty() ? std::string_view(Lang::Sounds::OGG_VIBRATION) : own;
++        }
++        default: return earcon_data(snd);  // the other six new earcons (patch EC01); empty when the build has no files
+     }
+ }
+ 
+@@ -280,6 +312,7 @@
+ #endif
+ 
+ std::mutex s_ph_mutex;
++me_once_t s_earcon_once;  // patch EC01: which episodes have sounded (3 bytes), guarded by s_ph_mutex
+ ms_link_t s_ph_link;
+ ms_phrases_t s_phrases;
+ bool s_ph_ready          = false;
+@@ -454,7 +487,10 @@
+             case MAIPAI_LINK_HELLO_FAILED: ms_link_hello_failed(&s_ph_link); break;
+             case MAIPAI_LINK_HELLO_SLOW: s_ph_link.hello_fails = 0; break;  // a slow or absent host is not a refusal
+             case MAIPAI_LINK_OFFLINE_SOUNDED: ms_link_mark_offline(&s_ph_link); break;
+-            case MAIPAI_LINK_UP: back_clip = ms_link_up(&s_ph_link, now).back_clip != 0; break;
++            case MAIPAI_LINK_UP:
++                back_clip = ms_link_up(&s_ph_link, now).back_clip != 0;
++                me_link_up(&s_earcon_once);  // patch EC01: the next outage sounds again
++                break;
+             default: break;
+         }
+     }
+@@ -464,9 +500,53 @@
+     }
+ #else
+     (void)event;
++#endif
++}
++
++// Patch EC01: the reconnect loop's poll. Down 10 s with Wi-Fi up: the offline earcon, once per outage. Home closed the door
++// twice: the needs-you earcon, once per approval wait. The gates (day only, mute) are the sound policy's, as for every sound.
++void maipai_sounds_link_poll()
++{
++#if CONFIG_MAIPAI_OFFLINE_PHRASES
++    me_cue_t cue;
++    {
++        std::lock_guard<std::mutex> lock(s_ph_mutex);
++        ph_ensure_locked();
++        const ms_link_state_t state =
++            ms_link_state(&s_ph_link, ph_now_ms(), wifi_joined() ? 1 : 0, hal_bridge::hub_link_up() ? 1 : 0);
++        cue = me_link_cue(&s_earcon_once, state);
++        if (cue.snd == MS_SND_OFFLINE) {
++            ms_link_mark_offline(&s_ph_link);  // sounded or refused for this outage: coming back may chime
++        }
++    }
++    if (cue.snd >= 0) {
++        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false);
++    }
+ #endif
+ }
+ 
++// Patch EC01: the Wi-Fi setup screen (from its 15 Hz light tick). Waiting for the phone sounds needs_you once per visit, also at
++// night (the unit cannot work without a person); leaving that state arms it again. Called on the LVGL task only.
++void maipai_sounds_setup_cue(bool waiting_for_the_phone)
++{
++    static me_once_t once;
++    const me_cue_t cue = me_setup_cue(&once, waiting_for_the_phone ? 1 : 0);
++    if (cue.snd >= 0) {
++        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false);
++    }
++}
++
++// Patch EC01: one poll of the charger (the 1 s daily tick). Three agreeing polls make an edge: plug-in, unplug, or full (once per
++// charge). A unit that boots on a cable does not chime. Called on the main task only, so no lock.
++void maipai_sounds_power_poll(bool on_cable, bool charging)
++{
++    static ms_power_t power;
++    const int snd = me_power_sound(ms_power_update(&power, on_cable ? 1 : 0, charging ? 1 : 0));
++    if (snd >= 0) {
++        (void)play_named(MS_SOUND_NAMES[snd], false, false);  // day only: the gate refuses these three at night
++    }
++}
++
+ void maipai_sounds_wake_offline()
+ {
+ #if CONFIG_MAIPAI_OFFLINE_PHRASES
+diff --git a/firmware/main/hal/maipai_sounds.h b/firmware/main/hal/maipai_sounds.h
+--- a/firmware/main/hal/maipai_sounds.h
++++ b/firmware/main/hal/maipai_sounds.h
+@@ -33,6 +33,14 @@
+ };
+ void maipai_sounds_link_event(int event);
+ 
++// ---- the seven earcons (patch EC01) ----
++// The reconnect loop's poll: the offline earcon once per outage (down 10 s), the needs-you earcon once per approval wait.
++void maipai_sounds_link_poll();
++// The Wi-Fi setup screen's tick: true while it waits for the phone. Sounds needs_you once per visit, also at night. LVGL task only.
++void maipai_sounds_setup_cue(bool waiting_for_the_phone);
++// One poll of the charger (1 s): plug_in, unplug and charged on a confirmed change. Main task only.
++void maipai_sounds_power_poll(bool on_cable, bool charging);
++
+ // The wake word or a tap found no link to Home: says the clip for the link state, or the old tone (night, a limit,
+ // a missing clip), or nothing in a mute. Replaces the plain tone of ShowCantReachHome.
+ void maipai_sounds_wake_offline();
+diff --git a/firmware/main/hal/maipai_daily.cc b/firmware/main/hal/maipai_daily.cc
+--- a/firmware/main/hal/maipai_daily.cc
++++ b/firmware/main/hal/maipai_daily.cc
+@@ -67,6 +67,9 @@
+     bool charging  = false;
+     bool on_cable  = false;
+     bool valid     = hal_bridge::board_battery_state(&level, &charging, &on_cable);
++    if (valid) {
++        maipai_sounds_power_poll(on_cable, charging);  // patch EC01: plug-in, unplug and full earcons from the real read, before any simulated level
++    }
+     const int sim  = s_sim_level.load();
+     if (sim >= 0) {
+         level    = sim;
+@@ -212,6 +215,7 @@
+ 
+ void maipai_link_poll(bool refused)
+ {
++    maipai_sounds_link_poll();  // patch EC01: the offline earcon at 10 s, the needs-you earcon while Home waits for approval
+     bool sound = false;
+     {
+         std::lock_guard<std::mutex> lock(s_link_mutex);
+@@ -221,7 +225,7 @@
+     if (sound) {
+         ESP_LOGW(TAG, "Home has been unreachable for 3 minutes: the offline tone");
+         (void)maipai_lines_say("cannot_reach_home");
+-        (void)maipai_sounds_play("offline");  // through the sound policy: silent at night and when muted
++        // Patch EC01: the offline earcon now sounds at 10 s (maipai_sounds_link_poll), once per outage; the 3 minute mark keeps the line.
+         maipai_sounds_link_event(MAIPAI_LINK_OFFLINE_SOUNDED);  // patch V02: coming back may say "I'm back"
+     }
+ }
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -4,6 +4,7 @@
+ #include "hal_bridge.h"
+ #include "../maipai_privacy.h"
+ #include "../maipai_remote.h"
++#include "../maipai_sounds.h"
+ void maipai_banner_camera_flash(void);  // patch HS03: declared here, not by maipai_banner.h, whose cores clash with the seek core's names
+ #include "../maipai_cue_core.h"
+ #include "../maipai_seek_wire_core.h"
+@@ -16,7 +17,7 @@
+     }
+     hal_bridge::monitor_cue_begin(MC_HOLD_PHOTO_MS);  // patch T05: the camera-on cue, with the shutter tone below
+     maipai_banner_camera_flash();  // patch HS03: the lens ring flashes with the shutter
+-    hal_bridge::app_play_sound(OGG_CAMERA_SHUTTER);
++    (void)maipai_sounds_play("shutter");  // patch EC01: our own click, also at night (a privacy cue); the policy and the mute still decide
+     return EspVideo::Capture();
+ }
+ 
+diff --git a/firmware/main/hal/maipai_snap.cc b/firmware/main/hal/maipai_snap.cc
+--- a/firmware/main/hal/maipai_snap.cc
++++ b/firmware/main/hal/maipai_snap.cc
+@@ -7,6 +7,7 @@
+ #include "maipai_snap_core.h"
+ #include "maipai_privacy.h"
+ #include "maipai_remote.h"
++#include "maipai_sounds.h"
+ void maipai_banner_camera_flash(void);  // patch HS03: declared here, not by maipai_banner.h, whose cores clash with the seek core's names
+ #include "board/hal_bridge.h"
+ #include "board/stackchan_camera.h"
+@@ -81,6 +82,7 @@
+             if (cam == nullptr) return error_text(MSNAP_E_NO_PICTURE);
+             hal_bridge::monitor_cue_begin(1200);  // the camera-on cue is shown before every read, as for the face finder
+             maipai_banner_camera_flash();         // patch HS03: a snapshot is a photo: the lens ring flashes
++            (void)maipai_sounds_play("shutter");  // patch EC01: the click, also at night
+             Sink sink;
+             const int g = cam->DetectGrab(sink_fn, &sink);
+             if (g == 1) return error_text(MSNAP_E_BUSY);
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -194,6 +194,7 @@
+     }
+     maipai_ui_lights_show(static_cast<uint8_t>(id), now);
+     maipai_ui_lights_tick(now, true);
++    maipai_sounds_setup_cue(id == MUL_ID_WIFI_SETUP_WAITING_FOR_THE_PHONE);  // patch EC01: the needs-you earcon, once per visit, also at night
+     log_lights(now);
+ }
+ 
+diff --git a/firmware/main/hal/maipai_earcon_core.h b/firmware/main/hal/maipai_earcon_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_earcon_core.h
+@@ -0,0 +1,82 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The pure rules for the seven earcons (patch EC01): which event plays which sound, and that an episode (an outage, an approval
++ * wait, the Wi-Fi setup screen) sounds once. The gates themselves (day, night, off, muted) stay in maipai_sounds_core.h
++ * (ms_decide); this file only chooses. No hardware: plain C99, compiled by host/tests/firmware/earcon_core_test.c.
++ * Constant data only: no table, no buffer, 3 bytes of state.
++ */
++#pragma once
++#include <stdint.h>
++#include "maipai_sounds_core.h"
++
++/* The charger edge (ms_power_update, three agreeing 1 s polls) as a sound; -1 for none. */
++static inline int me_power_sound(ms_power_event_t ev)
++{
++    switch (ev) {
++    case MS_PWR_PLUG: return MS_SND_PLUG_IN;
++    case MS_PWR_UNPLUG: return MS_SND_UNPLUG;
++    case MS_PWR_FULL: return MS_SND_CHARGED;
++    default: return -1;
++    }
++}
++
++typedef struct {
++    uint8_t offline_done; /* the offline earcon sounded for this outage */
++    uint8_t refused_done; /* the needs-you earcon sounded for this approval wait */
++    uint8_t setup_done;   /* the needs-you earcon sounded for this Wi-Fi setup screen */
++} me_once_t;
++
++typedef struct {
++    int snd;    /* an ms_sound_t, or -1 */
++    int urgent; /* 1 when the unit cannot work without a person: also plays at night */
++} me_cue_t;
++
++/* 1 the first time, 0 after; the caller clears the flag when the episode ends. */
++static inline int me_take(uint8_t* flag)
++{
++    if (*flag) {
++        return 0;
++    }
++    *flag = 1;
++    return 1;
++}
++
++/* The link came back: the next outage and the next approval wait sound again. */
++static inline void me_link_up(me_once_t* o)
++{
++    o->offline_done = 0;
++    o->refused_done = 0;
++}
++
++/* One poll of the reconnect loop. Down 10 s with Wi-Fi up: "offline", once per outage (day only: the gate). Home closed the
++ * door twice: "needs_you" once per wait (a person must approve; day only, so not urgent). Wi-Fi down or still connecting: nothing. */
++static inline me_cue_t me_link_cue(me_once_t* o, ms_link_state_t state)
++{
++    me_cue_t c = {-1, 0};
++    if (state == MS_LINK_UP) {
++        me_link_up(o);
++    } else if (state == MS_LINK_NO_HOST) {
++        if (me_take(&o->offline_done)) {
++            c.snd = MS_SND_OFFLINE;
++        }
++    } else if (state == MS_LINK_REFUSED) {
++        if (me_take(&o->refused_done)) {
++            c.snd = MS_SND_NEEDS_YOU;
++        }
++    }
++    return c;
++}
++
++/* The Wi-Fi setup screen: waiting for the phone is the first-setup cue, urgent (also at night), once per visit. */
++static inline me_cue_t me_setup_cue(me_once_t* o, int waiting_for_the_phone)
++{
++    me_cue_t c = {-1, 0};
++    if (!waiting_for_the_phone) {
++        o->setup_done = 0;
++    } else if (me_take(&o->setup_done)) {
++        c.snd = MS_SND_NEEDS_YOU;
++        c.urgent = 1;
++    }
++    return c;
++}

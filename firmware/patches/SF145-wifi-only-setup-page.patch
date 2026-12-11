@@ -1,0 +1,358 @@
+# Intent: The setup page exists only to connect an ADOPTED robot to Wi-Fi, so it is one simple page: a list of nearby networks (strongest first, lock icon) with "Other network", a password field with Show, a Connect button, and a plain result (Connected, Wrong password, Can't find that network, or a short retry). Nothing else: the host address, robot name, travel key and hub fields and the code that saved them are removed, as is the multi-network Finish step (a host or hub is set by the USB adopt wizard or the dashboard; a changed computer is found by discovery or re-adopted by cable). The setup code is still required, with the same five-try lock. The page text is short and in six languages (en, es, fr, de, pt, it), chosen from the unit's language. After a join the robot goes to normal by itself. The provisioning record and Improv keep their own host and key paths for the cable route.
+# Placement: unit (first-run join; nothing leaves the home)
+# Upstream: portal files of P01 to SF144 (MIT); maipai_portal_language in maipai_face.cc
+# Check after a flash: an adopted robot with a wrong Wi-Fi password: join the hotspot, the page shows the list and one password field; a wrong password says "Wrong password"; a missing network says "Can't find that network"; the right one says "Connected" and the robot goes normal without any other step; the setup code is still asked; change the unit language to French and reload: the page is French.
+# Kconfig: none.
+
+diff --git a/firmware/portal/maipai_portal_core.h b/firmware/portal/maipai_portal_core.h
+--- a/firmware/portal/maipai_portal_core.h
++++ b/firmware/portal/maipai_portal_core.h
+@@ -1,7 +1,7 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The Wi-Fi setup portal's logic as plain C (patches P01 to P04): the 15-string table in English and Spanish,
++ * The Wi-Fi setup portal's logic as plain C (patches P01 to P04): the string table in six languages,
+  * the setup code and its check, the hotspot name, the window length, the nearby-network list and the host
+  * address. No ESP-IDF headers, so a host compiler runs the tests (host/tests/firmware/portal_core_test.c).
+  */
+@@ -22,95 +22,79 @@
+ 
+ #define MP_LANG_EN 0
+ #define MP_LANG_ES 1
++#define MP_LANG_FR 2
++#define MP_LANG_DE 3
++#define MP_LANG_PT 4
++#define MP_LANG_IT 5
++#define MP_LANG_COUNT 6
+ 
+-/* String slots. The page and the server share these numbers: /submit answers with one in "e". */
++/* String slots (patch SF145: the page only connects an adopted robot to Wi-Fi). The page and the server share these
++ * numbers: /submit answers with one in "e". */
+ enum {
+     MP_S_TITLE = 0,
+     MP_S_CODE,
+     MP_S_NETS,
+     MP_S_SCAN,
+-    MP_S_BADHOST,
+-    MP_S_LOST,
++    MP_S_OTHER,
+     MP_S_SSID,
+     MP_S_PASS,
+-    MP_S_HOST,
+-    MP_S_SAVE,
++    MP_S_SHOW,
++    MP_S_CONNECT,
+     MP_S_WAIT,
+     MP_S_OK,
+     MP_S_BADCODE,
+     MP_S_LOCKED,
++    MP_S_WRONGPW,
++    MP_S_NONET,
+     MP_S_FAIL,
+-    MP_S_TKEY,   /* travel with the private network (patch TN03) */
+-    MP_S_TPEER,
+-    MP_S_BADTKEY,
+-    MP_S_TSAVE,  /* the travel settings could not be saved (patch TN07) */
+-    MP_S_FINISH, /* the Finish button (patch RM07: the page stays open for several networks) */
+-    MP_S_DONE,   /* shown after Finish */
++    MP_S_LOST,
+     MP_S_COUNT
+ };
+ 
+-static const char* const mp_strings[2][MP_S_COUNT] = {
+-    {
+-        "Set up StackChan",
+-        "Setup code (on the unit's screen)",
+-        "Nearby networks",
+-        "Looking for networks...",
+-        "The home address looks wrong. Type a name or numbers like 192.0.2.10, with an optional :port.",
+-        "Lost the link to StackChan. Join its Wi-Fi again and retry.",
+-        "Network name",
+-        "Password",
+-        "Home address (optional; leave empty to find it automatically)",
+-        "Save",
+-        "Joining the network. This can take 30 seconds.",
+-        "Saved. Add another network above, or tap Finish when you are done.",
+-        "Wrong setup code. Read it again on the unit's screen.",
+-        "Too many wrong codes. Setup is locked until the unit starts a new window in a few minutes.",
+-        "Could not join that network. Check the name and password, then try again.",
+-        "Travel key (optional)",
+-        "Home hub's private address (optional)",
+-        "The travel key or the private address looks wrong. A key starts with tskey- and the address looks like 100.64.0.7.",
+-        "The travel settings could not be saved, so nothing was changed. Try again; if it keeps failing, restart StackChan and retry.",
+-        "Finish",
+-        "Done. StackChan is joining your network. You can close this page.",
+-    },
+-    {
+-        "Configurar StackChan",
+-        "Código de ajuste (en la pantalla del robot)",
+-        "Redes cercanas",
+-        "Buscando redes...",
+-        "La dirección de casa no parece correcta. Escriba un nombre o números como 192.0.2.10, con :puerto opcional.",
+-        "Se perdió el enlace con StackChan. Vuelva a unirse a su Wi-Fi y reintente.",
+-        "Nombre de la red",
+-        "Contraseña",
+-        "Dirección de casa (opcional; déjela vacía para buscarla sola)",
+-        "Guardar",
+-        "Uniendo a la red. Puede tardar 30 segundos.",
+-        "Guardado. Agregue otra red arriba, o toque Terminar cuando termine.",
+-        "Código incorrecto. Vuelva a leerlo en la pantalla del robot.",
+-        "Demasiados códigos incorrectos. El ajuste queda bloqueado hasta que el robot abra otra ventana en unos minutos.",
+-        "No se pudo unir a esa red. Revise el nombre y la contraseña e intente de nuevo.",
+-        "Clave de viaje (opcional)",
+-        "Dirección privada del hub de casa (opcional)",
+-        "La clave de viaje o la dirección privada no parece correcta. La clave empieza con tskey- y la dirección es como 100.64.0.7.",
+-        "No se pudieron guardar los ajustes de viaje, así que no se cambió nada. Intente de nuevo; si sigue fallando, reinicie StackChan y reintente.",
+-        "Terminar",
+-        "Listo. StackChan se está uniendo a su red. Puede cerrar esta página.",
+-    },
++static const char* const mp_strings[MP_LANG_COUNT][MP_S_COUNT] = {
++    {"Connect StackChan to Wi-Fi", "Setup code", "Networks", "Looking for networks...", "Other network", "Network name", "Password", "Show",
++     "Connect", "Connecting. This can take 30 seconds.", "Connected. You can close this page.", "Wrong setup code. Read it on the robot's screen.",
++     "Too many wrong codes. Wait a few minutes.", "Wrong password", "Can't find that network", "Could not connect. Try again.",
++     "Lost the link to StackChan. Join its Wi-Fi again."},
++    {"Conectar StackChan al Wi-Fi", "Código de ajuste", "Redes", "Buscando redes...", "Otra red", "Nombre de la red", "Contraseña", "Mostrar",
++     "Conectar", "Conectando. Puede tardar 30 segundos.", "Conectado. Puede cerrar esta página.", "Código incorrecto. Léalo en la pantalla del robot.",
++     "Demasiados códigos incorrectos. Espere unos minutos.", "Contraseña incorrecta", "No encuentro esa red", "No se pudo conectar. Intente de nuevo.",
++     "Se perdió el enlace con StackChan. Vuelva a unirse a su Wi-Fi."},
++    {"Connecter StackChan au Wi-Fi", "Code de configuration", "Réseaux", "Recherche de réseaux...", "Autre réseau", "Nom du réseau", "Mot de passe", "Afficher",
++     "Connecter", "Connexion en cours. Cela peut prendre 30 secondes.", "Connecté. Vous pouvez fermer cette page.", "Code incorrect. Lisez-le sur l'écran du robot.",
++     "Trop de codes incorrects. Attendez quelques minutes.", "Mot de passe incorrect", "Réseau introuvable", "Connexion impossible. Réessayez.",
++     "Lien perdu avec StackChan. Rejoignez de nouveau son Wi-Fi."},
++    {"StackChan mit dem WLAN verbinden", "Einrichtungscode", "Netzwerke", "Suche nach Netzwerken...", "Anderes Netzwerk", "Netzwerkname", "Passwort", "Anzeigen",
++     "Verbinden", "Verbindung läuft. Das kann 30 Sekunden dauern.", "Verbunden. Sie können diese Seite schließen.", "Falscher Code. Lesen Sie ihn auf dem Display des Roboters.",
++     "Zu viele falsche Codes. Warten Sie einige Minuten.", "Falsches Passwort", "Netzwerk nicht gefunden", "Verbindung fehlgeschlagen. Versuchen Sie es erneut.",
++     "Verbindung verloren. Verbinden Sie sich erneut mit dem WLAN."},
++    {"Ligar o StackChan ao Wi-Fi", "Código de configuração", "Redes", "A procurar redes...", "Outra rede", "Nome da rede", "Palavra-passe", "Mostrar",
++     "Ligar", "A ligar. Pode demorar 30 segundos.", "Ligado. Pode fechar esta página.", "Código errado. Leia-o no ecrã do robô.",
++     "Demasiados códigos errados. Aguarde alguns minutos.", "Palavra-passe errada", "Rede não encontrada", "Não foi possível ligar. Tente novamente.",
++     "Perdeu-se a ligação ao StackChan. Volte a ligar-se ao seu Wi-Fi."},
++    {"Collega StackChan al Wi-Fi", "Codice di configurazione", "Reti", "Ricerca delle reti...", "Altra rete", "Nome della rete", "Password", "Mostra",
++     "Collega", "Connessione in corso. Può richiedere 30 secondi.", "Connesso. Puoi chiudere questa pagina.", "Codice errato. Leggilo sullo schermo del robot.",
++     "Troppi codici errati. Attendi qualche minuto.", "Password errata", "Rete non trovata", "Connessione non riuscita. Riprova.",
++     "Collegamento con StackChan perso. Collegati di nuovo al suo Wi-Fi."},
+ };
+ 
+-/* "es", "es-ES", "ES_mx" give Spanish; anything else, English. */
++/* "es", "es-ES", "ES_mx", "fr", "de", "pt", "it" give that language; anything else, English. */
+ static inline int mp_lang_from_code(const char* code)
+ {
+-    if (code && (code[0] == 'e' || code[0] == 'E') && (code[1] == 's' || code[1] == 'S') &&
+-        (code[2] == 0 || code[2] == '-' || code[2] == '_')) {
+-        return MP_LANG_ES;
++    static const char* const codes[MP_LANG_COUNT] = {"en", "es", "fr", "de", "pt", "it"};
++    if (code && code[0] && code[1]) {
++        for (int i = 1; i < MP_LANG_COUNT; i++) {
++            if ((code[0] | 0x20) == codes[i][0] && (code[1] | 0x20) == codes[i][1] && (code[2] == 0 || code[2] == '-' || code[2] == '_')) {
++                return i;
++            }
++        }
+     }
+     return MP_LANG_EN;
+ }
+ 
+ static inline const char* mp_str(int lang, int slot)
+ {
+-    if (lang < 0 || lang > 1 || slot < 0 || slot >= MP_S_COUNT) {
++    if (lang < 0 || lang >= MP_LANG_COUNT || slot < 0 || slot >= MP_S_COUNT) {
+         return "";
+     }
+     return mp_strings[lang][slot];
+diff --git a/firmware/portal/maipai_portal_page.h b/firmware/portal/maipai_portal_page.h
+--- a/firmware/portal/maipai_portal_page.h
++++ b/firmware/portal/maipai_portal_page.h
+@@ -2,7 +2,7 @@
+  * SPDX-License-Identifier: MIT
+  *
+  * The one setup page (patch P01). System fonts, inline CSS and JS, no images. The server swaps the single
+- * marker @T@ for the 15-string table in the chosen language (maipai_portal_core.h) before sending.
++ * marker @T@ for the string table (six languages; patch SF145: Wi-Fi name and password only) in the chosen language (maipai_portal_core.h) before sending.
+  */
+ #ifndef MAIPAI_PORTAL_PAGE_H
+ #define MAIPAI_PORTAL_PAGE_H
+@@ -26,32 +26,30 @@ input:focus,button:focus{outline:2px solid var(--ac)}
+ #b{width:100%;min-height:52px;margin-top:16px;font:600 17px system-ui,sans-serif;color:var(--bt);background:var(--ac);border:0;border-radius:8px}
+ #b:disabled{opacity:.5}
+ #m{min-height:1.4em;margin:12px 0 0;color:var(--er)}#m.g{color:var(--ok)}
++.r{display:flex;gap:8px}.r input{flex:1}.r button{min-width:72px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--ln);border-radius:8px}
+ </style></head><body><main><h1 data-t=0></h1>
+ <form id=f autocomplete=off>
+ <label for=c data-t=1></label><input id=c inputmode=numeric maxlength=8 required>
+ <h2 data-t=2></h2><div id=l><p data-t=3></p></div>
+-<label for=n data-t=6></label><input id=n maxlength=32 required autocapitalize=off autocorrect=off>
+-<label for=p data-t=7></label><input id=p type=password maxlength=64>
+-<label for=h data-t=8></label><input id=h maxlength=70 placeholder=192.0.2.10 autocapitalize=off autocorrect=off>
+-<label for=k data-t=15></label><input id=k type=password maxlength=120 autocapitalize=off autocorrect=off>
+-<label for=q data-t=16></label><input id=q maxlength=15 placeholder=100.64.0.7 inputmode=decimal autocapitalize=off>
+-<button id=b data-t=9></button><button id=d type=button hidden data-t=19></button><p id=m role=status></p></form></main>
++<label for=n data-t=5 hidden></label><input id=n maxlength=32 hidden autocapitalize=off autocorrect=off>
++<label for=p data-t=6></label><div class=r><input id=p type=password maxlength=64><button id=s type=button data-t=7></button></div>
++<button id=b data-t=8></button><p id=m role=status></p></form></main>
+ <script>
+ var T=@T@,$=function(i){return document.getElementById(i)},busy=0;
+ document.querySelectorAll("[data-t]").forEach(function(e){e.textContent=T[e.dataset.t]});
+ function say(i,g){var m=$("m");m.textContent=T[i];m.className=g?"g":""}
++function other(){["n"].forEach(function(i){$(i).hidden=0});document.querySelector("label[for=n]").hidden=0;$("n").focus()}
+ function scan(){if(busy)return;fetch("/scan").then(function(r){return r.json()}).then(function(a){
+ if(!a.length)return;var l=$("l");l.textContent="";
+ a.forEach(function(x){var b=document.createElement("button"),s=document.createElement("small");b.type="button";
+ b.textContent=x[0];s.textContent=(x[2]?"\u{1F512} ":"")+"▇".repeat(x[1]>-60?4:x[1]>-70?3:x[1]>-80?2:1);
+-b.appendChild(s);b.onclick=function(){$("n").value=x[0];$("p").focus()};l.appendChild(b)})}).catch(function(){})}
+-$("f").onsubmit=function(e){e.preventDefault();var b=$("b");b.disabled=busy=1;say(10,1);
+-fetch("/submit",{method:"POST",body:JSON.stringify({code:$("c").value,ssid:$("n").value,password:$("p").value,host:$("h").value,tkey:$("k").value,tpeer:$("q").value})})
+-.then(function(r){return r.json()}).then(function(r){say(r.ok?11:r.e,r.ok);busy=0;b.disabled=0;if(r.ok){$("n").value=$("p").value=$("k").value="";$("d").hidden=0}})
+-.catch(function(){say(5);busy=0;b.disabled=0})};
+-$("d").onclick=function(){$("d").disabled=$("b").disabled=1;fetch("/submit",{method:"POST",body:JSON.stringify({code:$("c").value,finish:true})})
+-.then(function(r){return r.json()}).then(function(r){if(r.ok){say(20,1)}else{say(r.e);$("d").disabled=$("b").disabled=0}})
+-.catch(function(){say(5);$("d").disabled=$("b").disabled=0})};
++b.appendChild(s);b.onclick=function(){$("n").value=x[0];$("p").focus()};l.appendChild(b)});
++var o=document.createElement("button");o.type="button";o.textContent=T[4];o.onclick=other;l.appendChild(o)}).catch(function(){})}
++$("s").onclick=function(){var p=$("p");p.type=p.type=="password"?"text":"password"};
++$("f").onsubmit=function(e){e.preventDefault();if(!$("n").value){other();return}var b=$("b");b.disabled=busy=1;say(9,1);
++fetch("/submit",{method:"POST",body:JSON.stringify({code:$("c").value,ssid:$("n").value,password:$("p").value})})
++.then(function(r){return r.json()}).then(function(r){say(r.ok?10:r.e,r.ok);busy=0;b.disabled=!!r.ok;if(r.ok){$("p").value=""}})
++.catch(function(){say(16);busy=0;b.disabled=0})};
+ scan();setInterval(scan,6000)
+ </script></body></html>)MPHTML";
+ 
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -54,15 +54,10 @@ extern "C" void maipai_improv_stop(void);
+ // language of the board is used.
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+ 
+-// Travel with the private network (patch TN03): the firmware checks and saves the travel key and the hub's private
+-// address. Absent (the firmware was built without the client): the two fields are refused when filled in.
+-extern "C" int maipai_portal_tailnet_check(const char* key, const char* peer) __attribute__((weak));
+-extern "C" int maipai_portal_tailnet_save(const char* key, const char* peer) __attribute__((weak));
+ 
+ namespace {
+ std::atomic<bool> s_active{false};
+ std::atomic<WifiConfigurationAp*> s_self{nullptr};
+-std::atomic<bool> s_adopted{false};  // patch SF144: an adopted robot already knows its host, name and pairing: the page asks only for Wi-Fi
+ std::atomic<int> s_last_reason{0};  // the last Wi-Fi disconnect reason code (patch SF141)
+ // The two things the Improv reader needs that touch the class's private members; set from inside StartWebServer.
+ int (*s_nets_fn)(mp_net_t*, int) = nullptr;
+@@ -251,7 +246,6 @@ void WifiConfigurationAp::Start()
+     StartWebServer();
+     s_active = true;
+     s_self = this;
+-    s_adopted = maipai_adopted() != 0;
+     maipai_setup_state_set(MSS_HOTSPOT_READY, 0, nullptr);
+     maipai_improv_start();  // patch SF140: a browser installer on the USB cable can set up Wi-Fi while the hotspot is open
+ 
+@@ -489,9 +483,6 @@ void WifiConfigurationAp::StartWebServer()
+             httpd_resp_send_chunk(req, mp_page, marker - mp_page);
+             httpd_resp_sendstr_chunk(req, table.get());
+             httpd_resp_sendstr_chunk(req, marker + strlen(MP_PAGE_MARKER));
+-            if (s_adopted.load()) {  // patch SF144: Wi-Fi name and password only (host, name and pairing are already known)
+-                httpd_resp_sendstr_chunk(req, "<style>label[for=h],#h,label[for=k],#k,label[for=q],#q{display:none}</style>");
+-            }
+             httpd_resp_sendstr_chunk(req, NULL);
+             return ESP_OK;
+         },
+@@ -533,7 +524,7 @@ void WifiConfigurationAp::StartWebServer()
+     };
+     ESP_ERROR_CHECK(httpd_register_uri_handler(server_, &scan));
+ 
+-    // Code, network, password and optional host address in one JSON object.
++    // Code, network and password in one JSON object.
+     httpd_uri_t submit = {
+         .uri = "/submit",
+         .method = HTTP_POST,
+@@ -579,71 +570,27 @@ void WifiConfigurationAp::StartWebServer()
+                 send_json_status(req, false, bad);
+                 return ESP_OK;
+             }
+-            // Patch RM07: the page's Finish button. The page stays open after a network is saved so several can be added in
+-            // one visit; this ends setup (the same code check as above has just passed).
+-            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(json, "finish"))) {
+-                cJSON_Delete(json);
+-                send_json_status(req, true, 0);
+-                request_exit_later(
+-                    self, [](WifiConfigurationAp* s) {
+-                        if (s->on_exit_requested_) s->on_exit_requested_();
+-                    }, 1500);
+-                return ESP_OK;
+-            }
+-            // 2. The fields.
++            // 2. The fields (patch SF145: Wi-Fi name and password only; an adopted robot already knows its host, name and pairing).
+             std::string ssid = text("ssid");
+             std::string password = text("password");
+-            char host_url[80];
+-            int host = mp_host_url(text("host"), host_url, sizeof(host_url));
+-            std::string travel_key = text("tkey");
+-            std::string travel_peer = text("tpeer");
+             cJSON_Delete(json);
+-            if (s_adopted.load()) {  // patch SF144: an adopted robot keeps its host and keys; the form cannot change them
+-                host = 0;
+-                travel_key.clear();
+-                travel_peer.clear();
+-            }
+-            if (host < 0) {
+-                send_json_status(req, false, MP_S_BADHOST);
+-                return ESP_OK;
+-            }
+-            const bool travel = !travel_key.empty() || !travel_peer.empty();
+-            if (travel && (maipai_portal_tailnet_check == nullptr ||
+-                           maipai_portal_tailnet_check(travel_key.c_str(), travel_peer.c_str()) != 0)) {
+-                send_json_status(req, false, MP_S_BADTKEY);  // the key is never logged
+-                return ESP_OK;
+-            }
+             if (!mp_ssid_ok(ssid.c_str()) || password.size() > 64) {
+                 send_json_status(req, false, MP_S_FAIL);
+                 return ESP_OK;
+             }
+-            // 3. Join first; save only what worked.
++            // 3. Join first; save only what worked, and say why when it did not.
+             if (!self->ConnectToWifi(ssid, password)) {
+-                send_json_status(req, false, MP_S_FAIL);
+-                return ESP_OK;
+-            }
+-            // The travel fields go to flash before the Wi-Fi write (patch TN07): if they cannot be saved, nothing
+-            // else is written, so the unit never holds half of what the person typed.
+-            if (travel && (maipai_portal_tailnet_save == nullptr ||
+-                           maipai_portal_tailnet_save(travel_key.c_str(), travel_peer.c_str()) != 0)) {
+-                std::fill(travel_key.begin(), travel_key.end(), '\0');
+-                send_json_status(req, false, MP_S_TSAVE);
++                const int why = mss_reason_from_wifi(s_last_reason.load());
++                send_json_status(req, false, why == MSS_R_WRONG_PASSWORD ? MP_S_WRONGPW : why == MSS_R_NETWORK_NOT_FOUND ? MP_S_NONET : MP_S_FAIL);
+                 return ESP_OK;
+             }
+             self->Save(ssid, password);
+-            if (host > 0) {
+-                nvs_handle_t h;
+-                if (nvs_open("websocket", NVS_READWRITE, &h) == ESP_OK) {
+-                    nvs_set_str(h, "url", host_url);
+-                    nvs_erase_key(h, "url_found");  // typed on the page: it wins over host-find, so it carries no found-mark
+-                    nvs_commit(h);
+-                    nvs_close(h);
+-                }
+-            }
+-            std::fill(travel_key.begin(), travel_key.end(), '\0');  // the key does not stay in memory
+             send_json_status(req, true, 0);
+-            // Patch RM07: the portal stays open so more networks can be added; Finish (above) or the end of the setup window
+-            // closes it. It used to close three seconds after the first network.
++            // Joined: the robot goes straight to normal a moment after the page has its answer.
++            request_exit_later(
++                self, [](WifiConfigurationAp* s) {
++                    if (s->on_exit_requested_) s->on_exit_requested_();
++                }, 1500);
+             return ESP_OK;
+         },
+         .user_ctx = this,
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -347,7 +347,8 @@ int maipai_face_tired()
+ // The unit's language for the Wi-Fi setup page (patch P04): "es" or "en", from the saved face settings.
+ extern "C" const char* maipai_portal_language(void)
+ {
+-    return maipai_face_config().lang == MF_LANG_ES ? "es" : "en";
++    const int l = maipai_face_config().lang;  // patch SF145: the setup page is in the unit's language (six)
++    return (l >= 0 && l < MF_LANG_COUNT) ? MF_LANG_CODES[l] : "en";
+ }
+ 
+ #if CONFIG_MAIPAI_FACE_CAPTIONS

@@ -1,0 +1,301 @@
+{
+  "schema": "robot-description/1",
+  "robot": "stackchan",
+  "note": "Every number in params is {v, src, note}. src is measured (a data sheet, the firmware or a bench recording) or assumed (a stand-in until a bench recording fits it: scripts/virtual-unit/physics/calibrate.py). Units: meters, kilograms, seconds, newton meters, degrees for angles in this file.",
+  "capabilities": [
+    "head_pan_tilt",
+    "imu"
+  ],
+  "frame": "x forward, y left, z up, origin on the yaw axis at table height (the model's Z forward, X left, Y up)",
+  "params": {
+    "table_friction": {
+      "v": 0.8,
+      "src": "assumed",
+      "note": "rubber contact on a desk"
+    },
+    "base_w": {
+      "v": 0.048,
+      "src": "measured",
+      "note": "model params (official structure files): base width"
+    },
+    "base_d": {
+      "v": 0.056,
+      "src": "measured",
+      "note": "model params: base depth"
+    },
+    "base_h": {
+      "v": 0.01125,
+      "src": "measured",
+      "note": "model params: table to the top of the turntable ring"
+    },
+    "base_center_x": {
+      "v": 0.004002,
+      "src": "measured",
+      "note": "model params: the turntable sits 4 mm behind the base footprint center"
+    },
+    "yaw_axis_z": {
+      "v": 0.0119,
+      "src": "measured",
+      "note": "model params: yaw joint origin height above the table"
+    },
+    "neck_w": {
+      "v": 0.03,
+      "src": "assumed",
+      "note": "servo holder width, from the model's neck mesh size"
+    },
+    "neck_d": {
+      "v": 0.03,
+      "src": "assumed",
+      "note": "servo holder depth"
+    },
+    "pitch_axis_z": {
+      "v": 0.0435,
+      "src": "measured",
+      "note": "model params: servo stub height, equal to the head vertical center"
+    },
+    "head_w": {
+      "v": 0.054,
+      "src": "measured",
+      "note": "model params: shell width"
+    },
+    "head_h": {
+      "v": 0.054,
+      "src": "measured",
+      "note": "model params: shell height"
+    },
+    "head_d": {
+      "v": 0.0615,
+      "src": "measured",
+      "note": "model params: published depth with the controller (shell 46.7 mm plus 14.8 mm)"
+    },
+    "head_center_x": {
+      "v": 0.0025,
+      "src": "measured",
+      "note": "model params: the head front is 33.25 mm ahead of the pitch axis, the head is 61.5 mm deep"
+    },
+    "total_h": {
+      "v": 0.07041,
+      "src": "measured",
+      "note": "model params: 70.5 mm published, 70.41 in the files"
+    },
+    "mass_total": {
+      "v": 0.1872,
+      "src": "measured",
+      "note": "maker data sheet, whole robot (187.2 g); the model keeps the same figure"
+    },
+    "mass_head": {
+      "v": 0.105,
+      "src": "assumed",
+      "note": "model params split of the measured total"
+    },
+    "mass_neck": {
+      "v": 0.047,
+      "src": "assumed",
+      "note": "model params split of the measured total"
+    },
+    "mass_base": {
+      "v": 0.0352,
+      "src": "assumed",
+      "note": "model params split of the measured total"
+    },
+    "yaw_range_deg": {
+      "v": [
+        -128,
+        128
+      ],
+      "src": "measured",
+      "note": "firmware servo init (hal_servo.cpp angleLimit), as the model params record"
+    },
+    "pitch_range_deg": {
+      "v": [
+        3,
+        87
+      ],
+      "src": "measured",
+      "note": "firmware servo init (hal_servo.cpp angleLimit), as the model params record"
+    },
+    "pitch_safe_deg": {
+      "v": [
+        5,
+        85
+      ],
+      "src": "measured",
+      "note": "maker guidance"
+    },
+    "yaw_kp": {
+      "v": 0.384398,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "yaw_kv": {
+      "v": 0.00069,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "pitch_kp": {
+      "v": 0.35057,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "pitch_kv": {
+      "v": 3e-06,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "torque_limit": {
+      "v": 0.12,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "joint_damping": {
+      "v": 7.4e-05,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "joint_friction": {
+      "v": 0.003,
+      "src": "assumed",
+      "note": "dry friction in the gears, N m"
+    },
+    "joint_armature": {
+      "v": 1e-05,
+      "src": "assumed",
+      "note": "reflected rotor inertia, kg m^2"
+    },
+    "command_delay_ms": {
+      "v": 101.710395,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "timestep": {
+      "v": 0.002,
+      "src": "assumed",
+      "note": "integration step, s"
+    },
+    "tool_speed_deg_s": {
+      "v": [
+        100,
+        1000
+      ],
+      "src": "measured",
+      "note": "firmware tool speed range"
+    },
+    "moves_per_minute_cap": {
+      "v": 40,
+      "src": "measured",
+      "note": "firmware patch 038"
+    },
+    "yaw_speed_cap_deg_s": {
+      "v": 16916.983925,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "yaw_accel_cap_deg_s2": {
+      "v": 2313272.027778,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "pitch_speed_cap_deg_s": {
+      "v": 536.320952,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "pitch_accel_cap_deg_s2": {
+      "v": 22922.828775,
+      "src": "measured",
+      "note": "Fitted, measured on the unit: fitted from head-w7-before-servo-fix.csv, measured on the unit on 2026-11-18 (rms pitch 2.758 deg, yaw 4.813 deg), fit before_servo_fix"
+    },
+    "servo_steps_per_s": {
+      "v": 28,
+      "src": "measured",
+      "note": "how often the unit's servo animation moves the setpoint, steps a second (self.bench.servo_rate). Designed 50. Bench window 7 (2026-11-18, before the fix): 26 to 31 in every condition, median 28. Window 8 (after SF28): 24 to 43, mostly 28 to 37, noisy within a cell. Taken from the bench numbers, not fitted; use --steps-per-s on calibrate.py for a new reading."
+    }
+  },
+  "joints": [
+    {
+      "name": "yaw",
+      "role": "head.yaw",
+      "axis": [
+        0,
+        0,
+        -1
+      ],
+      "range": "yaw_range_deg",
+      "kp": "yaw_kp",
+      "kv": "yaw_kv",
+      "positive": "the head turns clockwise seen from above (the tool's yaw sign)"
+    },
+    {
+      "name": "pitch",
+      "role": "head.pitch",
+      "axis": [
+        0,
+        -1,
+        0
+      ],
+      "range": "pitch_range_deg",
+      "kp": "pitch_kp",
+      "kv": "pitch_kv",
+      "positive": "the head looks up"
+    }
+  ],
+  "sensors": [
+    {
+      "name": "imu",
+      "capability": "imu",
+      "site_on": "head",
+      "outputs": [
+        "imu.accel",
+        "imu.gyro",
+        "imu.tilt_deg"
+      ],
+      "note": "accelerometer and gyro at the head center in the head frame; tilt is the angle of the body's up axis from gravity"
+    }
+  ],
+  "derived": [
+    {
+      "output": "carried",
+      "rule": "the accelerometer norm leaves 9.81 by more than 2.5 for 150 ms (on), calm again for 1 s (off): the same debounce as the movement limiter (patch ML01)"
+    },
+    {
+      "output": "orientation",
+      "rule": "tilt_deg bands: upright under 15, tilted 15 to 45, side or inverted over 45, with the limiter's hysteresis"
+    }
+  ],
+  "model": "scripts/virtual-unit/model/stackchan.params.json",
+  "fits": {
+    "before_servo_fix": {
+      "measured_on": "2026-11-18",
+      "recording": "head-w7-before-servo-fix.csv",
+      "rms_deg": 3.923,
+      "quality": {
+        "pitch": {
+          "rms_deg": 2.758,
+          "step_deg": 70.0,
+          "rms_pct_of_step": 3.9
+        },
+        "yaw": {
+          "rms_deg": 4.813,
+          "step_deg": 120.0,
+          "rms_pct_of_step": 4.0
+        }
+      },
+      "params": {
+        "yaw_kp": 0.384398,
+        "yaw_kv": 0.00069,
+        "yaw_speed_cap_deg_s": 16916.983925,
+        "yaw_accel_cap_deg_s2": 2313272.027778,
+        "pitch_kp": 0.35057,
+        "pitch_kv": 3e-06,
+        "pitch_speed_cap_deg_s": 536.320952,
+        "pitch_accel_cap_deg_s2": 22922.828775,
+        "joint_damping": 7.4e-05,
+        "torque_limit": 0.12,
+        "command_delay_ms": 101.710395
+      },
+      "note": "bench window 7 (self.bench.servo_rate): the unit's servo animation ran at 26 to 31 steps a second instead of the designed 50, in every condition (idle, face animating, speaking), so this fit describes the slow behavior. Firmware will fix the animation to real time; record again then and fit as after_servo_fix. Reach was 93 to 96 percent of each step.",
+      "recording_path": "scripts/virtual-unit/recordings/head-w7-before-servo-fix.csv"
+    },
+    "after_servo_fix": null
+  }
+}

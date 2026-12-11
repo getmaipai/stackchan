@@ -1,0 +1,19 @@
+# Intent: A wirelessly installed image can confirm itself again. The trial's "main loop is alive" proof was set by Hal::updateHeapStatusLog, whose only caller (the mooncake app loop) was removed by patch 097, so s_loop_us was never refreshed after boot, `alive` was false, and every over-the-air image rolled back at 120 s. The trial timer now schedules a job on the main loop that refreshes it.
+# Placement: unit (first-boot trial, FM01/160).
+# Upstream: firmware/main/hal/maipai_update.cc of patches 160 and FM01 in this tree (MIT).
+# Check after a flash: an over-the-air update ends with firmware_update_validated (host reached after 20 s) and fw_build equal to the build number; a stuck main loop still rolls back at 120 s.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_update.cc b/firmware/main/hal/maipai_update.cc
+--- a/firmware/main/hal/maipai_update.cc
++++ b/firmware/main/hal/maipai_update.cc
+@@ -211,6 +211,9 @@
+ void trial_tick(void*)
+ {
+     const int64_t now = esp_timer_get_time();
++    // Patch SF219: the main loop proves it is alive by running this job. The old proof (Hal::updateHeapStatusLog called from the main loop) lost its only
++    // caller when patch 097 removed the mooncake app loop, so no wirelessly installed image could ever confirm itself and every one rolled back at 120 s.
++    Application::GetInstance().Schedule([]() { s_loop_us = esp_timer_get_time(); });
+     const int64_t done = s_board_done_us.load();
+     const bool camera = done != 0 && now - done >= static_cast<int64_t>(MUC_CAMERA_SETTLE_MS) * 1000;
+     const bool alive = now - s_loop_us.load() < 5000000;

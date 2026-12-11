@@ -1,0 +1,1188 @@
+# Intent: PORT: the live Big eyes geometry and drawer as new files only (nothing is wired in yet). maipai_bigeye_core.h is the pure core ported from the old procedural face (ml_style big_eyes row, ml_spec per state, the eye stadium with the pupil disc cut in the screen colour and its ring mask, two highlights, the slanted lid quads, the cheek strips, the closed arc, the heart, the brows clamped under screen y 32, the 17 point mouth with the open morph where the curve flattens first, the yawn, the sealed bar, the thinking dots, the pause bars, the snore puff and drool, the tint and the host word to state map); maipai_bigeye_draw.h/.cc draws a shape list into an lv_layer_t with LVGL 9 primitives from an LV_EVENT_DRAW_MAIN_END callback on a given object and invalidates the union of the old and new bounds only when a list changed. No LVGL object and no pixel buffer is created; the lists live in PSRAM.
+# Placement: unit (firmware/main/hal; hal/*.cc is globbed by main/CMakeLists.txt, so the drawer is compiled but nothing calls it until the kit face wiring patch). Host test: host/tests/firmware/bigeye_core_test.c (run by host/tests/test_bigeye_core.py).
+# Upstream: none (MaiPai own code; the shape drawing is a port of the old default skin's draw_shapes).
+# Check after a flash: none on its own (no caller yet). With the wiring patch: the Big eyes face shows a black pupil r 29 cut into a 79 by 85 white eye, the mouth opens to a pill about 38 by 28 while speaking, and the idle face invalidates nothing (static screen 0 px).
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_bigeye_core.h b/firmware/main/hal/maipai_bigeye_core.h
+new file mode 100644
+index 0000000..cab957b
+--- /dev/null
++++ b/firmware/main/hal/maipai_bigeye_core.h
+@@ -0,0 +1,849 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The live Big eyes geometry (patch SF244): the pure logic that turns pose numbers into shape lists. Plain C99 (also valid C++) with floats, no heap, no clock,
++ * no LVGL: the drawer is maipai_bigeye_draw.h/.cc. The host test is host/tests/firmware/bigeye_core_test.c.
++ *
++ * This is the Big eyes subset of the old procedural face, with its numbers: the style row (an eye is a 79 by 85 stadium, eyes at x +/-70, y -14, mouth y 56
++ * from the middle of the face zone, which is screen (160, 106)), the per state pose table, the eye (stadium, a pupil disc cut in the screen colour with a ring
++ * mask, two highlights, the slanted lid quad, the cheek arch, the closed arc, the heart), the brows (clamped under screen y 32), the 17 point mouth stroke with
++ * the open morph (the curve flattens first), the yawn, the sealed bar, the thinking dots, the pause bars, the snore puff and drool and the tint.
++ *
++ * What is not here (the motion core owns it): the spring on the pose numbers, the gaze and drift, the lid and blink timing, the mouth easing and the tint ease.
++ * This file takes their numbers as inputs: a pose (mbe_pose, the eased numbers sw sh dy lid slant cheek rscale rlift gx gy brow blift btilt br heart mon), the lid
++ * as an open percent, the blink factor b (the eye height is eh (1 - 0.97 b)), the gaze in pixels, and the mouth numbers (w, bend, t, wob, split, tilt).
++ *
++ * Coordinates. Every list is in whole pixels (mbe_round_shapes) around its own origin: an eye list around the eye's resting centre (screen (90, 92) and
++ * (230, 92)), a brow list around the same point, a mouth list and the dots around the mouth centre (screen (160, 162)). The eye's own offset (ox, oy) from the
++ * gaze, the pose and the zone clamp comes back beside the list. The pause bars and the snore shapes are around the face zone's middle, screen (160, 106).
++ * Colours are slots (MBE_COL_*): the caller applies its palette (mbe_palette_make) and tint.
++ */
++#ifndef MAIPAI_BIGEYE_CORE_H
++#define MAIPAI_BIGEYE_CORE_H
++
++#include <math.h>
++#include <stdint.h>
++#include <string.h>
++
++/* ---------------------------------------------------------------- the face zone */
++#define MBE_ZONE_Y0 28
++#define MBE_ZONE_Y1 184
++#define MBE_ZONE_CX 160
++#define MBE_ZONE_CY 106       /* the middle of the face zone, in screen pixels (not 120) */
++#define MBE_ZONE_EYE_TOP 32   /* no eye, brow or decoration starts above this screen y */
++#define MBE_ZONE_MOUTH_END 180 /* no mouth shape ends below this screen y */
++
++/* ---------------------------------------------------------------- the Big eyes style row */
++typedef struct {
++    int16_t eye_d;   /* only for the shut-lid percent; not the drawn size */
++    int16_t eye_x;   /* each eye's distance from the middle */
++    int16_t eye_y;   /* eye centre above (negative) the middle of the face zone */
++    int16_t mouth_y; /* mouth centre below the middle of the face zone */
++    int16_t mouth_w; /* resting mouth width */
++    int16_t mouth_t; /* resting mouth line thickness */
++    int16_t ew, eh;  /* the eye box: a stadium, radius r_pct percent of half its short side */
++    uint8_t r_pct;
++    uint8_t drift;   /* gaze drift in pixels (times the pose's dr) */
++    uint8_t blw;     /* brow thickness */
++} mbe_style_t;
++
++/* name big_eyes: {85, 70, -14, 56, 38, 7, 79, 85, 100, 5, 7} */
++static const mbe_style_t MBE_STYLE = {85, 70, -14, 56, 38, 7, 79, 85, 100, 5, 7};
++
++static inline int mbe_eye_cx(int side) { return MBE_ZONE_CX + side * MBE_STYLE.eye_x; }
++static inline int mbe_eye_cy(void) { return MBE_ZONE_CY + MBE_STYLE.eye_y; }
++static inline int mbe_mouth_cx(void) { return MBE_ZONE_CX; }
++static inline int mbe_mouth_cy(void) { return MBE_ZONE_CY + MBE_STYLE.mouth_y; }
++
++/* ---------------------------------------------------------------- emotions (the old firmware's, the same order) */
++typedef enum {
++    MBE_NEUTRAL = 0,
++    MBE_HAPPY,
++    MBE_ANGRY,
++    MBE_SAD,
++    MBE_DOUBT,
++    MBE_SLEEPY,
++    MBE_SURPRISED,
++    MBE_TIRED,
++    MBE_CLOSING,
++    MBE_SLEEPING,
++    MBE_LOVE,
++    MBE_CONTENT,
++    MBE_JOY,
++    MBE_EXCITED,
++    MBE_SHOCKED,
++    MBE_CURIOUS,
++    MBE_WORRIED,
++    MBE_COUNT
++} mbe_emotion_t;
++#define MBE_KEEP 255 /* a state that leaves the emotion as it is (speaking, listening, muted, camera off) */
++
++#define MBE_TINT_NONE 0
++#define MBE_TINT_RED 1
++#define MBE_TINT_BLUE 2
++#define MBE_TINT_PINK 3
++#define MBE_TINT_DIM 4
++
++typedef struct {
++    float w;     /* chord width, pixels */
++    float bend;  /* how far the middle sits below the ends (a smile is positive) */
++    float t;     /* line thickness; a thick short stroke is an open mouth */
++    float wob;   /* wobble amplitude */
++    float split; /* 0 one curve, 1 two curves side by side */
++    float tilt;  /* degrees, the whole mouth */
++} mbe_mouth_t;
++
++/* The resting mouth rows (width and thickness before the style's kw and kt) and the tint of each emotion. */
++static const mbe_mouth_t MBE_MOUTH_ROWS[MBE_COUNT] = {
++    /* neutral   */ {24, 8, 8, 0, 0, 0},
++    /* happy     */ {30, 11, 8, 0, 1, 0},
++    /* angry     */ {24, -7, 8, 0, 0, 0},
++    /* sad       */ {22, -7, 7, 0, 0, 0},
++    /* doubt     */ {24, 0, 7, 1.6f, 0, 9},
++    /* sleepy    */ {6, 0, 12, 0, 0, 0},
++    /* surprised */ {3, 0, 22, 0, 0, 0},
++    /* tired     */ {14, 0, 10, 0, 0, 0},
++    /* closing   */ {14, 0, 6, 0, 0, 0},
++    /* sleeping  */ {14, 0, 6, 0, 0, 0},
++    /* love      */ {30, 13, 8, 0, 1, 0},
++    /* content   */ {24, 8, 8, 0, 0, 0},
++    /* joy       */ {34, 14, 8, 0, 1, 0},
++    /* excited   */ {30, 12, 10, 0, 1, 0},
++    /* shocked   */ {3, 0, 26, 0, 0, 0},
++    /* curious   */ {20, 2, 7, 1.2f, 0, 6},
++    /* worried   */ {22, -5, 7, 1.4f, 0, -4},
++};
++static const uint8_t MBE_TINTS[MBE_COUNT] = {
++    MBE_TINT_NONE, MBE_TINT_NONE, MBE_TINT_RED, MBE_TINT_BLUE, MBE_TINT_NONE, MBE_TINT_DIM, MBE_TINT_NONE, MBE_TINT_DIM, MBE_TINT_DIM,
++    MBE_TINT_DIM, MBE_TINT_PINK, MBE_TINT_NONE, MBE_TINT_NONE, MBE_TINT_NONE, MBE_TINT_NONE, MBE_TINT_NONE, MBE_TINT_NONE,
++};
++
++static inline int mbe_emotion_ok(int emotion) { return emotion >= 0 && emotion < MBE_COUNT; }
++static inline int mbe_tint_of(int emotion) { return mbe_emotion_ok(emotion) ? MBE_TINTS[emotion] : MBE_TINT_NONE; }
++
++/* ---------------------------------------------------------------- the pose of a state */
++/* What an emotion asks of the face. sw sh scale the 79 by 85 eye; dy lifts it (negative is up); lid is the fraction of the eye the lid covers; slant tilts the lid
++ * edge; cheek is the happy arch; rscale and rlift size and lift the right eye; brow, blift, btilt and br are the brows; heart is the heart eye; gx gy are the pose's
++ * own gaze in pixels (added to the gaze); dr scales the gaze drift; mon is the mouth's opacity target (0: the dots take its place); dim is a brightness hint. */
++typedef struct {
++    float sw, sh, dy, lid, slant, cheek, rscale, rlift, brow, blift, btilt, br, heart, dim, gx, gy, dr, mon;
++} mbe_spec_t;
++
++static inline mbe_spec_t mbe_spec(int emotion, int thinking)
++{
++    mbe_spec_t s = {1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1};
++    switch (emotion) {
++        case MBE_HAPPY: s.cheek = 1; s.dy = -2; break;
++        case MBE_ANGRY: s.slant = .85f; s.lid = .3f; s.brow = 1; s.btilt = 1; s.blift = -2; break;
++        case MBE_SAD: s.slant = -.55f; s.lid = .16f; s.sh = .95f; s.gy = 5; s.brow = 1; s.btilt = -1; s.blift = -4; break;
++        case MBE_DOUBT:
++            s.rscale = .62f; s.rlift = -12; s.lid = .2f; s.slant = .15f;
++            s.gx = 6; s.gy = -3; s.brow = 1; s.br = 12;
++            break;
++        case MBE_SLEEPY: s.lid = .55f; s.slant = -.15f; s.gy = 3; s.dr = .5f; break;
++        case MBE_SURPRISED: s.sw = 1.1f; s.sh = 1.28f; s.brow = 1; s.blift = 12; break;
++        case MBE_TIRED: s.lid = .45f; s.slant = -.2f; s.sh = .95f; s.gy = 6; s.dr = .4f; s.dim = .85f; break;
++        case MBE_CLOSING:
++        case MBE_SLEEPING: s.dim = .6f; s.dr = 0; break;
++        case MBE_LOVE: s.heart = 1; s.dr = 0; break;
++        case MBE_JOY: s.cheek = 1; s.dy = -4; s.sw = 1.04f; break;
++        case MBE_EXCITED: s.sw = 1.08f; s.sh = 1.15f; s.brow = 1; s.blift = 8; s.dr = 1.5f; break;
++        case MBE_SHOCKED: s.sw = 1.16f; s.sh = 1.4f; s.brow = 1; s.blift = 14; s.dr = .3f; break;
++        case MBE_CURIOUS: s.rscale = .88f; s.rlift = -8; s.gx = 8; s.gy = -5; s.brow = 1; s.blift = 4; s.br = 8; break;
++        case MBE_WORRIED: s.slant = -.45f; s.lid = .12f; s.brow = 1; s.btilt = -1; s.blift = 3; s.sh = .96f; s.dr = .6f; s.gy = 3; break;
++        default: break;
++    }
++    if (thinking) { /* a look up and away, the lid low, the right eye smaller, no mouth (the dots take its place) */
++        s.gx = 12; s.gy = -10; s.lid = .18f; s.slant = .2f; s.rscale = .88f; s.mon = 0;
++    }
++    return s;
++}
++
++/* The pose numbers the motion core eases with its spring (k 900, zeta 0.62): indices into a float array. The unit ones are clamped to 0..1 by the spring. */
++enum {
++    MBE_P_SW, MBE_P_SH, MBE_P_DY, MBE_P_LID, MBE_P_SLANT, MBE_P_CHEEK, MBE_P_RSCALE, MBE_P_RLIFT, MBE_P_GX, MBE_P_GY,
++    MBE_P_BROW, MBE_P_BLIFT, MBE_P_BTILT, MBE_P_BR, MBE_P_HEART, MBE_P_MON, MBE_P_N
++};
++
++static inline int mbe_pose_is_unit(int i) { return i == MBE_P_LID || i == MBE_P_CHEEK || i == MBE_P_BROW || i == MBE_P_HEART || i == MBE_P_MON; }
++
++static inline void mbe_pose_target(int emotion, int thinking, float t[MBE_P_N])
++{
++    const mbe_spec_t s = mbe_spec(emotion, thinking);
++    t[MBE_P_SW] = s.sw; t[MBE_P_SH] = s.sh; t[MBE_P_DY] = s.dy; t[MBE_P_LID] = s.lid; t[MBE_P_SLANT] = s.slant; t[MBE_P_CHEEK] = s.cheek;
++    t[MBE_P_RSCALE] = s.rscale; t[MBE_P_RLIFT] = s.rlift; t[MBE_P_GX] = s.gx; t[MBE_P_GY] = s.gy;
++    t[MBE_P_BROW] = s.brow; t[MBE_P_BLIFT] = s.blift; t[MBE_P_BTILT] = s.btilt; t[MBE_P_BR] = s.br; t[MBE_P_HEART] = s.heart; t[MBE_P_MON] = s.mon;
++}
++
++/* The gaze drift scale of a pose (a resting eye drifts, a loving or sleeping one does not): the drift amplitude is MBE_STYLE.drift times this. */
++static inline float mbe_drift_scale(int emotion) { return mbe_spec(emotion, 0).dr; }
++
++/* The open percent the emotion asks of the lid: (1 - lid) x 100 (angry 70, sad 84, sleepy 45, tired 55). The lid motion eases toward it. */
++static inline float mbe_emotion_open_pct(int emotion, int thinking)
++{
++    const float o = (1.0f - mbe_spec(emotion, thinking).lid) * 100.0f;
++    return o < 0.0f ? 0.0f : (o > 100.0f ? 100.0f : o);
++}
++
++static inline float mbe_clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
++
++/* ---------------------------------------------------------------- shapes */
++#define MBE_SH_RRECT 0  /* v: cx, cy, w, h, radius */
++#define MBE_SH_CIRCLE 1 /* v: cx, cy, r */
++#define MBE_SH_RING 2   /* v: cx, cy, w, h, inner radius, band: the screen colour all round the box, hides what leaves it */
++#define MBE_SH_QUAD 3   /* v: x0, y0, x1, y1, x2, y2, x3, y3 */
++#define MBE_SH_LINE 4   /* v: x1, y1, x2, y2, width (round ends) */
++#define MBE_SH_HEART 5  /* v: cx, cy, size */
++#define MBE_COL_FG 0    /* the eye colour after the tint */
++#define MBE_COL_BG 1    /* the screen colour (the pupil, the lid and the cheek are cut in it) */
++#define MBE_COL_HL 2    /* a highlight: the eye colour after the tint */
++#define MBE_MAX_SHAPES 48
++
++typedef struct {
++    uint8_t kind, col, opa;
++    float v[8];
++} mbe_shape_t;
++
++static inline mbe_shape_t* mbe_sh(mbe_shape_t* out, int* n, int max, int kind, int col, float opa01)
++{
++    if (*n >= max) return NULL;
++    mbe_shape_t* s = &out[(*n)++];
++    memset(s, 0, sizeof(*s));
++    s->kind = (uint8_t)kind;
++    s->col = (uint8_t)col;
++    s->opa = (uint8_t)lroundf(mbe_clamp01(opa01) * 255.0f);
++    return s;
++}
++
++/* Whole pixels: what the unit can draw, and a stable key for "did it change". */
++static inline void mbe_round_shapes(mbe_shape_t* sh, int n)
++{
++    for (int i = 0; i < n; i++)
++        for (int k = 0; k < 8; k++) sh[i].v[k] = roundf(sh[i].v[k]);
++}
++
++/* ---------------------------------------------------------------- the eye */
++typedef struct {
++    int side;     /* -1 the left eye, +1 the right */
++    float ew, eh; /* the size after the pose's scale (and the right eye's scale) */
++    float lid;    /* 0..1: the fraction of the eye height the lid covers (1 - open pct / 100) */
++    float slant, cheek, blink, heart, beat;
++    float closed; /* 0..1: the eye is a closed arc */
++    float gx, gy; /* the gaze in pixels: what moves the eye; the pupil moves 1.3 times as far */
++} mbe_eye_in_t;
++
++/* An eye around its own centre (the caller puts the centre where the eye looks): the stadium, the pupil (a disc in the screen colour, r 0.37 of the short side,
++ * 1.3 x the gaze, at most 16 px past the rim and masked by a ring), two highlights, the lid quad, the cheek strips, the closed arc and the heart. */
++static inline int mbe_eye_shapes(const mbe_eye_in_t* in, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    const mbe_style_t* st = &MBE_STYLE;
++    const float ew = in->ew, eh = in->eh;
++    const float bl = in->blink;
++    const float lidv = in->lid;
++    const float heartv = in->heart;
++    if (heartv > 0.02f) {
++        const float sz = (ew < eh ? ew : eh) * 1.05f * in->beat;
++        mbe_shape_t* h = mbe_sh(out, &n, max, MBE_SH_HEART, MBE_COL_FG, mbe_clamp01(heartv));
++        if (h) { h->v[0] = 0; h->v[1] = 2; h->v[2] = sz; }
++    }
++    const float eyeA = 1.0f - (in->heart > in->closed ? in->heart : in->closed);
++    if (eyeA > 0.02f) {
++        const float ww = ew * (1.0f + 0.06f * bl);
++        const float hh = (eh * (1.0f - bl * 0.97f)) < 2.0f ? 2.0f : eh * (1.0f - bl * 0.97f);
++        const float sm = ww < hh ? ww : hh;
++        const float rad = sm * 0.5f * (float)st->r_pct / 100.0f;
++        mbe_shape_t* e = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA);
++        if (e) { e->v[0] = 0; e->v[1] = 0; e->v[2] = ww; e->v[3] = hh; e->v[4] = rad; }
++        {
++            const float pr = sm * 0.37f * (1.0f - bl * 0.2f);
++            float px = in->gx * 1.3f, py = in->gy * 1.2f + hh * 0.02f;
++            const float lim = sm * 0.5f - pr + 16.0f, dist = sqrtf(px * px + py * py); /* a pupil leaves the eye by 16 px at most */
++            if (dist > lim) { px *= lim / dist; py *= lim / dist; }
++            mbe_shape_t* p = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_BG, eyeA);
++            if (p) { p->v[0] = px; p->v[1] = py; p->v[2] = pr; }
++            p = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_HL, eyeA);
++            if (p) { p->v[0] = px - pr * 0.34f; p->v[1] = py - pr * 0.38f; p->v[2] = pr * 0.26f; }
++            p = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_HL, eyeA);
++            if (p) { p->v[0] = px + pr * 0.38f; p->v[1] = py + pr * 0.34f; p->v[2] = pr * 0.12f; }
++            if (sqrtf(px * px + py * py) + pr > sm * 0.5f - 0.5f) { /* the pupil leaves the eye: mask it */
++                mbe_shape_t* r = mbe_sh(out, &n, max, MBE_SH_RING, MBE_COL_BG, 1.0f);
++                if (r) { r->v[0] = 0; r->v[1] = 0; r->v[2] = ww; r->v[3] = hh; r->v[4] = rad; r->v[5] = 18; }
++            }
++        }
++        const float top = -hh * 0.5f;
++        if (lidv > 0.005f || fabsf(in->slant) > 0.005f) {
++            const float x0 = -ww * 0.5f - 3.0f, x1 = ww * 0.5f + 3.0f;
++            const float k = in->slant * hh * 0.45f * (float)(-in->side) / (ww * 0.5f);
++            const float y0 = top + lidv * hh + k * x0, y1 = top + lidv * hh + k * x1, T = top - 6.0f;
++            /* the part of the strip above the edge that is not above the eye's top: the strip where the edge is below T, a triangle where the edge crosses T */
++            if (y0 > T || y1 > T) {
++                float a0 = x0, b0 = T, a1 = x1, b1 = T, a2 = x1, b2 = y1, a3 = x0, b3 = y0;
++                if (y0 <= T) { /* the edge crosses T going down to the right */
++                    const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0);
++                    a0 = xc; a3 = xc; b3 = T;
++                } else if (y1 <= T) {
++                    const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0);
++                    a1 = xc; a2 = xc; b2 = T;
++                }
++                mbe_shape_t* q = mbe_sh(out, &n, max, MBE_SH_QUAD, MBE_COL_BG, 1.0f);
++                if (q) { q->v[0] = a0; q->v[1] = b0; q->v[2] = a1; q->v[3] = b1; q->v[4] = a2; q->v[5] = b2; q->v[6] = a3; q->v[7] = b3; }
++            }
++        }
++        if (in->cheek > 0.01f) { /* the cheek ellipse, as strips, only inside the eye's own box */
++            const float cyy = hh * (1.05f - 0.45f * in->cheek), rx = ww * 0.85f, ry = hh * 0.55f;
++            const float xa = -ww * 0.5f - 3.0f, xb = ww * 0.5f + 3.0f, bot = hh * 0.5f + 3.0f;
++            const int N = 10;
++            float px0 = xa, py0 = 0;
++            for (int i = 0; i <= N; i++) {
++                const float x = xa + (xb - xa) * (float)i / (float)N;
++                const float u = x / rx;
++                const float yt = cyy - ry * sqrtf(1.0f - (u * u > 1.0f ? 1.0f : u * u));
++                if (i > 0) {
++                    mbe_shape_t* q = mbe_sh(out, &n, max, MBE_SH_QUAD, MBE_COL_BG, 1.0f);
++                    if (q) {
++                        q->v[0] = px0; q->v[1] = py0; q->v[2] = x + 0.5f; q->v[3] = yt; q->v[4] = x + 0.5f; q->v[5] = bot; q->v[6] = px0; q->v[7] = bot;
++                    }
++                }
++                px0 = x; py0 = yt;
++            }
++        }
++    }
++    if (in->closed > 0.02f) { /* the closed eye: a quadratic arc, 0.8 of the eye wide, 6 round segments */
++        const float w = in->ew * 0.8f;
++        float lw = in->ew * 0.12f;
++        lw = lw < 5.0f ? 5.0f : (lw > 9.0f ? 9.0f : lw);
++        float lx = -w * 0.5f, ly = -2.0f;
++        for (int i = 1; i <= 6; i++) {
++            const float t = (float)i / 6.0f, u = 1.0f - t;
++            const float x = u * u * (-w * 0.5f) + 2 * u * t * 0.0f + t * t * (w * 0.5f);
++            const float y = u * u * -2.0f + 2 * u * t * 16.0f + t * t * -2.0f;
++            mbe_shape_t* l = mbe_sh(out, &n, max, MBE_SH_LINE, MBE_COL_FG, mbe_clamp01(in->closed));
++            if (l) { l->v[0] = lx; l->v[1] = ly; l->v[2] = x; l->v[3] = y; l->v[4] = lw; }
++            lx = x; ly = y;
++        }
++    }
++    return n;
++}
++
++/* A brow, around the eye's resting centre. es is the right eye's scale. */
++static inline int mbe_brow_shapes(int side, float ew, float eh, float es, float gx, float rlift, float br, float on, float blift, float btilt, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    if (on <= 0.02f) return 0;
++    const float blw = (float)MBE_STYLE.blw;
++    const float cx = gx * 0.6f;
++    const float y = (side > 0 ? rlift : 0.0f) - (eh * es) * 0.5f - blw * 2.4f - blift - (side > 0 ? br : 0.0f);
++    const float len = ew * es * 0.78f, ang = btilt * 0.38f * (float)(-side);
++    const float ca = cosf(ang), sa = sinf(ang);
++    mbe_shape_t* l = mbe_sh(out, &n, max, MBE_SH_LINE, MBE_COL_FG, mbe_clamp01(on));
++    if (l) {
++        const float y0 = y - len * 0.5f * sa, y1 = y + len * 0.5f * sa;
++        /* the brow never reaches above the zone's eye line (screen y 32): it is pushed down by what it lacks */
++        const float top_limit = (float)MBE_ZONE_EYE_TOP + blw * 0.5f + 2.0f - (float)mbe_eye_cy();
++        const float low = y0 < y1 ? y0 : y1;
++        const float push = low < top_limit ? top_limit - low : 0.0f;
++        l->v[0] = cx - len * 0.5f * ca; l->v[1] = y0 + push; l->v[2] = cx + len * 0.5f * ca; l->v[3] = y1 + push; l->v[4] = blw;
++    }
++    return n;
++}
++
++/* ---------------------------------------------------------------- bounds (also the dirty rectangles) */
++typedef struct {
++    int x1, y1, x2, y2;
++} mbe_rect_t;
++
++/* The box of the shapes that light pixels (a shape in the screen colour lights nothing), around the list's origin. */
++static inline int mbe_lit_bbox(const mbe_shape_t* sh, int n, float b[4])
++{
++    int any = 0;
++    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
++#define MBE_BB(px, py)                                                                                                   \
++    do {                                                                                                                 \
++        if (!any) { x0 = x1 = (px); y0 = y1 = (py); any = 1; }                                                           \
++        else { if ((px) < x0) x0 = (px); if ((px) > x1) x1 = (px); if ((py) < y0) y0 = (py); if ((py) > y1) y1 = (py); } \
++    } while (0)
++    for (int i = 0; i < n; i++) {
++        const mbe_shape_t* s = &sh[i];
++        if (s->col == MBE_COL_BG || s->opa < 8) continue;
++        const float* v = s->v;
++        switch (s->kind) {
++            case MBE_SH_RRECT: MBE_BB(v[0] - v[2] * 0.5f, v[1] - v[3] * 0.5f); MBE_BB(v[0] + v[2] * 0.5f, v[1] + v[3] * 0.5f); break;
++            case MBE_SH_CIRCLE: MBE_BB(v[0] - v[2], v[1] - v[2]); MBE_BB(v[0] + v[2], v[1] + v[2]); break;
++            case MBE_SH_QUAD: for (int k = 0; k < 4; k++) MBE_BB(v[2 * k], v[2 * k + 1]); break;
++            case MBE_SH_LINE: {
++                const float h = v[4] * 0.5f;
++                MBE_BB(v[0] - h, v[1] - h); MBE_BB(v[0] + h, v[1] + h); MBE_BB(v[2] - h, v[3] - h); MBE_BB(v[2] + h, v[3] + h);
++                break;
++            }
++            case MBE_SH_HEART: MBE_BB(v[0] - v[2] * 0.95f, v[1] - v[2] * 0.55f); MBE_BB(v[0] + v[2] * 0.95f, v[1] + v[2] * 0.5f); break;
++            default: break;
++        }
++    }
++#undef MBE_BB
++    b[0] = x0; b[1] = y0; b[2] = x1; b[3] = y1;
++    return any;
++}
++
++/* The eye's vertical offset (pose, gaze and drift together) kept so that its lit shapes stay inside the face zone: top at screen y 32 or lower, bottom above the
++ * subtitle zone. top_rel and bottom_rel are the box of its lit shapes around its own centre. */
++static inline int mbe_zone_clamp_oy(int oy, float top_rel, float bottom_rel)
++{
++    const float c = (float)mbe_eye_cy();
++    const float lo = (float)MBE_ZONE_EYE_TOP - c - top_rel;
++    const float hi = (float)(MBE_ZONE_Y1 - 4) - c - bottom_rel;
++    if ((float)oy > hi) oy = (int)floorf(hi);
++    if ((float)oy < lo) oy = (int)ceilf(lo);
++    return oy;
++}
++
++/* The pixel rectangle a shape can touch (two pixels of margin for the edge), after the list is moved by (ox, oy). Every shape counts, the screen colour ones
++ * included: they erase. */
++static inline void mbe_shape_bounds(const mbe_shape_t* s, int ox, int oy, mbe_rect_t* r)
++{
++    const float* v = s->v;
++    float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
++    switch (s->kind) {
++        case MBE_SH_RRECT: x1 = v[0] - v[2] * 0.5f; x2 = v[0] + v[2] * 0.5f; y1 = v[1] - v[3] * 0.5f; y2 = v[1] + v[3] * 0.5f; break;
++        case MBE_SH_CIRCLE: x1 = v[0] - v[2]; x2 = v[0] + v[2]; y1 = v[1] - v[2]; y2 = v[1] + v[2]; break;
++        case MBE_SH_RING: x1 = v[0] - v[2] * 0.5f - v[5]; x2 = v[0] + v[2] * 0.5f + v[5]; y1 = v[1] - v[3] * 0.5f - v[5]; y2 = v[1] + v[3] * 0.5f + v[5]; break;
++        case MBE_SH_QUAD:
++            x1 = x2 = v[0]; y1 = y2 = v[1];
++            for (int k = 1; k < 4; k++) {
++                if (v[2 * k] < x1) x1 = v[2 * k];
++                if (v[2 * k] > x2) x2 = v[2 * k];
++                if (v[2 * k + 1] < y1) y1 = v[2 * k + 1];
++                if (v[2 * k + 1] > y2) y2 = v[2 * k + 1];
++            }
++            break;
++        case MBE_SH_LINE: {
++            const float m = v[4] * 0.5f + 1.0f;
++            x1 = (v[0] < v[2] ? v[0] : v[2]) - m; x2 = (v[0] > v[2] ? v[0] : v[2]) + m;
++            y1 = (v[1] < v[3] ? v[1] : v[3]) - m; y2 = (v[1] > v[3] ? v[1] : v[3]) + m;
++            break;
++        }
++        case MBE_SH_HEART: x1 = v[0] - v[2] * 1.1f; x2 = v[0] + v[2] * 1.1f; y1 = v[1] - v[2] * 1.1f; y2 = v[1] + v[2] * 1.1f; break;
++        default: break;
++    }
++    r->x1 = ox + (int)floorf(x1) - 2;
++    r->y1 = oy + (int)floorf(y1) - 2;
++    r->x2 = ox + (int)ceilf(x2) + 2;
++    r->y2 = oy + (int)ceilf(y2) + 2;
++}
++
++/* The union of a list's bounds; 0 (and an empty rectangle) for an empty list. */
++static inline int mbe_list_bounds(const mbe_shape_t* sh, int n, int ox, int oy, mbe_rect_t* r)
++{
++    r->x1 = r->y1 = r->x2 = r->y2 = 0;
++    for (int i = 0; i < n; i++) {
++        mbe_rect_t t;
++        mbe_shape_bounds(&sh[i], ox, oy, &t);
++        if (i == 0) { *r = t; continue; }
++        if (t.x1 < r->x1) r->x1 = t.x1;
++        if (t.y1 < r->y1) r->y1 = t.y1;
++        if (t.x2 > r->x2) r->x2 = t.x2;
++        if (t.y2 > r->y2) r->y2 = t.y2;
++    }
++    return n > 0;
++}
++
++static inline mbe_rect_t mbe_rect_union(mbe_rect_t a, mbe_rect_t b)
++{
++    mbe_rect_t r = a;
++    if (b.x1 < r.x1) r.x1 = b.x1;
++    if (b.y1 < r.y1) r.y1 = b.y1;
++    if (b.x2 > r.x2) r.x2 = b.x2;
++    if (b.y2 > r.y2) r.y2 = b.y2;
++    return r;
++}
++
++/* ---------------------------------------------------------------- one eye or one brow of a frame, from the pose numbers */
++typedef struct {
++    float open_pct;  /* the eased lid, 0..100 (the lid motion's output); below 26 the eye turns into a closed arc, at 0 it is shut */
++    float blink;     /* 0..1, the blink factor b: the eye height is eh (1 - 0.97 b), the width x (1 + 0.06 b) */
++    float beat;      /* the heart's beat factor, 1.0 to 1.14 (1 when still) */
++    float gaze_x, gaze_y; /* the gaze plus the drift in pixels, without the pose's own gx gy (both are added here) */
++    int wink;        /* 1: the right eye alone shuts to a bar (blink forced to 1) */
++    int shut_both;   /* 1: both eyes are the contented arcs */
++} mbe_frame_in_t;
++
++/* The eye of one side for a frame: the shapes around the resting centre (whole pixels) and the offset (*ox, *oy) of that centre (the gaze, the pose's dy, the right
++ * eye's lift, clamped into the face zone). Returns the shape count. */
++static inline int mbe_eye_frame(const float pose[MBE_P_N], int side, const mbe_frame_in_t* f, mbe_shape_t* out, int max, int* ox, int* oy)
++{
++    const float es = side > 0 ? pose[MBE_P_RSCALE] : 1.0f;
++    const float open = f->open_pct < 0.0f ? 0.0f : (f->open_pct > 100.0f ? 100.0f : f->open_pct);
++    mbe_eye_in_t in;
++    memset(&in, 0, sizeof(in));
++    in.side = side;
++    in.ew = (float)MBE_STYLE.ew * pose[MBE_P_SW] * es;
++    in.eh = (float)MBE_STYLE.eh * pose[MBE_P_SH] * es;
++    in.lid = 1.0f - open / 100.0f;
++    in.slant = pose[MBE_P_SLANT];
++    in.cheek = pose[MBE_P_CHEEK];
++    in.blink = f->blink;
++    in.heart = pose[MBE_P_HEART];
++    in.beat = f->beat;
++    in.closed = mbe_clamp01((26.0f - open) / 12.0f);
++    in.gx = f->gaze_x + pose[MBE_P_GX];
++    in.gy = f->gaze_y + pose[MBE_P_GY];
++    if (side > 0 && f->wink) in.blink = 1.0f;
++    if (f->shut_both) in.closed = 1.0f;
++    *ox = (int)lroundf(in.gx);
++    int y = (int)lroundf(pose[MBE_P_DY] + in.gy + (side > 0 ? pose[MBE_P_RLIFT] : 0.0f));
++    const int n = mbe_eye_shapes(&in, out, max);
++    mbe_round_shapes(out, n);
++    float bb[4];
++    if (mbe_lit_bbox(out, n, bb)) y = mbe_zone_clamp_oy(y, bb[1], bb[3]);
++    *oy = y;
++    return n;
++}
++
++/* The brow of one side for a frame (0 or 1 shape, around the eye's resting centre, whole pixels). */
++static inline int mbe_brow_frame(const float pose[MBE_P_N], int side, const mbe_frame_in_t* f, mbe_shape_t* out, int max)
++{
++    const float es = side > 0 ? pose[MBE_P_RSCALE] : 1.0f;
++    const float gx = f->gaze_x + pose[MBE_P_GX];
++    const int n = mbe_brow_shapes(side, (float)MBE_STYLE.ew * pose[MBE_P_SW] * es, (float)MBE_STYLE.eh * pose[MBE_P_SH] * es, es, gx, side > 0 ? pose[MBE_P_RLIFT] : 0.0f,
++                                  pose[MBE_P_BR], pose[MBE_P_BROW], pose[MBE_P_BLIFT], pose[MBE_P_BTILT], out, max);
++    mbe_round_shapes(out, n);
++    return n;
++}
++
++/* ---------------------------------------------------------------- the mouth: a stroke along a curve */
++#define MBE_MOUTH_PTS 17
++
++typedef struct {
++    int16_t x, y;
++} mbe_pt_t;
++
++/* The stroke's points around (0, 0). phase (0 to 1, one cycle per 2400 ms) moves the wobble along the line. One curve and the two curve shape have the same number
++ * of points, so a split between 0 and 1 is a smooth blend. */
++static inline void mbe_mouth_points(const mbe_mouth_t* m, float phase, mbe_pt_t out[MBE_MOUTH_PTS])
++{
++    const float s = m->split < 0.0f ? 0.0f : (m->split > 1.0f ? 1.0f : m->split);
++    const float ca = cosf(m->tilt * 0.0174533f), sa = sinf(m->tilt * 0.0174533f);
++    for (int i = 0; i < MBE_MOUTH_PTS; i++) {
++        const float u = (float)i / (float)(MBE_MOUTH_PTS - 1);
++        const float ux = u * 2.0f - 1.0f;
++        const float x1 = ux * m->w * 0.5f;
++        const float y1 = m->bend * (0.5f - ux * ux);
++        const float half = u < 0.5f ? u * 2.0f : (u - 0.5f) * 2.0f;
++        const float hx = half * 2.0f - 1.0f;
++        const float x2 = (u < 0.5f ? -0.25f : 0.25f) * m->w + hx * m->w * 0.25f;
++        const float y2 = m->bend * (0.5f - hx * hx);
++        const float x = x1 + (x2 - x1) * s;
++        float y = y1 + (y2 - y1) * s;
++        if (m->wob > 0.01f) y += m->wob * sinf(6.2831853f * (ux * 1.25f + phase));
++        out[i].x = (int16_t)lroundf(x * ca - y * sa);
++        out[i].y = (int16_t)lroundf(x * sa + y * ca);
++    }
++}
++
++/* While the voice opens it: open01 (0..1) turns the resting shape into an open pill. The thickness goes to 34 x scale, the chord to 12 x scale (scale is the style's
++ * mouth width over 46, 0.826: a pill about 38 by 28 at the top). The curve (bend, split, wobble) flattens first: it is multiplied by (1 - min(1, 2.2 open)). */
++static inline mbe_mouth_t mbe_mouth_speaking(mbe_mouth_t base, float open01)
++{
++    mbe_mouth_t o = base;
++    const float scale = (float)MBE_STYLE.mouth_w / 46.0f;
++    if (open01 < 0.0f) open01 = 0.0f;
++    if (open01 > 1.0f) open01 = 1.0f;
++    const float t_open = 34.0f * scale, w_open = 12.0f * scale;
++    o.t = base.t + open01 * (t_open - base.t);
++    o.w = base.w + open01 * (w_open - base.w);
++    const float flat = open01 * 2.2f > 1.0f ? 1.0f : open01 * 2.2f;
++    o.bend = base.bend * (1.0f - flat);
++    o.split = base.split * (1.0f - flat);
++    o.wob = base.wob * (1.0f - flat);
++    return o;
++}
++
++/* A tired mouth yawns: it opens and closes slowly, once every 6000 ms (from 10 to 60 percent of the cycle, sin squared). */
++static inline mbe_mouth_t mbe_mouth_yawn(mbe_mouth_t base, uint32_t t_ms)
++{
++    const float k = (float)(t_ms % 6000u) / 6000.0f;
++    const float x = (k - 0.1f) / 0.5f;
++    float open = 0.0f;
++    if (x > 0.0f && x < 1.0f) {
++        open = sinf(3.14159265f * x);
++        open *= open;
++    }
++    mbe_mouth_t o = base;
++    o.t = base.t + open * 18.0f;
++    o.w = base.w - open * 4.0f;
++    return o;
++}
++
++/* The shape the mouth eases toward: the emotion's resting row scaled to the style (width kw = 38/36, thickness kt = 0.9375), a flat 32 by 5 bar when sealed, the
++ * yawn for a tired one that is not speaking, opened by the voice or by a grin weight (open01 0..1). */
++static inline mbe_mouth_t mbe_mouth_target(int emotion, int sealed, int speaking, float open01, uint32_t ms)
++{
++    const float kw = (float)MBE_STYLE.mouth_w / 36.0f;
++    const float kt = 0.5f + 0.5f * ((float)MBE_STYLE.mouth_t / 8.0f);
++    mbe_mouth_t base = MBE_MOUTH_ROWS[mbe_emotion_ok(emotion) ? emotion : 0];
++    base.w *= kw;
++    base.t *= kt;
++    if (sealed) {
++        base.bend = 0.0f;
++        base.wob = 0.0f;
++        base.split = 0.0f;
++        base.w = 30.0f * kw;
++        base.t = 5.0f * kt;
++    }
++    mbe_mouth_t target = base;
++    if (!sealed && emotion == MBE_TIRED && !speaking) target = mbe_mouth_yawn(base, ms);
++    if (open01 > 0.0f && !sealed) target = mbe_mouth_speaking(target, open01);
++    return target;
++}
++
++/* The mouth as shapes around the mouth centre: round-ended pieces along the 17 points, or one disc when the stroke is shorter than it is thick (an O). on is the
++ * opacity (0 hides it: the dots take its place). */
++static inline int mbe_mouth_shapes(const mbe_mouth_t* m, float phase, float on, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    if (on <= 0.02f) return 0;
++    mbe_pt_t p[MBE_MOUTH_PTS];
++    mbe_mouth_points(m, phase, p);
++    const int t = (int)lroundf(m->t) < 2 ? 2 : (int)lroundf(m->t);
++    int minx = p[0].x, maxx = p[0].x, miny = p[0].y, maxy = p[0].y;
++    for (int i = 1; i < MBE_MOUTH_PTS; i++) {
++        minx = p[i].x < minx ? p[i].x : minx;
++        maxx = p[i].x > maxx ? p[i].x : maxx;
++        miny = p[i].y < miny ? p[i].y : miny;
++        maxy = p[i].y > maxy ? p[i].y : maxy;
++    }
++    if ((maxx - minx) < t / 3 && (maxy - miny) < t / 3) {
++        mbe_shape_t* c = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, on);
++        if (c) { c->v[0] = (float)((minx + maxx) / 2); c->v[1] = (float)((miny + maxy) / 2); c->v[2] = (float)t * 0.5f; }
++        return n;
++    }
++    for (int i = 0; i + 1 < MBE_MOUTH_PTS; i++) {
++        if (p[i].x == p[i + 1].x && p[i].y == p[i + 1].y) continue;
++        mbe_shape_t* l = mbe_sh(out, &n, max, MBE_SH_LINE, MBE_COL_FG, on);
++        if (l) { l->v[0] = (float)p[i].x; l->v[1] = (float)p[i].y; l->v[2] = (float)p[i + 1].x; l->v[3] = (float)p[i + 1].y; l->v[4] = (float)t; }
++    }
++    return n;
++}
++
++/* The mouth of a frame: the shapes plus, for a silly face, the tongue (a 17 by 20 rounded box, radius 8, a little right of the middle, hanging under the lowest
++ * line). Whole pixels. */
++static inline int mbe_mouth_frame(const mbe_mouth_t* cur, float phase, float mon, int tongue, mbe_shape_t* out, int max)
++{
++    int n = mbe_mouth_shapes(cur, phase, mon, out, max);
++    if (tongue && n > 0) {
++        float low = -1.0e9f;
++        for (int i = 0; i < n; i++)
++            if (out[i].kind == MBE_SH_LINE) {
++                const float b = (out[i].v[1] > out[i].v[3] ? out[i].v[1] : out[i].v[3]) + out[i].v[4] * 0.5f;
++                if (b > low) low = b;
++            }
++        mbe_shape_t* tg = low > -1.0e8f ? mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, 1.0f) : NULL;
++        if (tg) { tg->v[0] = 9.0f; tg->v[1] = low + 1.0f; tg->v[2] = 17.0f; tg->v[3] = 20.0f; tg->v[4] = 8.0f; }
++    }
++    mbe_round_shapes(out, n);
++    return n;
++}
++
++/* ---------------------------------------------------------------- the thinking dots, the pause bars, the snore */
++typedef struct {
++    int16_t x, y; /* centre around the mouth centre */
++    int16_t d;    /* diameter */
++    uint8_t opa;  /* 0 to 255 */
++} mbe_dot_t;
++
++/* The wave of dot i (0..2) at elapsed_ms: 1200 ms period, dot i offset (3 - i) x 400 ms, a triangle 0..1..0. */
++static inline float mbe_dot_k(int i, uint32_t elapsed_ms)
++{
++    const uint32_t period = 1200u;
++    const uint32_t phase = (elapsed_ms + (uint32_t)(3 - i) * (period / 3u)) % period;
++    const uint32_t half = period / 2;
++    const uint32_t up = phase < half ? phase : period - phase;
++    return (float)up / (float)half;
++}
++
++/* Three 13 px dots, 26 apart, rising up to 8 px and brightening from alpha 89 to 255 as the wave passes. */
++static inline mbe_dot_t mbe_dot(int i, uint32_t elapsed_ms)
++{
++    const float k = mbe_dot_k(i, elapsed_ms);
++    mbe_dot_t d;
++    d.x = (int16_t)((i - 1) * 26);
++    d.y = (int16_t)(-(int)lroundf(k * 8.0f));
++    d.d = 13;
++    d.opa = (uint8_t)(89 + (int)lroundf(k * 166.0f));
++    return d;
++}
++
++static inline int mbe_dots_shapes(uint32_t elapsed_ms, float on, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    if (on <= 0.02f) return 0;
++    for (int i = 0; i < 3; i++) {
++        const mbe_dot_t d = mbe_dot(i, elapsed_ms);
++        mbe_shape_t* c = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, (float)d.opa / 255.0f * on);
++        if (c) { c->v[0] = (float)d.x; c->v[1] = (float)d.y; c->v[2] = (float)d.d * 0.5f; }
++    }
++    return n;
++}
++
++/* The quiet face's two pause bars (7 by 22, radius 3) around the zone's middle: screen x 147..154 and 166..173, y 34..56. */
++static inline int mbe_pause_shapes(mbe_shape_t* out, int max)
++{
++    int n = 0;
++    for (int i = 0; i < 2; i++) {
++        mbe_shape_t* b = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, 1.0f);
++        if (b) { b->v[0] = i == 0 ? -9.5f : 9.5f; b->v[1] = -61.0f; b->v[2] = 7.0f; b->v[3] = 22.0f; b->v[4] = 3.0f; }
++    }
++    return n;
++}
++
++/* The snore's puff (a 10 px dot, k 0..1 as the breath goes out: it rises 16 px, drifts 10 px right and fades from alpha 200) and the drool drop (a 6 px dot sliding
++ * 16 px in k 0..1, alpha 220 to 70), around the zone's middle. A k of 0 for the puff, or a negative one for the drool, draws nothing. */
++static inline int mbe_snore_shapes(float puff_k, float drool_k, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    if (puff_k > 0.0f) {
++        mbe_shape_t* p = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, 200.0f * (1.0f - puff_k) / 255.0f);
++        if (p) { p->v[0] = 39.0f + 10.0f * puff_k; p->v[1] = 53.0f - 16.0f * puff_k; p->v[2] = 5.0f; }
++    }
++    if (drool_k >= 0.0f && drool_k < 1.0f) {
++        mbe_shape_t* d = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, (220.0f - 150.0f * drool_k) / 255.0f);
++        if (d) { d->v[0] = -27.0f; d->v[1] = 67.0f + 16.0f * drool_k; d->v[2] = 3.0f; }
++    }
++    mbe_round_shapes(out, n);
++    return n;
++}
++
++/* ---------------------------------------------------------------- the tint and the palette */
++static inline void mbe_tint_rgb(int tint, uint8_t* r, uint8_t* g, uint8_t* b)
++{
++    switch (tint) {
++        case MBE_TINT_RED: *r = 255; *g = 118; *b = 98; break;
++        case MBE_TINT_BLUE: *r = 128; *g = 170; *b = 255; break;
++        case MBE_TINT_PINK: *r = 255; *g = 150; *b = 195; break;
++        case MBE_TINT_DIM: *r = 150; *g = 150; *b = 150; break;
++        default: *r = *g = *b = 255; break;
++    }
++}
++
++/* The colour blended toward the emotion's tint by amount (0..1; the face uses 0.6). A dim tint scales the colour by 1 - 0.38 amount. Over white and amount 0.6 this
++ * gives red (255, 173, 161), blue (179, 204, 255), pink (255, 192, 219) and dim 197. */
++static inline void mbe_tinted(const uint8_t in[3], int tint, float amount, uint8_t out[3])
++{
++    if (tint == MBE_TINT_NONE || amount <= 0.0f) {
++        out[0] = in[0]; out[1] = in[1]; out[2] = in[2];
++        return;
++    }
++    if (amount > 1.0f) amount = 1.0f;
++    if (tint == MBE_TINT_DIM) {
++        const float k = 1.0f - 0.38f * amount;
++        for (int i = 0; i < 3; i++) out[i] = (uint8_t)lroundf((float)in[i] * k);
++        return;
++    }
++    uint8_t t[3];
++    mbe_tint_rgb(tint, &t[0], &t[1], &t[2]);
++    const float lum = (0.30f * in[0] + 0.59f * in[1] + 0.11f * in[2]) / 255.0f;
++    for (int i = 0; i < 3; i++) {
++        const float v = (float)in[i] + ((float)t[i] * lum - (float)in[i]) * amount;
++        out[i] = (uint8_t)lroundf(v < 0.0f ? 0.0f : (v > 255.0f ? 255.0f : v));
++    }
++}
++
++/* The three colour slots of a frame: fg and hl are the eye colour after the tint, bg the screen colour. */
++typedef struct {
++    uint8_t fg[3], bg[3], hl[3];
++} mbe_palette_t;
++
++static inline void mbe_palette_make(const uint8_t eye[3], const uint8_t screen[3], int tint, float amount, mbe_palette_t* p)
++{
++    mbe_tinted(eye, tint, amount, p->fg);
++    for (int i = 0; i < 3; i++) {
++        p->hl[i] = p->fg[i];
++        p->bg[i] = screen[i];
++    }
++}
++
++/* ---------------------------------------------------------------- host words to states */
++typedef struct {
++    uint8_t emotion;    /* MBE_*, or MBE_KEEP */
++    uint8_t thinking;   /* the doubt pose plus the thinking override and the dots */
++    uint8_t grin;       /* a mouth open weight in percent for a grin (laughing, joy 85; excited 60), 0 none */
++    uint8_t wink;       /* the right eye shut for 900 ms */
++    uint8_t tongue;
++    uint8_t shut_both;  /* both eyes the contented arcs (serene) */
++    uint8_t sealed;     /* muted: the flat bar */
++    uint8_t lowered;    /* camera off: lid 0, arcs, no blink */
++    uint8_t pause_bars; /* quiet: the sleeping face plus the two bars */
++} mbe_map_t;
++
++typedef struct {
++    const char* name;
++    mbe_map_t m;
++} mbe_name_row_t;
++
++#define MBE_N(e) {e, 0, 0, 0, 0, 0, 0, 0, 0}
++/* What the old firmware's SetEmotion drew for every word the kit and the host know: the words it did not know drew Neutral. */
++static const mbe_name_row_t MBE_NAMES[] = {
++    {"neutral", MBE_N(MBE_NEUTRAL)},
++    {"happy", MBE_N(MBE_HAPPY)},
++    {"thinking", {MBE_DOUBT, 1, 0, 0, 0, 0, 0, 0, 0}},
++    {"sleepy", MBE_N(MBE_SLEEPY)},
++    {"speaking", MBE_N(MBE_KEEP)},
++    {"listening", MBE_N(MBE_KEEP)},
++    {"surprised", MBE_N(MBE_SURPRISED)},
++    {"muted", {MBE_KEEP, 0, 0, 0, 0, 0, 1, 0, 0}},
++    {"camera_off", {MBE_KEEP, 0, 0, 0, 0, 0, 0, 1, 0}},
++    {"quiet", {MBE_SLEEPING, 0, 0, 0, 0, 0, 0, 0, 1}},
++    {"error", MBE_N(MBE_NEUTRAL)},
++    {"blink", MBE_N(MBE_NEUTRAL)},
++    {"laughing", {MBE_HAPPY, 0, 85, 0, 0, 0, 0, 0, 0}},
++    {"funny", MBE_N(MBE_NEUTRAL)},
++    {"sad", MBE_N(MBE_SAD)},
++    {"angry", MBE_N(MBE_ANGRY)},
++    {"crying", MBE_N(MBE_SAD)},
++    {"loving", MBE_N(MBE_NEUTRAL)},
++    {"embarrassed", MBE_N(MBE_NEUTRAL)},
++    {"shocked", MBE_N(MBE_SURPRISED)},
++    {"winking", {MBE_HAPPY, 0, 0, 1, 0, 0, 0, 0, 0}},
++    {"cool", MBE_N(MBE_NEUTRAL)},
++    {"relaxed", MBE_N(MBE_NEUTRAL)},
++    {"delicious", MBE_N(MBE_NEUTRAL)},
++    {"kissy", MBE_N(MBE_NEUTRAL)},
++    {"confident", MBE_N(MBE_NEUTRAL)},
++    {"silly", {MBE_HAPPY, 0, 0, 1, 1, 0, 0, 0, 0}},
++    {"confused", MBE_N(MBE_NEUTRAL)},
++    {"tired", MBE_N(MBE_TIRED)},
++    {"sleeping", MBE_N(MBE_SLEEPING)},
++    {"content", MBE_N(MBE_CONTENT)},
++    {"joy", {MBE_HAPPY, 0, 85, 0, 0, 0, 0, 0, 0}},
++    {"excited", {MBE_SURPRISED, 0, 60, 0, 0, 0, 0, 0, 0}},
++    {"curious", MBE_N(MBE_NEUTRAL)},
++    {"worried", MBE_N(MBE_NEUTRAL)},
++    {"dizzy", MBE_N(MBE_NEUTRAL)},
++    {"crying_tear1", MBE_N(MBE_SAD)},
++    {"crying_tear2", MBE_N(MBE_SAD)},
++    {"crying_tear3", MBE_N(MBE_SAD)},
++    {"love", MBE_N(MBE_LOVE)},
++    {"wink", {MBE_HAPPY, 0, 0, 1, 0, 0, 0, 0, 0}},
++    {"doubt", MBE_N(MBE_DOUBT)},
++    {"doubtful", MBE_N(MBE_DOUBT)},
++    {"serene", {MBE_HAPPY, 0, 0, 0, 0, 1, 0, 0, 0}},
++    {"closing", MBE_N(MBE_CLOSING)},
++};
++#define MBE_NAME_COUNT ((int)(sizeof(MBE_NAMES) / sizeof(MBE_NAMES[0])))
++
++/* The state a word draws. Returns 1 when the word is known; an unknown word fills Neutral and returns 0 (the old face logged "Unknown emotion" and showed Neutral). */
++static inline int mbe_map_name(const char* name, mbe_map_t* out)
++{
++    memset(out, 0, sizeof(*out));
++    out->emotion = MBE_NEUTRAL;
++    if (name == NULL) return 0;
++    for (int i = 0; i < MBE_NAME_COUNT; i++) {
++        if (strcmp(name, MBE_NAMES[i].name) == 0) {
++            *out = MBE_NAMES[i].m;
++            return 1;
++        }
++    }
++    return 0;
++}
++
++#endif /* MAIPAI_BIGEYE_CORE_H */
+diff --git a/firmware/main/hal/maipai_bigeye_draw.cc b/firmware/main/hal/maipai_bigeye_draw.cc
+new file mode 100644
+index 0000000..56ea345
+--- /dev/null
++++ b/firmware/main/hal/maipai_bigeye_draw.cc
+@@ -0,0 +1,269 @@
++/* SPDX-License-Identifier: MIT */
++// The live Big eyes drawer (patch SF244). See maipai_bigeye_draw.h. A port of the old default skin's draw_shapes (eyes.cpp) onto the shape lists of
++// maipai_bigeye_core.h, with the per-object part, its draw callback and the dirty-rectangle invalidation.
++#include "maipai_bigeye_draw.h"
++#include <esp_heap_caps.h>
++#include <cmath>
++#include <cstring>
++
++static lv_color_t slot_color(int col, const mbe_palette_t* pal)
++{
++    const uint8_t* c = col == MBE_COL_BG ? pal->bg : (col == MBE_COL_HL ? pal->hl : pal->fg);
++    return lv_color_make(c[0], c[1], c[2]);
++}
++
++void mbe_draw_shapes(lv_layer_t* layer, const mbe_shape_t* sh, int n, int cx, int cy, const mbe_palette_t* pal)
++{
++    if (layer == nullptr || sh == nullptr || pal == nullptr) {
++        return;
++    }
++    for (int i = 0; i < n; i++) {
++        const mbe_shape_t& s  = sh[i];
++        const lv_color_t col  = slot_color(s.col, pal);
++        switch (s.kind) {
++            case MBE_SH_RRECT:
++            case MBE_SH_CIRCLE:
++            case MBE_SH_RING: {
++                lv_draw_rect_dsc_t rd;
++                lv_draw_rect_dsc_init(&rd);
++                lv_area_t a;
++                float w, h, r;
++                if (s.kind == MBE_SH_CIRCLE) {
++                    w = h = s.v[2] * 2.0f;
++                    r     = s.v[2];
++                } else {
++                    w = s.v[2];
++                    h = s.v[3];
++                    r = s.v[4];
++                }
++                if (s.kind == MBE_SH_RING) {  // the screen colour all round the box: hides what leaves it
++                    const int band = (int)lroundf(s.v[5]);
++                    w += 2.0f * band;
++                    h += 2.0f * band;
++                    r += band;
++                    rd.bg_opa       = LV_OPA_TRANSP;
++                    rd.border_color = col;
++                    rd.border_opa   = s.opa;
++                    rd.border_width = band;
++                    rd.border_side  = LV_BORDER_SIDE_FULL;
++                } else {
++                    rd.bg_color = col;
++                    rd.bg_opa   = s.opa;
++                }
++                a.x1      = cx + (int)lroundf(s.v[0] - w * 0.5f);
++                a.y1      = cy + (int)lroundf(s.v[1] - h * 0.5f);
++                a.x2      = a.x1 + (int)lroundf(w) - 1;
++                a.y2      = a.y1 + (int)lroundf(h) - 1;
++                rd.radius = (int)lroundf(r);
++                lv_draw_rect(layer, &rd, &a);
++                break;
++            }
++            case MBE_SH_QUAD: {  // four triangles, so no seam shows between them
++                lv_draw_triangle_dsc_t td;
++                lv_draw_triangle_dsc_init(&td);
++                td.color = col;
++                td.opa   = s.opa;
++                lv_point_precise_t p[4];
++                for (int k = 0; k < 4; k++) {
++                    p[k].x = cx + (int)lroundf(s.v[k * 2]);
++                    p[k].y = cy + (int)lroundf(s.v[k * 2 + 1]);
++                }
++                static const int tri[4][3] = {{0, 1, 2}, {0, 2, 3}, {0, 1, 3}, {1, 2, 3}};
++                for (int t = 0; t < 4; t++) {
++                    for (int k = 0; k < 3; k++) {
++                        td.p[k] = p[tri[t][k]];
++                    }
++                    lv_draw_triangle(layer, &td);
++                }
++                break;
++            }
++            case MBE_SH_LINE: {
++                lv_draw_line_dsc_t ld;
++                lv_draw_line_dsc_init(&ld);
++                ld.color       = col;
++                ld.opa         = s.opa;
++                ld.width       = (int)lroundf(s.v[4]) < 1 ? 1 : (int)lroundf(s.v[4]);
++                ld.round_start = 1;
++                ld.round_end   = 1;
++                ld.p1.x        = cx + (int)lroundf(s.v[0]);
++                ld.p1.y        = cy + (int)lroundf(s.v[1]);
++                ld.p2.x        = cx + (int)lroundf(s.v[2]);
++                ld.p2.y        = cy + (int)lroundf(s.v[3]);
++                lv_draw_line(layer, &ld);
++                break;
++            }
++            case MBE_SH_HEART: {  // two cubic curves, filled as two fans of triangles around two points inside it (the seams of one lie inside the other's triangles)
++                lv_draw_triangle_dsc_t td;
++                lv_draw_triangle_dsc_init(&td);
++                td.color = col;
++                td.opa   = s.opa;
++                const float x = s.v[0], y = s.v[1], z = s.v[2];
++                static const float C[2][4][2] = {{{0, .48f}, {-.95f, -.05f}, {-.52f, -.72f}, {0, -.22f}},
++                                                 {{0, -.22f}, {.52f, -.72f}, {.95f, -.05f}, {0, .48f}}};
++                const int H = 14;
++                lv_point_precise_t pts[2 * 14 + 1];
++                int m = 0;
++                for (int c = 0; c < 2; c++) {
++                    for (int k = (c == 0 ? 0 : 1); k <= H; k++) {
++                        const float t = (float)k / (float)H, u = 1.0f - t;
++                        const float bx = u * u * u * C[c][0][0] + 3 * u * u * t * C[c][1][0] + 3 * u * t * t * C[c][2][0] + t * t * t * C[c][3][0];
++                        const float by = u * u * u * C[c][0][1] + 3 * u * u * t * C[c][1][1] + 3 * u * t * t * C[c][2][1] + t * t * t * C[c][3][1];
++                        pts[m].x = cx + (int)lroundf(x + bx * z);
++                        pts[m].y = cy + (int)lroundf(y + by * z);
++                        m++;
++                    }
++                }
++                for (int f = 0; f < 2; f++) {
++                    lv_point_precise_t mid;
++                    mid.x = cx + (int)lroundf(x);
++                    mid.y = cy + (int)lroundf(y + z * (f ? -0.1f : 0.1f));
++                    for (int k = 0; k + 1 < m; k++) {
++                        td.p[0] = mid;
++                        td.p[1] = pts[k];
++                        td.p[2] = pts[k + 1];
++                        lv_draw_triangle(layer, &td);
++                    }
++                }
++                break;
++            }
++            default: break;
++        }
++    }
++}
++
++// ---- a part: one list on one object
++
++static void part_origin(const lv_obj_t* obj, const mbe_part_t* p, int* cx, int* cy)
++{
++    lv_area_t a;
++    lv_obj_get_coords(obj, &a);
++    *cx = (a.x1 + a.x2) / 2 + p->origin_x;
++    *cy = (a.y1 + a.y2) / 2 + p->origin_y;
++}
++
++static void part_draw_cb(lv_event_t* e)
++{
++    auto* p       = static_cast<mbe_part_t*>(lv_event_get_user_data(e));
++    lv_layer_t* l = lv_event_get_layer(e);
++    lv_obj_t* obj = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
++    if (p == nullptr || l == nullptr || obj == nullptr || !p->shown || p->n <= 0) {
++        return;
++    }
++    int cx, cy;
++    part_origin(obj, p, &cx, &cy);
++    mbe_draw_shapes(l, p->shapes, p->n, cx + p->ox, cy + p->oy, &p->pal);
++}
++
++bool mbe_part_init(mbe_part_t* p, int cap, int origin_x, int origin_y)
++{
++    if (p == nullptr || cap <= 0) {
++        return false;
++    }
++    memset(p, 0, sizeof(*p));
++    p->shapes = static_cast<mbe_shape_t*>(heap_caps_malloc(sizeof(mbe_shape_t) * (size_t)cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (p->shapes == nullptr) {
++        return false;
++    }
++    p->cap      = cap;
++    p->origin_x = origin_x;
++    p->origin_y = origin_y;
++    p->shown    = true;
++    return true;
++}
++
++void mbe_part_free(mbe_part_t* p)
++{
++    if (p == nullptr) {
++        return;
++    }
++    heap_caps_free(p->shapes);
++    memset(p, 0, sizeof(*p));
++}
++
++void mbe_part_attach(lv_obj_t* obj, mbe_part_t* p)
++{
++    if (obj != nullptr && p != nullptr) {
++        lv_obj_add_event_cb(obj, part_draw_cb, LV_EVENT_DRAW_MAIN_END, p);
++    }
++}
++
++bool mbe_part_area(const lv_obj_t* obj, const mbe_part_t* p, lv_area_t* out)
++{
++    mbe_rect_t r;
++    if (obj == nullptr || p == nullptr || out == nullptr || !mbe_list_bounds(p->shapes, p->n, p->ox, p->oy, &r)) {
++        return false;
++    }
++    int cx, cy;
++    part_origin(obj, p, &cx, &cy);
++    out->x1 = cx + r.x1;
++    out->y1 = cy + r.y1;
++    out->x2 = cx + r.x2;
++    out->y2 = cy + r.y2;
++    return true;
++}
++
++static void invalidate_area(lv_obj_t* obj, const lv_area_t* a)
++{
++    lv_area_t t = *a;
++    lv_obj_invalidate_area(obj, &t);
++}
++
++bool mbe_part_set(lv_obj_t* obj, mbe_part_t* p, const mbe_shape_t* shapes, int n, int ox, int oy)
++{
++    if (obj == nullptr || p == nullptr || p->shapes == nullptr || n < 0) {
++        return false;
++    }
++    if (n > p->cap) {
++        n = p->cap;
++    }
++    if (n == p->n && ox == p->ox && oy == p->oy && (n == 0 || memcmp(shapes, p->shapes, sizeof(mbe_shape_t) * (size_t)n) == 0)) {
++        return false;
++    }
++    lv_area_t old_a, new_a;
++    const bool had = p->shown && mbe_part_area(obj, p, &old_a);
++    if (n > 0) {
++        memcpy(p->shapes, shapes, sizeof(mbe_shape_t) * (size_t)n);
++    }
++    p->n  = n;
++    p->ox = ox;
++    p->oy = oy;
++    const bool has = p->shown && mbe_part_area(obj, p, &new_a);
++    if (had && has) {
++        lv_area_t u;
++        u.x1 = old_a.x1 < new_a.x1 ? old_a.x1 : new_a.x1;
++        u.y1 = old_a.y1 < new_a.y1 ? old_a.y1 : new_a.y1;
++        u.x2 = old_a.x2 > new_a.x2 ? old_a.x2 : new_a.x2;
++        u.y2 = old_a.y2 > new_a.y2 ? old_a.y2 : new_a.y2;
++        invalidate_area(obj, &u);
++    } else if (had) {
++        invalidate_area(obj, &old_a);
++    } else if (has) {
++        invalidate_area(obj, &new_a);
++    }
++    return true;
++}
++
++bool mbe_part_set_palette(lv_obj_t* obj, mbe_part_t* p, const mbe_palette_t* pal)
++{
++    if (obj == nullptr || p == nullptr || pal == nullptr || memcmp(&p->pal, pal, sizeof(*pal)) == 0) {
++        return false;
++    }
++    p->pal = *pal;
++    lv_area_t a;
++    if (p->shown && mbe_part_area(obj, p, &a)) {
++        invalidate_area(obj, &a);
++    }
++    return true;
++}
++
++void mbe_part_show(lv_obj_t* obj, mbe_part_t* p, bool shown)
++{
++    if (obj == nullptr || p == nullptr || p->shown == shown) {
++        return;
++    }
++    p->shown = shown;
++    lv_area_t a;
++    if (mbe_part_area(obj, p, &a)) {
++        invalidate_area(obj, &a);
++    }
++}
+diff --git a/firmware/main/hal/maipai_bigeye_draw.h b/firmware/main/hal/maipai_bigeye_draw.h
+new file mode 100644
+index 0000000..6bc8ee5
+--- /dev/null
++++ b/firmware/main/hal/maipai_bigeye_draw.h
+@@ -0,0 +1,46 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * The live Big eyes drawer (patch SF244): draws a shape list of maipai_bigeye_core.h into an LVGL layer with LVGL 9 primitives (rounded rectangles, border rings,
++ * triangles, round-ended lines), the way the old procedural face did. It creates no object and no pixel buffer. A part is one shape list owned by an existing
++ * LVGL object (an eye, the brows, the mouth, the props): the object's LV_EVENT_DRAW_MAIN_END callback draws the list, and a change invalidates the union of the old
++ * and the new bounds only, so an idle face invalidates nothing.
++ *
++ * Memory: the list lives in PSRAM (heap_caps_malloc with MALLOC_CAP_SPIRAM), 36 bytes a shape; the draw descriptors are on the stack (about 300 bytes at most, the
++ * heart's 29 points the largest). Nothing here takes internal heap. Call everything with the LVGL lock held (the face task or the LVGL task).
++ */
++#pragma once
++#include <lvgl.h>
++#include "maipai_bigeye_core.h"
++
++typedef struct {
++    mbe_shape_t* shapes; /* PSRAM, cap entries */
++    int n, cap;
++    int ox, oy;          /* the list's own offset (an eye's gaze and pose offset from mbe_eye_frame) */
++    int origin_x, origin_y; /* where the list's origin sits from the object's centre; 0, 0 when the object is centred on it */
++    mbe_palette_t pal;
++    bool shown;          /* false: draw nothing (the layer view or a picture face is showing) */
++} mbe_part_t;
++
++/* Draw a shape list around the screen point (cx, cy). Colours come from the palette slots. */
++void mbe_draw_shapes(lv_layer_t* layer, const mbe_shape_t* sh, int n, int cx, int cy, const mbe_palette_t* pal);
++
++/* A part: allocate its list (cap shapes, PSRAM), free it. */
++bool mbe_part_init(mbe_part_t* p, int cap, int origin_x, int origin_y);
++void mbe_part_free(mbe_part_t* p);
++
++/* Put the part's draw callback on an object (LV_EVENT_DRAW_MAIN_END). The object keeps its own size: it is the part's reach (the eye with its gaze travel, about
++ * 140 by 152). */
++void mbe_part_attach(lv_obj_t* obj, mbe_part_t* p);
++
++/* The screen area a list covers on the object, for this part's offsets (a union of every shape's bounds). False for an empty list. */
++bool mbe_part_area(const lv_obj_t* obj, const mbe_part_t* p, lv_area_t* out);
++
++/* Replace the list (whole pixels, from mbe_eye_frame and the other frame builders) and its offset. When anything differs, the union of the old and new areas is
++ * invalidated on the object; when nothing differs, nothing is. Returns true when it changed. */
++bool mbe_part_set(lv_obj_t* obj, mbe_part_t* p, const mbe_shape_t* shapes, int n, int ox, int oy);
++
++/* A new palette (the tint eased a step, a colour setting). Invalidates the list's area only when a colour differs. */
++bool mbe_part_set_palette(lv_obj_t* obj, mbe_part_t* p, const mbe_palette_t* pal);
++
++/* Show or hide the part (hidden: the list is kept, nothing is drawn). Invalidates the list's area. */
++void mbe_part_show(lv_obj_t* obj, mbe_part_t* p, bool shown);

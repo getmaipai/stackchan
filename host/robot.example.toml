@@ -1,0 +1,139 @@
+# Select "llm" to run without Home, or "home" to use the Home adapter.
+# "standalone" is accepted as an alias for "llm".
+brain = "llm"
+# Which route the voice takes: "custom" (default: your own key, server, host or Home) or "stock" (the maker's service, M5Stack/Xiaozhi; planned, refused until a test build proves it).
+# brain_route = "custom"
+
+[llm]
+# OpenAI-compatible chat completions endpoint and model name.
+url = ""
+model = ""
+# Optional environment variable containing the model API key. Never put the key here.
+# api_key_env = "STACKCHAN_LLM_API_KEY"
+# System prompt used for every conversation. The connected model and this prompt own content safety.
+persona = "You are a helpful robot. Keep spoken replies concise."
+# Request timeout in seconds and the maximum number of prior messages kept per conversation.
+timeout_seconds = 30.0
+history_messages = 8
+# Upper bound on tokens per reply (minimum 16). Short caps keep spoken replies quick.
+# max_tokens = 120
+# Seconds between background one-token requests that keep the model loaded (0 turns it off).
+# keep_warm_seconds = 90
+# Leave these unset to use the built-in local speech engines.
+# stt_url = "http://127.0.0.1:8001"
+# tts_url = "http://127.0.0.1:8002"
+# Voices to offer in the Voice list when the speech server gives none: names it accepts, or "0", "1" for a multi-speaker built-in model.
+# tts_voices = ["0", "1"]
+
+[home]
+# Used only when brain = "home".
+url = ""
+language = "en"
+# Uses setting key names from settings_keys.py.
+# quiet_hours_from = "22:00"
+# quiet_hours_to = "07:00"
+
+[voice]
+# Start a hidden reply while a finished sentence is still being checked against the final transcript.
+# speculative_reply = true
+
+[packages.memory_notes]
+# Local memory for several adults: one plain text file per person in the notes folder.
+# Say "remember that ...", "forget ...", "what do you remember". Off unless you turn it on.
+# enabled = true
+# people = ["alex", "sam"]        # lowercase names of the adults who have notes
+# default_person = "alex"         # whose notes a turn uses when nobody was identified
+
+[packages.pantry]
+# Jokes, riddles, trivia and stories your own model writes for the robot to keep. Off unless you turn it on.
+# enabled = true
+# languages = ["en"]              # one shelf per language
+# daily_cap = 200                 # model calls a day the pantry may use
+# adult_humor = false             # off: everything is for kids
+
+[packages.interpreter]
+# You speak, the robot shows the translation as captions and says it. The dashboard (More, Interpreter) switches it on and picks the language.
+# The sentence goes to your own model and nowhere else. Nothing is stored. Off unless you turn it on.
+# enabled = true
+# target_language = "es"          # where the dashboard starts: en, es, fr, de, pt or it
+[packages.language_coach]
+# Lessons, flash cards and a quick quiz for Spanish, French, German, Portuguese and Italian. Works offline from built-in phrases
+# (not yet reviewed by a native speaker). Your own model can add extra cards, marked model-made. Off unless you turn it on.
+# enabled = true
+
+[packages.home_assistant]
+# Home Assistant voice and camera snapshots. Say "home assistant, turn off the kitchen light".
+# The token goes in the environment variable named here, never in this file. Off unless you turn it on.
+# enabled = true
+# url = "http://192.0.2.20:8123"
+# token_env = "STACKCHAN_HA_TOKEN"
+# trigger = "home assistant"
+# cameras = { "front door" = "camera.front_door" }
+# allow_plain_http = false      # an http:// address sends the token in clear text; use https, or set true on a network you trust
+# allow_unidentified = false    # this robot does not recognize voices: set true to let a turn with no named speaker use it
+# speakers = ["alex"]           # lowercase names allowed to use it; empty means any named speaker
+
+[packages.web_search]
+# Search the web: Wikipedia first for a plain fact, Google News or Bing News for recent news, then Yahoo and Brave in turn (Startpage, then DuckDuckGo when those are blocked).
+# Settings > AI controls this. Your spoken question is sent to Wikipedia, Google News or Bing News, or a web search engine (Yahoo, Brave, Startpage or DuckDuckGo). Off keeps everything in your home.
+enabled = true
+
+[packages.smarter_understanding]
+# Works out what you want (search, clock, math, chat, a robot command) with a small extra model, all-MiniLM-L6-v2, that runs on this computer.
+# Settings > AI controls this. Built-in model only. Off, or any error, falls back to the plain word patterns.
+enabled = true
+
+[packages.coding_companion]
+# The robot shows what a coding agent on this computer is doing: ring light and one soft tone.
+# Run `stackchan coding-token`, then have the agent's hook post JSON to 127.0.0.1:8052/status.
+# enabled = true
+# show_request_text = false      # false: the screen says only "Needs you", "Working" or "Finished"
+# port = 8052
+
+[packages.wake_word_maker]
+# Make your own wake word on this computer: record clips on the settings page (Voice), train, check, install.
+# Recordings and the model stay in the folder beside the pairing file. Off unless you turn it on.
+# enabled = true
+
+[settings]
+# Let a phone on your Wi-Fi open the settings page. It then asks for the settings token
+# (run `stackchan settings-token`). Off by default: the page is for this computer only.
+# lan = true
+
+[discovery]
+# The host tells your home network where robots can reach it (mDNS, service _maipai-stackchan._tcp, port 8765), only on your home network interfaces.
+# A robot that can search finds this computer by itself. On by default; set false to send nothing.
+# advertise = false
+
+[remote]
+# Remote access starts off and is turned on from the settings page. Uncomment to keep it off whatever the page says.
+# enabled = false
+
+[link]
+# A robot that sends the first-frame proof must prove it holds its pairing key, or the host closes the connection (decision 39).
+# Set false only while you update a robot's firmware: the host then accepts it by Device-Id and Client-Id alone. Turn it back to true afterward.
+# require_proof = false
+
+[update]
+# The release key for `stackchan service update`: the minisign public key (the line that starts with RW) of the signed GitHub release.
+# The update refuses to run while this is empty. It downloads only from github.com, and only when you run the command.
+# host_key = "RW..."
+
+# Several robots: one table per unit, found by its Device-Id (run `stackchan units` to list them).
+# Anything left out uses the top-level value. Settings saved on the settings page win over these,
+# and `stackchan name <device-id> <name>` sets the name people see. Delete the "#" to use one.
+# [units.kitchen]
+# device_id = "aa:bb:cc:dd:ee:01"      # required: the unit's Device-Id
+# persona = "You are a cheerful kitchen helper."   # or paste a pack from host/personas (cooking.en.txt, cooking.es.txt)
+# volume_cap = 60                      # 0 to 100
+# speech_speed = 1.0                   # 0.75 slow to 1.5 fast
+# speech_pitch = 0                     # -12 to 12 semitones
+# muted = false
+# [units.kitchen.llm]                  # its own model; leave out to use [llm] or Home
+# url = "http://192.0.2.10:8080/v1"
+# model = "kitchen-model"
+# api_key_env = "KITCHEN_LLM_KEY"      # the NAME of the variable, never the key
+# [[units.kitchen.alarm]]
+# time = "07:30"                       # 24 hour HH:MM
+# days = ["mon", "tue", "wed", "thu", "fri"]
+# label = "School"

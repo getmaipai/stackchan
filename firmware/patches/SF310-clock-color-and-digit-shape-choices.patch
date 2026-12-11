@@ -1,0 +1,266 @@
+# Intent: Owner ask 2026-12-03: color and font choices for the clock styles. The clock look is packed in the one saved clock style byte (bits 0 to 1 style, 2 to 4 one of eight colors, 5 to 6 segments, round or slim digits), so a byte saved before reads the same. The tool self.page.clock_style takes color, font and save.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, firmware/main/hal/maipai_pages.cc, firmware/main/hal/maipai_pages.h, firmware/main/hal/maipai_pages_unit.cc, firmware/main/hal/maipai_face_core.h, firmware/main/hal/maipai_face.cc, firmware/main/hal/maipai_face.h (ours)
+# Check after a flash: call self.page.clock_style with style 2, color 5, font 1, save 1: pink round digits show; restart the unit and the clock keeps the look.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+index 9a98800..559fb7c 100644
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -275,7 +275,7 @@ lv_color_t clock_colour(const mf_config_t&, int band, int pct_extra)
+ 
+ void clock_build(lv_obj_t* panel, const mf_config_t& c, int band)
+ {
+-    const mf_clock_layout_t l = mf_clock_layout(c.clock_style == 1);
++    const mf_clock_layout_t l = mf_clock_layout(MF_CLK_STYLE(c.clock_style) == 1);
+     const lv_color_t fg       = clock_colour(c, band, 100);
+     s_ui                      = ClockUi();
+     s_ui.ring                 = l.ring;
+@@ -578,7 +578,16 @@ void maipai_face_set_clock_style(int style)
+ {
+     if (style < 0 || style > 3) return;
+     std::lock_guard<std::mutex> lock(s_mutex);
+-    s_cfg.clock_style = static_cast<uint8_t>(style);
++    s_cfg.clock_style = MF_CLK_PACK(style, MF_CLK_COLOR(s_cfg.clock_style), MF_CLK_FONT(s_cfg.clock_style));  // patch SF310: the color and the digit shape stay
++}
++
++// Patch SF310: the clock's color (0 to 7) and digit shape (0 to 2); a negative value keeps what is there. Memory only; the caller saves.
++void maipai_face_set_clock_look(int color, int font)
++{
++    std::lock_guard<std::mutex> lock(s_mutex);
++    const int c = color < 0 || color > 7 ? MF_CLK_COLOR(s_cfg.clock_style) : color;
++    const int f = font < 0 || font > 2 ? MF_CLK_FONT(s_cfg.clock_style) : font;
++    s_cfg.clock_style = MF_CLK_PACK(MF_CLK_STYLE(s_cfg.clock_style), c, f);
+ }
+ 
+ // Writes the settings as they are now, from the main task (never the screen task or a task with its stack in PSRAM). The page calls it 700 ms after the last tap.
+diff --git a/firmware/main/hal/maipai_face.h b/firmware/main/hal/maipai_face.h
+index ad2e5c3..9dc0abe 100644
+--- a/firmware/main/hal/maipai_face.h
++++ b/firmware/main/hal/maipai_face.h
+@@ -24,11 +24,13 @@ mf_config_t maipai_face_config();
+ bool maipai_face_set_lang(int lang);
+ // Patch SF81: the clock style (0 digits, 1 ring, 2 date and time) in memory, and the save (from the main task) the clock page arms 700 ms after the last tap.
+ void maipai_face_set_clock_style(int style);
++void maipai_face_set_clock_look(int color, int font);  // patch SF310: color 0 to 7 and digit shape 0 to 2, memory only (a negative value keeps the current one)
+ void maipai_face_save_config();
+ #else
+ inline void maipai_face_register_tools() {}
+ inline bool maipai_face_set_lang(int) { return false; }
+ inline void maipai_face_set_clock_style(int) {}
++inline void maipai_face_set_clock_look(int, int) {}
+ inline void maipai_face_save_config() {}
+ #endif
+ 
+diff --git a/firmware/main/hal/maipai_face_core.h b/firmware/main/hal/maipai_face_core.h
+index acfd61c..8540e95 100644
+--- a/firmware/main/hal/maipai_face_core.h
++++ b/firmware/main/hal/maipai_face_core.h
+@@ -29,6 +29,12 @@
+ #define MF_ERR_LANG -5
+ #define MF_ERR_RANGE -6
+ 
++/* Patch SF310: the clock look packed in the one clock_style byte. */
++#define MF_CLK_STYLE(v) ((int)((v) & 3))
++#define MF_CLK_COLOR(v) ((int)(((v) >> 2) & 7))
++#define MF_CLK_FONT(v) ((int)(((v) >> 5) & 3))
++#define MF_CLK_PACK(style, color, font) ((uint8_t)(((style) & 3) | (((color) & 7) << 2) | (((font) & 3) << 5)))
++
+ typedef struct {
+     uint8_t captions;     /* 1: the words the unit would say show on the face (off by default) */
+     uint8_t tod;          /* 1: time-of-day face variants (patch F03) */
+@@ -36,7 +42,7 @@ typedef struct {
+     uint8_t thinking_tone;/* 1: a quiet tone with the thinking dots (default on, decision 23) */
+     uint8_t lang;         /* MF_LANG_*: weekday names on the clock face */
+     uint8_t clock24;      /* 1: 24 hour clock, 0: 12 hour */
+-    uint8_t clock_style;  /* 0 big digits, 1 ring, 2 desk, 3 flip (patches SF81, SF309) */
++    uint8_t clock_style;  /* the clock look in one byte (patches SF81, SF309, SF310): bits 0 to 1 the style (0 big digits, 1 ring, 2 desk, 3 flip), bits 2 to 4 the color (0 white, the theme's own, to 7), bits 5 to 6 the digit shape (0 segments, 1 round, 2 slim). A byte saved before has color and shape 0, so it reads the same. */
+     uint16_t clock_idle_s;/* 0: the clock face never shows by itself; otherwise after this many idle seconds */
+     uint8_t caption_size; /* 0 small, 1 medium (default), 2 large: the size of the words on the face (patch U06) */
+ } mf_config_t;
+@@ -106,7 +112,7 @@ static inline int mf_set_caption_size(mf_config_t* c, const char* name)
+ /* A clean config: every field in range. Used after a load so a damaged blob falls back to defaults. */
+ static inline int mf_valid(const mf_config_t* c)
+ {
+-    if (c->captions > 1 || c->tod > 1 || c->thinking_tone > 1 || c->clock24 > 1 || c->clock_style > 3)  /* patch SF81, SF309: 0 digits, 1 ring, 2 desk, 3 flip */ {
++    if (c->captions > 1 || c->tod > 1 || c->thinking_tone > 1 || c->clock24 > 1 || c->clock_style >= 0x60)  /* patches SF81, SF309, SF310: style 0 to 3, any color, shape 0 to 2 */ {
+         return 0;
+     }
+     if (c->lang >= MF_LANG_COUNT || c->caption_size > 2) {
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 862d2c1..e8573dd 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -557,8 +557,9 @@ void clock_paint()
+ 
+ void build_clock(lv_obj_t* root)
+ {
+-    mpg_clock_layout_t l = mpg_clock_layout(s_host->clock_style());
+-    const lv_color_t c         = fg(100);
++    mpg_clock_layout_t l = mpg_clock_layout_look(s_host->clock_style(), s_host->clock_font());
++    const int ccol = mpg_clock_color_clamp(s_host->clock_color());   // patch SF310: the color of the digits, the colon, the ring and the brackets (the date, the cards and the marks keep the theme's)
++    const lv_color_t c = ccol == 0 ? fg(100) : shade(lv_color_hex(MPG_CLOCK_RGB[ccol]), night_pct());
+     s_ui->lay = l;
+     for (int d = 0; d < 4; d++) s_ui->placed_x[d] = s_ui->placed_w[d] = -1;  // the first paint places them
+     if (l.ring) {
+@@ -572,14 +573,14 @@ void build_clock(lv_obj_t* root)
+         lv_arc_set_range(s_ui->arc, 0, 60);
+         lv_obj_set_style_arc_width(s_ui->arc, 6, LV_PART_MAIN);
+         lv_obj_set_style_arc_width(s_ui->arc, 6, LV_PART_INDICATOR);
+-        lv_obj_set_style_arc_color(s_ui->arc, fg(25), LV_PART_MAIN);
++        lv_obj_set_style_arc_color(s_ui->arc, ccol == 0 ? fg(25) : shade(lv_color_hex(MPG_CLOCK_RGB[ccol]), 25 * night_pct() / 100), LV_PART_MAIN);
+         lv_obj_set_style_arc_color(s_ui->arc, c, LV_PART_INDICATOR);
+     }
+     if (l.cards) {  // patch SF309: the flip clock's two cards
+         for (int i = 0; i < 2; i++) box(root, l.card_x[i], l.card_y, l.card_w, l.card_h, fg(16), 14);
+     }
+     if (l.frame) {  // patch SF309: the desk clock's four corner brackets
+-        const lv_color_t bc = fg(55);
++        const lv_color_t bc = ccol == 0 ? fg(55) : shade(lv_color_hex(MPG_CLOCK_RGB[ccol]), 55 * night_pct() / 100);
+         const int fx = l.frame_x, fy = l.frame_y, fw = l.frame_w, fh = l.frame_h, a = l.frame_arm, t = l.frame_t;
+         box(root, fx, fy, a, t, bc, 1);                  box(root, fx, fy, t, a, bc, 1);
+         box(root, fx + fw - a, fy, a, t, bc, 1);         box(root, fx + fw - t, fy, t, a, bc, 1);
+@@ -591,14 +592,14 @@ void build_clock(lv_obj_t* root)
+         for (int sgm = 0; sgm < 7; sgm++) {
+             int rx, ry, rw, rh;
+             mf_seg_rect(sgm, xs[d], l.y0, l.digit_w, l.digit_h, l.bar, &rx, &ry, &rw, &rh);
+-            s_ui->seg[d][sgm] = box(root, rx, ry, rw, rh, c, l.bar / 3);
++            s_ui->seg[d][sgm] = box(root, rx, ry, rw, rh, c, l.seg_radius);
+             lv_obj_add_flag(s_ui->seg[d][sgm], LV_OBJ_FLAG_HIDDEN);
+         }
+         s_ui->shown[d] = -1;
+     }
+     const int cx  = l.x0 + 2 * l.digit_w + l.gap + (l.colon_w - l.bar) / 2;
+-    s_ui->colon[0] = box(root, cx, l.y0 + l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.bar / 3);
+-    s_ui->colon[1] = box(root, cx, l.y0 + 2 * l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.bar / 3);
++    s_ui->colon[0] = box(root, cx, l.y0 + l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.seg_radius);
++    s_ui->colon[1] = box(root, cx, l.y0 + 2 * l.digit_h / 3 - l.bar / 2, l.bar, l.bar, c, l.seg_radius);
+     if (l.no_colon) {
+         lv_obj_add_flag(s_ui->colon[0], LV_OBJ_FLAG_HIDDEN);
+         lv_obj_add_flag(s_ui->colon[1], LV_OBJ_FLAG_HIDDEN);
+diff --git a/firmware/main/hal/maipai_pages.h b/firmware/main/hal/maipai_pages.h
+index f0cf55c..f95c14e 100644
+--- a/firmware/main/hal/maipai_pages.h
++++ b/firmware/main/hal/maipai_pages.h
+@@ -44,6 +44,8 @@ public:
+     virtual bool clock_ring() { return false; }
+     // patch UX14: the clock style (0 classic digits, 1 ring, 2 date and time), changed by a tap and kept across restarts by the unit; and the sleep state
+     virtual int clock_style() { return clock_ring() ? 1 : 0; }
++    virtual int clock_color() { return 0; }   // patch SF310: the clock's color (0 the theme's white, 1 to 7 a palette color) and digit shape (0 segments, 1 round, 2 slim)
++    virtual int clock_font() { return 0; }
+     virtual void clock_set_style(int) {}  // the unit saves it only when it changed, after a short wait, never from the display task itself (docs/design/clock-styles.md)
+     virtual bool asleep() { return false; }
+     virtual bool spanish() { return false; }
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+index 61d3fe0..adb1f76 100644
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -893,8 +893,16 @@ static inline uint8_t mpg_scale(uint8_t c, int pct) { return (uint8_t)((c * pct
+ #define MPG_ASLEEP_DIM_PCT 40 /* a sleeping unit dims the whole page to this */
+ static inline int mpg_clock_style_next(int style) { return (style + 1) % MPG_CLOCK_STYLES; }
+ static inline int mpg_clock_style_clamp(int style) { return style < 0 || style >= MPG_CLOCK_STYLES ? 0 : style; }
++/* Patch SF310: the clock's colors (index 0 is the theme's own white, drawn by the page itself) and digit shapes. */
++#define MPG_CLOCK_COLORS 8
++#define MPG_CLOCK_FONTS 3
++static const uint32_t MPG_CLOCK_RGB[MPG_CLOCK_COLORS] = {0x000000, 0xFFB000, 0x4CD964, 0x30D5E8, 0x5B8CFF, 0xFF6FB5, 0xFF5A4F, 0xB28DFF};
++static inline int mpg_clock_color_clamp(int c) { return c < 0 || c >= MPG_CLOCK_COLORS ? 0 : c; }
++static inline int mpg_clock_font_clamp(int f) { return f < 0 || f >= MPG_CLOCK_FONTS ? 0 : f; }
++
+ typedef struct {
+     int digit_w, digit_h, bar, gap, colon_w;
++    int seg_radius;  /* patch SF310: the corner radius of every bar of the digits and of the colon */
+     int x0, y0;      /* the first digit's box */
+     int date_y;      /* the date line's top */
+     int date_big;    /* 1: the date line is in the 20 px body text */
+@@ -963,7 +971,7 @@ static inline mpg_clock_place_t mpg_clock_place(const mpg_clock_layout_t* l, con
+     return p;
+ }
+ 
+-static inline mpg_clock_layout_t mpg_clock_layout(int style)
++static inline mpg_clock_layout_t mpg_clock_layout_look(int style, int font)
+ {
+     mpg_clock_layout_t l;
+     memset(&l, 0, sizeof(l));
+@@ -1021,9 +1029,14 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+         l.icon_x = 10;
+         l.icon_y = l.date_y;
+     }
++    font = mpg_clock_font_clamp(font);
++    if (font == 2) l.bar = l.bar * 2 / 3 < 3 ? 3 : l.bar * 2 / 3;   /* patch SF310: the slim digits have bars two thirds as thick (the digit keeps its size) */
++    l.seg_radius = font == 0 ? l.bar / 3 : l.bar / 2;                  /* the round and slim digits have pill-shaped bars */
+     return l;
+ }
+ 
++static inline mpg_clock_layout_t mpg_clock_layout(int style) { return mpg_clock_layout_look(style, 0); }
++
+ /* A grid for n cells in a w by h area with a gap: 4 cells are 2 by 2, 5 and 6 are 3 by 2, 1 to 3 are one row. */
+ static inline void mpg_grid(int n, int* cols, int* rows)
+ {
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+index ecb687f..bb42c46 100644
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -264,14 +264,16 @@ public:
+     }
+     bool night() override { return maipai_face_is_night(); }
+     bool clock24() override { return maipai_face_config().clock24 != 0; }
+-    bool clock_ring() override { return maipai_face_config().clock_style == 1; }
++    bool clock_ring() override { return MF_CLK_STYLE(maipai_face_config().clock_style) == 1; }
+     // Patch SF81 (docs/design/clock-styles.md): the style is kept in the face configuration (0 digits, 1 ring, 2 desk, 3 flip). A tap changes it in memory at once; the flash is written once,
+     // 700 ms after the last tap, on the application task (never the display task or a task with its stack in PSRAM), and only when the style changed since the last write.
+-    int clock_style() override { return maipai_face_config().clock_style; }
++    int clock_style() override { return MF_CLK_STYLE(maipai_face_config().clock_style); }
++    int clock_color() override { return MF_CLK_COLOR(maipai_face_config().clock_style); }
++    int clock_font() override { return MF_CLK_FONT(maipai_face_config().clock_style); }
+     void clock_set_style(int v) override
+     {
+         const int cur = maipai_face_config().clock_style;
+-        if (v < 0 || v > 3 || v == cur) return;
++        if (v < 0 || v > 3 || v == MF_CLK_STYLE(cur)) return;
+         if (s_clock_saved < 0) s_clock_saved = cur;  // what flash holds now: the config loaded at boot
+         maipai_face_set_clock_style(v);
+         arm_clock_save();
+@@ -831,20 +833,35 @@ void maipai_pages_unit_register_tools()
+                     return maipai_pages_show(type) ? std::string("{\"ok\":true}") : error_json("That page cannot show right now. Try again in a moment.");
+                 });
+     mcp.AddTool("self.page.clock_style",
+-                "Bench only: choose the clock page style (0 classic, 1 ring, 2 desk, 3 flip) and show the clock page in it, so each style can be measured on the glass. "
+-                "The style is kept in memory only. Answers {ok} or {ok:false,error}.",
+-                PropertyList({Property("style", kPropertyTypeInteger, 0, 0, 3)}), [](const PropertyList& properties) -> ReturnValue {   // patch SF306
++                "Choose how the clock page looks and show it: style (0 classic, 1 ring, 2 desk, 3 flip), color (0 white, 1 amber, 2 green, 3 cyan, 4 blue, 5 pink, 6 red, 7 violet) "
++                "and font (0 segments, 1 round, 2 slim); -1 keeps what is set now. With save 1 the look is kept across restarts; with show 0 the clock page is not opened (a page that is up is not touched), "
++                "the look shows the next time the clock page opens. Answers {ok} or {ok:false,error}.",
++                PropertyList({Property("style", kPropertyTypeInteger, 0, 0, 3), Property("color", kPropertyTypeInteger, -1, -1, 7), Property("font", kPropertyTypeInteger, -1, -1, 2),
++                              Property("save", kPropertyTypeInteger, 0, 0, 1), Property("show", kPropertyTypeInteger, 1, 0, 1)}), [](const PropertyList& properties) -> ReturnValue {   // patches SF306, SF310
+                     const int style = properties["style"].value<int>();
++                    const int color = properties["color"].value<int>();
++                    const int font  = properties["font"].value<int>();
++                    const bool save = properties["save"].value<int>() != 0;
++                    const bool show = properties["show"].value<int>() != 0;
+                     if (!maipai_display_ready()) {
+                         return error_json("The unit is still starting up. Try again in a few seconds.");
+                     }
+                     if (maipai_lock_locked()) {
+                         return error_json("The unit is locked. Unlock it with the code on its screen first.");
+                     }
+-                    LvglLockGuard lock;
+-                    maipai_face_set_clock_style(style);
+-                    (void)maipai_pages_show(-1);   // the page that is up is the same page: close it so the new style is built
+-                    return maipai_pages_show(MPG_P_CLOCK) ? std::string("{\"ok\":true}") : error_json("The clock page cannot show right now. Try again in a moment.");
++                    {
++                        LvglLockGuard lock;
++                        maipai_face_set_clock_style(style);
++                        maipai_face_set_clock_look(color, font);
++                        if (!show) {
++                            if (save) maipai_face_save_config();
++                            return std::string("{\"ok\":true}");
++                        }
++                        (void)maipai_pages_show(-1);   // the page that is up is the same page: close it so the new look is built
++                        if (!maipai_pages_show(MPG_P_CLOCK)) return error_json("The clock page cannot show right now. Try again in a moment.");
++                    }
++                    if (save) maipai_face_save_config();
++                    return std::string("{\"ok\":true}");
+                 });
+     mcp.AddTool("self.page.tiles",
+                 "Send the tiles for the Dashboard page: json is an array of up to six objects {icon, label, value}; icon is one of sun, cloud, rain, home, "

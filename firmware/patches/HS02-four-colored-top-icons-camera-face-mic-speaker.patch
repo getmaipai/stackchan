@@ -1,0 +1,964 @@
+# Intent: Four icons in the top status row, white at half opacity when idle and full opacity with a color only while active (owner, 2026-11-25, on build 12528; the half opacity is true per-object alpha, no layer buffer): CAMERA (pink while it takes a photo, serves a remote view or records; gray otherwise), FACE (cyan and pulsing while a face is seen, held 1.2 s after the last report; gray otherwise), MICROPHONE (green with pulsing sound marks while listening) and SPEAKER (blue with moving waves while speaking). Off is dim gray with an amber cross (amber, never red: red is kept for security alerts): camera and face when vision is off or full quiet is on, the microphone and speaker as in HS01. The periodic look that finds a face is NOT camera use: the face finder (maipai_facedet.cc), the face seek (maipai_seek.cc) and the host's own looks over the avatar stream no longer raise the camera icon (before, they lit the camera glyph at random, a rounded rectangle with a round lens that read as a play button); a photo (Capture), a host snapshot (snap_begin) and a stream frame while a remote session is on still do. The red microphone glyph of UI04 is removed: it was set at the wake word by maipai_banner_mic(true) and cleared only by a later display status change, so a wake that never reached Listening (state not Idle, the channel not opened, a dance) left it on screen next to the hearing icon; the hearing icon is now the only microphone indicator and is recomputed from the device state every tick. The upper-left corner (10 px wide from x 4, so it keeps the 4 px edge margin and stays left of the message row text) is reserved for network state. With Wi-Fi up it shows a connection dot of the host link and the speech engines: green at half opacity when the link is up and both engines work, orange at full opacity for trouble (reconnecting, waiting, an engine down; after 3 s), red at full opacity when there is no host link (the owner's one allowed red outside security alerts); it returns to green after 5 s of health. With Wi-Fi gone it shows a Wi-Fi icon instead: orange with rising bars for 10 s after the drop (connecting), then gray bars with a red cross (disconnected); the strip's old Wi-Fi glyph is no longer raised. A thin ring round the indicator, in its own color and opacity, means the host link runs over the private network (the URL the last connect used has a host in 100.64.0.0/10 or a .ts.net name; maipai_tailnet_route_url records it, so no host round trip). Not covered: the host brain being slow or erroring. The face glyph of NX05 is now always on (no Status icons gate) and self.banner.face_seen only stamps a time.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc, maipai_banner.h (ours, N01, NX05, UI04, HS01), maipai_hearspeak_core.h and maipai_hearspeak.cc (HS01), maipai_tailnet.cc and maipai_tailnet.h (TN01), maipai_seek.cc (S14), maipai_facedet.cc (FD02), board/stackchan_camera.cc (T05), board/stackchan_display.cc (N01)
+# Check after a flash: the top row shows four half-transparent white icons (camera, face, microphone, speaker) and a small half-transparent green dot at the far left (with a thin ring round it while the link runs over the private network). Unplug the host's network: after about 3 s the dot turns solid red; with the speech server stopped it turns solid orange; it is green again 5 s after the fault clears. Say the wake word: the microphone turns green with pulsing marks, then back to gray; no red microphone ever appears and nothing stays after the turn. Stand in front of the robot: the face icon turns cyan and pulses, and goes gray about a second after you leave; the camera icon stays gray during these looks. Ask it to take a photo: the camera icon turns pink for about a second. Privacy look off or full quiet: camera and face are dim with an amber cross. While it speaks the speaker is blue with moving waves. Largest free internal block stays at or above 24576 bytes.
+# Kconfig: none (under CONFIG_MAIPAI_BANNER_ROW)
+
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+index 32d63e7..fbfe905 100644
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -2,6 +2,7 @@
+ #include "assets/assets.h"
+ #include "hal_bridge.h"
+ #include "../maipai_privacy.h"
++#include "../maipai_remote.h"
+ #include "../maipai_cue_core.h"
+ #include "../maipai_seek_wire_core.h"
+ #include <esp_heap_caps.h>
+@@ -21,7 +22,7 @@ bool StackChanCamera::StreamCaptures()
+     if (maipai_vision_off()) {
+         return false;  // vision off (patch 106): the sensor is not read
+     }
+-    hal_bridge::monitor_cue_begin(MC_HOLD_STREAM_MS);  // patch T05: the cue stays while frames are read
++    if (maipai_remote_active()) hal_bridge::monitor_cue_begin(MC_HOLD_STREAM_MS);  // patch T05, HS02: the cue stays while a remote viewer is watching; the host's own looks do not count
+     return CaptureFrame(false, 0);
+ }
+ 
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index fd88fa0..7d9ee10 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -29,6 +29,8 @@ extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <application.h>
+ #include <ssid_manager.h>
+ #include <esp_wifi.h>
++#include <esp_event.h>
++#include <esp_netif.h>
+ #include <settings.h>
+ #include <lvgl.h>
+ #include <lvgl_theme.h>
+@@ -150,6 +152,7 @@ void StackChanAvatarDisplay::BannerPoll(maipai_banner_status_t* st)
+         st->wifi_bars = 0;
+     }
+     st->hub_up   = s_banner_link != 2;
++    st->link_look = s_banner_link;  // patch HS02: the connection dot
+     st->mic_live = Application::GetInstance().GetDeviceState() == kDeviceStateListening;
+     update_kit_error_state(s_banner_link);
+ }
+@@ -471,6 +474,12 @@ void StackChanAvatarDisplay::SetupUI()
+         },
+         &StackChanAvatarDisplay::BannerPoll);
+     maipai_fx_style_changed();  // patch N01: the Captions setting picks the subtitles or the banner
++    // Patch HS02: Wi-Fi events set the upper-left indicator at once (the 2 s poll stays as the fallback).
++    esp_event_handler_register(
++        WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
++        [](void*, esp_event_base_t, int32_t, void*) { maipai_banner_wifi_event(false); }, nullptr);
++    esp_event_handler_register(
++        IP_EVENT, IP_EVENT_STA_GOT_IP, [](void*, esp_event_base_t, int32_t, void*) { maipai_banner_wifi_event(true); }, nullptr);
+ #endif
+ #if CONFIG_MAIPAI_PAGES
+     s_self = this;
+@@ -714,6 +723,7 @@ void StackChanAvatarDisplay::ShowStrip(int look)
+     // Patch N01: the link looks live in the banner row at the top, never over the mouth: the slashed bars with "Offline", the
+     // bars with "Connecting...", or the key with "Waiting for approval". Steady until the link changes.
+     s_banner_link = look;
++    maipai_banner_link_event(look);  // patch HS02
+     const int banner = msq_link_banner(maipai_adopting_now(), look);  // patch SF156: none while the Adopting screen is up
+     if (banner == 0) {
+         UpdateLinkTimer();
+@@ -732,6 +742,7 @@ void StackChanAvatarDisplay::HideStrip()
+ {
+ #if CONFIG_MAIPAI_BANNER_ROW
+     s_banner_link = 0;
++    maipai_banner_link_event(0);  // patch HS02
+     maipai_banner_clear_tag(MB_TAG_LINK);
+ #endif
+     UpdateLinkTimer();
+@@ -2278,7 +2289,7 @@ void hal_bridge::monitor_cue_begin(int hold_ms)
+         draw = mc_begin(&s_cue, static_cast<uint32_t>(esp_timer_get_time() / 1000), hold_ms > 0 ? hold_ms : MC_HOLD_PHOTO_MS) != 0;
+     }
+ #if CONFIG_MAIPAI_BANNER_ROW
+-    maipai_banner_flag(MB_FLAG_CAMERA, true, static_cast<uint32_t>(hold_ms > 0 ? hold_ms : MC_HOLD_PHOTO_MS));  // patch N01: in the strip
++    maipai_banner_camera_use();  // patch N01, HS02: the camera icon in the strip
+     (void)draw;
+     return;
+ #endif
+@@ -2498,6 +2509,8 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+     {
+         const bool listening_now = strcmp(status, Lang::Strings::LISTENING) == 0;
+         maipai_banner_mic(listening_now);
++        maipai_banner_hs_event(listening_now ? MHS_EV_WAKE : MHS_EV_LISTEN_END);  // patch HS02: the status change is the listen start or end event
++        maipai_banner_hs_event(strcmp(status, Lang::Strings::SPEAKING) == 0 ? MHS_EV_SPEAK_START : MHS_EV_SPEAK_END);  // and the playback start or end
+         if (listening_now) {
+             maipai_banner_status(MST_LISTEN, strncmp(Lang::CODE, "es", 2) == 0);
+         } else {
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+index 895dd7a..c0ae30c 100644
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -45,7 +45,21 @@ lv_obj_t* s_wifi_slash = nullptr;
+ // Patch HS01: the hearing and speaking glyphs. Shapes are boxes only (no image, no font); the colors are the face's own, never red.
+ lv_obj_t *s_hear_cap = nullptr, *s_hear_cradle = nullptr, *s_hear_stem = nullptr, *s_hear_dot_a = nullptr, *s_hear_dot_b = nullptr, *s_hear_slash = nullptr;
+ lv_obj_t *s_spk_body = nullptr, *s_spk_cone = nullptr, *s_spk_w1 = nullptr, *s_spk_w2 = nullptr, *s_spk_slash = nullptr;
+-int s_hs_hear = MHS_IDLE, s_hs_speak = MHS_IDLE, s_wave_drawn = -1;
++lv_obj_t *s_face_slash = nullptr, *s_cam_slash = nullptr;  // patch HS02: the amber crosses of the face and camera icons
++int s_hs_hear = MHS_IDLE, s_hs_speak = MHS_IDLE, s_hs_face = MHS_IDLE, s_hs_cam = MHS_IDLE, s_wave_drawn = -1;
++lv_obj_t* s_dot = nullptr;  // patch HS02: the connection dot, upper left, on the top layer
++mhs_dot_t s_dot_logic = {};
++mhs_ev_t s_ev = {};  // patch HS02: what the wake, listen-end and speak events said (under s_mu)
++lv_obj_t* s_ring = nullptr;  // patch HS02: the thin ring round the corner indicator while the host link runs over the private network
++int s_ring_on = 0, s_ring_hand = -1, s_ring_src = 0;
++lv_obj_t *s_nw = nullptr, *s_nw_bars[3] = {}, *s_nw_slash = nullptr;  // patch HS02: the upper-left Wi-Fi icon (connecting, disconnected)
++lv_point_precise_t s_nw_pts[2] = {{0, 6}, {6, 0}};
++mhs_net_t s_net_logic = {};
++int s_net_state = -1, s_net_hand = -1, s_net_bars_drawn = -1;
++bool s_dot_covered = false;
++int s_dot_state = -1, s_dot_hand = -1, s_link_look = 0, s_health_bits = 0;
++std::atomic<uint32_t> s_face_at{0};  // patch HS02: when a face was last reported (ms of the unit's clock, bit 0 set; 0 none)
++std::atomic<uint32_t> s_cam_at{0};   // patch HS02: when the camera was last used for a photo, a remote view or a read the person asked for
+ void (*s_hs_src)(mhs_in_t*) = nullptr;
+ lv_point_precise_t s_cross_pts[2] = {{1, 16}, {19, 1}};
+ lv_obj_t* s_cam_a = nullptr;
+@@ -199,26 +213,18 @@ void build_glyph(int i)
+     s_glyph[i] = box(s_strip, 0, 0, MB_STRIP_GLYPH_W, 18, 0);
+     lv_obj_add_flag(s_glyph[i], LV_OBJ_FLAG_HIDDEN);
+     switch (i) {
+-        case MB_FLAG_MIC: {  // mic live: a capsule on a cradle
+-            lv_obj_t* cap = box(s_glyph[i], 7, 0, 6, 10, 3);
+-            fill(cap, lv_color_make(255, 90, 80));
+-            lv_obj_t* cradle = box(s_glyph[i], 3, 5, 14, 8, 7);
+-            outline(cradle, lv_color_make(255, 90, 80), 2);
+-            lv_obj_set_style_border_side(cradle, LV_BORDER_SIDE_BOTTOM, 0);
+-            lv_obj_t* stem = box(s_glyph[i], 9, 13, 2, 4, 0);
+-            fill(stem, lv_color_make(255, 90, 80));
+-            break;
+-        }
+         case MB_FLAG_FACE:  // a face was seen (patch NX05): a round head outline, two eyes and a smile
+             s_face_head = box(s_glyph[i], 1, 0, 18, 18, LV_RADIUS_CIRCLE);
+             s_face_eye_a = box(s_glyph[i], 6, 6, 3, 3, LV_RADIUS_CIRCLE);
+             s_face_eye_b = box(s_glyph[i], 12, 6, 3, 3, LV_RADIUS_CIRCLE);
+             s_face_mouth = box(s_glyph[i], 6, 12, 8, 2, 1);
++            s_face_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);  // patch HS02
+             break;
+         case MB_FLAG_CAMERA:  // camera on: a rounded outline with a filled lens
+             s_cam_a = box(s_glyph[i], 0, 1, 20, 15, 4);
+             s_cam_b = box(s_cam_a, 0, 0, 7, 7, LV_RADIUS_CIRCLE);
+             lv_obj_center(s_cam_b);
++            s_cam_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);  // patch HS02
+             break;
+         case MB_FLAG_REMOTE: {  // remote: filled violet with a dark dot, not mistaken for the camera
+             lv_obj_t* rf = box(s_glyph[i], 0, 1, 20, 15, 4);
+@@ -271,8 +277,8 @@ void delete_glyph(int i)
+     if (s_glyph[i] == nullptr) return;
+     lv_obj_delete(s_glyph[i]);
+     s_glyph[i] = nullptr;
+-    if (i == MB_FLAG_CAMERA) s_cam_a = s_cam_b = nullptr;
+-    if (i == MB_FLAG_FACE) s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = nullptr;
++    if (i == MB_FLAG_CAMERA) s_cam_a = s_cam_b = s_cam_slash = nullptr;
++    if (i == MB_FLAG_FACE) s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = s_face_slash = nullptr;
+     if (i == MB_FLAG_BATTERY) s_batt_fill = s_batt_nub = nullptr;
+     if (i == MB_FLAG_HEAR) s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;
+     if (i == MB_FLAG_SPEAK) s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+@@ -286,20 +292,6 @@ void paint_hear_speak(lv_color_t fg);  // patch HS01, below
+ 
+ void paint_strip(lv_color_t fg)
+ {
+-    if (s_face_head != nullptr) {
+-        lv_obj_set_style_border_color(s_face_head, fg, 0);
+-        lv_obj_set_style_border_width(s_face_head, 2, 0);
+-        lv_obj_set_style_bg_opa(s_face_head, LV_OPA_TRANSP, 0);
+-        fill(s_face_eye_a, fg);
+-        fill(s_face_eye_b, fg);
+-        fill(s_face_mouth, fg);
+-    }
+-    if (s_cam_a != nullptr) {
+-        lv_obj_set_style_border_color(s_cam_a, fg, 0);
+-        lv_obj_set_style_border_width(s_cam_a, 2, 0);
+-        lv_obj_set_style_bg_opa(s_cam_a, LV_OPA_TRANSP, 0);
+-        fill(s_cam_b, fg);
+-    }
+     if (s_batt_fill != nullptr) {
+         outline(lv_obj_get_parent(s_batt_fill), fg, 2);
+         fill(s_batt_nub, fg);
+@@ -320,6 +312,87 @@ void paint_strip(lv_color_t fg)
+     paint_hear_speak(fg);
+ }
+ 
++// Patch HS02: fills and outlines at the state's own opacity (half for idle). The alpha is per object, so no layer buffer is needed.
++void hfill(lv_obj_t* o, lv_color_t c, lv_opa_t a)
++{
++    fill(o, c);
++    lv_obj_set_style_bg_opa(o, a, 0);
++    lv_obj_set_style_border_color(o, c, 0);
++    lv_obj_set_style_border_opa(o, a, 0);
++}
++
++void hout(lv_obj_t* o, lv_color_t c, int w, lv_opa_t a)
++{
++    outline(o, c, w);
++    lv_obj_set_style_border_opa(o, a, 0);
++}
++
++// Patch HS02: an event wakes the banner's timer at once, so the icon is drawn on the next LVGL pass (a few ms) instead of at its own 33 or 100 ms step.
++void kick()
++{
++    if (s_timer != nullptr) lv_timer_ready(s_timer);
++}
++
++// Patch HS02: the connection dot (8 px, left of the row, top layer): built once, recolored when its state changes. Half opacity while green.
++void paint_dot(bool covered)
++{
++    if (s_dot == nullptr) {
++        s_dot = box(lv_layer_top(), 6, MB_ROW_Y + (MB_ROW_H - 6) / 2, 6, 6, LV_RADIUS_CIRCLE);
++    }
++    const uint32_t c = mhs_dot_color(s_dot_state);
++    hfill(s_dot, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), (lv_opa_t)mhs_dot_opa(s_dot_state));
++    if (covered && s_dot_state == MHS_DOT_GREEN) lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);  // a page's own top-left buttons win over a healthy dot, never over trouble
++    else lv_obj_remove_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
++}
++
++// Patch HS02: the upper-left corner. Wi-Fi up: the dot. Connecting: three rising bars in orange. Disconnected: the bars gray with a red cross.
++void paint_ring(int net)
++{
++    if (s_ring_on == 0) {
++        if (s_ring != nullptr) lv_obj_add_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
++        return;
++    }
++    if (s_ring == nullptr) s_ring = box(lv_layer_top(), 4, MB_ROW_Y + (MB_ROW_H - 10) / 2, 10, 10, LV_RADIUS_CIRCLE);
++    const uint32_t c = net == MHS_NET_DOT ? mhs_dot_color(s_dot_state) : (net == MHS_NET_CONNECTING ? mhs_dot_color(MHS_DOT_ORANGE) : mhs_dot_color(MHS_DOT_RED));
++    hout(s_ring, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), 1, net == MHS_NET_DOT ? (lv_opa_t)mhs_dot_opa(s_dot_state) : LV_OPA_COVER);
++    lv_obj_remove_flag(s_ring, LV_OBJ_FLAG_HIDDEN);
++}
++
++void paint_net(int net, bool covered)
++{
++    paint_ring(net);
++    if (net == MHS_NET_DOT) {
++        if (s_nw != nullptr) lv_obj_add_flag(s_nw, LV_OBJ_FLAG_HIDDEN);
++        paint_dot(covered);
++        return;
++    }
++    if (s_dot != nullptr) lv_obj_add_flag(s_dot, LV_OBJ_FLAG_HIDDEN);
++    if (s_nw == nullptr) {
++        s_nw = box(lv_layer_top(), 6, MB_ROW_Y + (MB_ROW_H - 6) / 2, 6, 6, 0);
++        for (int k = 0; k < 3; k++) s_nw_bars[k] = box(s_nw, k * 2, 6 - (2 + k * 2), 2, 2 + k * 2, 0);
++        s_nw_slash = line(s_nw, s_nw_pts, 2, lv_color_make(0xFF, 0x4D, 0x4D), 2);
++    }
++    const bool connecting = net == MHS_NET_CONNECTING;
++    const int bars = connecting ? mhs_net_bars(now_ms()) : 3;
++    s_net_bars_drawn = bars;
++    const uint32_t c = connecting ? mhs_dot_color(MHS_DOT_ORANGE) : MHS_COLOR_OFF;
++    for (int k = 0; k < 3; k++) {
++        hfill(s_nw_bars[k], lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), LV_OPA_COVER);
++        if (k < bars) lv_obj_remove_flag(s_nw_bars[k], LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_nw_bars[k], LV_OBJ_FLAG_HIDDEN);
++    }
++    if (connecting) lv_obj_add_flag(s_nw_slash, LV_OBJ_FLAG_HIDDEN);
++    else lv_obj_remove_flag(s_nw_slash, LV_OBJ_FLAG_HIDDEN);
++    lv_obj_remove_flag(s_nw, LV_OBJ_FLAG_HIDDEN);
++}
++
++// Patch HS02: one icon's color for one state, from the pure rules.
++lv_color_t hs_col(int icon, int state)
++{
++    const uint32_t c = mhs_color(icon, state);
++    return lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
++}
++
+ // Patch HS01: the waves of the speaking icon follow the clock while it speaks (0 none, 1 near wave, 2 both); other states show a fixed picture.
+ void paint_waves(lv_color_t fg)
+ {
+@@ -327,30 +400,34 @@ void paint_waves(lv_color_t fg)
+     const bool active = s_hs_speak == MHS_ACTIVE;
+     const int phase = active ? mhs_wave_phase(now_ms()) : 0;
+     s_wave_drawn = phase;
+-    const lv_color_t c = s_hs_speak == MHS_OFF ? lv_color_make(80, 88, 98) : fg;
+-    fill(s_spk_w1, c);
+-    fill(s_spk_w2, c);
++    const lv_color_t c = hs_col(MHS_ICON_SPEAK, s_hs_speak);
++    hfill(s_spk_w1, c, (lv_opa_t)mhs_opa(s_hs_speak));
++    hfill(s_spk_w2, c, (lv_opa_t)mhs_opa(s_hs_speak));
+     if (active && phase >= 1) lv_obj_remove_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
+     else lv_obj_add_flag(s_spk_w1, LV_OBJ_FLAG_HIDDEN);
+     if (active && phase >= 2) lv_obj_remove_flag(s_spk_w2, LV_OBJ_FLAG_HIDDEN);
+     else lv_obj_add_flag(s_spk_w2, LV_OBJ_FLAG_HIDDEN);
+ }
+ 
+-// Patch HS01: the two icons. Idle: outlines in the face's color. Active: filled (the microphone also shows sound marks; the speaker's waves move).
+-// Off: dim gray and an amber cross (amber, because red is kept for security alerts).
++// Patch HS02: the four icons (camera, face, microphone, speaker). Idle: the one soft gray for all four. Active: a color (camera pink, face cyan,
++// microphone green, speaker blue), never red (red is kept for security alerts). Off: dim gray and an amber cross. The colors are in
++// maipai_hearspeak_core.h (mhs_color); a state is never told by color alone: the active pictures change shape or move.
+ void paint_hear_speak(lv_color_t fg)
+ {
+-    const lv_color_t dim = lv_color_make(80, 88, 98);
++    (void)fg;
++    const int phase = mhs_wave_phase(now_ms());
++    s_wave_drawn = phase;
+     if (s_hear_cap != nullptr) {
+-        const lv_color_t c = s_hs_hear == MHS_OFF ? dim : fg;
+-        if (s_hs_hear == MHS_ACTIVE) fill(s_hear_cap, c);
+-        else outline(s_hear_cap, c, 2);
+-        outline(s_hear_cradle, c, 2);
++        const lv_color_t c = hs_col(MHS_ICON_HEAR, s_hs_hear);
++        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_hear);
++        if (s_hs_hear == MHS_ACTIVE) hfill(s_hear_cap, c, o);
++        else hout(s_hear_cap, c, 2, o);
++        hout(s_hear_cradle, c, 2, o);
+         lv_obj_set_style_border_side(s_hear_cradle, LV_BORDER_SIDE_BOTTOM, 0);
+-        fill(s_hear_stem, c);
+-        fill(s_hear_dot_a, c);
+-        fill(s_hear_dot_b, c);
+-        if (s_hs_hear == MHS_ACTIVE) {
++        hfill(s_hear_stem, c, o);
++        hfill(s_hear_dot_a, c, o);
++        hfill(s_hear_dot_b, c, o);
++        if (s_hs_hear == MHS_ACTIVE && phase >= 1) {  // the sound marks pulse while it listens
+             lv_obj_remove_flag(s_hear_dot_a, LV_OBJ_FLAG_HIDDEN);
+             lv_obj_remove_flag(s_hear_dot_b, LV_OBJ_FLAG_HIDDEN);
+         } else {
+@@ -361,13 +438,33 @@ void paint_hear_speak(lv_color_t fg)
+         else lv_obj_add_flag(s_hear_slash, LV_OBJ_FLAG_HIDDEN);
+     }
+     if (s_spk_body != nullptr) {
+-        const lv_color_t c = s_hs_speak == MHS_OFF ? dim : fg;
+-        fill(s_spk_body, c);
+-        fill(s_spk_cone, c);
++        const lv_color_t c = hs_col(MHS_ICON_SPEAK, s_hs_speak);
++        hfill(s_spk_body, c, (lv_opa_t)mhs_opa(s_hs_speak));
++        hfill(s_spk_cone, c, (lv_opa_t)mhs_opa(s_hs_speak));
+         paint_waves(fg);
+         if (s_hs_speak == MHS_OFF) lv_obj_remove_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
+         else lv_obj_add_flag(s_spk_slash, LV_OBJ_FLAG_HIDDEN);
+     }
++    if (s_face_head != nullptr) {  // a head outline, two eyes and a smile; the outline pulses while a face is seen
++        const lv_color_t c = hs_col(MHS_ICON_FACE, s_hs_face);
++        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_face);
++        hout(s_face_head, c, 2, s_hs_face == MHS_ACTIVE && phase == 0 ? LV_OPA_50 : o);
++        hfill(s_face_eye_a, c, o);
++        hfill(s_face_eye_b, c, o);
++        hfill(s_face_mouth, c, o);
++        if (s_hs_face == MHS_OFF) lv_obj_remove_flag(s_face_slash, LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_face_slash, LV_OBJ_FLAG_HIDDEN);
++    }
++    if (s_cam_a != nullptr) {  // a rounded body with a lens: outline while idle, filled while the camera is used for a photo, a remote view or a recording
++        const lv_color_t c = hs_col(MHS_ICON_CAMERA, s_hs_cam);
++        const lv_opa_t o = (lv_opa_t)mhs_opa(s_hs_cam);
++        if (s_hs_cam == MHS_ACTIVE) hfill(s_cam_a, c, o);
++        else hout(s_cam_a, c, 2, o);
++        lv_obj_set_style_border_width(s_cam_a, 2, 0);
++        hfill(s_cam_b, s_hs_cam == MHS_ACTIVE ? lv_color_make(20, 24, 30) : c, s_hs_cam == MHS_ACTIVE ? LV_OPA_COVER : o);
++        if (s_hs_cam == MHS_OFF) lv_obj_remove_flag(s_cam_slash, LV_OBJ_FLAG_HIDDEN);
++        else lv_obj_add_flag(s_cam_slash, LV_OBJ_FLAG_HIDDEN);
++    }
+ }
+ 
+ const lv_font_t* font() { return &lv_font_montserrat_14; }
+@@ -411,8 +508,8 @@ void teardown_strip()
+     if (s_strip != nullptr) lv_obj_delete(s_strip);  // the glyphs go with it
+     s_strip = nullptr;
+     for (int i = 0; i < MB_FLAG_COUNT; i++) s_glyph[i] = nullptr;
+-    s_cam_a = s_cam_b = s_batt_fill = s_batt_nub = s_wifi_slash = nullptr;
+-    s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = nullptr;  // patch NX05: the face glyph's objects went with the strip
++    s_cam_a = s_cam_b = s_cam_slash = s_batt_fill = s_batt_nub = s_wifi_slash = nullptr;
++    s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = s_face_slash = nullptr;  // patch NX05: the face glyph's objects went with the strip
+     s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;  // patch HS01
+     s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     for (auto& w : s_wifi_bars) w = nullptr;
+@@ -541,23 +638,32 @@ void apply_status(const maipai_banner_status_t& st, uint32_t now)
+     s_bars = st.wifi_bars;
+     s_wifi_up = st.wifi_up;
+     s_hub_up = st.hub_up;
++    s_link_look = st.link_look;  // patch HS02
+     mb_flag(s_b, MB_FLAG_BATTERY, mb_battery_shown(st.battery_level, st.charging, st.on_cable, s_bar_mode, 0), now, 0);
+-    mb_flag(s_b, MB_FLAG_WIFI, mb_wifi_shown(st.wifi_up, st.hub_up, s_bar_mode), now, 0);
++    mb_flag(s_b, MB_FLAG_WIFI, 0, now, 0);  // patch HS02: Wi-Fi state is the upper-left corner's job now; the strip glyph is never raised
+ }
+ 
+ // Patch SF02: the row and the strip (the camera and mic marks) stay above any page, sheet or game that was put on the top layer after them.
+ void keep_on_top()
+ {
+     lv_obj_t* top = lv_layer_top();
++    lv_obj_t* const order[5] = {s_row, s_strip, s_dot, s_nw, s_ring};  // back to front; patch HS02 added the connection dot
++    int32_t present = 0;
++    for (lv_obj_t* o : order) {
++        if (o != nullptr) present++;
++    }
+     const int32_t n = static_cast<int32_t>(lv_obj_get_child_count(top));
+-    if (n < 2 || (s_row == nullptr && s_strip == nullptr)) return;
+-    const int32_t want_strip = n - 1;
+-    const int32_t want_row = s_strip != nullptr ? n - 2 : n - 1;
+-    const bool strip_ok = s_strip == nullptr || lv_obj_get_index(s_strip) == want_strip;
+-    const bool row_ok = s_row == nullptr || lv_obj_get_index(s_row) == want_row;
+-    if (strip_ok && row_ok) return;
+-    if (s_row != nullptr) lv_obj_move_foreground(s_row);
+-    if (s_strip != nullptr) lv_obj_move_foreground(s_strip);
++    if (present == 0 || n < present || n < 2) return;
++    int32_t want = n - present;
++    bool ok = true;
++    for (lv_obj_t* o : order) {
++        if (o == nullptr) continue;
++        if (lv_obj_get_index(o) != want++) ok = false;
++    }
++    if (ok) return;
++    for (lv_obj_t* o : order) {
++        if (o != nullptr) lv_obj_move_foreground(o);
++    }
+ }
+ 
+ // Patch HS01: true while another visible object of the top layer reaches the corner where the strip sits (a swipe page, the control sheet, a game, a
+@@ -568,7 +674,7 @@ bool strip_covered()
+     const uint32_t n = lv_obj_get_child_count(top);
+     for (uint32_t i = 0; i < n; i++) {
+         lv_obj_t* c = lv_obj_get_child(top, static_cast<int32_t>(i));
+-        if (c == nullptr || c == s_row || c == s_strip || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
++        if (c == nullptr || c == s_row || c == s_strip || c == s_dot || c == s_nw || c == s_ring || lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) continue;
+         lv_area_t a;
+         lv_obj_get_coords(c, &a);
+         if (a.x2 >= MB_ROW_X + MB_ROW_W - 100 && a.x1 <= MB_ROW_X + MB_ROW_W && a.y1 <= MB_ROW_Y + MB_ROW_H && a.y2 >= MB_ROW_Y) return true;
+@@ -589,23 +695,47 @@ void tick(lv_timer_t*)
+         s_poll(&st);
+         apply_status(st, now);
+     }
+-    mb_flag(s_b, MB_FLAG_MIC, mst_mic_shown(s_mic_event.load(), s_mic_hold.load(), now, s_mic_polled), now, 0);  // every tick, not every 2 s (patch UI04)
+-    // Patch HS01: the hearing and speaking icons are always on; their states come from the unit's source (every tick) or were set by hand.
++    // Patch HS02: the microphone has one indicator, the hearing icon below. The red microphone glyph (UI04) was drawn at the wake word and cleared
++    // only by a later status change, so a wake that never reached Listening left it on screen; it is gone, and nothing here can stay stuck.
++    // The camera, face, hearing and speaking icons are always on; their states come from the unit's source (every tick) or were set by hand.
+     const int hs_on = strip_covered() ? 0 : 1;  // a page, the sheet, a game or a setup screen over the top right corner has its own buttons there: the icons step aside
++    mb_flag(s_b, MB_FLAG_FACE, hs_on, now, 0);
++    mb_flag(s_b, MB_FLAG_CAMERA, hs_on || s_hs_cam == MHS_ACTIVE, now, 0);  // a camera in use is never hidden
+     mb_flag(s_b, MB_FLAG_HEAR, hs_on, now, 0);
+     mb_flag(s_b, MB_FLAG_SPEAK, hs_on, now, 0);
+     if (s_hs_src != nullptr) {
+         mhs_in_t in = {};
+         in.volume = -1;
+         s_hs_src(&in);
++        s_health_bits = in.health;
++        s_ring_src = in.tailnet;
+         in.link_down = !s_hub_up;
+-        const int h = mhs_hear(&in), sp = mhs_speak(&in);
+-        if (h != s_hs_hear || sp != s_hs_speak) {
++        mhs_ev_merge(&s_ev, &in, now);  // the events of the wake word and the playback, before the device state catches up
++        in.face_recent = mhs_recent(s_face_at.load(), now, MHS_FACE_HOLD_MS);
++        in.camera_use = mhs_recent(s_cam_at.load(), now, MHS_CAM_HOLD_MS);
++        const int h = mhs_hear(&in), sp = mhs_speak(&in), fa = mhs_face(&in), ca = mhs_camera(&in);
++        if (h != s_hs_hear || sp != s_hs_speak || fa != s_hs_face || ca != s_hs_cam) {
+             s_hs_hear = h;
+             s_hs_speak = sp;
++            s_hs_face = fa;
++            s_hs_cam = ca;
+             s_b->rev++;
+         }
+     }
++    {   // patch HS02: the upper-left corner: Wi-Fi gone shows the Wi-Fi icon, Wi-Fi up shows the connection dot (host link and engines, with hysteresis)
++        const int dot = s_dot_hand >= 0 ? s_dot_hand : mhs_dot_step(&s_dot_logic, mhs_dot_raw(s_link_look, s_health_bits), now);
++        const int net = s_net_hand >= 0 ? s_net_hand : mhs_net_step(&s_net_logic, s_wifi_up, now);
++        const bool cov = hs_on == 0;
++        const bool moving = net == MHS_NET_CONNECTING && mhs_net_bars(now) != s_net_bars_drawn;
++        const int ring = (s_ring_hand >= 0 ? s_ring_hand : s_ring_src) && !(s_row != nullptr && s_opa > 0);  // the ring steps aside while a message is up
++        if (dot != s_dot_state || ring != s_ring_on || net != s_net_state || cov != s_dot_covered || moving || (net == MHS_NET_DOT && s_dot == nullptr)) {
++            s_dot_state = dot;
++            s_net_state = net;
++            s_ring_on = ring;
++            s_dot_covered = cov;
++            paint_net(net, cov);
++        }
++    }
+     mb_tick(s_b, now);
+     const uint32_t strip = mb_strip_visible(s_b);
+     const lv_color_t fg = fg_color();
+@@ -621,7 +751,7 @@ void tick(lv_timer_t*)
+         teardown_row();
+     }
+     if (s_drawn_rev != s_b->rev || s_drawn_strip != strip || s_drawn_fg != pack(fg)) render();
+-    else if (s_hs_speak == MHS_ACTIVE && mhs_wave_phase(now) != s_wave_drawn) paint_waves(fg);  // patch HS01: the waves move with the clock, nothing else is redrawn
++    else if ((s_hs_speak == MHS_ACTIVE || s_hs_hear == MHS_ACTIVE || s_hs_face == MHS_ACTIVE) && mhs_wave_phase(now) != s_wave_drawn) paint_hear_speak(fg);  // patch HS01, HS02: the waves, marks and pulse move with the clock, nothing else is redrawn
+     const int opa = mb_fade_step(s_opa, kind != 0, dt == 0 ? 33 : dt);
+     if (opa != s_opa) {
+         s_opa = opa;
+@@ -719,26 +849,25 @@ void maipai_banner_set_status_icons(bool on)
+     s_status_icons.store(on);
+     if (!on) {
+         maipai_banner_status_clear();
+-        maipai_banner_flag(MB_FLAG_FACE, false, 0);  // patch NX05: the face glyph follows the same switch
+     }
+ }
+ 
+ bool maipai_banner_face_seen(int seconds)
+ {
+-    if (s_b == nullptr || !s_status_icons.load()) {
+-        return false;
+-    }
+-    const uint32_t now = now_ms();
+-    uint32_t last = s_face_last_ms.load();
+-    if (!mst_face_due(last, now)) {
+-        return false;
+-    }
+-    s_face_last_ms.store(now | 1u);
+-    std::lock_guard<std::mutex> lock(s_mu);
+-    mb_flag(s_b, MB_FLAG_FACE, 1, now, mst_face_hold_ms(seconds));
++    (void)seconds;
++    if (s_b == nullptr) return false;
++    s_face_at.store(now_ms() | 1u);
++    kick();  // patch HS02: the face icon holds MHS_FACE_HOLD_MS after the last report; no setting gates it
+     return true;
+ }
+ 
++void maipai_banner_camera_use(void)
++{
++    if (s_b == nullptr) return;
++    s_cam_at.store(now_ms() | 1u);
++    kick();  // patch HS02: a photo, a remote view or a read the person asked for; never a face-finding scan
++}
++
+ void maipai_banner_status(int kind, bool spanish)
+ {
+     if (!s_status_icons.load() || s_b == nullptr) {
+@@ -776,21 +905,53 @@ void maipai_banner_mic(bool live)
+ 
+ void maipai_banner_hs_source(void (*fn)(mhs_in_t*)) { s_hs_src = fn; }
+ 
+-void maipai_banner_hs_state(int hear, int speak)
++void maipai_banner_hs_state(int hear, int speak, int face, int camera)
+ {
+     if (s_b == nullptr) return;
+     std::lock_guard<std::mutex> lock(s_mu);
+     const int h = hear < 0 || hear >= MHS_STATES ? MHS_IDLE : hear;
+     const int sp = speak < 0 || speak >= MHS_STATES ? MHS_IDLE : speak;
+-    if (h != s_hs_hear || sp != s_hs_speak) {
++    const int fa = face < 0 || face >= MHS_STATES ? MHS_IDLE : face;
++    const int ca = camera < 0 || camera >= MHS_STATES ? MHS_IDLE : camera;
++    if (h != s_hs_hear || sp != s_hs_speak || fa != s_hs_face || ca != s_hs_cam) {
+         s_hs_hear = h;
+         s_hs_speak = sp;
++        s_hs_face = fa;
++        s_hs_cam = ca;
+         s_b->rev++;
+     }
+ }
+ 
+ int maipai_banner_hear_state() { return s_hs_hear; }
+ int maipai_banner_speak_state() { return s_hs_speak; }
++void maipai_banner_ring_set(int on) { s_ring_hand = on < 0 ? -1 : (on ? 1 : 0); }  // patch HS02: by hand for the bench; negative: automatic
++void maipai_banner_hs_event(int ev)
++{
++    if (s_b == nullptr) return;
++    {
++        std::lock_guard<std::mutex> lock(s_mu);
++        mhs_ev_apply(&s_ev, ev, now_ms());
++    }
++    kick();
++}
++
++void maipai_banner_link_event(int look)
++{
++    s_link_look = look;  // patch HS02: the host link look, when it changes (R03), not at the 2 s poll
++    kick();
++}
++
++void maipai_banner_wifi_event(bool up)
++{
++    s_wifi_up = up;  // patch HS02: Wi-Fi got an address or lost the access point
++    kick();
++}
++
++void maipai_banner_net_set(int state) { s_net_hand = state < 0 || state > MHS_NET_DOWN ? -1 : state; }  // patch HS02: by hand for the bench; negative: automatic
++void maipai_banner_dot_set(int state) { s_dot_hand = state < 0 || state > MHS_DOT_RED ? -1 : state; }  // patch HS02: by hand for the bench; negative returns to automatic
++int maipai_banner_dot_state() { return s_dot_state; }
++int maipai_banner_face_state() { return s_hs_face; }      // patch HS02
++int maipai_banner_camera_state() { return s_hs_cam; }
+ 
+ void maipai_banner_flag(int flag, bool on, uint32_t hold_ms)
+ {
+diff --git a/firmware/main/hal/maipai_banner.h b/firmware/main/hal/maipai_banner.h
+index 29d97c2..bf58fec 100644
+--- a/firmware/main/hal/maipai_banner.h
++++ b/firmware/main/hal/maipai_banner.h
+@@ -22,6 +22,7 @@ struct maipai_banner_status_t {
+     bool wifi_up      = true;
+     bool hub_up       = true;
+     bool mic_live     = false;
++    int link_look     = 0;   // patch HS02: 0 up, 1 connecting, 2 offline, 3 waiting (the connection dot)
+ };
+ 
+ // Starts the timer; the row and the strip are built on the top layer when something shows. LVGL lock held. fg gives the face's
+@@ -39,10 +40,12 @@ void maipai_banner_flag(int flag, bool on, uint32_t hold_ms);
+ void maipai_banner_set_status_icons(bool on);
+ void maipai_banner_status(int kind, bool spanish);
+ void maipai_banner_status_clear();
+-// Patch NX05: a face was seen (the unit's detector or the host's face model): the face glyph shows in the strip for `seconds` (0: 3, at most 10),
+-// only while the status icons setting is on. Safe from any task, takes no LVGL lock. Returns true when the glyph was set, false when the setting
+-// is off or the report came within MST_FACE_RATE_MS of the last one (the glyph then simply keeps its own timer).
++// Patch NX05, HS02: a face was seen (the unit's detector or the host's face model): the face icon turns active and holds MHS_FACE_HOLD_MS after the
++// last report (`seconds` is ignored). Safe from any task, takes no LVGL lock. Returns false only before the banner exists.
+ bool maipai_banner_face_seen(int seconds);
++// Patch HS02: the camera was used for a photo, a remote view or a recording: the camera icon turns active and holds MHS_CAM_HOLD_MS. A face-finding scan
++// must not call this. Safe from any task, takes no LVGL lock.
++void maipai_banner_camera_use(void);
+ // self.banner.face_seen (patch NX05).
+ void maipai_banner_register_tools();
+ // Patch WF01: a screen that is itself about Wi-Fi is up (the connecting and setup cover, the Wi-Fi page): the strip draws no Wi-Fi glyph over it.
+@@ -52,10 +55,21 @@ void maipai_banner_mic(bool live);
+ // every timer step (100 ms), adds the host link state and draws the three states of each icon. With no source (the host renderer) the states are
+ // set by hand with maipai_banner_hs_state (MHS_IDLE, MHS_ACTIVE or MHS_OFF), and a source, once set, wins.
+ void maipai_banner_hs_source(void (*fn)(mhs_in_t*));
+-void maipai_banner_hs_state(int hear, int speak);
++void maipai_banner_hs_state(int hear, int speak, int face = 0, int camera = 0);  // patch HS02: face and camera too
+ // What the icons show now (for the tests and the bench).
+ int maipai_banner_hear_state();
+ int maipai_banner_speak_state();
++int maipai_banner_face_state();    // patch HS02
++int maipai_banner_dot_state();     // MHS_DOT_*: the connection dot now drawn
++// Patch HS02: events. The wake word, the end of listening and the start and end of playback set the microphone and speaker icons at once; the host link look and
++// Wi-Fi events set the upper-left indicator at once. Each wakes the banner's timer. Safe from any task.
++void maipai_banner_hs_event(int ev);  // MHS_EV_*
++void maipai_banner_link_event(int look);
++void maipai_banner_wifi_event(bool up);
++void maipai_banner_ring_set(int on);    // the private-network ring by hand for the bench; negative: automatic
++void maipai_banner_net_set(int state);  // MHS_NET_*: the upper-left corner by hand for the bench; negative: automatic
++void maipai_banner_dot_set(int state);  // by hand for the bench; negative: automatic
++int maipai_banner_camera_state();
+ // "Top bar" setting: MB_BAR_HIDDEN (default) or MB_BAR_ALWAYS.
+ void maipai_banner_set_bar_mode(int mode);
+ // "Captions" setting: MB_CAP_OFF, MB_CAP_SUBTITLES (the strip at the bottom, the default when on) or MB_CAP_BANNER (the row).
+diff --git a/firmware/main/hal/maipai_banner_tools.cc b/firmware/main/hal/maipai_banner_tools.cc
+index 38e10ea..d3bee39 100644
+--- a/firmware/main/hal/maipai_banner_tools.cc
++++ b/firmware/main/hal/maipai_banner_tools.cc
+@@ -56,12 +56,11 @@ void maipai_banner_register_tools()
+                     return std::string("{\"ok\":true,\"shown\":true}");
+                 });
+     mcp.AddTool("self.banner.face_seen",
+-                "A face was seen: shows a small face glyph in the banner strip, next to the microphone glyph, for `seconds` (default 3, at most 10), only while "
+-                "the Status icons setting is on. Reports closer than half a second apart are ignored. Answers {ok, shown, reason}; reason is status_icons_off "
+-                "or rate_limited when shown is false.",
++                "A face was seen: the face icon in the top row turns cyan and pulses, and holds about a second after the last report (`seconds` is ignored). "
++                "Answers {ok, shown}.",
+                 PropertyList({Property("seconds", kPropertyTypeInteger, 3, 1, 10)}), [](const PropertyList& properties) -> ReturnValue {
+                     const bool shown = maipai_banner_face_seen(properties["seconds"].value<int>());
+-                    return std::string(shown ? "{\"ok\":true,\"shown\":true}" : "{\"ok\":true,\"shown\":false,\"reason\":\"status_icons_off_or_rate_limited\"}");
++                    return std::string(shown ? "{\"ok\":true,\"shown\":true}" : "{\"ok\":true,\"shown\":false}");
+                 });
+ }
+ #endif
+diff --git a/firmware/main/hal/maipai_facedet.cc b/firmware/main/hal/maipai_facedet.cc
+index 7868315..7ff988c 100644
+--- a/firmware/main/hal/maipai_facedet.cc
++++ b/firmware/main/hal/maipai_facedet.cc
+@@ -42,7 +42,7 @@ static const char* TAG = "MAIPAI-DET";
+ 
+ namespace {
+ 
+-constexpr uint32_t kCueMs      = 1200;  // the camera-on cue, asked before every frame
++// patch HS02: no camera-on cue for a face-finding frame (the camera icon is for photos and remote views)
+ constexpr uint32_t kUnloadMs   = CONFIG_MAIPAI_FACE_DETECT_UNLOAD_S * 1000u;
+ constexpr size_t kRgbBytes     = FD_FRAME_W * FD_FRAME_H * 3;  // the whole frame at most; a crop uses the first 57,600 bytes
+ constexpr int kMaxBoxes        = 8;
+@@ -174,7 +174,7 @@ void detect_one(int model, int crop, int swap, One* r)
+     r->rc = 2;
+     StackChanCamera* cam = hal_bridge::board_get_camera();
+     if (cam == nullptr || s_rgb == nullptr) return;
+-    hal_bridge::monitor_cue_begin(static_cast<int>(kCueMs));
++    // patch HS02: a face-finding frame is not camera use (the camera icon stays gray); photos and remote views still raise it
+     Sink sk{};
+     sk.mode = crop;
+     sk.swap = swap;
+diff --git a/firmware/main/hal/maipai_hearspeak.cc b/firmware/main/hal/maipai_hearspeak.cc
+index 78807da..36dce06 100644
+--- a/firmware/main/hal/maipai_hearspeak.cc
++++ b/firmware/main/hal/maipai_hearspeak.cc
+@@ -13,6 +13,7 @@
+ #include "maipai_banner.h"
+ #include "maipai_dance_session.h"
+ #include "maipai_privacy.h"
++#include "maipai_tailnet.h"
+ #include <application.h>
+ #include <board.h>
+ #include <esp_timer.h>
+@@ -37,6 +38,8 @@ void fill_inputs(mhs_in_t* in)
+     in->muted = (bits & kPrivMute) != 0;
+     in->quiet = (bits & kPrivQuiet) != 0;
+     in->moving = maipai_dance_session_active();
++    in->vision_off = (bits & kPrivVision) != 0;
++    in->tailnet = maipai_tailnet_url_private();  // patch HS02: the ring  // patch HS02: the camera and face icons cross out
+     in->health = mhs_health_bits(s_down.load(), s_until.load(), now_ms());
+     auto* codec = Board::GetInstance().GetAudioCodec();
+     in->volume = codec != nullptr ? codec->output_volume() : -1;
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+index 3ee5dbb..8277683 100644
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -4,7 +4,7 @@
+  * The hearing and speaking icons of the top status row (patch HS01): the pure rules. Plain C99, no ESP call, no heap, no clock of its
+  * own. Host test: host/tests/firmware/hearspeak_core_test.c.
+  *
+- * Two icons that are always on, three states each, so a person sees at a glance what the robot can do right now:
++ * Patch HS02 adds two more icons, CAMERA and FACE, and one color per state for all four. Four icons that are always on, three states each, so a person sees at a glance what the robot can do right now:
+  *   HEAR   idle (a microphone), active (the microphone filled, sound marks at its sides: listening now), off (dimmed and crossed out).
+  *   SPEAK  idle (a speaker), active (the speaker with waves that move: speaking now), off (dimmed and crossed out).
+  * The unit owns the states. The one thing it cannot know is whether the speech-to-text and text-to-speech engines work: the host says
+@@ -24,6 +24,9 @@
+ #include <stdint.h>
+ 
+ enum { MHS_IDLE = 0, MHS_ACTIVE = 1, MHS_OFF = 2, MHS_STATES = 3 };
++enum { MHS_ICON_CAMERA = 0, MHS_ICON_FACE = 1, MHS_ICON_HEAR = 2, MHS_ICON_SPEAK = 3 };
++#define MHS_FACE_HOLD_MS 1200u /* a face that was seen stays "seen" this long after the last report, so a detector that misses a frame does not flicker */
++#define MHS_CAM_HOLD_MS 1200u  /* the camera icon stays lit this long after a photo or a remote-view frame, so a quick shot is seen */
+ enum { MHS_STT_DOWN = 1, MHS_TTS_DOWN = 2 };
+ 
+ #define MHS_HEALTH_HOLD_MS 600000u /* the host repeats its report inside this; with none the unit assumes the engines work */
+@@ -37,6 +40,10 @@ typedef struct {
+     int link_down;  /* the link to the host is down */
+     int health;     /* MHS_STT_DOWN | MHS_TTS_DOWN, from the host report, already expired by mhs_health_bits */
+     int volume;     /* output volume 0 to 100; negative: unknown (counts as on) */
++    int vision_off; /* patch HS02: the camera is off (privacy look off) */
++    int face_recent;/* patch HS02: a face was reported within MHS_FACE_HOLD_MS */
++    int tailnet;    /* patch HS02: the host link runs over the private network (the ring round the corner indicator) */
++    int camera_use; /* patch HS02: a photo, a remote view or a recording used the camera within MHS_CAM_HOLD_MS (never a face-finding scan) */
+ } mhs_in_t;
+ 
+ static inline int mhs_hear(const mhs_in_t* in)
+@@ -51,6 +58,168 @@ static inline int mhs_speak(const mhs_in_t* in)
+     return in->speaking ? MHS_ACTIVE : MHS_IDLE;
+ }
+ 
++/* Patch HS02. CAMERA is off when vision is off or full quiet is on, active while the camera is really used (a photo, a remote view, a recording),
++ * else idle. FACE is off in the same cases, active while a face is seen, else idle. The periodic look that finds a face is NOT camera use. */
++static inline int mhs_camera(const mhs_in_t* in)
++{
++    if (in->vision_off || in->quiet) return MHS_OFF;
++    return in->camera_use ? MHS_ACTIVE : MHS_IDLE;
++}
++
++static inline int mhs_face(const mhs_in_t* in)
++{
++    if (in->vision_off || in->quiet) return MHS_OFF;
++    return in->face_recent ? MHS_ACTIVE : MHS_IDLE;
++}
++
++/* 1 while `at` (a clock stamp with bit 0 set, 0 for none) is younger than `hold` ms. Safe across the clock wrap. */
++static inline int mhs_recent(uint32_t at, uint32_t now, uint32_t hold) { return at != 0u && (uint32_t)(now - at) < hold; }
++
++/* The one palette, 0xRRGGBB. Idle is white for all four icons, drawn at half opacity (mhs_opa); active is full opacity. Active has a color per icon (none is red: red is for security
++ * alerts). Off is a dimmer gray; the amber cross (0xFFB000) is drawn on top. */
++#define MHS_COLOR_IDLE 0xFFFFFFu
++#define MHS_COLOR_OFF 0x7C858Fu
++#define MHS_COLOR_CROSS 0xFFB000u
++static inline int mhs_opa(int state) { return state == MHS_IDLE ? 128 : 255; } /* idle: half transparent; active and off: full */
++
++static inline uint32_t mhs_color(int icon, int state)
++{
++    if (state == MHS_OFF) return MHS_COLOR_OFF;
++    if (state != MHS_ACTIVE) return MHS_COLOR_IDLE;
++    switch (icon) {
++        case MHS_ICON_CAMERA: return 0xFF8AD0u; /* pink: the camera cue's own color */
++        case MHS_ICON_FACE: return 0x2FD3D8u;   /* cyan */
++        case MHS_ICON_HEAR: return 0x3DD16Fu;   /* green */
++        default: return 0x4D9DFFu;              /* blue: speaking */
++    }
++}
++
++/* Patch HS02: the connection dot in the upper left corner. GREEN: the link to the host is up and both speech engines work. ORANGE: trouble short of
++ * down (reconnecting or waiting for approval, or an engine down). RED: no host link (the one allowed red outside security alerts, owner's choice).
++ * Hysteresis so it does not flicker: a worse state shows after MHS_DOT_BAD_MS of staying worse, a better one after MHS_DOT_GOOD_MS of staying better.
++ * Green is drawn at half opacity, orange and red at full opacity so trouble is eye-catching. Not covered: the host brain being slow or erroring. */
++enum { MHS_DOT_GREEN = 0, MHS_DOT_ORANGE = 1, MHS_DOT_RED = 2 };
++enum { MHS_LINK_UP = 0, MHS_LINK_CONNECTING = 1, MHS_LINK_OFFLINE = 2, MHS_LINK_WAITING = 3 }; /* the unit's link look */
++#define MHS_DOT_BAD_MS 3000u
++#define MHS_DOT_GOOD_MS 5000u
++typedef struct {
++    int shown;      /* MHS_DOT_* now drawn */
++    int cand;       /* what the inputs say now */
++    uint32_t since; /* when cand began */
++    int started;
++} mhs_dot_t;
++static inline int mhs_dot_raw(int link_look, int health)
++{
++    if (link_look == MHS_LINK_OFFLINE) return MHS_DOT_RED;
++    if (link_look != MHS_LINK_UP || (health & (MHS_STT_DOWN | MHS_TTS_DOWN))) return MHS_DOT_ORANGE;
++    return MHS_DOT_GREEN;
++}
++static inline int mhs_dot_step(mhs_dot_t* d, int raw, uint32_t now)
++{
++    if (!d->started) {
++        d->started = 1;
++        d->shown = MHS_DOT_GREEN;
++        d->cand = raw;
++        d->since = now;
++    }
++    if (raw != d->cand) {
++        d->cand = raw;
++        d->since = now;
++    }
++    if (d->cand != d->shown && (uint32_t)(now - d->since) >= (d->cand > d->shown ? MHS_DOT_BAD_MS : MHS_DOT_GOOD_MS)) d->shown = d->cand;
++    return d->shown;
++}
++static inline uint32_t mhs_dot_color(int s) { return s == MHS_DOT_RED ? 0xFF4D4Du : (s == MHS_DOT_ORANGE ? 0xFF8A00u : 0x3DD16Fu); }
++static inline int mhs_dot_opa(int s) { return s == MHS_DOT_GREEN ? 128 : 255; }
++
++/* Patch HS02: what the upper-left corner shows. It is reserved for network state. Wi-Fi up: the connection dot above. Wi-Fi gone: a Wi-Fi icon with animated
++ * waves in orange (connecting) for MHS_NET_GIVEUP_MS after the link dropped, then the same icon crossed out in red (disconnected). Red is allowed here and
++ * for the dot's "down" only. */
++enum { MHS_NET_DOT = 0, MHS_NET_CONNECTING = 1, MHS_NET_DOWN = 2 };
++#define MHS_NET_GIVEUP_MS 10000u
++typedef struct {
++    int down;
++    uint32_t down_since;
++} mhs_net_t;
++static inline int mhs_net_step(mhs_net_t* n, int wifi_up, uint32_t now)
++{
++    if (wifi_up) {
++        n->down = 0;
++        return MHS_NET_DOT;
++    }
++    if (!n->down) {
++        n->down = 1;
++        n->down_since = now;
++    }
++    return (uint32_t)(now - n->down_since) < MHS_NET_GIVEUP_MS ? MHS_NET_CONNECTING : MHS_NET_DOWN;
++}
++/* The ring: the host link runs over the private network when the address the unit connects to is in 100.64.0.0/10 or is a ".ts.net" name. `url` is
++ * "ws://host:port/path" or a bare host. The unit does not keep the host address as a number, so this reads the URL the connect used (tailnet route). */
++static inline int mhs_url_is_tailnet(const char* url)
++{
++    if (!url) return 0;
++    const char* p = url;
++    for (const char* q = url; *q && *q != '/'; q++) {
++        if (q[0] == ':' && q[1] == '/' && q[2] == '/') {
++            p = q + 3;
++            break;
++        }
++    }
++    const char* e = p;
++    while (*e && *e != ':' && *e != '/' && *e != '?') e++;
++    const unsigned long n = (unsigned long)(e - p);
++    if (n >= 7 && p[n - 7] == '.' && p[n - 6] == 't' && p[n - 5] == 's' && p[n - 4] == '.' && p[n - 3] == 'n' && p[n - 2] == 'e' && p[n - 1] == 't') return 1;
++    unsigned oct[4] = {0, 0, 0, 0};
++    int idx = 0, digits = 0;
++    for (const char* c = p; c < e; c++) {
++        if (*c >= '0' && *c <= '9') {
++            oct[idx] = oct[idx] * 10u + (unsigned)(*c - '0');
++            if (++digits > 3 || oct[idx] > 255u) return 0;
++        } else if (*c == '.' && digits > 0 && idx < 3) {
++            idx++;
++            digits = 0;
++        } else {
++            return 0;
++        }
++    }
++    if (idx != 3 || digits == 0) return 0;
++    return oct[0] == 100u && oct[1] >= 64u && oct[1] <= 127u;
++}
++
++/* The Wi-Fi icon's rising waves while connecting: 1, 2, then 3 bars, one step per MHS_WAVE_STEP_MS. */
++static inline int mhs_net_bars(uint32_t now) { return (int)((now / 220u) % 3u) + 1; }
++
++/* Patch HS02: events. Every icon is set by the event that changes it, on the unit, before any host round trip; the periodic read of the device state is only a
++ * slow fallback. WAKE (the wake-word hit) shows "listening" at once; LISTEN_END (any status that is not Listening) clears it; SPEAK_START and SPEAK_END follow the
++ * playback. The wake mark also ends by itself after MHS_WAKE_HOLD_MS, so a wake that never reaches Listening cannot leave the microphone stuck (the red glyph bug).
++ * A speaking mark ends by itself after MHS_SPEAK_SAFETY_MS in case the end event is lost. The face and camera icons are stamped by their events (mhs_recent). */
++enum { MHS_EV_WAKE = 1, MHS_EV_LISTEN_END = 2, MHS_EV_SPEAK_START = 3, MHS_EV_SPEAK_END = 4 };
++#define MHS_WAKE_HOLD_MS 3000u
++#define MHS_SPEAK_SAFETY_MS 60000u
++typedef struct {
++    uint32_t listen_until; /* 0: no wake pending */
++    uint32_t speak_until;  /* 0: no speaking event pending */
++} mhs_ev_t;
++static inline uint32_t mhs_ev_until(uint32_t now, uint32_t ms)
++{
++    const uint32_t t = now + ms;
++    return t == 0u ? 1u : t;
++}
++static inline int mhs_ev_live(uint32_t until, uint32_t now) { return until != 0u && (int32_t)(until - now) > 0; }
++static inline void mhs_ev_apply(mhs_ev_t* e, int ev, uint32_t now)
++{
++    if (ev == MHS_EV_WAKE) e->listen_until = mhs_ev_until(now, MHS_WAKE_HOLD_MS);
++    else if (ev == MHS_EV_LISTEN_END) e->listen_until = 0u;
++    else if (ev == MHS_EV_SPEAK_START) e->speak_until = mhs_ev_until(now, MHS_SPEAK_SAFETY_MS);
++    else if (ev == MHS_EV_SPEAK_END) e->speak_until = 0u;
++}
++/* Adds what the events say to the inputs read from the device state: either one is enough. */
++static inline void mhs_ev_merge(const mhs_ev_t* e, mhs_in_t* in, uint32_t now)
++{
++    if (mhs_ev_live(e->listen_until, now)) in->listening = 1;
++    if (mhs_ev_live(e->speak_until, now)) in->speaking = 1;
++}
++
+ /* The host report: `bits` is what it said is down (0 when both work); it holds until `until` (0: no report). */
+ static inline uint32_t mhs_health_until(uint32_t now)
+ {
+diff --git a/firmware/main/hal/maipai_listen.cc b/firmware/main/hal/maipai_listen.cc
+index 862a402..d115911 100644
+--- a/firmware/main/hal/maipai_listen.cc
++++ b/firmware/main/hal/maipai_listen.cc
+@@ -174,6 +174,7 @@ void maipai_listen_wake(int within_ms)
+     s_wake_us.store(now);
+     maipai_pages_event(MGS_EV_WAKE);  // patch P13: the face comes back from a page or the sheet at the wake word
+     maipai_banner_mic(true);          // patch UI04: the mic glyph at once, not at the next 2 s poll
++    maipai_banner_hs_event(MHS_EV_WAKE);  // patch HS02: the microphone icon shows listening now, on the wake-word hit
+     maipai_banner_status(MST_WAKE, maipai_face_config().lang == MF_LANG_ES);  // only while the status icons are on
+     MAIPAI_LAT("listen_wake_in");
+     const MaipaiTbPrefs prefs = maipai_tb_prefs();
+diff --git a/firmware/main/hal/maipai_seek.cc b/firmware/main/hal/maipai_seek.cc
+index ee1b8cb..35055da 100644
+--- a/firmware/main/hal/maipai_seek.cc
++++ b/firmware/main/hal/maipai_seek.cc
+@@ -221,7 +221,7 @@ void op_head(void*, float pan_deg, uint8_t speed_pct, uint8_t reason)
+ }
+ 
+ float op_pan(void*) { return s_w != nullptr ? read_pan() : 0.0f; }
+-void op_cue(void*, uint32_t ms) { hal_bridge::monitor_cue_begin(static_cast<int>(ms)); }
++void op_cue(void*, uint32_t) {}  // patch HS02: a face-finding look is not camera use, so it no longer lights the camera icon
+ void op_lock(void*) { xSemaphoreTake(s_mu, portMAX_DELAY); }
+ void op_unlock(void*) { xSemaphoreGive(s_mu); }
+ // One line per decision at info level. A bench build raises it to warning so the cable log (which keeps warnings) shows the decisions.
+diff --git a/firmware/main/hal/maipai_tailnet.cc b/firmware/main/hal/maipai_tailnet.cc
+index 9a2d924..710f4ca 100644
+--- a/firmware/main/hal/maipai_tailnet.cc
++++ b/firmware/main/hal/maipai_tailnet.cc
+@@ -11,6 +11,8 @@
+  */
+ #include "maipai_lock.h"
+ #include "maipai_tailnet.h"
++#include "maipai_hearspeak_core.h"
++#include <atomic>
+ #include "maipai_tailnet_core.h"
+ #include "maipai_linkpsk.h"
+ #include "maipai_seal_core.h"
+@@ -475,7 +477,20 @@ bool maipai_tailnet_prefer_take()
+     return true;
+ }
+ 
++static std::atomic<bool> s_url_private{false};  // patch HS02
++
++bool maipai_tailnet_url_private() { return s_url_private.load(); }
++
++static std::string route_url_choose(const std::string& saved_url);
++
+ std::string maipai_tailnet_route_url(const std::string& saved_url)
++{
++    std::string url = route_url_choose(saved_url);
++    s_url_private.store(mhs_url_is_tailnet(url.c_str()));  // patch HS02: every connect passes here, so this is the route in use
++    return url;
++}
++
++static std::string route_url_choose(const std::string& saved_url)
+ {
+     if (!maipai_tailnet_compiled()) {
+         return saved_url;
+diff --git a/firmware/main/hal/maipai_tailnet.h b/firmware/main/hal/maipai_tailnet.h
+index feee691..10f5828 100644
+--- a/firmware/main/hal/maipai_tailnet.h
++++ b/firmware/main/hal/maipai_tailnet.h
+@@ -34,6 +34,9 @@ void maipai_tailnet_note_connect(bool ok);
+ // route is the one that last worked and the client is connected.
+ std::string maipai_tailnet_route_url(const std::string& saved_url);
+ 
++// Patch HS02: true when the URL the last connect used has a private-network host (100.64.0.0/10 or .ts.net): the ring in the top-left corner.
++bool maipai_tailnet_url_private();
++
+ // Saves the pairing key and the hub's private address (either may be empty: keep what is saved) and switches the
+ // client on when a key is given. Returns 0 saved, -1 the key does not look like a pairing key, -2 the address is not
+ // a private-network address, -3 this firmware was built without the client. The key is never logged or echoed.

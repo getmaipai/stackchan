@@ -1,0 +1,942 @@
+{
+ "id": "molepop",
+ "counters": [
+  "score",
+  "moles",
+  "cell",
+  "face",
+  "miss"
+ ],
+ "score": "score",
+ "seed": 0,
+ "title": "title",
+ "description": "hint",
+ "start": "intro",
+ "states": {
+  "intro": {
+   "timer": [
+    2000,
+    2000
+   ]
+  },
+  "down": {
+   "timer": [
+    300,
+    650
+   ]
+  },
+  "up": {
+   "timer": [
+    700,
+    1000
+   ]
+  },
+  "hit": {
+   "timer": [
+    380,
+    380
+   ]
+  },
+  "over": {
+   "timer": [
+    3500,
+    3500
+   ]
+  }
+ },
+ "regions": [
+  {
+   "name": "c0",
+   "x": 20,
+   "y": 53,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c1",
+   "x": 113,
+   "y": 53,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c2",
+   "x": 206,
+   "y": 53,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c3",
+   "x": 20,
+   "y": 110,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c4",
+   "x": 113,
+   "y": 110,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c5",
+   "x": 206,
+   "y": 110,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c6",
+   "x": 20,
+   "y": 167,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c7",
+   "x": 113,
+   "y": 167,
+   "w": 93,
+   "h": 57
+  },
+  {
+   "name": "c8",
+   "x": 206,
+   "y": 167,
+   "w": 93,
+   "h": 57
+  }
+ ],
+ "shapes": [
+  {
+   "type": "fill",
+   "color": "#0b2a12"
+  },
+  {
+   "type": "box",
+   "x": 36,
+   "y": 90,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 129,
+   "y": 90,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 222,
+   "y": 90,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 36,
+   "y": 147,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 129,
+   "y": 147,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 222,
+   "y": 147,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 36,
+   "y": 204,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 129,
+   "y": 204,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 222,
+   "y": 204,
+   "w": 60,
+   "h": 17,
+   "radius": 9,
+   "color": "#100804",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "mole",
+   "region": "cell",
+   "face": "face",
+   "r": 40,
+   "states": [
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 32,
+   "y": 100,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 42,
+   "y": 100,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 125,
+   "y": 100,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 135,
+   "y": 100,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 218,
+   "y": 100,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 228,
+   "y": 100,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 32,
+   "y": 157,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 42,
+   "y": 157,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 125,
+   "y": 157,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 135,
+   "y": 157,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 218,
+   "y": 157,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 228,
+   "y": 157,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 32,
+   "y": 214,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 42,
+   "y": 214,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 125,
+   "y": 214,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 135,
+   "y": 214,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 218,
+   "y": 214,
+   "w": 68,
+   "h": 10,
+   "radius": 5,
+   "color": "#5a3a1e",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "box",
+   "x": 228,
+   "y": 214,
+   "w": 48,
+   "h": 4,
+   "radius": 2,
+   "color": "#7d5430",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 66,
+   "y": 85,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    0
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 159,
+   "y": 85,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    1
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 252,
+   "y": 85,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    2
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 66,
+   "y": 142,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    3
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 159,
+   "y": 142,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    4
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 252,
+   "y": 142,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    5
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 66,
+   "y": 199,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    6
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 159,
+   "y": 199,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    7
+   ]
+  },
+  {
+   "type": "text",
+   "text": "cross",
+   "x": 252,
+   "y": 199,
+   "w": 40,
+   "size": "medium",
+   "color": "#ff4d4d",
+   "states": [
+    "down",
+    "up"
+   ],
+   "when": [
+    "miss",
+    8
+   ]
+  },
+  {
+   "type": "text",
+   "text": "title",
+   "x": 160,
+   "y": 100,
+   "w": 280,
+   "size": "large",
+   "color": "#ffffff",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "hint",
+   "x": 160,
+   "y": 150,
+   "w": 260,
+   "size": "medium",
+   "color": "#c8c8c8",
+   "states": [
+    "intro"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "score",
+   "x": 160,
+   "y": 47,
+   "w": 200,
+   "size": "small",
+   "color": "#ffffff",
+   "states": [
+    "down",
+    "up",
+    "hit"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "over",
+   "x": 160,
+   "y": 100,
+   "w": 280,
+   "size": "large",
+   "color": "#ffffff",
+   "states": [
+    "over"
+   ]
+  },
+  {
+   "type": "text",
+   "text": "score_big",
+   "x": 160,
+   "y": 150,
+   "w": 280,
+   "size": "large",
+   "color": "#ffe045",
+   "states": [
+    "over"
+   ]
+  }
+ ],
+ "texts": {
+  "title": {
+   "en": "Mole Pop",
+   "es": "Topos"
+  },
+  "hint": {
+   "en": "Tap each mole before it hides",
+   "es": "Toca cada topo antes de que se esconda"
+  },
+  "score": {
+   "en": "Score %0",
+   "es": "Puntos %0"
+  },
+  "over": {
+   "en": "Time's up",
+   "es": "Se acabo el tiempo"
+  },
+  "score_big": {
+   "en": "Score %0 of 15",
+   "es": "Puntos %0 de 15"
+  },
+  "cross": {
+   "en": "X",
+   "es": "X"
+  }
+ },
+ "rules": [
+  {
+   "state": "intro",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "set",
+     "score",
+     0
+    ],
+    [
+     "set",
+     "moles",
+     0
+    ],
+    [
+     "set",
+     "cell",
+     -1
+    ],
+    [
+     "set",
+     "face",
+     0
+    ],
+    [
+     "set",
+     "miss",
+     -1
+    ]
+   ]
+  },
+  {
+   "state": "intro",
+   "on": "timer",
+   "go": "down"
+  },
+  {
+   "state": "intro",
+   "on": "tap",
+   "go": "down"
+  },
+  {
+   "state": "down",
+   "on": "timer",
+   "if": [
+    "ctr_ge",
+    "moles",
+    15
+   ],
+   "go": "over"
+  },
+  {
+   "state": "down",
+   "on": "timer",
+   "go": "up",
+   "do": [
+    [
+     "rand",
+     "cell",
+     9
+    ],
+    [
+     "rand",
+     "face",
+     4
+    ],
+    [
+     "add",
+     "moles",
+     1
+    ],
+    [
+     "set",
+     "miss",
+     -1
+    ]
+   ]
+  },
+  {
+   "state": "down",
+   "on": "tap",
+   "region": "any_region",
+   "go": "stay",
+   "do": [
+    [
+     "set_reg",
+     "miss"
+    ],
+    [
+     "sync",
+     "miss"
+    ],
+    [
+     "tone",
+     "miss"
+    ]
+   ]
+  },
+  {
+   "state": "up",
+   "on": "tap",
+   "region": "any_region",
+   "if": [
+    "reg_eq_ctr",
+    "cell"
+   ],
+   "go": "hit",
+   "do": [
+    [
+     "add",
+     "score",
+     1
+    ],
+    [
+     "set",
+     "face",
+     4
+    ],
+    [
+     "sync",
+     "cell"
+    ],
+    [
+     "tone",
+     "bonk"
+    ]
+   ]
+  },
+  {
+   "state": "up",
+   "on": "tap",
+   "region": "any_region",
+   "go": "stay",
+   "do": [
+    [
+     "set_reg",
+     "miss"
+    ],
+    [
+     "sync",
+     "miss"
+    ],
+    [
+     "tone",
+     "miss"
+    ]
+   ]
+  },
+  {
+   "state": "up",
+   "on": "timer",
+   "go": "down",
+   "do": [
+    [
+     "sync",
+     "cell"
+    ],
+    [
+     "tone",
+     "escape"
+    ]
+   ]
+  },
+  {
+   "state": "hit",
+   "on": "timer",
+   "go": "down"
+  },
+  {
+   "state": "over",
+   "on": "enter",
+   "go": "stay",
+   "do": [
+    [
+     "tone",
+     "fanfare"
+    ],
+    [
+     "save"
+    ]
+   ]
+  },
+  {
+   "state": "over",
+   "on": "timer",
+   "go": "end"
+  },
+  {
+   "state": "over",
+   "on": "tap",
+   "go": "end"
+  }
+ ]
+}

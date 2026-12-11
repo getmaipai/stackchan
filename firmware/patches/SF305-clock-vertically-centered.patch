@@ -1,0 +1,50 @@
+# Intent: Owner reminder 2026-12-03: the clock must be centered vertically as well as horizontally in every style. The measured ink of each style (digits, labels and the lit part of the ring) now has its middle within 2 px of glass row 120: classic digits start at zone row 15, date and time digits at 24, and the ring and its digits sit 2 px higher.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h (ours)
+# Check after a flash: open the clock page: the space above the clock (under the banner row) and below it (above the page dots) is the same in every style.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -910,15 +910,15 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+     memset(&l, 0, sizeof(l));
+     style = mpg_clock_style_clamp(style);
+     /* Patch SF304: every style is centered on the 320 by 240 glass (the zone starts at glass row 28, so glass row 120 is zone row 92), and every label sits whole inside the screen
+-     * and inside the ring: the ring is 166 px (its top at glass row 39, under the grabber, its bottom at 205, over the page dots), the AM/PM mark sits centered above the ring's digits. */
++     * and inside the ring: the ring is 166 px (its top at glass row 37, under the grabber, its bottom at 203, over the page dots), the AM/PM mark sits centered above the ring's digits. */
+     if (style == 1) {
+         l.digit_w = 30; l.digit_h = 60; l.bar = 6; l.gap = 5; l.colon_w = 13;  /* h = 3 bar + 2 L: 18 + 42 */
+         l.ring = 166;
+         l.ring_cx = MPG_ZONE_W / 2;
+-        l.ring_cy = 94;
++        l.ring_cy = 92;
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 62;                    /* AM/PM 38, digits 62 to 122, date 130 to 152: the block's middle is the ring's */
++        l.y0 = 60;                    /* AM/PM 36, digits 60 to 120, date 128 to 150: the block's middle is the ring's */
+         l.date_y = l.y0 + l.digit_h + 8;
+         l.ampm_x = MPG_ZONE_W / 2 - 14;
+         l.ampm_y = l.y0 - 24;
+@@ -928,18 +928,18 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+         l.digit_w = 46; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 20;  /* h = 3 bar + 2 L: 30 + 68 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - (w + 36)) / 2;
+-        l.y0 = 21;                    /* digits 21 to 119, date 139 to 163: the block's middle is zone row 92 */
++        l.y0 = 24;                    /* digits 24 to 122, date 142 to 166: the block's middle is zone row 92 */
+         l.date_y = l.y0 + l.digit_h + 20;
+         l.date_big = 1;
+         l.ampm_x = l.x0 + w + 6;
+         l.ampm_y = l.y0 + l.digit_h - 20;
+         l.icon_x = 10;
+         l.icon_y = 14;
+-    } else {   /* digits 62 by 128; the block of digits and date (12 to 173) has its middle on zone row 92 */
++    } else {   /* digits 62 by 128; the block of digits and date (15 to 176) has its middle on zone row 92 */
+         l.digit_w = 62; l.digit_h = 128; l.bar = 14; l.gap = 10; l.colon_w = 28;  /* h = 3 bar + 2 L: 42 + 86 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 12;
++        l.y0 = 15;
+         l.date_y = l.y0 + l.digit_h + 10;
+         l.ampm_x = l.x0 + w - 34;
+         l.ampm_y = l.date_y + 3;

@@ -1,0 +1,844 @@
+# Intent: Wi-Fi join failure screen, live (owner 2026-11-30: during setup the host app saw the home network but the robot did not, because its signal was weaker, and the robot's screen said nothing about it; the owner walks the robot around and wants to watch the signal). When the unit cannot join its saved network the full screen shows, centered, below the top row, each on one line: a state line ('Looking for <name>', 'Connecting to <name>', 'Connected to <name>'; a long name is cut with '...'), the signal as one big word (Not seen, Weak, Good) with four big bars under it, and one small line ('Closest network: <name> (strong, fair or weak)' when the saved network is not seen, 'Move closer to the router' when it is weak, 'Joining...' then 'Check the password' when it is good). While the screen is up the Wi-Fi component rescans about every 3 s (not while a turn, a ring or an update is going on) and only what changed is redrawn; a seen network is joined by the component itself, then the screen says Connected for 1.5 s and the face returns. The rules, including the smoothing of the reading and the redraw rule, are the plain C core maipai_wifidiag_core.h (host test wifidiag_core_test.c, with the 32-character worst case). The component is edited only in the build folder (vendor_fixes/wifi_diag.cmake, same method as RM02). English and Spanish.
+# Placement: unit (the robot's own Wi-Fi link and screen; works with the host off)
+# Upstream: wifi_station.cc of 78/esp-wifi-connect 3.3.1 (MIT), edited only in the build folder; firmware/main/hal/board/stackchan_display.cc of the StackChan main component (MIT)
+# Check after a flash: save a network name the unit cannot see and restart: the cover shows 'Looking for <name>', 'Not seen', empty bars and the closest network, nothing wrapped and nothing touching the top row; carrying the unit toward the router updates the word and the bars about every 3 s without flicker; when the router is in reach the screen says Connected and the face returns; the serial log shows 'wifi_join_failed' lines only when the view changes.
+# Kconfig: MAIPAI_WIFIDIAG (default y); off compiles nothing and the screen keeps 'Connecting to Wi-Fi'.
+diff --git a/firmware/CMakeLists.txt b/firmware/CMakeLists.txt
+index bc2e57d..1466796 100644
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -35,6 +35,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/vendor_fixes/camera_vsync.cmake")
+ # Wi-Fi roaming, the scan-done step (patch RM02): see vendor_fixes/wifi_roam.cmake.
+ include("${CMAKE_CURRENT_LIST_DIR}/vendor_fixes/wifi_roam.cmake")
+ 
++# Wi-Fi join failure screen, the scan and failure hooks (patch WD01): see vendor_fixes/wifi_diag.cmake. Must stay after wifi_roam.cmake.
++include("${CMAKE_CURRENT_LIST_DIR}/vendor_fixes/wifi_diag.cmake")
++
+ # Encrypted link, the TLS client (patch SF33): see vendor_fixes/link_psk.cmake.
+ include("${CMAKE_CURRENT_LIST_DIR}/vendor_fixes/link_psk.cmake")
+ 
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index d49322a..57d7178 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -222,6 +222,15 @@ config MAIPAI_NETTEST
+         the one thing to do about the first problem. It reads state the unit already holds and sends nothing. The
+         host asks for it; the unit shows no network test screen (owner decision 22). Off here: no tool.
+ 
++config MAIPAI_WIFIDIAG
++    bool "Wi-Fi join failure screen (what the robot sees)"
++    default y
++    help
++        When the unit cannot join its saved network, the full screen says whether the robot sees that network and how
++        strong it is, lists the three strongest other networks with their signal, and tells the one thing to do.
++        English and Spanish. It uses the scan the unit made anyway, sends nothing and holds no memory while the unit
++        is joined. Off here: nothing is compiled and the screen keeps its plain "Connecting to Wi-Fi" text.
++
+ config MAIPAI_PARTITION_TEXT_FONT
+     bool "Ship the stock common text font (1.29 MB) in the assets partition"
+     default y
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+index 584ac01..9520e59 100644
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -127,6 +127,10 @@ void link_look(int look);
+ void update_cover(int percent);
+ // Patch SF235: the update cover with the title, caption and ring of one MCV_* state (maipai_cover_core.h); MCV_OFF hides it. Takes the LVGL lock; safe from any task.
+ void show_cover(int state);
++// Patch WD01: the same cover with the Wi-Fi join failure view, centered, each text on one line (never wrapped), below the top row: head in
++// 16 px white, word in 20 px (amber; green when tone is 1, blue when 2), four big signal bars (bars 0 to 4), small in 14 px grey (nullptr: none).
++// Calling it again only changes what changed (no flicker). A nullptr or empty head takes the cover down. Takes the LVGL lock; safe from any task.
++void show_text_cover(const char* head, const char* word, const char* small, int bars, int tone);
+ // The hub has been unreachable for a while: look 2 (offline) and its dim amber ring, cleared (look 0) when
+ // the link returns. offline_indicator_refresh() is kept for callers and does nothing: the strip is not a
+ // speech bubble, so a message cannot cover it.
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index 032ed3c..fe209c5 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -839,6 +839,99 @@ void hal_bridge::show_cover(int state)
+     }
+ }
+ 
++void hal_bridge::show_text_cover(const char* head, const char* word, const char* small, int bars, int tone)
++{
++    auto display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
++    if (display != nullptr) {
++        display->LvglLock();
++        display->ShowTextCover(head, word, small, bars, tone);
++        display->LvglUnlock();
++    }
++}
++
++// Patch WD01: the cover with the Wi-Fi join failure view (maipai_wifidiag.cc), live: it is built once and afterwards only what changed is
++// touched. Centered, each text on one line (the labels clip; the core keeps every line inside its width), below the top row.
++// ShowBootCover puts the normal look back.
++static lv_obj_t* wd_line(lv_obj_t* parent, lv_obj_t** slot, const lv_font_t* font, int margin_top)
++{
++    if (*slot == nullptr) {
++        *slot = lv_label_create(parent);
++        lv_obj_set_style_text_font(*slot, font, 0);
++        lv_label_set_long_mode(*slot, LV_LABEL_LONG_CLIP);
++        lv_obj_set_width(*slot, lv_pct(96));
++        lv_obj_set_style_text_align(*slot, LV_TEXT_ALIGN_CENTER, 0);
++        lv_obj_set_style_margin_top(*slot, margin_top, 0);
++    }
++    return *slot;
++}
++
++static void wd_text(lv_obj_t* label, const char* text)  // only a change is drawn
++{
++    if (strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
++}
++
++void StackChanAvatarDisplay::ShowTextCover(const char* head, const char* word, const char* small, int bars, int tone)
++{
++    if (head == nullptr || head[0] == '\0') {
++        text_cover_on_ = false;
++        ShowStateCover(MCV_OFF);
++        return;
++    }
++    if (!text_cover_on_) {
++        state_cover_ = true;
++        ShowBootCover(head, 2, -1);  // no Wi-Fi bars glyph: the view draws its own big bars
++        if (boot_cover_ == nullptr || boot_label_ == nullptr) return;
++        lv_obj_set_style_pad_top(boot_cover_, 32, 0);  // below the top row (banner and status icons, about 28 px high)
++        lv_obj_set_style_pad_row(boot_cover_, 6, 0);
++        lv_obj_set_flex_align(boot_cover_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
++        lv_obj_set_style_text_font(boot_label_, &lv_font_montserrat_16, 0);
++        lv_label_set_long_mode(boot_label_, LV_LABEL_LONG_CLIP);
++        lv_obj_set_width(boot_label_, lv_pct(96));
++        lv_obj_set_style_text_align(boot_label_, LV_TEXT_ALIGN_CENTER, 0);
++        text_cover_on_ = true;
++    } else if (boot_label_ != nullptr) {
++        wd_text(boot_label_, head);
++    }
++    if (boot_cover_ == nullptr) return;
++    // Order down the screen: head, word, bars, small. Created once, in this order.
++    const lv_color_t tone_color = lv_color_hex(tone == 2 ? 0x4090FF : (tone == 1 ? 0x40D060 : 0xFFB020));
++    lv_obj_t* w = wd_line(boot_cover_, &fix_label_, &lv_font_montserrat_20, 10);
++    if (bars_row_ == nullptr) {
++        bars_row_ = lv_obj_create(boot_cover_);
++        lv_obj_remove_style_all(bars_row_);
++        lv_obj_set_size(bars_row_, 4 * 22 + 3 * 8, 56);
++        lv_obj_set_flex_flow(bars_row_, LV_FLEX_FLOW_ROW);
++        lv_obj_set_flex_align(bars_row_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
++        lv_obj_set_style_pad_column(bars_row_, 8, 0);
++        lv_obj_remove_flag(bars_row_, LV_OBJ_FLAG_SCROLLABLE);
++        for (int i = 0; i < 4; i++) {
++            bars_[i] = lv_obj_create(bars_row_);
++            lv_obj_remove_style_all(bars_[i]);
++            lv_obj_set_size(bars_[i], 22, 14 * (i + 1));
++            lv_obj_set_style_radius(bars_[i], 4, 0);
++            lv_obj_set_style_bg_opa(bars_[i], LV_OPA_COVER, 0);
++        }
++    }
++    lv_obj_t* sm = wd_line(boot_cover_, &small_label_, &lv_font_montserrat_14, 4);
++    lv_obj_set_style_text_color(sm, lv_color_hex(0xB0B0B0), 0);
++    lv_obj_set_style_text_color(w, tone_color, 0);
++    wd_text(w, word != nullptr ? word : "");
++    lv_obj_remove_flag(w, LV_OBJ_FLAG_HIDDEN);
++    lv_obj_remove_flag(bars_row_, LV_OBJ_FLAG_HIDDEN);
++    for (int i = 0; i < 4; i++) {
++        lv_obj_set_style_bg_color(bars_[i], i < bars ? (tone_color) : lv_color_hex(0x383838), 0);
++    }
++    if (small != nullptr && small[0] != '\0') {
++        wd_text(sm, small);
++        lv_obj_remove_flag(sm, LV_OBJ_FLAG_HIDDEN);
++    } else {
++        lv_obj_add_flag(sm, LV_OBJ_FLAG_HIDDEN);
++    }
++    lv_obj_move_to_index(w, 1);  // head, word, bars, small: the order does not depend on which was made first
++    lv_obj_move_to_index(bars_row_, 2);
++    lv_obj_move_to_index(sm, 3);
++}
++
+ // Patch SF235: the update cover with one state's title, caption and ring. It reuses the cover, label and bar the update path builds (no object exists while it is off).
+ void StackChanAvatarDisplay::ShowStateCover(int state)
+ {
+@@ -964,6 +1057,16 @@ void StackChanAvatarDisplay::ShowBootCover(const char* text, int ring_kind, int
+     // Patch WF01: the connecting and setup cover is about Wi-Fi: the strip draws no Wi-Fi glyph over it.
+     maipai_banner_wifi_screen(text != nullptr && (strstr(text, "Wi-Fi") != nullptr || strstr(text, "Connecting") != nullptr));
+     if (boot_label_ != nullptr) {
++        lv_obj_set_style_text_font(boot_label_, &BUILTIN_TEXT_FONT, 0);  // patch WD01: the small type of the Wi-Fi lines does not stay
++        // patch WD01: the Wi-Fi failure look (room for the top row, one-line labels, word, bars and small line) does not stay
++        text_cover_on_ = false;
++        lv_obj_set_style_pad_top(boot_cover_, 0, 0);
++        lv_obj_set_style_pad_row(boot_cover_, 14, 0);
++        lv_label_set_long_mode(boot_label_, LV_LABEL_LONG_WRAP);
++        lv_obj_set_width(boot_label_, lv_pct(90));
++        if (fix_label_ != nullptr) lv_obj_add_flag(fix_label_, LV_OBJ_FLAG_HIDDEN);
++        if (small_label_ != nullptr) lv_obj_add_flag(small_label_, LV_OBJ_FLAG_HIDDEN);
++        if (bars_row_ != nullptr) lv_obj_add_flag(bars_row_, LV_OBJ_FLAG_HIDDEN);
+         lv_label_set_text(boot_label_, text);
+     }
+     if (boot_cover_ != nullptr) {
+diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
+index 30e7327..73e25c2 100644
+--- a/firmware/main/hal/board/stackchan_display.h
++++ b/firmware/main/hal/board/stackchan_display.h
+@@ -54,6 +54,11 @@ private:
+     void CreateIdleMotionModifier();
+     lv_obj_t*   boot_cover_         = nullptr;
+     lv_obj_t*   boot_label_         = nullptr;
++    lv_obj_t*   fix_label_          = nullptr;  // patch WD01: the fix line of the Wi-Fi join failure screen, made on first use
++    lv_obj_t*   small_label_        = nullptr;  // patch WD01: its small line, made on first use
++    lv_obj_t*   bars_row_           = nullptr;  // patch WD01: its four signal bars
++    lv_obj_t*   bars_[4]            = {};
++    bool        text_cover_on_      = false;    // patch WD01: the view is up, so a new one only changes what changed
+     lv_obj_t*   update_bar_         = nullptr;
+     lv_timer_t* boot_ring_timer_    = nullptr;
+     bool        boot_done_          = false;
+@@ -137,6 +142,7 @@ public:
+     // The link look from the hub connection (hal_bridge::link_look); takes the LVGL lock.
+     void SetLinkLook(int look);
+     void ShowUpdateCover(int percent);  // patch UX04: public, hal_bridge::update_cover calls it from outside the class
++    void ShowTextCover(const char* head, const char* word, const char* small, int bars, int tone);  // patch WD01: hal_bridge::show_text_cover calls it
+     void ShowStateCover(int state);     // patch SF235: the same cover with a title and a caption (maipai_cover_core.h); hal_bridge::show_cover calls it
+ 
+     // A word reaction's face for a few seconds (hal_bridge::react_face, patch U02).
+diff --git a/firmware/main/hal/maipai_wifidiag.cc b/firmware/main/hal/maipai_wifidiag.cc
+new file mode 100644
+index 0000000..fb7796e
+--- /dev/null
++++ b/firmware/main/hal/maipai_wifidiag.cc
+@@ -0,0 +1,194 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Wi-Fi join-failure screen, device side (patch WD01). While the unit cannot join its saved network the screen follows what the
++ * radio sees: each scan the Wi-Fi component makes (about every 3 s while the screen is up, see maipai_wifidiag_interval) is handed
++ * to maipai_wifidiag_scan. That runs on the system event task, whose stack is small, so it only copies the names and signals
++ * (at most 48 networks, about 1.6 KB, one heap block) and starts a one-shot timer; the timer task builds the view
++ * (maipai_wifidiag_core.h, tested on the host), skips the redraw when nothing changed and otherwise updates the cover in place.
++ * A seen network is joined by the Wi-Fi component itself; the joined unit shows "Connected" for a moment and goes back to the face.
++ * At rest nothing is held but about 400 bytes of state and no task.
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_WIFIDIAG
++#include "maipai_wifidiag.h"
++#include "maipai_wifidiag_core.h"
++#include "maipai_face.h"
++#include "board/hal_bridge.h"
++#include <application.h>
++#include <esp_log.h>
++#include <esp_timer.h>
++#include <cstdlib>
++#include <cstring>
++
++static const char* TAG = "MAIPAI-WIFIDIAG";
++
++namespace {
++
++constexpr int kMaxScan = 48;
++constexpr uint64_t kLiveUs = 3000000ULL;  // a rescan every 3 s while the screen is up
++constexpr uint64_t kConnectedMs = 1500;  // how long "Connected" stays before the face returns
++
++struct Job {
++    int n;
++    bool connecting;
++    mwd_net_t scan[kMaxScan];
++};
++
++bool s_armed = false;
++volatile bool s_shown = false;           // the screen is up or about to be (set when a scan is queued)
++volatile bool s_connected_pending = false;
++Job* volatile s_job = nullptr;
++esp_timer_handle_t s_timer = nullptr;
++esp_timer_handle_t s_hide_timer = nullptr;
++char s_target[MWD_SSID_LEN] = "";
++mwd_smooth_t s_smooth;
++mwd_view_t s_last;
++bool s_last_valid = false;
++int s_attempts = 0;
++
++mwd_lang_t lang()
++{
++    return maipai_face_config().lang == MF_LANG_ES ? MWD_ES : MWD_EN;
++}
++
++void draw(const mwd_view_t& v)
++{
++    hal_bridge::show_text_cover(v.line[0], v.line[1], v.nlines > 2 ? v.line[2] : nullptr, v.bars, v.tone);
++}
++
++void hide(void*)
++{
++    hal_bridge::show_text_cover(nullptr, nullptr, nullptr, 0, 0);
++}
++
++void work(void*)
++{
++    if (s_connected_pending) {
++        s_connected_pending = false;
++        mwd_result_t r = {};
++        r.verdict = MWD_OK;
++        mwd_view_t v;
++        mwd_view(&r, MWD_PH_CONNECTED, 0, s_target, lang(), &v);
++        draw(v);
++        s_last_valid = false;
++        if (s_hide_timer != nullptr) {
++            esp_timer_stop(s_hide_timer);
++            esp_timer_start_once(s_hide_timer, kConnectedMs * 1000ULL);
++        }
++        return;
++    }
++    Job* job = s_job;
++    if (job == nullptr) {
++        return;
++    }
++    mwd_net_t* uniq = static_cast<mwd_net_t*>(malloc(sizeof(mwd_net_t) * MWD_UNIQ));
++    mwd_result_t* res = static_cast<mwd_result_t*>(malloc(sizeof(mwd_result_t)));
++    if (uniq != nullptr && res != nullptr) {
++        mwd_diagnose_w(s_target, job->scan, job->n, lang(), res, uniq, MWD_UNIQ);
++        mwd_smooth_result(&s_smooth, res);
++        s_attempts = (job->connecting && res->verdict == MWD_OK) ? s_attempts + 1 : 0; // good-signal tries only
++        mwd_view_t v;
++        mwd_view(res, job->connecting ? MWD_PH_CONNECTING : MWD_PH_LOOKING, s_attempts, s_target, lang(), &v);
++        if (!s_last_valid || !mwd_view_same(&s_last, &v)) {
++            ESP_LOGW(TAG, "wifi_join_failed: %s | %s | %s | %s (%d networks, %d bars)", v.line[0], v.line[1], v.nlines > 2 ? v.line[2] : "-",
++                     job->connecting ? "joining" : "looking", job->n, v.bars);
++            draw(v);
++            s_last = v;
++            s_last_valid = true;
++        }
++    }
++    free(uniq);
++    free(res);
++    s_job = nullptr;
++    free(job);
++}
++
++bool ensure_timers()
++{
++    if (s_timer == nullptr) {
++        esp_timer_create_args_t args = {};
++        args.callback                = work;
++        args.name                    = "wifi_diag";
++        if (esp_timer_create(&args, &s_timer) != ESP_OK) {
++            s_timer = nullptr;
++            return false;
++        }
++    }
++    if (s_hide_timer == nullptr) {
++        esp_timer_create_args_t args = {};
++        args.callback                = hide;
++        args.name                    = "wifi_diag_hide";
++        if (esp_timer_create(&args, &s_hide_timer) != ESP_OK) {
++            s_hide_timer = nullptr;
++        }
++    }
++    return true;
++}
++
++}  // namespace
++
++void maipai_wifidiag_arm(void)
++{
++    s_armed = true;
++}
++
++void maipai_wifidiag_scan(const wifi_ap_record_t* recs, int n, const char* target, bool queue_empty, bool last_partial)
++{
++    if (!(queue_empty || s_armed || s_shown) || (queue_empty && last_partial) || s_job != nullptr) {
++        return;
++    }
++    if (!ensure_timers()) {
++        return;
++    }
++    Job* job = static_cast<Job*>(calloc(1, sizeof(Job)));
++    if (job == nullptr) {
++        ESP_LOGW(TAG, "no memory for the Wi-Fi diagnosis; the screen keeps its old text");
++        return;
++    }
++    if (!s_shown) {  // a new failure: forget the last one
++        mwd_smooth_reset(&s_smooth);
++        s_last_valid = false;
++        s_attempts = 0;
++        esp_timer_stop(s_hide_timer);
++    }
++    s_armed = false;
++    snprintf(s_target, sizeof(s_target), "%s", target != nullptr ? target : "");
++    job->connecting = !queue_empty;
++    for (int i = 0; i < n && job->n < kMaxScan; i++) {
++        snprintf(job->scan[job->n].ssid, sizeof(job->scan[job->n].ssid), "%s", reinterpret_cast<const char*>(recs[i].ssid));
++        job->scan[job->n].rssi = recs[i].rssi;
++        job->n++;
++    }
++    s_job   = job;
++    s_shown = true;
++    if (esp_timer_start_once(s_timer, 1000) != ESP_OK) {
++        s_job = nullptr;
++        free(job);
++    }
++}
++
++void maipai_wifidiag_clear(void)
++{
++    s_armed = false;
++    if (!s_shown) {
++        return;
++    }
++    s_shown = false;
++    if (s_timer != nullptr) {
++        s_connected_pending = true;
++        if (esp_timer_start_once(s_timer, 1000) != ESP_OK) {
++            s_connected_pending = false;
++        }
++    }
++}
++
++uint64_t maipai_wifidiag_interval(uint64_t current_us)
++{
++    // While the screen is up the next scan comes in 3 s; never while a turn, a ring or an update is going on.
++    if (!s_shown || Application::GetInstance().GetDeviceState() != kDeviceStateIdle) {
++        return current_us;
++    }
++    return current_us < kLiveUs ? current_us : kLiveUs;
++}
++#endif
+diff --git a/firmware/main/hal/maipai_wifidiag.h b/firmware/main/hal/maipai_wifidiag.h
+new file mode 100644
+index 0000000..c95b8cb
+--- /dev/null
++++ b/firmware/main/hal/maipai_wifidiag.h
+@@ -0,0 +1,29 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Wi-Fi join-failure screen (patch WD01). When the unit cannot join its saved network, the Wi-Fi component's scan code
++ * hands the scan it just made to maipai_wifidiag_scan; the lines (maipai_wifidiag_core.h) go to the full screen cover:
++ * whether the saved network was seen and how strong, the three strongest other networks, and the one thing to do.
++ * With CONFIG_MAIPAI_WIFIDIAG off, every call here is an empty inline and nothing is compiled or allocated.
++ */
++#pragma once
++#include <sdkconfig.h>
++#include <esp_wifi_types.h>
++#include <stdint.h>
++
++#if CONFIG_MAIPAI_WIFIDIAG
++// The join failed after its retries: the next scan that ends is diagnosed even though the saved network was seen.
++void maipai_wifidiag_arm(void);
++// A scan ended (event task: only copies, no drawing). target is the saved network name ("" for none). queue_empty is
++// true when no saved network was seen. A partial scan (queue_empty and last_partial) is skipped: a full one follows.
++void maipai_wifidiag_scan(const wifi_ap_record_t* recs, int n, const char* target, bool queue_empty, bool last_partial);
++// The unit joined: the screen says Connected for a moment, then goes away.
++void maipai_wifidiag_clear(void);
++// The Wi-Fi component asks how long to wait before its next scan; while the screen is up and the unit is idle the answer is 3 s.
++uint64_t maipai_wifidiag_interval(uint64_t current_us);
++#else
++static inline void maipai_wifidiag_arm(void) {}
++static inline void maipai_wifidiag_scan(const wifi_ap_record_t*, int, const char*, bool, bool) {}
++static inline void maipai_wifidiag_clear(void) {}
++static inline uint64_t maipai_wifidiag_interval(uint64_t current_us) { return current_us; }
++#endif
+diff --git a/firmware/main/hal/maipai_wifidiag_core.h b/firmware/main/hal/maipai_wifidiag_core.h
+new file mode 100644
+index 0000000..8a8a61c
+--- /dev/null
++++ b/firmware/main/hal/maipai_wifidiag_core.h
+@@ -0,0 +1,324 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Wi-Fi join-failure diagnosis: after a failed join, decide what the robot's screen says. It reads the scan the
++ * unit already has, drops hidden names, merges repeats keeping the strongest signal, picks the one strongest
++ * other network and writes at most three short lines in plain words: what failed, the one thing to do, and one
++ * small line (the signal of the saved network when it was seen, else the closest other network). No network call, no malloc; header-only plain C99 so a host
++ * compiler can test it (host/tests/firmware/wifidiag_core_test.c). English and Spanish; Spanish without accents.
++ */
++#ifndef MAIPAI_WIFIDIAG_CORE_H
++#define MAIPAI_WIFIDIAG_CORE_H
++
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#define MWD_SSID_LEN 33 /* ssid[33]: at most 32 characters and the terminator */
++#define MWD_LINES 3     /* view line 0 state and name, line 1 the signal word, line 2 the small line */
++#define MWD_LINE_LEN 48 /* storage per line; the caps below are what fits on the panel in one line */
++#define MWD_TOP 1       /* the strongest other network is shown */
++#define MWD_UNIQ 64     /* most different network names looked at; the rest are ignored */
++#define MWD_CAP_HEAD 30 /* characters of line 0 (16 px type, 307 px wide) */
++#define MWD_CAP_FIX 24  /* characters of line 1 (20 px type) */
++#define MWD_CAP_SMALL 38 /* characters of line 2 (14 px type) */
++
++typedef struct {
++    char ssid[MWD_SSID_LEN];
++    int8_t rssi; /* signal strength in dBm; 0 means unknown or missing */
++} mwd_net_t;
++
++typedef enum { MWD_EN = 0, MWD_ES = 1 } mwd_lang_t;
++
++/* rssi below -75 is weak; rssi 0 or no entry at all means the target was not seen. */
++typedef enum { MWD_NOT_SEEN, MWD_WEAK, MWD_OK } mwd_verdict_t;
++
++typedef struct {
++    mwd_verdict_t verdict;
++    int8_t target_rssi;     /* strongest signal seen for the target; 0 when not seen */
++    int n;                  /* 1 when there is a closest other network, else 0 */
++    mwd_net_t top[MWD_TOP]; /* the strongest other network */
++    int nlines; /* kept for older callers: always 0; the lines come from mwd_view */
++} mwd_result_t;
++
++/* dst = a + b + c, cut at dstsz - 1. Plain copies: the cut is intended, so no format call that a compiler warns about. */
++static inline void mwd_cat_(char* dst, size_t dstsz, const char* a, const char* b, const char* c)
++{
++    const char* part[3];
++    size_t at = 0, k, len;
++
++    part[0] = a;
++    part[1] = b;
++    part[2] = c;
++    for (k = 0; k < 3; k++) {
++        len = strlen(part[k]);
++        if (len > dstsz - 1 - at) {
++            len = dstsz - 1 - at;
++        }
++        memcpy(dst + at, part[k], len);
++        at += len;
++    }
++    dst[at] = '\0';
++}
++
++/* name cut to at most room characters; a cut name ends in "..." (room >= 4), trailing spaces dropped before it. */
++static inline void mwd_name_(char* dst, size_t dstsz, const char* name, size_t room)
++{
++    char tmp[MWD_SSID_LEN + 1];
++    size_t n = strlen(name);
++
++    if (room > MWD_SSID_LEN) {
++        room = MWD_SSID_LEN;
++    }
++    if (n <= room) {
++        mwd_cat_(dst, dstsz, name, "", "");
++        return;
++    }
++    n = room > 3 ? room - 3 : 0;
++    memcpy(tmp, name, n);
++    tmp[n] = '\0';
++    while (n > 0 && tmp[n - 1] == ' ') {
++        tmp[--n] = '\0';
++    }
++    mwd_cat_(dst, dstsz, tmp, "...", "");
++}
++
++/* One plain word for a signal: strong, fair or weak. */
++static inline const char* mwd_word_(int rssi, int es)
++{
++    if (rssi >= -60) {
++        return es ? "fuerte" : "strong";
++    }
++    if (rssi >= -75) {
++        return es ? "media" : "fair";
++    }
++    return es ? "debil" : "weak";
++}
++
++/* The same as mwd_diagnose, with the merge table supplied by the caller (uniq has cap entries, at most MWD_UNIQ), for a
++ * task whose stack is small: the unit passes a heap block, so nothing big sits on the stack. */
++static inline void mwd_diagnose_w(const char* target, const mwd_net_t* scan, int n, mwd_lang_t lang, mwd_result_t* out,
++                                  mwd_net_t* uniq, int cap)
++{
++    int nu = 0, i, j, bi = -1, found = 0;
++    int8_t best = 0;
++
++    (void)lang;
++
++    if (cap > MWD_UNIQ) {
++        cap = MWD_UNIQ;
++    }
++    memset(out, 0, sizeof(*out));
++    /* Merge repeats keeping the strongest signal; drop empty (hidden) names. */
++    for (i = 0; i < n && scan != NULL; i++) {
++        const mwd_net_t* net = &scan[i];
++        int at = -1;
++        if (net->ssid[0] == '\0') {
++            continue;
++        }
++        for (j = 0; j < nu; j++) {
++            if (strcmp(uniq[j].ssid, net->ssid) == 0) {
++                at = j;
++                break;
++            }
++        }
++        if (at < 0) {
++            if (nu < cap) {
++                uniq[nu] = *net;
++                nu++;
++            }
++        } else if (net->rssi > uniq[at].rssi) {
++            uniq[at].rssi = net->rssi;
++        }
++    }
++    /* Target match is exact and case-sensitive. */
++    if (target != NULL && target[0] != '\0') {
++        for (i = 0; i < nu; i++) {
++            if (strcmp(uniq[i].ssid, target) == 0) {
++                found = 1;
++                best = uniq[i].rssi;
++                break;
++            }
++        }
++    }
++    if (!found || best == 0) {
++        out->verdict = MWD_NOT_SEEN;
++        out->target_rssi = 0;
++    } else if (best < -75) {
++        out->verdict = MWD_WEAK;
++        out->target_rssi = best;
++    } else {
++        out->verdict = MWD_OK;
++        out->target_rssi = best;
++    }
++    /* The closest other network: the strongest name that is not the target. */
++    for (i = 0; i < nu; i++) {
++        if ((target != NULL && strcmp(uniq[i].ssid, target) == 0) || uniq[i].rssi == 0) { /* rssi 0 is unknown */
++            continue;
++        }
++        if (bi < 0 || uniq[i].rssi > uniq[bi].rssi) {
++            bi = i;
++        }
++    }
++    if (bi >= 0) {
++        out->top[0] = uniq[bi];
++        out->n = 1;
++    }
++    out->nlines = 0;
++}
++
++static inline void mwd_diagnose(const char* target, const mwd_net_t* scan, int n, mwd_lang_t lang, mwd_result_t* out)
++{
++    mwd_net_t uniq[MWD_UNIQ];
++    mwd_diagnose_w(target, scan, n, lang, out, uniq, MWD_UNIQ);
++}
++
++/* ---- The live view: what the screen shows while the unit keeps looking, and when to redraw ---------------------------------- */
++
++typedef enum { MWD_PH_LOOKING = 0, MWD_PH_CONNECTING = 1, MWD_PH_CONNECTED = 2 } mwd_phase_t;
++
++typedef struct {
++    mwd_phase_t phase;
++    int tone;                /* colour of the word and bars: 0 amber, 1 green, 2 blue (connecting) */
++    int bars;                /* 0 to 4: the target's signal as bars; 0 is not seen */
++    mwd_verdict_t verdict;   /* not seen, weak or good (MWD_OK) */
++    char line[MWD_LINES][MWD_LINE_LEN]; /* 0 state and name, 1 the signal word, 2 the small line */
++    int nlines;              /* 2 or 3 */
++} mwd_view_t;
++
++/* A signal that jitters by a few dBm must not make the bars flicker: the shown value is the mean of the last two reads, and a
++ * network is "not seen" only after two reads in a row without it. */
++typedef struct {
++    int8_t rssi;     /* the value shown; 0 is not seen */
++    uint8_t misses;  /* reads in a row without the target */
++} mwd_smooth_t;
++
++static inline void mwd_smooth_reset(mwd_smooth_t* s)
++{
++    s->rssi = 0;
++    s->misses = 0;
++}
++
++static inline int8_t mwd_smooth(mwd_smooth_t* s, int8_t now)
++{
++    if (now == 0) {
++        if (s->misses < 255) {
++            s->misses++;
++        }
++        if (s->misses >= 2) {
++            s->rssi = 0;
++        }
++    } else {
++        s->rssi = (s->misses > 0 || s->rssi == 0) ? now : (int8_t)(((int)s->rssi + (int)now) / 2);
++        s->misses = 0;
++    }
++    return s->rssi;
++}
++
++/* Smooths the target's signal in a result: a one-read dropout keeps the last value, jitter is averaged. */
++static inline void mwd_smooth_result(mwd_smooth_t* s, mwd_result_t* r)
++{
++    const int8_t v = mwd_smooth(s, r->verdict == MWD_NOT_SEEN ? 0 : r->target_rssi);
++
++    r->target_rssi = v;
++    r->verdict = v == 0 ? MWD_NOT_SEEN : (v < -75 ? MWD_WEAK : MWD_OK);
++}
++
++/* Bars for a signal: 0 not seen, 1 weak (below -75), 2 fair, 3 good, 4 strong. */
++static inline int mwd_bars(int rssi)
++{
++    if (rssi == 0) {
++        return 0;
++    }
++    if (rssi >= -55) {
++        return 4;
++    }
++    if (rssi >= -65) {
++        return 3;
++    }
++    if (rssi >= -75) {
++        return 2;
++    }
++    return 1;
++}
++
++/* attempts: how many scans in a row found the target and tried to join without success (2 or more says the password is wrong when the signal is good). */
++static inline void mwd_view(const mwd_result_t* r, mwd_phase_t phase, int attempts, const char* target, mwd_lang_t lang, mwd_view_t* v)
++{
++    static const char* const head_en[3] = {"Looking for ", "Connecting to ", "Connected to "};
++    static const char* const head_es[3] = {"Buscando ", "Conectando con ", "Conectado a "};
++    const int es = lang == MWD_ES;
++    const char* pre = es ? head_es[phase] : head_en[phase];
++    const char* word;
++    char name[MWD_LINE_LEN];
++
++    memset(v, 0, sizeof(*v));
++    v->phase = phase;
++    v->verdict = r->verdict;
++    v->bars = phase == MWD_PH_CONNECTED ? 4 : mwd_bars(r->verdict == MWD_NOT_SEEN ? 0 : r->target_rssi);
++    mwd_name_(name, sizeof(name), (target != NULL && target[0] != '\0') ? target : "?", MWD_CAP_HEAD - strlen(pre));
++    mwd_cat_(v->line[0], MWD_LINE_LEN, pre, name, "");
++    v->tone = (phase == MWD_PH_CONNECTED) ? 1 : 0;
++    if (phase == MWD_PH_CONNECTED) {
++        word = es ? "Buena" : "Good";
++    } else if (r->verdict == MWD_OK) {
++        /* Seen with a good signal: never a bare "Good" over a fix line. Keep joining, blue; after 2 failed tries say the password. */
++        v->tone = 2;
++        if (attempts >= 2) {
++            const char* hd = es ? "Senal buena, no conecta" : "Signal is good, can't join";
++            mwd_cat_(v->line[0], MWD_LINE_LEN, hd, "", "");
++            word = es ? "Clave incorrecta?" : "Wrong password?";
++            mwd_name_(name, sizeof(name), (target != NULL && target[0] != '\0') ? target : "?", MWD_CAP_SMALL);
++            mwd_cat_(v->line[1], MWD_LINE_LEN, word, "", "");
++            mwd_cat_(v->line[2], MWD_LINE_LEN, name, "", "");
++            v->nlines = 3;
++            return;
++        }
++        word = es ? "Conectando..." : "Connecting...";
++        mwd_cat_(v->line[1], MWD_LINE_LEN, word, "", "");
++        v->nlines = 2;
++        return;
++    } else if (r->verdict == MWD_WEAK) {
++        word = es ? "Debil" : "Weak";
++    } else {
++        word = es ? "No visto" : "Not seen";
++    }
++    mwd_cat_(v->line[1], MWD_LINE_LEN, word, "", "");
++    v->nlines = 2;
++    if (phase == MWD_PH_CONNECTED) {
++        return;
++    }
++    if (r->verdict == MWD_NOT_SEEN && r->n > 0) {
++        const char* cp = es ? "Red mas cercana: " : "Closest network: ";
++        const char* w = mwd_word_(r->top[0].rssi, es);
++        char tail[24];
++        mwd_name_(name, sizeof(name), r->top[0].ssid, MWD_CAP_SMALL - strlen(cp) - strlen(w) - 3);
++        mwd_cat_(tail, sizeof(tail), " (", w, ")");
++        mwd_cat_(v->line[2], MWD_LINE_LEN, cp, name, tail);
++        v->nlines = 3;
++    } else if (r->verdict == MWD_NOT_SEEN) {
++        mwd_cat_(v->line[2], MWD_LINE_LEN, es ? "Acerque el robot al router" : "Move the robot closer", "", "");
++        v->nlines = 3;
++    } else {
++        mwd_cat_(v->line[2], MWD_LINE_LEN, es ? "Acerque el robot al router" : "Move closer to the router", "", "");
++        v->nlines = 3;
++    }
++}
++
++/* Redraw rule: nonzero when the screen already shows exactly this view, so nothing is touched (no flicker). */
++static inline int mwd_view_same(const mwd_view_t* a, const mwd_view_t* b)
++{
++    int i;
++
++    if (a->phase != b->phase || a->bars != b->bars || a->tone != b->tone || a->verdict != b->verdict || a->nlines != b->nlines) {
++        return 0;
++    }
++    for (i = 0; i < a->nlines; i++) {
++        if (strcmp(a->line[i], b->line[i]) != 0) {
++            return 0;
++        }
++    }
++    return 1;
++}
++
++#endif /* MAIPAI_WIFIDIAG_CORE_H */
+diff --git a/firmware/sdkconfig.core.defaults b/firmware/sdkconfig.core.defaults
+index 64ffeb2..d715601 100644
+--- a/firmware/sdkconfig.core.defaults
++++ b/firmware/sdkconfig.core.defaults
+@@ -17,6 +17,7 @@ CONFIG_MAIPAI_FACE_TIMERS=y
+ CONFIG_MAIPAI_REACT=y
+ CONFIG_MAIPAI_TZ=y
+ CONFIG_MAIPAI_NETTEST=y
++CONFIG_MAIPAI_WIFIDIAG=y
+ CONFIG_MAIPAI_VERSION=y
+ # Games (patch G01): the data-pack player and three games; off at run time it holds no memory.
+ CONFIG_MAIPAI_GAMES=y
+diff --git a/firmware/vendor_fixes/wifi_diag.cmake b/firmware/vendor_fixes/wifi_diag.cmake
+new file mode 100644
+index 0000000..dce2696
+--- /dev/null
++++ b/firmware/vendor_fixes/wifi_diag.cmake
+@@ -0,0 +1,62 @@
++# Wi-Fi join failure screen (patch WD01), included from firmware/CMakeLists.txt after wifi_roam.cmake. It adds three
++# calls to the setup component's station code: the scan result goes to maipai_wifidiag_scan, the next scan comes in 3 s while the screen
++# is up (maipai_wifidiag_interval), a join that failed after all
++# its retries arms the next scan and forces it to cover every channel, and a joined unit takes the screen down. Same method
++# as wifi_roam.cmake: at configure time the build-folder copy of wifi_station.cc (the one that script made, or the
++# original when it did not run) gets the three edits, and the configure stops with an error if the vendor text changed.
++# With CONFIG_MAIPAI_WIFIDIAG off the calls are empty inlines (maipai_wifidiag.h).
++set(maipai_wifi_diag_dir "${CMAKE_CURRENT_LIST_DIR}")
++
++function(maipai_wifi_diag_fix)
++    idf_component_get_property(wifi_lib 78__esp-wifi-connect COMPONENT_LIB)
++    if(NOT wifi_lib)
++        return()
++    endif()
++    idf_component_get_property(wifi_dir 78__esp-wifi-connect COMPONENT_DIR)
++    set(out "${CMAKE_BINARY_DIR}/maipai_vendor/wifi_station.cc")
++    if(EXISTS "${out}")
++        set(src "${out}")
++    else()
++        set(src "${wifi_dir}/wifi_station.cc")
++    endif()
++    if(NOT EXISTS "${src}")
++        return()
++    endif()
++    file(READ "${src}" text)
++
++    set(old_inc "#include \"ssid_manager.h\"\n")
++    set(new_inc "#include \"ssid_manager.h\"\n#include \"maipai_wifidiag.h\"  /* MaiPai WD01 */\n")
++    set(old_scan "    free(ap_records);\n\n    if (connect_queue_.empty()) {\n")
++    set(new_scan "    maipai_wifidiag_scan(ap_records, ap_num, ssid_list.empty() ? \"\" : ssid_list[0].ssid.c_str(), connect_queue_.empty(), last_scan_used_saved_channels_);  /* MaiPai WD01 */\n    free(ap_records);\n\n    if (connect_queue_.empty()) {\n")
++    set(old_fail "        ESP_LOGI(TAG, \"No more AP to connect, next scan in %d seconds\", \n")
++    set(new_fail "        maipai_wifidiag_arm();  /* MaiPai WD01: the next scan is diagnosed, and covers every channel */\n        this_->use_saved_channels_scan_ = false;\n${old_fail}")
++    set(old_ip "    xEventGroupSetBits(this_->event_group_, WIFI_EVENT_CONNECTED);\n    this_->was_connected_ = true;")
++    set(new_ip "    maipai_wifidiag_clear();  /* MaiPai WD01 */\n${old_ip}")
++    # The next scan comes in 3 s while the screen is up (the hook decides; two places start the timer).
++    set(old_t1 "        esp_timer_start_once(timer_handle_, scan_current_interval_microseconds_);\n")
++    set(new_t1 "        esp_timer_start_once(timer_handle_, maipai_wifidiag_interval(scan_current_interval_microseconds_));  /* MaiPai WD01 */\n")
++    set(old_t2 "        esp_timer_start_once(this_->timer_handle_, this_->scan_current_interval_microseconds_);\n")
++    set(new_t2 "        esp_timer_start_once(this_->timer_handle_, maipai_wifidiag_interval(this_->scan_current_interval_microseconds_));  /* MaiPai WD01 */\n")
++    foreach(pair old_inc;old_scan;old_fail;old_ip;old_t1;old_t2)
++        string(FIND "${text}" "${${pair}}" pos)
++        if(pos EQUAL -1)
++            message(FATAL_ERROR "MaiPai WD01: the Wi-Fi component's wifi_station.cc no longer has the text this fix edits (${pair}). Update firmware/vendor_fixes/wifi_diag.cmake for the new version of 78/esp-wifi-connect.")
++        endif()
++    endforeach()
++    string(REPLACE "${old_inc}" "${new_inc}" text "${text}")
++    string(REPLACE "${old_scan}" "${new_scan}" text "${text}")
++    string(REPLACE "${old_fail}" "${new_fail}" text "${text}")
++    string(REPLACE "${old_ip}" "${new_ip}" text "${text}")
++    string(REPLACE "${old_t1}" "${new_t1}" text "${text}")
++    string(REPLACE "${old_t2}" "${new_t2}" text "${text}")
++    file(WRITE "${out}" "${text}")
++    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wifi_dir}/wifi_station.cc")
++
++    get_target_property(srcs ${wifi_lib} SOURCES)
++    list(FILTER srcs EXCLUDE REGEX "wifi_station\\.cc$")
++    list(APPEND srcs "${out}")
++    set_property(TARGET ${wifi_lib} PROPERTY SOURCES ${srcs})
++    target_include_directories(${wifi_lib} PRIVATE "${CMAKE_SOURCE_DIR}/main/hal")
++endfunction()
++
++cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL maipai_wifi_diag_fix)

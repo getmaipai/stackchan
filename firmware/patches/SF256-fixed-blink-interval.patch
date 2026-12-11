@@ -1,0 +1,103 @@
+# Intent: every face blinks on one fixed 5000 ms interval (docs/design/kit-animation-spec.md): no random gap and no seed in the gap. maipai_bigeye_core.h gains BLINK_FIXED_INTERVAL_MS 5000u and every blink scheduler uses it: the kit layered face timer mkf_blink_interval (SF181b, SF238), the live Big eyes scheduler in mkm_step_live (the MKA_BLINK_GAP_MIN_MS / MKA_BLINK_GAP_SPAN_MS use of SF229 and SF245), the tall eyes gap in twe_step (SF249, SF250) and the sprite faces gap in mfs_step (SF255b). The closed time stays per face (140 ms normal, sleepy slower), the first blink keeps its 2500 ms / 1 to 3 s start and the wake-word forced double blink stays (TWE_BLINK_DOUBLE_GAP, the sprite 180 ms). The old gap macros stay defined for their tests and comments; nothing computes a gap from them any more. Unit test: host/tests/firmware/blink_rate_core_test.c (23 to 25 blinks per 120 s, shortest gap at least 4950 ms on every face and seed).
+# Placement: unit (firmware/main/hal/maipai_bigeye_core.h, maipai_kitface_core.h, maipai_kitmotion_core.h, maipai_twineyes_core.h, maipai_facesprite_core.h; applied last). No new RAM: the macro replaces arithmetic, and maipai_kitmotion_core.h now includes maipai_bigeye_core.h for it.
+# Upstream: none (MaiPai own code).
+# Check after a flash: watch the face for a minute: a blink every 5 s exactly on the Big eyes, the tall eyes and both sprite faces (self.face.set variant=0 then variant=2), no quick double blink unless the wake word was just accepted, and bash scripts/fw-serial.py 'self.character.status' still answers.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_bigeye_core.h b/firmware/main/hal/maipai_bigeye_core.h
+--- a/firmware/main/hal/maipai_bigeye_core.h
++++ b/firmware/main/hal/maipai_bigeye_core.h
+@@ -25,6 +25,10 @@
+ #include <stdint.h>
+ #include <string.h>
+ 
++/* Patch SF256: one fixed blink gap for every face (docs/design/kit-animation-spec.md): no random gap, no seed in the gap.
++ * The next blink starts this long after the closed part of the last blink ends; the closed time itself stays per face. */
++#define BLINK_FIXED_INTERVAL_MS 5000u
++
+ /* ---------------------------------------------------------------- the face zone */
+ #define MBE_ZONE_Y0 28
+ #define MBE_ZONE_Y1 184
+diff --git a/firmware/main/hal/maipai_facesprite_core.h b/firmware/main/hal/maipai_facesprite_core.h
+--- a/firmware/main/hal/maipai_facesprite_core.h
++++ b/firmware/main/hal/maipai_facesprite_core.h
+@@ -256,14 +256,14 @@ static inline void mfs_step(mfs_t* e, uint32_t dt_ms, mfs_out_t* o)
+             if (el >= e->close_ms + e->open_ms) {
+                 e->blink_t0 = 0;
+                 if (MFS_BLINK_DOUBLE_PCT > 0 && !e->blink_double && (int)(mfs_rand(e) % 100u) < MFS_BLINK_DOUBLE_PCT) { e->blink_double = 1; e->blink_next = e->t + 180u; }
+-                else { e->blink_double = 0; e->blink_next = e->t + mfs_between(e, MFS_BLINK_GAP_MIN_MS, MFS_BLINK_GAP_MAX_MS); }
++                else { e->blink_double = 0; e->blink_next = e->t + BLINK_FIXED_INTERVAL_MS; }   /* patch SF256: fixed 5000 ms gap on every face */
+             }
+         } else if (e->shown != e->state) {
+             mfs_start_blink(e, 0);
+         } else if ((int32_t)(e->t - e->blink_next) >= 0 && !mfs_no_blink(e->state)) {
+             mfs_start_blink(e, mfs_slow_blink(e->state));
+         } else if (mfs_no_blink(e->state)) {
+-            e->blink_next = e->t + MFS_BLINK_GAP_MIN_MS;
++            e->blink_next = e->t + BLINK_FIXED_INTERVAL_MS;   /* patch SF256: rearm with the fixed gap */
+         }
+         /* gaze: a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s, eased; the host's gaze leads while it lasts */
+         const int32_t r10 = (int32_t)MFS_STYLE_DRIFT[e->style] * 10 * mfs_drift_pct(e->state) / 100;
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -120,8 +120,8 @@ static const uint8_t MKF_COMPOSE_ORDER[MKF_FRAME_COUNT] = {
+ 
+ static inline uint32_t mkf_blink_interval(mkf_blink_t* b)
+ {
+-    b->seed = b->seed * 1664525u + 1013904223u;
+-    return (uint32_t)MKA_BLINK_GAP_MIN_MS + (b->seed % (uint32_t)MKA_BLINK_GAP_SPAN_MS);   /* patch SF238: 2600 to 5199 ms, the spec's gap */
++    (void)b;   /* patch SF256: one fixed gap for every face, no seed in the gap */
++    return BLINK_FIXED_INTERVAL_MS;
+ }
+ 
+ static inline int mkf_time_reached(uint32_t now_ms, uint32_t deadline_ms)
+@@ -133,7 +133,6 @@ static inline void mkf_blink_init(mkf_blink_t* b, uint32_t now_ms, uint32_t seed
+ {
+     b->seed = seed;
+     b->until_ms = 0;
+-    mkf_blink_interval(b);                                   /* keeps the seed stream as before */
+     b->next_ms = now_ms + (uint32_t)MKA_BLINK_FIRST_GAP_MS;   /* patch SF238: the first blink at 2500 ms */
+ }
+ 
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -34,6 +34,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include "maipai_kit_anim_const.h"
++#include "maipai_bigeye_core.h"   /* patch SF256: BLINK_FIXED_INTERVAL_MS lives here */
+ 
+ enum { MKM_EYE_L, MKM_EYE_R, MKM_BROW_L, MKM_BROW_R, MKM_MOUTH, MKM_PARTS };
+ enum { MKM_OFF = 0, MKM_LOW = 1, MKM_NORMAL = 2 };
+@@ -642,12 +643,12 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+ 
+     /* the blink: one at a time, never during the sleepy nod loop (it replaces blinking), no double blink */
+     if (tg->blink_start && tg->lid_mode != MKM_LID_SLEEPY && s->lid_mode != MKM_LID_SLEEPY) s->blink_pending = 1;
+-    if (live && L->blink_auto) {   /* the scheduler of the old face: first at 2500 ms, then 2600 + rand mod 2600 ms after a blink ends, for every awake state */
++    if (live && L->blink_auto) {   /* the scheduler of the old face: first at 2500 ms, then patch SF256's fixed gap after a blink ends, for every awake state */
+         if (s->blink_next == 0) s->blink_next = t + (uint32_t)MKA_BLINK_FIRST_GAP_MS;
+         const int awake = (s->lid_mode == MKM_LID_AWAKE || s->lid_mode == MKM_LID_TIRED) && s->lid_phase == MKM_LP_FREE;
+         if (awake && (int32_t)(t - s->blink_next) >= 0) {
+             s->blink_pending = 1;
+-            s->blink_next = t + (uint32_t)(MKA_BLINK_CLOSE_MS + MKA_BLINK_HOLD_MS + MKA_BLINK_OPEN_MS) + (uint32_t)MKA_BLINK_GAP_MIN_MS + mkm_rand(s) % (uint32_t)MKA_BLINK_GAP_SPAN_MS;
++            s->blink_next = t + (uint32_t)(MKA_BLINK_CLOSE_MS + MKA_BLINK_HOLD_MS + MKA_BLINK_OPEN_MS) + BLINK_FIXED_INTERVAL_MS;   /* patch SF256: fixed 5000 ms gap, no random pick */
+         }
+     }
+     if (live && L->wink_start) { s->wink_until = t + (uint32_t)MKA_BLINK_WINK_MS; if (s->wink_until == 0) s->wink_until = 1; }
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+--- a/firmware/main/hal/maipai_twineyes_core.h
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -452,9 +452,9 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+         else {
+             e->blink = 0.0f; e->bstart = -1.0f;
+             if (e->bdouble == 2) { e->bdouble = 1; e->bnext = TWE_BLINK_DOUBLE_GAP; }                       /* a forced double: the second blink follows */
+-            else if (e->bdouble == 1) { e->bdouble = 0; e->bnext = twe_rand(e, TWE_BLINK_GAP_MIN, TWE_BLINK_GAP_MAX); }   /* that was the second blink */
++            else if (e->bdouble == 1) { e->bdouble = 0; e->bnext = (float)BLINK_FIXED_INTERVAL_MS / 1000.0f; }   /* that was the second blink; patch SF256: the gap is fixed */
+             else if (TWE_BLINK_DOUBLE > 0.0f && twe_rand01(e) < TWE_BLINK_DOUBLE) { e->bdouble = 1; e->bnext = TWE_BLINK_DOUBLE_GAP; }
+-            else e->bnext = twe_rand(e, TWE_BLINK_GAP_MIN, TWE_BLINK_GAP_MAX);
++            else e->bnext = (float)BLINK_FIXED_INTERVAL_MS / 1000.0f;   /* patch SF256: fixed 5 s gap on every face */
+         }
+     }
+     {   /* a wink holds the right eye shut, eased in and out */

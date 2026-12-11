@@ -1,0 +1,205 @@
+# Intent: Measure the speaker stutter instead of guessing: count every 10 ms I2S descriptor the DMA played with nothing new queued (on_send_q_ovf), bin each by what the audio tasks last published (decoded block waiting = output task late, packets waiting = decoder late, nothing = supply late), and print one UNDERRUN line per sound with the write count, the longest time between two Write returns and the shortest and longest write call. Underruns after the last write of a sound are the ring draining and are dropped. Dev gap-trace builds only (CONFIG_MAIPAI_GAP_TRACE, off in releases, no code and no memory then).
+# Placement: unit
+# Upstream: firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc, firmware/xiaozhi-esp32/main/audio/audio_service.cc (ours)
+# Check after a flash: play a local sound and a reply with a devgap image; the log ring has one "UNDERRUN sound:" line per sound; a clean sound reads underruns=0.
+# Kconfig: none (uses MAIPAI_GAP_TRACE from SF290)
+
+diff --git a/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc b/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+--- a/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
++++ b/firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc
+@@ -14,6 +14,107 @@
+ 
+ #define TAG "CoreS3AudioCodec"
+ 
++#if CONFIG_MAIPAI_GAP_TRACE
++// Patch SF299: I2S underrun recorder. on_send_q_ovf fires once per 10 ms descriptor the DMA played with nothing new queued. Each one is
++// binned by what the audio tasks last published: a decoded block waiting (output task late), only packets waiting (decoder late), nothing
++// (supply late). Underruns after the last write of a sound are the ring draining, so they wait in a tail that the next write commits and
++// the end of the sound drops. One line per sound is printed from a low priority task, never from the audio task or the interrupt.
++#include <atomic>
++#include <esp_timer.h>
++#include <esp_attr.h>
++namespace {
++std::atomic<int> g_ur_pq{0}, g_ur_dq{0};
++std::atomic<uint32_t> g_ur_tail[3] = {0, 0, 0}, g_ur_sum[3] = {0, 0, 0}, g_ur_sent{0}, g_ur_ovf_all{0};
++std::atomic<uint32_t> g_ur_last_write_ms{0};  // when the last Write returned, in ms plus 1 (0 = no sound open); 32 bit so the interrupt never meets a lock
++std::atomic<uint32_t> g_ur_writes{0}, g_ur_max_ret_gap_ms{0}, g_ur_min_call_us{0xffffffffu}, g_ur_max_call_us{0}, g_ur_samples{0};
++int64_t s_ur_prev_return_us = 0;
++std::atomic<uint32_t> g_ur_open_ms{0}, g_ur_ev_n{0};
++uint32_t g_ur_ev[48];  // one word per underrun: ms since the sound opened (16 bits), blocks waiting (4), packets waiting (4), writes done (8)
++
++IRAM_ATTR bool ur_on_sent(i2s_chan_handle_t, i2s_event_data_t*, void*) {
++    g_ur_sent.fetch_add(1, std::memory_order_relaxed);
++    return false;
++}
++IRAM_ATTR bool ur_on_ovf(i2s_chan_handle_t, i2s_event_data_t*, void*) {
++    g_ur_ovf_all.fetch_add(1, std::memory_order_relaxed);
++    if (g_ur_last_write_ms.load(std::memory_order_relaxed) == 0) return false;  // no sound open: idle zeros, not a gap
++    const uint32_t n = g_ur_ev_n.fetch_add(1, std::memory_order_relaxed);
++    if (n < 48) g_ur_ev[n] = ((((uint32_t)(esp_timer_get_time() / 1000) + 1 - g_ur_open_ms.load(std::memory_order_relaxed)) & 0xffff) << 16) | (((uint32_t)g_ur_pq.load(std::memory_order_relaxed) & 15) << 12) | (((uint32_t)g_ur_dq.load(std::memory_order_relaxed) & 15) << 8) | (g_ur_writes.load(std::memory_order_relaxed) & 255);
++    const int bin = g_ur_pq.load(std::memory_order_relaxed) > 0 ? 0 : (g_ur_dq.load(std::memory_order_relaxed) > 0 ? 1 : 2);
++    g_ur_tail[bin].fetch_add(1, std::memory_order_relaxed);
++    return false;
++}
++void ur_report_task(void*) {
++    static char s_last[1024] = "";  // the newest sound line, printed again every 15 s for 4 minutes: the log ring is small and noisy
++    uint32_t born_ms = 0, next_ms = 0;
++    for (;;) {
++        vTaskDelay(pdMS_TO_TICKS(100));
++        const uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
++        if (s_last[0] != 0 && g_ur_last_write_ms.load() == 0) {
++            if (now_ms - born_ms > 240000) s_last[0] = 0;
++            else if (now_ms >= next_ms) { ESP_LOGW("UNDERRUN", "again: %s", s_last); next_ms = now_ms + 15000; }
++        }
++        const uint32_t last = g_ur_last_write_ms.load();
++        if (last == 0 || (uint32_t)(esp_timer_get_time() / 1000) + 1 - last < 1000) continue;
++        char ev[48 * 14 + 4] = "";  // each underrun as ms-since-open/blocks-waiting/packets-waiting/writes-done
++        {
++            const uint32_t total = g_ur_ev_n.exchange(0), n = total < 48 ? total : 48;
++            size_t used = 0;
++            const uint32_t final_writes = g_ur_writes.load() & 255;
++            for (uint32_t k = 0; k < n && used < sizeof(ev) - 16; ++k) {
++                const uint32_t e = g_ur_ev[k];
++                if ((e & 255) == final_writes) continue;  // after the last write: the ring draining, not a gap
++                used += snprintf(ev + used, sizeof(ev) - used, "%s%u/%u/%u/%u", k ? " " : "", (unsigned)(e >> 16), (unsigned)((e >> 12) & 15), (unsigned)((e >> 8) & 15), (unsigned)(e & 255));
++            }
++        }
++        // the sound ended: print it, drop the tail (ring draining), start the next one
++        const uint32_t out = g_ur_sum[0].exchange(0), dec = g_ur_sum[1].exchange(0), sup = g_ur_sum[2].exchange(0);
++        for (auto& t : g_ur_tail) t.store(0);
++        snprintf(s_last, sizeof(s_last), "sound: writes=%u samples=%u underruns=%u (output_late=%u decoder_late=%u supply_late=%u) max_return_gap=%ums write_call_us min=%u max=%u events[ms/pq/dq/writes]=%s",
++                 (unsigned)g_ur_writes.load(), (unsigned)g_ur_samples.load(), (unsigned)(out + dec + sup), (unsigned)out, (unsigned)dec, (unsigned)sup,
++                 (unsigned)g_ur_max_ret_gap_ms.load(), (unsigned)g_ur_min_call_us.load(), (unsigned)g_ur_max_call_us.load(), ev);
++        ESP_LOGW("UNDERRUN", "%s", s_last);
++        born_ms = now_ms; next_ms = now_ms + 15000;
++        g_ur_writes = 0; g_ur_samples = 0; g_ur_max_ret_gap_ms = 0; g_ur_min_call_us = 0xffffffffu; g_ur_max_call_us = 0;
++        g_ur_last_write_ms.store(0);
++    }
++}
++}  // namespace
++void maipai_ur_publish(int playback_blocks, int decode_packets) {
++    g_ur_pq.store(playback_blocks, std::memory_order_relaxed);
++    g_ur_dq.store(decode_packets, std::memory_order_relaxed);
++}
++static void ur_note_write_start() {
++    if (g_ur_last_write_ms.load() == 0) {  // a new sound opens at its first write
++        s_ur_prev_return_us = 0;
++        g_ur_open_ms.store((uint32_t)(esp_timer_get_time() / 1000) + 1);
++        g_ur_last_write_ms.store((uint32_t)(esp_timer_get_time() / 1000) + 1);
++    }  // a write follows the underruns of the gap before it: those were real gaps inside the sound
++    for (int i = 0; i < 3; ++i) g_ur_sum[i].fetch_add(g_ur_tail[i].exchange(0));
++}
++static void ur_note_write_end(int64_t t0, int samples) {
++    const int64_t now = esp_timer_get_time();
++    if (s_ur_prev_return_us != 0 && g_ur_last_write_ms.load() != 0) {
++        const uint32_t gap = (uint32_t)((now - s_ur_prev_return_us) / 1000);
++        if (gap > g_ur_max_ret_gap_ms.load()) g_ur_max_ret_gap_ms = gap;
++    }
++    const uint32_t call = (uint32_t)(now - t0);
++    if (call < g_ur_min_call_us.load()) g_ur_min_call_us = call;
++    if (call > g_ur_max_call_us.load()) g_ur_max_call_us = call;
++    g_ur_writes.fetch_add(1);
++    g_ur_samples.fetch_add(samples);
++    s_ur_prev_return_us = now;
++    g_ur_last_write_ms.store((uint32_t)(now / 1000) + 1);
++}
++static void ur_start(i2s_chan_handle_t tx) {
++    i2s_event_callbacks_t cbs = {};
++    cbs.on_sent = ur_on_sent;
++    cbs.on_send_q_ovf = ur_on_ovf;
++    ESP_ERROR_CHECK_WITHOUT_ABORT(i2s_channel_register_event_callback(tx, &cbs, nullptr));
++    xTaskCreate(ur_report_task, "ur_report", 5120, nullptr, 1, nullptr);
++}
++#endif
++
+ static CoreS3AudioCodec* s_instance = nullptr;
+ #if CONFIG_MAIPAI_TALK_OVER
+ // Patch SF27: slot 1 is the speaker loopback (measured on the unit). Only a bench build can read another slot (slot 2 is a real microphone, slot 3 is silent).
+@@ -262,6 +363,9 @@
+ 
+     ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx_handle_, &std_cfg));
+     ESP_ERROR_CHECK(i2s_channel_init_tdm_mode(rx_handle_, &tdm_cfg));
++#if CONFIG_MAIPAI_GAP_TRACE
++    ur_start(tx_handle_);  // patch SF299: callbacks are registered before the channel is enabled
++#endif
+     ESP_ERROR_CHECK(i2s_channel_enable(tx_handle_));
+     ESP_ERROR_CHECK(i2s_channel_enable(rx_handle_));
+     ESP_LOGI(TAG, "Duplex channels created");
+@@ -355,6 +459,10 @@
+     // Feed one 10 ms DMA frame per write instead of many smaller fragments.
+     std::array<int32_t, AUDIO_CODEC_DMA_FRAME_NUM> output;
+     int written = 0;
++#if CONFIG_MAIPAI_GAP_TRACE
++    const int64_t ur_t0 = esp_timer_get_time();  // patch SF299
++    ur_note_write_start();
++#endif
+     while (written < samples) {
+         const int count = std::min(samples - written, static_cast<int>(output.size()));
+         for (int i = 0; i < count; ++i)
+@@ -366,6 +474,9 @@
+         }
+         written += count;
+     }
++#if CONFIG_MAIPAI_GAP_TRACE
++    ur_note_write_end(ur_t0, written);  // patch SF299
++#endif
+     return written;
+ }
+ 
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -6,6 +6,13 @@
+ // Patch SF292: true while a reply packet arrived or played within the last 1.5 s (read by the kit compose worker and the camera stream).
+ static std::atomic<int64_t> s_reply_until_us{0};
+ bool maipai_reply_active() { return esp_timer_get_time() < s_reply_until_us.load(); }
++#endif
++#if CONFIG_MAIPAI_GAP_TRACE
++// Patch SF299: queue sizes for the I2S underrun recorder (boards/m5stack/core-s3/cores3_audio_codec.cc).
++void maipai_ur_publish(int playback_blocks, int decode_packets);
++#define MAIPAI_UR_PUB() maipai_ur_publish((int)audio_playback_queue_.size(), (int)audio_decode_queue_.size())
++#else
++#define MAIPAI_UR_PUB() do {} while (0)
+ #endif
+ #include <cstring>
+ #include <hal/maipai_privacy.h>
+@@ -529,6 +536,7 @@
+ #endif
+         auto task = std::move(audio_playback_queue_.front());
+         audio_playback_queue_.pop_front();
++        MAIPAI_UR_PUB();  // patch SF299
+         output_in_flight_ = true;
+ #if CONFIG_MAIPAI_GAP_TRACE
+         {
+@@ -648,6 +656,7 @@
+             audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE) {
+             auto packet = std::move(audio_decode_queue_.front());
+             audio_decode_queue_.pop_front();
++            MAIPAI_UR_PUB();  // patch SF299
+             decode_in_flight_ = true;
+             const uint32_t generation = playback_generation_;
+             audio_queue_cv_.notify_all();
+@@ -714,6 +723,7 @@
+             lock.lock();
+             if (decoded && generation == playback_generation_ && !service_stopped_.load()) {
+                 audio_playback_queue_.push_back(std::move(task));
++                MAIPAI_UR_PUB();  // patch SF299
+             }
+             decode_in_flight_ = false;
+             debug_statistics_.decode_count++;
+@@ -896,6 +906,7 @@
+     s_reply_until_us.store(esp_timer_get_time() + 1500000);
+ #endif
+     audio_decode_queue_.push_back(std::move(packet));
++    MAIPAI_UR_PUB();  // patch SF299
+     audio_queue_cv_.notify_all();
+     return true;
+ }
+@@ -1114,6 +1125,7 @@
+             return false;
+         }
+         audio_playback_queue_.push_back(std::move(task));
++        MAIPAI_UR_PUB();  // patch SF299
+     }
+     audio_queue_cv_.notify_all();
+     return true;

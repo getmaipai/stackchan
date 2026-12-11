@@ -1,0 +1,1467 @@
+{
+ "face": "Rubber hose",
+ "status": "design",
+ "screen": [
+  320,
+  240
+ ],
+ "defaults": {
+  "ew": 78,
+  "eh": 104,
+  "gap": 112,
+  "ey": 86,
+  "fy": 0,
+  "lid": 0,
+  "tilt": 0,
+  "lo": 0,
+  "sq": 0,
+  "sqb": 1,
+  "sqf": 0,
+  "pr": 0.3,
+  "px": 0,
+  "py": 0,
+  "hs": 0,
+  "ss": 0,
+  "wd": 1,
+  "bag": 0,
+  "bl": 0,
+  "bt": 0,
+  "ba": 7,
+  "bw": 7,
+  "bo": 1,
+  "n": 1,
+  "frk": 1,
+  "wrk": 0,
+  "hand": 0,
+  "mw": 46,
+  "mu": 8,
+  "ml": 8,
+  "cl": 0,
+  "sk": 0,
+  "mr": 0.3,
+  "mt": 0,
+  "mg": 0,
+  "mx": 0,
+  "wob": 0,
+  "tear": 0,
+  "cry": 0,
+  "jt": 0,
+  "swt": 0,
+  "zzz": 0,
+  "ang": 0,
+  "spk": 0,
+  "hrt": 0,
+  "bat": 0,
+  "wifi": 0,
+  "wav": 0,
+  "dots": 0,
+  "shk": 0,
+  "swy": 0,
+  "dim": 0,
+  "sick": 0,
+  "dr": 1
+ },
+ "palette": {
+  "sunny": {
+   "bg": "#ffd23c",
+   "frame": "#ff7a5c",
+   "line": "#141414",
+   "ink": "#141414",
+   "milk": "#fffaf0",
+   "shade": "#ffc42a",
+   "mouth_in": "#1a1010",
+   "tongue": "#f0483e",
+   "drop": "#5db8ff",
+   "flare": "#ff6b8a",
+   "spark": "#ffffff",
+   "freckle": "#7a3e12",
+   "sick_bg": "#d4e46a",
+   "sick_eye": "#f4f9d0"
+  },
+  "mint": {
+   "bg": "#bff0d4",
+   "frame": "#ff9a8a",
+   "line": "#141414",
+   "ink": "#141414",
+   "milk": "#fffaf0",
+   "shade": "#a8e4c2",
+   "mouth_in": "#1a1010",
+   "tongue": "#f0483e",
+   "drop": "#5db8ff",
+   "flare": "#ff6b8a",
+   "spark": "#ffffff",
+   "freckle": "#7a3e12",
+   "sick_bg": "#d4e46a",
+   "sick_eye": "#f4f9d0"
+  },
+  "sky": {
+   "bg": "#bfe2ff",
+   "frame": "#ffb36b",
+   "line": "#141414",
+   "ink": "#141414",
+   "milk": "#fffaf0",
+   "shade": "#a6d3f7",
+   "mouth_in": "#1a1010",
+   "tongue": "#f0483e",
+   "drop": "#5db8ff",
+   "flare": "#ff6b8a",
+   "spark": "#ffffff",
+   "freckle": "#7a3e12",
+   "sick_bg": "#d4e46a",
+   "sick_eye": "#f4f9d0"
+  }
+ },
+ "frames": [
+  {
+   "id": "rest",
+   "label": "rest",
+   "mw": 46,
+   "mu": 7,
+   "ml": 13,
+   "cl": 0,
+   "mr": 0.3,
+   "mt": 0,
+   "mg": 0
+  },
+  {
+   "id": "mbp",
+   "label": "M B P (lips together)",
+   "mw": 44,
+   "mu": 6,
+   "ml": 6,
+   "cl": 0,
+   "mr": 0.3,
+   "mt": 0,
+   "mg": 0
+  },
+  {
+   "id": "ah",
+   "label": "AH (open)",
+   "mw": 60,
+   "mu": -2,
+   "ml": 38,
+   "cl": 0,
+   "mr": 0.1,
+   "mt": 0.7,
+   "mg": 0.6
+  },
+  {
+   "id": "eh",
+   "label": "EH (half open)",
+   "mw": 70,
+   "mu": 2,
+   "ml": 24,
+   "cl": 0,
+   "mr": 0.2,
+   "mt": 1,
+   "mg": 0.2
+  },
+  {
+   "id": "ee",
+   "label": "EE (wide)",
+   "mw": 80,
+   "mu": 6,
+   "ml": 18,
+   "cl": 3,
+   "mr": 0.25,
+   "mt": 1,
+   "mg": 0
+  },
+  {
+   "id": "oh",
+   "label": "OH (round)",
+   "mw": 36,
+   "mu": -8,
+   "ml": 32,
+   "cl": 0,
+   "mr": 0.02,
+   "mt": 0,
+   "mg": 0.6
+  },
+  {
+   "id": "oo",
+   "label": "OO (pucker)",
+   "mw": 24,
+   "mu": -5,
+   "ml": 24,
+   "cl": 0,
+   "mr": 0.02,
+   "mt": 0,
+   "mg": 0
+  },
+  {
+   "id": "fv",
+   "label": "F V",
+   "mw": 66,
+   "mu": 3,
+   "ml": 16,
+   "cl": 0,
+   "mr": 0.25,
+   "mt": 1,
+   "mg": 0
+  },
+  {
+   "id": "th",
+   "label": "TH L (tongue tip)",
+   "mw": 60,
+   "mu": 3,
+   "ml": 22,
+   "cl": 0,
+   "mr": 0.2,
+   "mt": 0.5,
+   "mg": 1
+  },
+  {
+   "id": "ch",
+   "label": "CH S T",
+   "mw": 64,
+   "mu": 2,
+   "ml": 14,
+   "cl": 0,
+   "mr": 0.2,
+   "mt": 1,
+   "mg": 0
+  }
+ ],
+ "states": [
+  {
+   "id": "neutral",
+   "title": "Neutral",
+   "trigger": "nothing else is set",
+   "type": "loop",
+   "loop_ms": 6000,
+   "purpose": "Alive and friendly. Big white eyes with big pupils, thin arched brows, a nose hook, freckle dots and a small smile. The face seen most of the day.",
+   "tags": [
+    "lids",
+    "freckles",
+    "mouth_line"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {}
+    },
+    {
+     "t": 2800,
+     "ease": "sway",
+     "set": {
+      "px": 0.15,
+      "py": 0.05,
+      "bl": 1
+     }
+    },
+    {
+     "t": 4200,
+     "ease": "sway",
+     "set": {
+      "px": -0.12,
+      "py": 0,
+      "bl": 0
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "happy",
+   "title": "Happy",
+   "trigger": "emotion happy, reaction happy",
+   "type": "hold",
+   "loop_ms": 3200,
+   "purpose": "The cheeks lift the lower lids, brows arch high, the mouth opens in a big friendly smile with a teeth strip and a small tongue, a little chin curve below.",
+   "tags": [
+    "lids",
+    "freckles",
+    "mouth_open",
+    "teeth",
+    "tongue",
+    "creases",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "lo": 0.35,
+      "pr": 0.33,
+      "bl": 6,
+      "ba": 9,
+      "bt": -3,
+      "mw": 86,
+      "mu": 4,
+      "ml": 42,
+      "cl": 2,
+      "mr": 0.18,
+      "mt": 1,
+      "mg": 0.8,
+      "wrk": 1
+     }
+    },
+    {
+     "t": 1600,
+     "ease": "sway",
+     "set": {
+      "ml": 38,
+      "bl": 7,
+      "lo": 0.4
+     }
+    },
+    {
+     "t": 3200,
+     "ease": "sway",
+     "set": {
+      "ml": 42,
+      "bl": 6,
+      "lo": 0.35
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "laugh",
+   "title": "Laugh",
+   "trigger": "emotion laughing, reaction laughing",
+   "type": "loop",
+   "loop_ms": 1000,
+   "purpose": "Eyes squeeze into happy arches, a wide open laugh with a teeth strip and tongue, the whole face bounces, two joy drops fly off.",
+   "tags": [
+    "squint",
+    "mouth_open",
+    "teeth",
+    "tongue",
+    "creases",
+    "jt",
+    "freckles",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "sq": 1,
+      "sqb": 1,
+      "sqf": 1,
+      "bl": 5,
+      "ba": 8,
+      "bt": -4,
+      "mw": 94,
+      "mu": 0,
+      "ml": 50,
+      "cl": 5,
+      "mr": 0.1,
+      "mt": 1,
+      "mg": 1,
+      "wrk": 1,
+      "jt": 1,
+      "fy": -3
+     }
+    },
+    {
+     "t": 250,
+     "ease": "pop",
+     "set": {
+      "ml": 38,
+      "fy": 3,
+      "mw": 86
+     }
+    },
+    {
+     "t": 500,
+     "ease": "pop",
+     "set": {
+      "ml": 50,
+      "fy": -4,
+      "mw": 92
+     }
+    },
+    {
+     "t": 750,
+     "ease": "pop",
+     "set": {
+      "ml": 40,
+      "fy": 2,
+      "mw": 86
+     }
+    },
+    {
+     "t": 1000,
+     "ease": "pop",
+     "set": {
+      "ml": 50,
+      "fy": -3,
+      "mw": 92
+     }
+    }
+   ],
+   "blink": "none"
+  },
+  {
+   "id": "sad",
+   "title": "Sad",
+   "trigger": "emotion sad, reaction sad",
+   "type": "hold",
+   "loop_ms": 4800,
+   "purpose": "Upper lids droop with the inner corners up, pupils look down, brows slope, a small frown with a chin dimple, one blue tear forms and falls.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "tear",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "lid": 0.18,
+      "tilt": -12,
+      "py": 0.5,
+      "pr": 0.34,
+      "bl": 2,
+      "bt": -16,
+      "ba": 5,
+      "mw": 48,
+      "mu": -9,
+      "ml": -9,
+      "cl": -3,
+      "wrk": 1,
+      "tear": 1
+     }
+    },
+    {
+     "t": 2400,
+     "ease": "sway",
+     "set": {
+      "py": 0.55,
+      "mu": -11,
+      "ml": -11
+     }
+    },
+    {
+     "t": 4800,
+     "ease": "sway",
+     "set": {
+      "py": 0.5,
+      "mu": -9,
+      "ml": -9
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "crying",
+   "title": "Crying",
+   "trigger": "long sadness, a scolding, a dropped game",
+   "type": "loop",
+   "loop_ms": 1400,
+   "purpose": "Eyes narrow and slope, the mouth opens in a wail with a small tongue, blue streams run down both cheeks, the face trembles.",
+   "tags": [
+    "lids",
+    "mouth_open",
+    "tongue",
+    "stream",
+    "tear",
+    "freckles",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "lid": 0.32,
+      "tilt": -16,
+      "py": 0.4,
+      "pr": 0.34,
+      "bl": 3,
+      "bt": -20,
+      "ba": 5,
+      "mw": 84,
+      "mu": -6,
+      "ml": 44,
+      "cl": -6,
+      "mr": 0.08,
+      "mg": 1,
+      "cry": 1,
+      "shk": 0.6,
+      "frk": 0.6,
+      "wrk": 1
+     }
+    },
+    {
+     "t": 700,
+     "ease": "sway",
+     "set": {
+      "ml": 38,
+      "mw": 78,
+      "shk": 0.9
+     }
+    },
+    {
+     "t": 1400,
+     "ease": "sway",
+     "set": {
+      "ml": 44,
+      "mw": 84,
+      "shk": 0.6
+     }
+    }
+   ],
+   "blink": "none"
+  },
+  {
+   "id": "angry",
+   "title": "Angry",
+   "trigger": "emotion angry, reaction angry",
+   "type": "hold",
+   "loop_ms": 2600,
+   "purpose": "A cross face, never scary: slanted lids, smaller pupils, down-slanting brows, a small flat mouth and a pink puff mark.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "vein",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "pop",
+     "set": {
+      "lid": 0.26,
+      "tilt": 18,
+      "pr": 0.25,
+      "bl": -4,
+      "bt": 20,
+      "ba": -1,
+      "bw": 9,
+      "mw": 52,
+      "mu": -2,
+      "ml": -2,
+      "cl": -3,
+      "ang": 1,
+      "shk": 0.3,
+      "frk": 0.6
+     }
+    },
+    {
+     "t": 1300,
+     "ease": "sway",
+     "set": {
+      "shk": 0.12
+     }
+    },
+    {
+     "t": 2600,
+     "ease": "sway",
+     "set": {
+      "shk": 0.3
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "grumpy",
+   "title": "Grumpy",
+   "trigger": "held anger, a quiet scold, a long wait",
+   "type": "hold",
+   "loop_ms": 5200,
+   "purpose": "A sideways glance under flat half lids, one brow lower, a small lopsided frown. A slow sulk, not an outburst.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "creases",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "lid": 0.38,
+      "tilt": 8,
+      "px": -0.7,
+      "py": 0.2,
+      "pr": 0.3,
+      "bl": 0,
+      "blR": -3,
+      "bt": 10,
+      "ba": 4,
+      "bw": 8,
+      "mw": 50,
+      "mu": -6,
+      "ml": -6,
+      "cl": -3,
+      "sk": 5,
+      "wrk": 1
+     }
+    },
+    {
+     "t": 2600,
+     "ease": "sway",
+     "set": {
+      "px": -0.5,
+      "py": 0.25
+     }
+    },
+    {
+     "t": 5200,
+     "ease": "sway",
+     "set": {
+      "px": -0.7,
+      "py": 0.2
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "surprised",
+   "title": "Surprised",
+   "trigger": "a loud noise, a new face, a sudden touch",
+   "type": "hold",
+   "loop_ms": 3000,
+   "purpose": "Eyes pop wide with small pupils, brows jump up, the mouth is a small oval with a red tongue and a chin curve. One overshoot, then still.",
+   "tags": [
+    "lids",
+    "mouth_open",
+    "tongue",
+    "freckles",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "pop",
+     "set": {
+      "ew": 88,
+      "eh": 108,
+      "pr": 0.2,
+      "bl": 10,
+      "ba": 8,
+      "mw": 26,
+      "mu": -9,
+      "ml": 20,
+      "mr": 0.02,
+      "mg": 0.8,
+      "ey": 90
+     }
+    },
+    {
+     "t": 180,
+     "ease": "boing",
+     "set": {
+      "ew": 86,
+      "eh": 104
+     }
+    },
+    {
+     "t": 3000,
+     "ease": "sway",
+     "set": {
+      "ew": 86,
+      "eh": 104
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "scared",
+   "title": "Scared",
+   "trigger": "a sudden fall, a loud bang, the dark",
+   "type": "loop",
+   "loop_ms": 1200,
+   "purpose": "Wide eyes with tiny pupils that dart, brows pinched up in the middle, a small wobbly mouth with chattering teeth, a sweat drop.",
+   "tags": [
+    "mouth_open",
+    "teeth",
+    "sweat",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "pop",
+     "set": {
+      "ew": 88,
+      "eh": 108,
+      "pr": 0.2,
+      "px": 0.4,
+      "py": -0.1,
+      "bl": 10,
+      "bt": -22,
+      "ba": 6,
+      "mw": 56,
+      "mu": 0,
+      "ml": 30,
+      "cl": -2,
+      "mr": 0.1,
+      "mt": 0.7,
+      "wob": 1.5,
+      "swt": 1,
+      "shk": 1,
+      "frk": 0
+     }
+    },
+    {
+     "t": 300,
+     "ease": "snap",
+     "set": {
+      "px": -0.4,
+      "ml": 24
+     }
+    },
+    {
+     "t": 600,
+     "ease": "snap",
+     "set": {
+      "px": 0.35,
+      "ml": 32
+     }
+    },
+    {
+     "t": 900,
+     "ease": "snap",
+     "set": {
+      "px": -0.35,
+      "ml": 25
+     }
+    },
+    {
+     "t": 1200,
+     "ease": "snap",
+     "set": {
+      "px": 0.4,
+      "ml": 30
+     }
+    }
+   ],
+   "blink": "none"
+  },
+  {
+   "id": "sleepy",
+   "title": "Sleepy",
+   "trigger": "late hour, long silence, low energy",
+   "type": "loop",
+   "loop_ms": 8000,
+   "purpose": "Heavy half lids, slow blinks, drifting pupils, a small mouth that opens into a yawn with a tongue, floating Z marks.",
+   "tags": [
+    "lids",
+    "mouth_open",
+    "tongue",
+    "zzz",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "lid": 0.52,
+      "tilt": -6,
+      "py": 0.3,
+      "pr": 0.32,
+      "bl": -1,
+      "bt": -6,
+      "mw": 40,
+      "mu": 6,
+      "ml": 8,
+      "zzz": 0.7,
+      "dr": 0.4
+     }
+    },
+    {
+     "t": 2400,
+     "ease": "sway",
+     "set": {
+      "lid": 0.78,
+      "mw": 36,
+      "mu": -3,
+      "ml": 32,
+      "mr": 0.05,
+      "mg": 0.8,
+      "bl": 2
+     }
+    },
+    {
+     "t": 4400,
+     "ease": "sway",
+     "set": {
+      "lid": 0.88,
+      "ml": 34
+     }
+    },
+    {
+     "t": 5600,
+     "ease": "sway",
+     "set": {
+      "lid": 0.52,
+      "mw": 40,
+      "mu": 6,
+      "ml": 8,
+      "mg": 0,
+      "bl": -1
+     }
+    },
+    {
+     "t": 8000,
+     "ease": "sway",
+     "set": {
+      "lid": 0.58
+     }
+    }
+   ],
+   "blink": "320"
+  },
+  {
+   "id": "sleeping",
+   "title": "Sleeping",
+   "trigger": "asleep after a long quiet spell",
+   "type": "loop",
+   "loop_ms": 4000,
+   "purpose": "Eyes are soft closed bows with lash ticks, a tiny breathing mouth, the screen dims a little, Zs float up.",
+   "tags": [
+    "squint",
+    "mouth_open",
+    "zzz",
+    "dim",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "sq": 1,
+      "sqb": -1,
+      "sqf": 0.7,
+      "bl": -2,
+      "bt": -8,
+      "ba": 3,
+      "mw": 30,
+      "mu": 0,
+      "ml": 8,
+      "mr": 0.05,
+      "zzz": 1,
+      "dim": 0.12,
+      "dr": 0
+     }
+    },
+    {
+     "t": 2000,
+     "ease": "sway",
+     "set": {
+      "ml": 13,
+      "mw": 32
+     }
+    },
+    {
+     "t": 4000,
+     "ease": "sway",
+     "set": {
+      "ml": 8,
+      "mw": 30
+     }
+    }
+   ],
+   "blink": "none"
+  },
+  {
+   "id": "thinking",
+   "title": "Thinking",
+   "trigger": "the brain is working on an answer",
+   "type": "loop",
+   "loop_ms": 4800,
+   "purpose": "Eyes look up and to the side, one brow high and one low, a small crooked mouth, a hand points at the chin, thought dots climb.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "dots",
+    "hand",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "lid": 0.06,
+      "px": -0.7,
+      "py": -0.8,
+      "blL": -1,
+      "blR": 12,
+      "btL": 8,
+      "btR": -3,
+      "mw": 46,
+      "mu": 3,
+      "ml": 3,
+      "sk": -6,
+      "mx": 22,
+      "dots": 1,
+      "hand": 1
+     }
+    },
+    {
+     "t": 2400,
+     "ease": "sway",
+     "set": {
+      "px": -0.55,
+      "py": -0.7
+     }
+    },
+    {
+     "t": 4800,
+     "ease": "sway",
+     "set": {
+      "px": -0.7,
+      "py": -0.8
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "speaking",
+   "title": "Speaking",
+   "trigger": "the robot is talking",
+   "type": "loop",
+   "loop_ms": 1600,
+   "purpose": "A friendly smile base. The mouth follows the voice through 10 mouth frames; brows nod a little on loud syllables.",
+   "tags": [
+    "mouth_open",
+    "teeth",
+    "tongue",
+    "frames",
+    "freckles",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "bl": 2
+     }
+    },
+    {
+     "t": 800,
+     "ease": "sway",
+     "set": {
+      "bl": 3
+     }
+    },
+    {
+     "t": 1600,
+     "ease": "sway",
+     "set": {
+      "bl": 2
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "love",
+   "title": "Love",
+   "trigger": "emotion love, reaction love",
+   "type": "loop",
+   "loop_ms": 1200,
+   "purpose": "Pink hearts replace the pupils and beat, brows arch softly, a big open smile with a tongue, tiny hearts rise.",
+   "tags": [
+    "lids",
+    "pupil_heart",
+    "mouth_open",
+    "teeth",
+    "tongue",
+    "hearts",
+    "freckles",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "hs": 1,
+      "lo": 0.3,
+      "bl": 6,
+      "bt": -5,
+      "ba": 9,
+      "mw": 70,
+      "mu": 6,
+      "ml": 32,
+      "mr": 0.2,
+      "mt": 0.8,
+      "mg": 0.7,
+      "hrt": 1
+     }
+    },
+    {
+     "t": 600,
+     "ease": "sway",
+     "set": {
+      "hs": 1.12
+     }
+    },
+    {
+     "t": 1200,
+     "ease": "sway",
+     "set": {
+      "hs": 1
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "dizzy",
+   "title": "Dizzy",
+   "trigger": "a shake, a fall, a spin dance",
+   "type": "loop",
+   "loop_ms": 2800,
+   "purpose": "Spirals spin in the eyes (opposite ways), uneven brows, a small wobbly pucker, the face sways side to side, stars orbit.",
+   "tags": [
+    "spiral",
+    "mouth_open",
+    "sparkle",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "ss": 1,
+      "blL": 3,
+      "blR": 8,
+      "mw": 30,
+      "mu": 0,
+      "ml": 16,
+      "mr": 0.05,
+      "mx": 6,
+      "wob": 2.5,
+      "swy": 1,
+      "spk": 0.8
+     }
+    },
+    {
+     "t": 1400,
+     "ease": "sway",
+     "set": {
+      "mx": -6
+     }
+    },
+    {
+     "t": 2800,
+     "ease": "sway",
+     "set": {
+      "mx": 6
+     }
+    }
+   ],
+   "blink": "none"
+  },
+  {
+   "id": "wink",
+   "title": "Wink",
+   "trigger": "a joke, a secret, a playful reply",
+   "type": "loop",
+   "loop_ms": 3600,
+   "purpose": "One eye stays open and bright, the other squeezes into an arch, a lopsided open smile with teeth and a tongue, freckles.",
+   "tags": [
+    "lids",
+    "squint",
+    "mouth_open",
+    "teeth",
+    "tongue",
+    "freckles",
+    "creases",
+    "chin"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "boing",
+     "set": {
+      "lo": 0.2,
+      "pr": 0.32,
+      "bl": 4,
+      "ba": 8,
+      "mw": 72,
+      "mu": 4,
+      "ml": 30,
+      "cl": 2,
+      "sk": -4,
+      "mr": 0.2,
+      "mt": 1,
+      "mg": 0.6,
+      "wrk": 1
+     }
+    },
+    {
+     "t": 600,
+     "ease": "snap",
+     "set": {
+      "sqR": 1,
+      "sqbR": 0.8,
+      "sqfR": 1,
+      "blR": -1
+     }
+    },
+    {
+     "t": 1700,
+     "ease": "sway",
+     "set": {
+      "sqR": 0,
+      "blR": 3
+     }
+    },
+    {
+     "t": 3600,
+     "ease": "sway",
+     "set": {
+      "sqR": 0,
+      "blR": 3
+     }
+    }
+   ],
+   "blink": "L"
+  },
+  {
+   "id": "smug",
+   "title": "Smug",
+   "trigger": "a correct guess, a won game, teasing",
+   "type": "hold",
+   "loop_ms": 5000,
+   "purpose": "Flat half lids, pupils slid to the side, one brow cocked, a one-sided smirk with a crease.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "creases",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "lid": 0.42,
+      "px": 0.65,
+      "py": 0.1,
+      "pr": 0.3,
+      "blL": -1,
+      "blR": 11,
+      "btL": 6,
+      "btR": -3,
+      "mw": 64,
+      "mu": 8,
+      "ml": 8,
+      "sk": -10,
+      "mx": 6,
+      "wrk": 1
+     }
+    },
+    {
+     "t": 2500,
+     "ease": "sway",
+     "set": {
+      "px": 0.55
+     }
+    },
+    {
+     "t": 5000,
+     "ease": "sway",
+     "set": {
+      "px": 0.65
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "tired",
+   "title": "Tired",
+   "trigger": "after a long session, end of day",
+   "type": "loop",
+   "loop_ms": 7000,
+   "purpose": "Half lids, soft bags under the eyes, pupils low, sagging brows, a small flat mouth with a sliver of tongue. Blinks are slow.",
+   "tags": [
+    "lids",
+    "mouth_open",
+    "tongue",
+    "bags",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "lid": 0.48,
+      "tilt": -8,
+      "lo": 0.15,
+      "bag": 1,
+      "py": 0.35,
+      "pr": 0.3,
+      "bl": -2,
+      "bt": -9,
+      "ba": 5,
+      "mw": 40,
+      "mu": 2,
+      "ml": 9,
+      "cl": -2,
+      "mr": 0.15,
+      "mg": 0.5,
+      "dr": 0.5,
+      "frk": 0.7
+     }
+    },
+    {
+     "t": 3500,
+     "ease": "sway",
+     "set": {
+      "py": 0.45,
+      "lid": 0.55
+     }
+    },
+    {
+     "t": 7000,
+     "ease": "sway",
+     "set": {
+      "py": 0.35,
+      "lid": 0.48
+     }
+    }
+   ],
+   "blink": "320"
+  },
+  {
+   "id": "sick",
+   "title": "Sick",
+   "trigger": "a fault, overheating, a bad update",
+   "type": "loop",
+   "loop_ms": 2600,
+   "purpose": "A green tint, heavy lids, pupils drifting down, a small wobbly mouth, a sweat drop and a slow sway. Reads as unwell, not sad.",
+   "tags": [
+    "lids",
+    "mouth_open",
+    "sweat"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "sick": 1,
+      "lid": 0.3,
+      "lo": 0.12,
+      "tilt": -9,
+      "pr": 0.26,
+      "px": 0.2,
+      "py": 0.4,
+      "bt": -12,
+      "ba": 5,
+      "mw": 52,
+      "mu": 3,
+      "ml": 14,
+      "cl": -3,
+      "mr": 0.1,
+      "wob": 2,
+      "swt": 1,
+      "swy": 0.5,
+      "frk": 0
+     }
+    },
+    {
+     "t": 1300,
+     "ease": "sway",
+     "set": {
+      "py": 0.5,
+      "swy": 0.8
+     }
+    },
+    {
+     "t": 2600,
+     "ease": "sway",
+     "set": {
+      "py": 0.4,
+      "swy": 0.5
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "listening",
+   "title": "Listening",
+   "trigger": "the wake word was heard, the mic is open",
+   "type": "hold",
+   "loop_ms": 3000,
+   "purpose": "Eyes open large and steady, brows lifted, a small flat mouth, three sound-wave arcs pulse beside the head.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "waves",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "pop",
+     "set": {
+      "ew": 82,
+      "eh": 106,
+      "pr": 0.32,
+      "px": 0.3,
+      "bl": 9,
+      "bt": -3,
+      "ba": 8,
+      "mw": 36,
+      "mu": 3,
+      "ml": 3,
+      "wav": 1
+     }
+    },
+    {
+     "t": 1500,
+     "ease": "sway",
+     "set": {
+      "px": 0.15,
+      "bl": 10
+     }
+    },
+    {
+     "t": 3000,
+     "ease": "sway",
+     "set": {
+      "px": 0.3,
+      "bl": 9
+     }
+    }
+   ],
+   "blink": "140"
+  },
+  {
+   "id": "low_battery",
+   "title": "Low battery",
+   "trigger": "charge under 15 percent",
+   "type": "loop",
+   "loop_ms": 3000,
+   "purpose": "Drooping lids, low pupils, sagging brows, a small down-turned mouth, the screen a little dim, a pink battery icon that blinks.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "icon",
+    "dim",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "lid": 0.42,
+      "tilt": -8,
+      "py": 0.45,
+      "pr": 0.3,
+      "bl": -1,
+      "bt": -9,
+      "ba": 5,
+      "mw": 40,
+      "mu": -2,
+      "ml": -2,
+      "cl": -2,
+      "bat": 1,
+      "dim": 0.1,
+      "dr": 0.5,
+      "frk": 0.6
+     }
+    },
+    {
+     "t": 1500,
+     "ease": "sway",
+     "set": {
+      "py": 0.5
+     }
+    },
+    {
+     "t": 3000,
+     "ease": "sway",
+     "set": {
+      "py": 0.45
+     }
+    }
+   ],
+   "blink": "320"
+  },
+  {
+   "id": "offline",
+   "title": "Offline",
+   "trigger": "no network or no home hub",
+   "type": "loop",
+   "loop_ms": 3600,
+   "purpose": "Lost eyes that scan left and right, pinched brows, a small wobbly line mouth, a crossed-out wifi icon.",
+   "tags": [
+    "lids",
+    "mouth_line",
+    "icon",
+    "freckles"
+   ],
+   "keys": [
+    {
+     "t": 0,
+     "ease": "sway",
+     "set": {
+      "pr": 0.26,
+      "px": -0.7,
+      "bl": 5,
+      "bt": -7,
+      "ba": 6,
+      "mw": 40,
+      "mu": 0,
+      "ml": 0,
+      "wob": 2,
+      "wifi": 1
+     }
+    },
+    {
+     "t": 900,
+     "ease": "sway",
+     "set": {
+      "px": 0.7
+     }
+    },
+    {
+     "t": 1800,
+     "ease": "sway",
+     "set": {
+      "px": 0.7,
+      "py": 0.1
+     }
+    },
+    {
+     "t": 2700,
+     "ease": "sway",
+     "set": {
+      "px": -0.7,
+      "py": -0.05
+     }
+    },
+    {
+     "t": 3600,
+     "ease": "sway",
+     "set": {
+      "px": -0.7
+     }
+    }
+   ],
+   "blink": "140"
+  }
+ ]
+}

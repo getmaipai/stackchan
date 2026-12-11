@@ -1,0 +1,27 @@
+# Intent: The Play again and Quit buttons on the game-over screen did nothing (owner report 2026-12-02 and 2026-12-03). The cause: the screen's root object is an LVGL object that stays clickable, 320 by 240 over the whole glass, so it takes the press itself and the touch never reaches the unit's hit test that picks Play again or Quit (the old bench passed because it calls the hit test directly). Both looks (old and new) now make the root not clickable, like every other game screen root.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_game_over.h (ours)
+# Check after a flash: finish a Tic-Tac-Toe game, tap Quit: the games page opens; tap Play again: a fresh game starts.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_game_over.h b/firmware/main/hal/maipai_game_over.h
+--- a/firmware/main/hal/maipai_game_over.h
++++ b/firmware/main/hal/maipai_game_over.h
+@@ -388,7 +388,7 @@ inline Screen build_new(lv_obj_t* parent, int result, const char* score_text, co
+     Screen s = {};
+     s.root = lv_obj_create(parent);
+     lv_obj_remove_style_all(s.root);
+-    lv_obj_remove_flag(s.root, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(s.root, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));  // patch SF302: a clickable root takes the press itself, so the touch never reached the Play again and Quit hit test
+     lv_obj_set_size(s.root, MGO_W, MGO_H);
+     lv_obj_set_pos(s.root, 0, 0);
+     s.icon = lv_obj_create(s.root);
+@@ -447,7 +447,7 @@ inline Screen build_flat(lv_obj_t* parent, int result, const char* score_text, c
+     Screen s = {};
+     s.root = lv_obj_create(parent);
+     lv_obj_remove_style_all(s.root);
+-    lv_obj_remove_flag(s.root, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(s.root, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));  // patch SF302: a clickable root takes the press itself, so the touch never reached the Play again and Quit hit test
+     lv_obj_set_size(s.root, MGO_W, MGO_H);
+     lv_obj_set_pos(s.root, 0, 0);
+     lv_obj_set_style_bg_color(s.root, lv_color_black(), 0);

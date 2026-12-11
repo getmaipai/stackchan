@@ -1,0 +1,353 @@
+# Intent: A robot that is not adopted answers a read-only Wi-Fi scan over the USB cable, so a computer without a Wi-Fi radio (a wired desktop) can still show a network picker. The Improv serial reader now also starts on an unadopted robot, in a scan-only mode: it answers current state, device information, the standard scan (command 4: ssid, rssi, YES or NO, ended by an empty result) and a vendor scan 0xF1 (ssid, rssi, auth word, channel per network, ended by an empty result); every other request (send Wi-Fi settings, set host) is refused with the Improv "unknown RPC" error and a plain log line. One scan: the radio starts as a station, scans every channel once, and goes off again; no access point, no setup page, nothing sent on the network. The list (a tested core, maipai_wifiscan_core.h): hidden networks skipped, 2.4 GHz channels 1 to 14 only, one entry per name (the strongest), strongest first, at most 20. Errors are plain sentences in the vendor result ("error", text) and the Improv error state: radio not ready or busy, out of memory, scan failed. The reader exists only on shipped-kind builds (bench builds keep the cable for the tool reader).
+# Placement: unit (adoption by cable; the cable is the proof of possession)
+# Upstream: portal/maipai_improv.cc and maipai_improv_core.h of SF140 in this tree (MIT), ESP-IDF esp_wifi scan API (Apache-2.0)
+# Check after a flash: on an unadopted nofont robot send the Improv scan request (and 0xF1) over USB: up to 20 networks come back strongest first with no hotspot appearing and no change to the screen; the radio is off afterwards (no stackchan-XXXX network, free memory returns); a Wi-Fi settings request is refused; a second request while one runs is refused with a plain sentence.
+# SWITCH: CONFIG_MAIPAI_UNADOPTED_SCAN, default n in every shipped kind; the build kind "scantest" (shipped kind plus this switch, scripts/fw-build.sh and firmware/configs/sdkconfig.scantest.defaults) turns it on for the bench. The unadopted reader never starts in a shipped image until a unit has proven it (the Improv reader of SF140 has not run on a unit yet either).
+# Kconfig: MAIPAI_UNADOPTED_SCAN (default n); the reader is not started when CONFIG_MAIPAI_SERIAL_TOOLS is on.
+
+diff --git a/firmware/portal/maipai_wifiscan_core.h b/firmware/portal/maipai_wifiscan_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_wifiscan_core.h
+@@ -0,0 +1,75 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The robot-side Wi-Fi scan for a host that has no radio of its own (patch SF158), plain C99, no ESP-IDF. Raw scan records in, the list the host's Wi-Fi picker shows out:
++ * hidden networks skipped (empty name), 2.4 GHz only (channels 1 to 14; the robot's radio is 2.4 GHz), one entry per name (the strongest), strongest first, at most 20.
++ * The auth type is a short word the picker can show; the numbers are ESP-IDF's wifi_auth_mode_t.
++ */
++#ifndef MAIPAI_WIFISCAN_CORE_H
++#define MAIPAI_WIFISCAN_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MWS_MAX 20
++
++typedef struct {
++    char ssid[33];
++    int8_t rssi;
++    uint8_t channel;
++    uint8_t auth; /* wifi_auth_mode_t */
++} mws_net_t;
++
++static inline const char* mws_auth_name(int auth)
++{
++    switch (auth) {
++    case 0: return "open";
++    case 1: return "wep";
++    case 2: return "wpa";
++    case 3: return "wpa2";
++    case 4: return "wpa_wpa2";
++    case 5: case 10: return "enterprise";
++    case 6: case 11: return "wpa3";
++    case 7: return "wpa2_wpa3";
++    case 9: return "owe";
++    default: return "other";
++    }
++}
++
++/* 1 when the network needs a password. Open and OWE (opportunistic encryption, no password) do not. */
++static inline int mws_secure(int auth) { return auth != 0 && auth != 9; }
++
++/* raw: n records as the radio gave them (any order, duplicates, hidden, 5 GHz); out: room for MWS_MAX. Returns how many were kept. */
++static inline int mws_build(const mws_net_t* raw, int n, mws_net_t* out)
++{
++    int k = 0;
++    for (int i = 0; i < n; i++) {
++        const mws_net_t* r = &raw[i];
++        if (r->ssid[0] == 0 || r->channel < 1 || r->channel > 14) continue;
++        int dup = -1;
++        for (int j = 0; j < k; j++) {
++            if (strcmp(out[j].ssid, r->ssid) == 0) { dup = j; break; }
++        }
++        if (dup >= 0) {
++            if (r->rssi > out[dup].rssi) out[dup] = *r;
++            continue;
++        }
++        if (k < MWS_MAX) {
++            out[k++] = *r;
++        } else {  /* full: replace the weakest if this one is stronger */
++            int w = 0;
++            for (int j = 1; j < k; j++) if (out[j].rssi < out[w].rssi) w = j;
++            if (r->rssi > out[w].rssi) out[w] = *r;
++        }
++    }
++    for (int a = 1; a < k; a++) {  /* strongest first (insertion sort, at most 20) */
++        mws_net_t t = out[a];
++        int b = a - 1;
++        while (b >= 0 && out[b].rssi < t.rssi) { out[b + 1] = out[b]; b--; }
++        out[b + 1] = t;
++    }
++    return k;
++}
++
++#endif
+diff --git a/firmware/portal/maipai_improv_core.h b/firmware/portal/maipai_improv_core.h
+--- a/firmware/portal/maipai_improv_core.h
++++ b/firmware/portal/maipai_improv_core.h
+@@ -7,7 +7,7 @@
+  * Types: 1 current state, 2 error state, 3 RPC command, 4 RPC result. An RPC command's data is
+  *   command, data length, data; a result's data is command, data length, then strings (one length byte each).
+  * RPC commands: 1 send Wi-Fi settings (ssid, password), 2 request current state, 3 request device information,
+- * 4 request scanned networks, 0xF0 the vendor command "set host" (host address, name index, language; each may be empty).
++ * 4 request scanned networks, 0xF1 the vendor scan with channel and auth type (patch SF158), 0xF0 the vendor command "set host" (host address, name index, language; each may be empty).
+  * The parser takes bytes one at a time from a line that also carries log text; it finds the header by itself.
+  */
+ #ifndef MAIPAI_IMPROV_CORE_H
+@@ -23,7 +23,7 @@
+ enum { MIM_T_STATE = 1, MIM_T_ERROR = 2, MIM_T_RPC = 3, MIM_T_RESULT = 4 };
+ enum { MIM_S_READY = 2, MIM_S_PROVISIONING = 3, MIM_S_PROVISIONED = 4 };
+ enum { MIM_E_NONE = 0, MIM_E_INVALID = 1, MIM_E_UNKNOWN_RPC = 2, MIM_E_CONNECT = 3, MIM_E_NOT_AUTH = 4, MIM_E_UNKNOWN = 255 };
+-enum { MIM_C_WIFI = 1, MIM_C_STATE = 2, MIM_C_INFO = 3, MIM_C_SCAN = 4, MIM_C_SET_HOST = 0xF0 };
++enum { MIM_C_WIFI = 1, MIM_C_STATE = 2, MIM_C_INFO = 3, MIM_C_SCAN = 4, MIM_C_SET_HOST = 0xF0, MIM_C_SCAN_EX = 0xF1 };
+ 
+ typedef struct {
+     uint8_t buf[MIM_PACKET_MAX];
+diff --git a/firmware/portal/maipai_improv.cc b/firmware/portal/maipai_improv.cc
+--- a/firmware/portal/maipai_improv.cc
++++ b/firmware/portal/maipai_improv.cc
+@@ -13,22 +13,82 @@
+ #include <esp_app_desc.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
++#include <esp_wifi.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ #include <nvs.h>
+ #include "sdkconfig.h"
+ #include "maipai_improv_core.h"
+ #include "maipai_portal_core.h"
++#include "maipai_wifiscan_core.h"
+ 
+ #define TAG "MaiPaiImprov"
+ 
+ extern "C" int maipai_portal_nets(mp_net_t* out, int cap);
+ extern "C" int maipai_portal_join(const char* ssid, const char* password);
++extern "C" int maipai_adopted(void);
+ extern "C" int maipai_portal_set_host(const char* host, const char* name, const char* lang, char* err, size_t err_cap);
+ 
+ namespace {
+ std::atomic<bool> s_run{false};
+ std::atomic<bool> s_alive{false};
++std::atomic<bool> s_scan_only{false};   // patch SF158: the reader of a robot that is not adopted: it answers state, info and the scans, nothing else
++std::atomic<bool> s_scanning{false};
++
++// One scan with the radio otherwise off: the station starts, scans every channel once, and stops again. Nothing is sent anywhere and no access point
++// starts. Returns how many networks were kept (0 to MWS_MAX), or -1 with a plain sentence in *err. The radio driver is shared with the real Wi-Fi code, so
++// a scan is refused while the radio is on for anything else.
++int radio_scan(mws_net_t* out, const char** err)
++{
++    if (s_scanning.exchange(true)) {
++        *err = "A scan is already running. Try again in a moment.";
++        return -1;
++    }
++    int result = -1;
++    wifi_mode_t mode;
++    if (esp_wifi_get_mode(&mode) != ESP_OK) {
++        *err = "The Wi-Fi radio is not ready yet. Try again in a moment.";
++    } else if (mode != WIFI_MODE_NULL) {
++        *err = "The Wi-Fi radio is busy. Try again in a moment.";
++    } else if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || esp_wifi_start() != ESP_OK) {
++        *err = "The Wi-Fi radio could not start. Try again.";
++        esp_wifi_set_mode(WIFI_MODE_NULL);
++    } else {
++        wifi_scan_config_t cfg = {};
++        cfg.show_hidden = false;
++        cfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
++        cfg.scan_time.active.min = 100;
++        cfg.scan_time.active.max = 200;
++        if (esp_wifi_scan_start(&cfg, true) != ESP_OK) {
++            *err = "The scan failed. Try again.";
++        } else {
++            uint16_t n = 0;
++            esp_wifi_scan_get_ap_num(&n);
++            if (n > 40) n = 40;
++            wifi_ap_record_t* recs = static_cast<wifi_ap_record_t*>(heap_caps_calloc(n ? n : 1, sizeof(wifi_ap_record_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            mws_net_t* raw = static_cast<mws_net_t*>(heap_caps_calloc(n ? n : 1, sizeof(mws_net_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            if (!recs || !raw) {
++                *err = "Out of memory. Try again.";
++            } else {
++                uint16_t got = n;
++                esp_wifi_scan_get_ap_records(&got, recs);
++                for (uint16_t i = 0; i < got; i++) {
++                    strlcpy(raw[i].ssid, reinterpret_cast<const char*>(recs[i].ssid), sizeof(raw[i].ssid));
++                    raw[i].rssi = recs[i].rssi;
++                    raw[i].channel = recs[i].primary;
++                    raw[i].auth = static_cast<uint8_t>(recs[i].authmode);
++                }
++                result = mws_build(raw, got, out);
++            }
++            free(recs);
++            free(raw);
++        }
++        esp_wifi_stop();  // the radio goes off again
++        esp_wifi_set_mode(WIFI_MODE_NULL);
++    }
++    s_scanning = false;
++    return result;
++}
+ 
+ void send(const uint8_t* b, size_t n)
+ {
+@@ -62,6 +122,11 @@ void handle(const mim_packet_t& pk)
+         send_error(MIM_E_INVALID);
+         return;
+     }
++    if (s_scan_only && r.cmd != MIM_C_STATE && r.cmd != MIM_C_INFO && r.cmd != MIM_C_SCAN && r.cmd != MIM_C_SCAN_EX) {
++        ESP_LOGW(TAG, "That request needs an adopted robot (the setup hotspot). Before adoption the cable only answers state, device info and the Wi-Fi scan.");
++        send_error(MIM_E_UNKNOWN_RPC);
++        return;
++    }
+     switch (r.cmd) {
+     case MIM_C_STATE:
+         send_state(MIM_S_READY);
+@@ -72,16 +137,47 @@ void handle(const mim_packet_t& pk)
+         send_result(MIM_C_INFO, s, 4);
+         break;
+     }
+-    case MIM_C_SCAN: {
+-        mp_net_t nets[12];
+-        int n = maipai_portal_nets(nets, 12);
++    case MIM_C_SCAN:
++    case MIM_C_SCAN_EX: {
++        const bool ex = r.cmd == MIM_C_SCAN_EX;
++        mws_net_t nets[MWS_MAX];
++        int n = 0;
++        if (s_scan_only) {  // not adopted: one scan with the radio, then the radio is off again
++            const char* err = "";
++            n = radio_scan(nets, &err);
++            if (n < 0) {
++                ESP_LOGW(TAG, "Wi-Fi scan refused. %s", err);
++                if (ex) {
++                    const char* e[] = {"error", err};
++                    send_result(MIM_C_SCAN_EX, e, 2);
++                }
++                send_error(MIM_E_UNKNOWN);
++                break;
++            }
++        } else {  // the setup hotspot is open: the portal's own scan list
++            mp_net_t pn[MWS_MAX];
++            const int m = maipai_portal_nets(pn, MWS_MAX);
++            for (int i = 0; i < m; i++) {
++                strlcpy(nets[i].ssid, pn[i].ssid, sizeof(nets[i].ssid));
++                nets[i].rssi = pn[i].rssi;
++                nets[i].channel = 0;  // the hotspot's list does not keep the channel
++                nets[i].auth = pn[i].secure ? 3 : 0;
++            }
++            n = m;
++        }
+         for (int i = 0; i < n; i++) {
+-            char rssi[8];
++            char rssi[8], chan[8];
+             snprintf(rssi, sizeof(rssi), "%d", nets[i].rssi);
+-            const char* s[] = {nets[i].ssid, rssi, nets[i].secure ? "YES" : "NO"};
+-            send_result(MIM_C_SCAN, s, 3);
++            snprintf(chan, sizeof(chan), "%d", nets[i].channel);
++            if (ex) {
++                const char* s[] = {nets[i].ssid, rssi, mws_auth_name(nets[i].auth), chan};
++                send_result(MIM_C_SCAN_EX, s, 4);
++            } else {
++                const char* s[] = {nets[i].ssid, rssi, mws_secure(nets[i].auth) ? "YES" : "NO"};
++                send_result(MIM_C_SCAN, s, 3);
++            }
+         }
+-        send_result(MIM_C_SCAN, nullptr, 0);  // the empty result ends the list
++        send_result(r.cmd, nullptr, 0);  // the empty result ends the list
+         break;
+     }
+     case MIM_C_WIFI: {
+@@ -142,7 +238,7 @@ void reader_task(void*)
+ }
+ }  // namespace
+ 
+-extern "C" void maipai_improv_start(void)
++static void start_reader(bool scan_only)
+ {
+ #if !CONFIG_MAIPAI_SERIAL_TOOLS
+     if (s_alive.exchange(true)) return;
+@@ -150,17 +246,39 @@ extern "C" void maipai_improv_start(void)
+     cfg.rx_buffer_size = 512;
+     cfg.tx_buffer_size = 1024;
+     if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
+-        ESP_LOGW(TAG, "The USB serial port is busy; a browser installer cannot set up Wi-Fi this boot. Use the setup hotspot instead.");
++        ESP_LOGW(TAG, "The USB serial port is busy; a browser installer cannot use it this boot. Use the setup hotspot instead.");
+         s_alive = false;
+         return;
+     }
++    s_scan_only = scan_only;
+     s_run = true;
+     if (xTaskCreate(reader_task, "mp_improv", 4096, nullptr, 3, nullptr) != pdPASS) {
+         usb_serial_jtag_driver_uninstall();
+         s_run = false;
+         s_alive = false;
+     }
++#else
++    (void)scan_only;
++#endif
++}
++
++extern "C" void maipai_improv_start(void)
++{
++    start_reader(false);  // the setup hotspot is open (an adopted robot whose Wi-Fi failed): the whole Improv set
++}
++
++// Patch SF158: a robot that is not adopted answers state, device info and the Wi-Fi scan over the cable, so a computer without a radio can show the networks the robot
++// sees. No access point, no page, nothing on the network; the cable is the proof of possession. The reader lives until the robot is adopted (it restarts after the flash).
++#ifdef CONFIG_MAIPAI_UNADOPTED_SCAN
++constexpr bool kUnadoptedScan = true;   // the scantest build kind only
++#else
++constexpr bool kUnadoptedScan = false;  // OFF in every shipped image: the reader and the scan have not run on a unit yet (SF140 and SF158 are host-tested only)
+ #endif
++
++extern "C" void maipai_improv_start_unadopted(void)
++{
++    if (!kUnadoptedScan || maipai_adopted()) return;
++    start_reader(true);
+ }
+ 
+ extern "C" void maipai_improv_stop(void)
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -6,7 +6,8 @@
+ #include "maipai_hostfind.h"
+ extern "C" void maipai_provision_apply(void);
+ extern "C" void maipai_adopting_start(void);
+-extern "C" void maipai_setup_early(void);  // patch SF150  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
++extern "C" void maipai_setup_early(void);  // patch SF150
++extern "C" void maipai_improv_start_unadopted(void);  // patch SF158  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+@@ -51,6 +52,9 @@ void Hal::init()
+     xiaozhi_board_init();
+     maipai_adopting_start();  // patch SF147: the display exists now
+     maipai_setup_early();     // patch SF150: and the first screen can be drawn now, not 4 s later
++#if CONFIG_MAIPAI_WIFI_PORTAL
++    maipai_improv_start_unadopted();  // patch SF158: a robot that is not adopted answers the Wi-Fi scan over the cable (no radio, no hotspot until asked)
++#endif
+     maipai_update_board_ready();  // patch FM01: a crash before this is the vendor camera's, not the image's
+     xiaozhi_mcp_init();
+     maipai_heal_boot_report();  // patch 085
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -82,6 +82,15 @@ endmenu
+ 
+ menu "MaiPai Wi-Fi setup portal"
+ 
++config MAIPAI_UNADOPTED_SCAN
++    bool "Wi-Fi scan over the USB cable on a robot that is not adopted (test image only)"
++    default n
++    help
++        A robot that is not adopted answers the Improv Wi-Fi scan (and the vendor scan 0xF1) over the USB cable, so a computer without a
++        Wi-Fi radio can show a network picker. Off in every shipped image until a unit has proven it; the scantest build kind turns it on.
++        No access point, no page, nothing sent on the network; the radio is off again after each scan. Not available in bench builds
++        (serial tools own the cable).
++
+ config MAIPAI_WIFI_PORTAL
+     bool "Wi-Fi setup hotspot with a code on the screen"
+     default y

@@ -1,0 +1,158 @@
+# Intent: a character face's speaking mouth changes shape while it talks (owner brief 2026-12-01: every shown mouth animates smoothly and changes shape like the Big eyes). Each syllable (the mouth opening wide, then dipping near shut) takes the next of five open mouth pictures (the kit's poses 0, 12, 6, 13, 14) with its own width and height; the picture changes only while the mouth is a thin line, and the width and height ease with tau 55 ms (90 percent in about 127 ms), never a step. A new word starts on a new shape. A shape whose picture does not fit the sprite budget shows the first open picture.
+# Placement: unit (pure motion core picks the shape; the layer view binds the picture)
+# Upstream: none (MaiPai own code).
+# Check after a flash: on a character face with a mouth, speak a sentence: the mouth changes shape from syllable to syllable (round, wide, tall) with each change easing in and no pop.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+index 262e7c6..de379ec 100644
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -100,6 +100,7 @@ struct LayerSet {
+     uint16_t* bg = nullptr;
+     Slot slot[MKL_LAYERS][kSlots];
+     int mouth_open_idx = -1;    // patch SF238: the slot of the open mouth sprite (the speaking mouth), or -1
++    int mouth_shape_idx[MKM_MOUTH_SHAPES] = {-1, -1, -1, -1, -1};   // patch SF266: the slot of each open mouth shape's picture (a missing one falls back to mouth_open_idx)
+     mkl_boxes_t boxes = {};     // the tight window of each layer for this recipe (SF228c)
+     uint64_t ok_frames = 0;     // the frames the build checked equal to the whole frame (bit n: frame n); only these may show as layers
+     uint32_t bytes = 0;         // PSRAM held by the sprites
+@@ -107,6 +108,12 @@ struct LayerSet {
+     uint8_t eye_rgb[3] = {};    // patch SF246: the eye colour and the screen colour of the recipe (live set only)
+     uint8_t screen_rgb[3] = {};
+ };
++// patch SF266: the slot of the open mouth picture of a shape (the first open picture when that shape's picture did not fit)
++static inline int open_mouth_slot(const LayerSet& ls, int shape)
++{
++    const int i = (shape >= 0 && shape < MKM_MOUTH_SHAPES) ? ls.mouth_shape_idx[shape] : -1;
++    return i >= 0 ? i : ls.mouth_open_idx;
++}
+ std::atomic<LayerSet*> s_layers_next{nullptr};   // published by the worker, taken by the LVGL task
+ LayerSet* s_layers = nullptr;                    // LVGL task only
+ lv_obj_t* s_layer_obj[MKL_LAYERS] = {};
+@@ -399,7 +406,7 @@ void motion_apply(const mkm_part_out_t out[MKM_PARTS])
+     }
+     // patch SF238: the open mouth sprite shows while the mouth is open; the frame's own mouth sprite otherwise
+     if (s_mot != nullptr && s_layers->mouth_open_idx >= 0 && s_layer_obj[MKL_MOUTH] != nullptr) {
+-        const int idx = s_mot->mouth_on ? s_layers->mouth_open_idx : s_mouth_idx;
++        const int idx = s_mot->mouth_on ? open_mouth_slot(*s_layers, s_mot->mouth_shape) : s_mouth_idx;   // patch SF266: the picture of the shape this syllable has
+         const Slot& sl = s_layers->slot[MKL_MOUTH][idx];
+         if (sl.data != nullptr && sl.data != s_layer_data[MKL_MOUTH]) bind_slot(MKL_MOUTH, sl.data, sl.box);
+     }
+@@ -1091,7 +1098,7 @@ void show_layers(const int idx[MKL_LAYERS])
+     }
+     s_mouth_idx = idx[MKL_MOUTH];
+     for (int l = 0; l < MKL_LAYERS; ++l) {
+-        const int use = (l == MKL_MOUTH && s_mot != nullptr && s_mot->mouth_on && s_layers->mouth_open_idx >= 0) ? s_layers->mouth_open_idx : idx[l];   // SF238: the open mouth while it is open
++        const int use = (l == MKL_MOUTH && s_mot != nullptr && s_mot->mouth_on && s_layers->mouth_open_idx >= 0) ? open_mouth_slot(*s_layers, s_mot->mouth_shape) : idx[l];   // SF238: the open mouth while it is open
+         if (l != MKL_BG) { bind_slot(l, s_layers->slot[l][use].data, s_layers->slot[l][use].box); continue; }
+         bind_bg();
+     }
+@@ -1646,6 +1653,15 @@ bool maipai_kitface_layers_build(const void* pack, const void* recipe)
+         int slot = -1;
+         const int pose = MKA_MOUTH_OPEN_POSE;
+         if (add_sprite(MKL_MOUTH, pose, pose, &slot) == 1) set->mouth_open_idx = slot;
++        // patch SF266: the other open mouth pictures a speaking face cycles through; one that does not fit the budget is left out and its shape shows the first one
++        static const int kShapePose[MKM_MOUTH_SHAPES] = {0, 12, MKA_MOUTH_OPEN_POSE, 13, 14};
++        if (set->mouth_open_idx >= 0) {
++            for (int sh = 0; sh < MKM_MOUTH_SHAPES; ++sh) {
++                int sl2 = -1;
++                if (kShapePose[sh] == pose) set->mouth_shape_idx[sh] = set->mouth_open_idx;
++                else if (add_sprite(MKL_MOUTH, kShapePose[sh], kShapePose[sh], &sl2) == 1) set->mouth_shape_idx[sh] = sl2;
++            }
++        }
+     }
+     if (scratch != nullptr) heap_caps_free(scratch);
+     // The check: a frame shows as layers only when background plus sprites equal the whole frame exactly (a hat over the mouth or cheeks under a mood mark can overlap a layer).
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+index 84e0326..e479e0b 100644
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -89,6 +89,10 @@ typedef struct {
+     uint32_t flip_next;
+     float flip_open;                    /* the fallback open amount now */
+     int flip_state;
++    int mouth_shape;                    /* patch SF266: which open mouth picture shows (0 to MKM_MOUTH_SHAPES - 1), one more for each syllable */
++    float mouth_wx, mouth_wy;           /* the shape's width and height factors now, eased */
++    float mouth_wx_tgt, mouth_wy_tgt;   /* the factors of the shape picked */
++    int mouth_due;                      /* the mouth opened wide since the last pick: the next dip may take a new shape */
+     int beating;                        /* the love beat or the yawn runs: always busy */
+     float lid_target;                   /* the percent the lid is easing toward now (the emotion's, or the sequence's) */
+     int no_kick;                        /* 1: the whole-frame pose kick is off for this kit (mkm_set_kick) */
+@@ -158,6 +162,26 @@ static inline float mkm_unit(mkm_state_t* s) { return ((float)(mkm_rand(s) % 200
+ 
+ #define MKM_MOUTH_THIN 0.18f   /* patch SF262: how tall the open mouth picture is when it has only just opened (was MKA_MOUTH_SCALE_Y_MIN, 0.45, which popped from the closed mouth) */
+ 
++#define MKM_MOUTH_SHAPES 5          /* patch SF266: open mouth pictures a speaking character cycles through (the kit's poses 0, 12, 6, 13, 14), each with its own width and height */
++#define MKM_MOUTH_EASE_MS 55.0f     /* the width and height of a new shape ease with this tau: 90 percent in about 127 ms, 95 in 165 */
++#define MKM_MOUTH_PICK_BELOW 0.3f   /* a new shape is picked only while the mouth is this nearly shut (a thin line), so the picture changes where it hardly shows */
++#define MKM_MOUTH_DUE_ABOVE 0.5f    /* ... and only after it was open at least this wide */
++
++/* Width and height factors of each shape: round and tall, wide and flat, tall, a mid one and a plain one. */
++static inline void mkm_mouth_shape_factors(int shape, float* wx, float* wy)
++{
++    static const float k[MKM_MOUTH_SHAPES][2] = { {1.00f, 1.00f}, {0.82f, 1.18f}, {1.22f, 0.82f}, {0.92f, 1.30f}, {1.12f, 1.05f} };
++    const int i = shape < 0 ? 0 : (shape >= MKM_MOUTH_SHAPES ? MKM_MOUTH_SHAPES - 1 : shape);
++    *wx = k[i][0]; *wy = k[i][1];
++}
++
++/* Takes a shape: the picture index and the factors the width and height ease toward (the easing itself is in the live step). */
++static inline void mkm_mouth_shape_pick(mkm_state_t* s, int shape)
++{
++    s->mouth_shape = shape < 0 ? 0 : (shape >= MKM_MOUTH_SHAPES ? MKM_MOUTH_SHAPES - 1 : shape);
++    mkm_mouth_shape_factors(s->mouth_shape, &s->mouth_wx_tgt, &s->mouth_wy_tgt);
++}
++
+ static inline float mkm_k(int part)
+ {
+     switch (part) {
+@@ -195,6 +219,7 @@ static inline void mkm_init(mkm_state_t* s, uint32_t seed, int level)
+     s->blink_h = 1.0f;
+     s->lid = 100.0f;
+     s->lid_target = 100.0f;
++    s->mouth_wx = s->mouth_wy = s->mouth_wx_tgt = s->mouth_wy_tgt = 1.0f;   /* patch SF266 */
+     mdr_init(&s->drift, seed ? seed ^ 0x9e3779b9u : 0x9e3779b9u, 0);
+ }
+ 
+@@ -216,6 +241,7 @@ static inline void mkm_rest(mkm_state_t* s)
+     s->kick_pos = s->kick_vel = 0.0f;
+     s->lid = 100.0f; s->lid_target = 100.0f; s->lid_phase = MKM_LP_FREE; s->lid_mode = MKM_LID_AWAKE; s->wake_stage = 0;
+     s->mouth_open = 0.0f; s->mouth_on = 0;
++    s->mouth_shape = 0; s->mouth_due = 0; s->mouth_wx = s->mouth_wy = s->mouth_wx_tgt = s->mouth_wy_tgt = 1.0f;   /* patch SF266 */
+     s->live_init = 0; s->blink_next = 0; s->idle_next = 0; s->wink_until = 0; s->dots_on = 0; s->snore_on = 0; s->drool_at = 0;
+     s->idle_x = s->idle_y = 0.0f;
+     mdr_rest(&s->drift, s->t);
+@@ -686,8 +712,26 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+         const float tau = want > s->mouth_open ? (float)MKA_MOUTH_ATTACK_MS : (float)MKA_MOUTH_RELEASE_MS;
+         s->mouth_open += (want - s->mouth_open) * (1.0f - expf(-(float)dt_ms / tau));
+         if (s->mouth_open < 0.002f) s->mouth_open = 0.0f;
++        const int was_on = s->mouth_on;
+         if (!s->mouth_on && s->mouth_open >= MKA_MOUTH_CLOSED_BELOW_OPEN + MKA_MOUTH_OPEN_HYSTERESIS) s->mouth_on = 1;
+         else if (s->mouth_on && s->mouth_open < MKA_MOUTH_CLOSED_BELOW_OPEN) s->mouth_on = 0;
++        /* patch SF266: each syllable takes another open mouth picture. The mouth opens wide (due), and at the next near-shut dip the shape changes; a new word starts on a new shape
++         * the moment the picture appears (snapped, it is a thin line then). Width and height ease toward the shape, never step. */
++        if (!was_on && s->mouth_on) {
++            mkm_mouth_shape_pick(s, (s->mouth_shape + 1 + (int)(mkm_rand(s) % (MKM_MOUTH_SHAPES - 1))) % MKM_MOUTH_SHAPES);
++            s->mouth_wx = s->mouth_wx_tgt; s->mouth_wy = s->mouth_wy_tgt; s->mouth_due = 0;
++        } else if (s->mouth_on) {
++            if (s->mouth_open > MKM_MOUTH_DUE_ABOVE) s->mouth_due = 1;
++            else if (s->mouth_due && s->mouth_open < MKM_MOUTH_PICK_BELOW) {
++                mkm_mouth_shape_pick(s, (s->mouth_shape + 1 + (int)(mkm_rand(s) % (MKM_MOUTH_SHAPES - 1))) % MKM_MOUTH_SHAPES);
++                s->mouth_due = 0;
++            }
++        } else s->mouth_due = 0;
++        {
++            const float a = 1.0f - expf(-(float)dt_ms / MKM_MOUTH_EASE_MS);
++            s->mouth_wx += (s->mouth_wx_tgt - s->mouth_wx) * a;
++            s->mouth_wy += (s->mouth_wy_tgt - s->mouth_wy) * a;
++        }
+     }
+ 
+     /* the targets in, each after its lag delay: the eyes take the host gaze, the idle jitter and the drift (the drift goes to both eyes); the mouth follows the gaze */
+@@ -744,6 +788,7 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+         const float g = f * sqrtf(f);   /* thin while barely open, full at a loud voice */
+         mo_sy *= MKM_MOUTH_THIN + (MKA_MOUTH_SCALE_Y_MAX - MKM_MOUTH_THIN) * g;   /* patch SF262: from a thin line, so the picture swap at the start and end of a word is not a pop */
+         mo_sx *= MKA_MOUTH_SCALE_X_MIN + (MKA_MOUTH_SCALE_X_MAX - MKA_MOUTH_SCALE_X_MIN) * f;
++        mo_sx *= s->mouth_wx; mo_sy *= s->mouth_wy;   /* patch SF266: the shape's width and height, eased */
+     } else if (tg->yawn) {
+         const float y = mkm_yawn_open(t);
+         mo_sy *= 1.0f + (MKA_MOUTH_YAWN_SCALE_Y - 1.0f) * y;

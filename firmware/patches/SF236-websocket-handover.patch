@@ -1,0 +1,28 @@
+# Intent: a websocket reconnect destroys the old socket (and joins its client task) before it creates the new one. The old one used to stay alive while the new one was built, so two clients overlapped and the internal heap's largest block fell by 5 to 11 KB at each reconnect (heap marks, 2026-11-21).
+# Placement: unit (websocket protocol, xiaozhi code).
+# Upstream: firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc of the heap-mark patch SF234 in this tree (MIT).
+# Check after a flash: after a lab host restart (websocket reconnect) internal_big in self.version.get stays at its value from before.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -224,6 +224,18 @@
+ 
+     closed_before_hello_ = false;
+     uint32_t generation = websocket_generation_.fetch_add(1) + 1;
++    // Patch SF236: the old socket is destroyed (its client task joined) BEFORE the new one is created. Holding both made the internal heap's largest block
++    // fall by 5 to 11 KB at every reconnect. Other holders of the pointer (a send in flight) only keep it for the length of one call.
++    {
++        std::shared_ptr<WebSocket> old;
++        {
++            std::lock_guard<std::mutex> lock(websocket_mutex_);
++            old = std::move(websocket_);
++            websocket_.reset();
++        }
++        for (int waits = 0; old.use_count() > 1 && waits < 100; ++waits) vTaskDelay(pdMS_TO_TICKS(20));   // at most 2 s for a send to let go
++        old.reset();
++    }
+     auto network = Board::GetInstance().GetNetwork();
+     maipai_heap_mark("ws_before_create");   // patch SF234: the internal heap at each stage of a connection
+     auto socket = network->CreateWebSocket(1);

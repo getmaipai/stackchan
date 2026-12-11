@@ -1,0 +1,62 @@
+# Intent: Second fix for the cable Wi-Fi scan (scantest only): on an unadopted robot the bench saw "The setup hotspot is open" although no hotspot runs, because the guard read the radio MODE (the driver can sit in access point or access point plus station mode with nothing running). The guard now asks whether the setup hotspot really is open (it has a password only while it is); a driver in access point mode with no hotspot gets the station added for the scan and its mode restored afterwards; station mode and an off radio behave as in SF161.
+# Placement: unit (adoption by cable)
+# Upstream: portal/maipai_improv.cc of SF158 and SF161 in this tree (MIT)
+# Check after a flash (scantest image only): on an erased, unadopted robot the Improv scan request (0x04 and 0xF1) returns networks, strongest first, 2.4 GHz only, no hotspot appears, the radio mode is the same afterwards; with the hotspot really open the scan answers the plain "hotspot is open" sentence.
+# Also: each scan logs one warning line "scan memory: internal free before N, during N, after N bytes" so the memory cost of the radio start can be read.
+# Kconfig: none.
+
+diff --git a/firmware/portal/maipai_improv.cc b/firmware/portal/maipai_improv.cc
+--- a/firmware/portal/maipai_improv.cc
++++ b/firmware/portal/maipai_improv.cc
+@@ -27,6 +27,7 @@
+ extern "C" int maipai_portal_nets(mp_net_t* out, int cap);
+ extern "C" int maipai_portal_join(const char* ssid, const char* password);
+ extern "C" int maipai_adopted(void);
++extern "C" const char* maipai_portal_wifi_password(void);   // "" while the setup hotspot is closed (patch SF162)
+ extern "C" int maipai_portal_set_host(const char* host, const char* name, const char* lang, char* err, size_t err_cap);
+ 
+ namespace {
+@@ -45,15 +46,22 @@ int radio_scan(mws_net_t* out, const char** err)
+         return -1;
+     }
+     int result = -1;
++    const size_t free_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
++    size_t free_during = free_before;
+     wifi_mode_t mode;
+     if (esp_wifi_get_mode(&mode) != ESP_OK) {
+         *err = "The Wi-Fi radio is not ready yet. Try again in a moment.";
+-    } else if (mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA) {
++    } else if (maipai_portal_wifi_password()[0] != 0) {  // the hotspot really is open (it has a password only while it is)
+         *err = "The setup hotspot is open. Try again when it has closed.";
+     } else {
+         // An unadopted robot's station is usually idle in station mode (no saved network to join): scan with it as it is. Only when the radio is fully off, or the
+         // station was never started, does the scan start it, and then it stops it again afterwards.
+         bool we_started = false;
++        bool we_changed_mode = false;
++        if (mode == WIFI_MODE_AP) {  // the driver is in access point mode with no hotspot running: add the station for the scan, restore after
++            esp_wifi_set_mode(WIFI_MODE_APSTA);
++            we_changed_mode = true;
++        }
+         if (mode == WIFI_MODE_NULL) {
+             if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || esp_wifi_start() != ESP_OK) {
+                 *err = "The Wi-Fi radio could not start. Try again.";
+@@ -94,14 +102,19 @@ int radio_scan(mws_net_t* out, const char** err)
+                 }
+                 result = mws_build(raw, got, out);
+             }
++            free_during = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);  // the scan is done, the radio still on
+             free(recs);
+             free(raw);
+         }
+         if (we_started) {  // the radio goes back to how it was: off
+             esp_wifi_stop();
+             esp_wifi_set_mode(WIFI_MODE_NULL);
++        } else if (we_changed_mode) {
++            esp_wifi_set_mode(mode);
+         }
+     }
++    ESP_LOGW(TAG, "scan memory: internal free before %u, during %u, after %u bytes", static_cast<unsigned>(free_before), static_cast<unsigned>(free_during),
++             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+     s_scanning = false;
+     return result;
+ }

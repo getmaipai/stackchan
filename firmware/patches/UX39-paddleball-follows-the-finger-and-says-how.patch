@@ -1,0 +1,211 @@
+# Intent: Paddle Ball is playable and says how. (1) The paddle followed the finger only at the lift (the one place the old code read the touch), so a person who dragged saw nothing move until they let go, and a press did nothing. Now a press moves the paddle to the finger at once and a LV_EVENT_PRESSING callback on the face panel hands the finger to the running game (maipai_games_drag, only Paddle Ball uses it, only for a touch that began outside the screen edges), so the amber paddle follows up and down while the finger is down. (2) A one-line how-to under the score at the start: "Drag your finger up and down to move your paddle" or, with the screen language Spanish, "Arrastra el dedo arriba y abajo para mover tu paleta". The pure rule is pg_hint_visible in the core: shown until a finger has moved the paddle or 10 s (300 ticks) have passed; the line is the sixth child of the screen and is hidden by pgs::hide_hint.
+# Placement: unit (touch and drawing of a game that runs with the host off)
+# Upstream: firmware/main/hal/maipai_paddleball_core.h, maipai_paddleball.h, maipai_grid.cc, maipai_games.cc, board/stackchan_display.cc (ours; the display file is the upstream avatar display with MaiPai touch patches)
+# Check after a flash: Games, Paddle Ball: the line "Drag your finger up and down to move your paddle" shows under the score; put a finger on the glass and drag up and down: the amber paddle follows while the finger is down (not only when it lifts) and the line goes; leave the game alone for 10 s: the line goes by itself. With the screen language Spanish the line reads in Spanish. A touch in the top 8 px (drag bar) and in the screen edges does not move the paddle.
+# Kconfig: none
+# Memory cost: none at rest; one label (about 150 bytes) while Paddle Ball shows its first 10 s.
+
+diff --git a/firmware/main/hal/maipai_paddleball_core.h b/firmware/main/hal/maipai_paddleball_core.h
+--- a/firmware/main/hal/maipai_paddleball_core.h
++++ b/firmware/main/hal/maipai_paddleball_core.h
+@@ -37,6 +37,7 @@
+     uint32_t rng;
+     uint32_t ticks;
+     uint8_t rally;           /* paddle hits since the serve: a long rally gets a wilder ball so it ends */
++    uint8_t moved;           /* the finger has moved the paddle: the how-to line is no longer needed */
+ } pg_t;
+ 
+ static inline uint32_t pg_rand(pg_t* g)
+@@ -70,8 +71,21 @@
+     if (top < 0) top = 0;
+     if (top > PG_H - PG_PAD_H) top = PG_H - PG_PAD_H;
+     g->py = (int16_t)top;
++    g->moved = 1;
+ }
+ 
++/* The one-line how-to under the score: shown from the start until a finger has moved the paddle or 10 s (300 ticks) have passed, whichever comes first.
++ * A point scored meanwhile (the unit wins one if nobody plays) does not remove it. */
++#define PG_HINT_TICKS 300
++static inline int pg_hint_visible(const pg_t* g)
++{
++    return g->phase == PG_PLAY && !g->moved && g->ticks < PG_HINT_TICKS;
++}
++static inline const char* pg_hint_text(int es)
++{
++    return es ? "Arrastra el dedo arriba y abajo para mover tu paleta" : "Drag your finger up and down to move your paddle";
++}
++
+ static inline int pg_ball_cy(const pg_t* g) { return (g->by >> 4) + PG_BALL / 2; }
+ 
+ static inline void pg_point(pg_t* g, int person)
+diff --git a/firmware/main/hal/maipai_paddleball.h b/firmware/main/hal/maipai_paddleball.h
+--- a/firmware/main/hal/maipai_paddleball.h
++++ b/firmware/main/hal/maipai_paddleball.h
+@@ -72,9 +72,25 @@
+     words(r, a, &lv_font_montserrat_20, 0xF2B24A, 112, 8, 40, LV_TEXT_ALIGN_RIGHT);
+     words(r, b, &lv_font_montserrat_20, 0x8FB4DA, 168, 8, 40, LV_TEXT_ALIGN_LEFT);
+     words(r, es ? "Unidad" : "Unit", &lv_font_montserrat_16, 0x8FB4DA, 212, 10, 100, LV_TEXT_ALIGN_RIGHT);
++    if (pg_hint_visible(g)) {  // the how-to line, the last child: hide_hint finds it by that place
++        lv_obj_t* h = words(r, pg_hint_text(es ? 1 : 0), &lv_font_montserrat_16, 0xF1EEE4, 40, 96, 240, LV_TEXT_ALIGN_CENTER);
++        lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
++        lv_obj_remove_flag(h, LV_OBJ_FLAG_CLICKABLE);
++    }
+     return r;
+ }
+ 
++// The how-to line (patch UX39) is the sixth child of the screen root; it goes once pg_hint_visible says so. Safe to call every step.
++inline void hide_hint(lv_obj_t* root, const pg_t& g)
++{
++    if (pg_hint_visible(&g) || lv_obj_get_child_count(root) < 6) return;
++    lv_obj_t* h = lv_obj_get_child(root, 5);
++    if (!lv_obj_has_flag(h, LV_OBJ_FLAG_HIDDEN)) {
++        lv_obj_add_flag(h, LV_OBJ_FLAG_HIDDEN);
++        lv_obj_invalidate(root);
++    }
++}
++
+ // Invalidate only what a step changed (pg_dirty): the court object is the first child of the screen root. Call it after each pg_step with the state before and after.
+ inline void invalidate_dirty(lv_obj_t* root, const pg_t& before, const pg_t& after)
+ {
+diff --git a/firmware/main/hal/maipai_grid.h b/firmware/main/hal/maipai_grid.h
+--- a/firmware/main/hal/maipai_grid.h
++++ b/firmware/main/hal/maipai_grid.h
+@@ -25,6 +25,8 @@
+ // A touch inside the play area (LVGL task, lock held), and the finger lifting (for the drag bar's swipe down).
+ void maipai_grid_touch(int x, int y);
+ void maipai_grid_release(int x0, int y0, int x1, int y1, uint32_t held_ms);
++// Patch UX39: the finger is down and moving (LVGL task, lock held). Only Paddle Ball uses it: the paddle follows the finger while it drags.
++void maipai_grid_drag(int x, int y);
+ // The list of grid games for the games page and self.game.list.
+ int maipai_grid_count();
+ const char* maipai_grid_id(int index);
+@@ -48,6 +50,7 @@
+ inline bool maipai_grid_request_stop(const char*) { return false; }
+ inline void maipai_grid_touch(int, int) {}
+ inline void maipai_grid_release(int, int, int, int, unsigned) {}
++inline void maipai_grid_drag(int, int) {}
+ inline int maipai_grid_count() { return 0; }
+ inline const char* maipai_grid_id(int) { return ""; }
+ inline const char* maipai_grid_title(int, bool) { return ""; }
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -889,6 +889,7 @@
+             else if (g->paddleball.event == PG_E_UNIT_SCORED) play_clip(g, MGS_C_BAD);
+             if (before.sp != g->paddleball.sp || before.su != g->paddleball.su) more_rebuild(g);
+             else pgs::invalidate_dirty(g->root, before, g->paddleball);
++            pgs::hide_hint(g->root, g->paddleball);
+             const int rr = pg_result(&g->paddleball);
+             if (rr != 0) finish(g, rr == 1 ? GR_PERSON_WON : GR_UNIT_WON);
+         } else if (g->kind == kFlyer) {
+@@ -1075,6 +1076,16 @@
+     if (!s_active.load()) return false;
+     s_stop_req.store(how);
+     return true;
++}
++
++// Patch UX39: Paddle Ball takes the finger while it is down, not only at the lift (the release alone moved the paddle once, after the finger had gone).
++static void paddle_follow(Grid* g, int y)
++{
++    const pg_t before = g->paddleball;
++    pg_drag(&g->paddleball, y - PG_Y0);
++    g->last_input_ms = now_ms();
++    pgs::invalidate_dirty(g->root, before, g->paddleball);
++    pgs::hide_hint(g->root, g->paddleball);
+ }
+ 
+ void maipai_grid_touch(int x, int y)
+@@ -1095,6 +1106,10 @@
+     if (g == nullptr || mg_drag_press_dead(y) || g->result != GR_PLAYING) return;
+     const uint32_t now = now_ms();
+     g->last_input_ms = now;
++    if (g->kind == kPaddleBall) {  // patch UX39: the paddle goes to the finger the moment it lands
++        paddle_follow(g, y);
++        return;
++    }
+     if (more_kind(g->kind)) {
+         if (g->kind == kHilo) {
+             hl_rect_t buttons[2];
+@@ -1203,6 +1218,14 @@
+     else if (r == GMN_CLEARED) finish(g, GR_PERSON_WON);
+ }
+ 
++void maipai_grid_drag(int x, int y)
++{
++    (void)x;
++    Grid* g = s_grid;
++    if (g == nullptr || g->over_shown || g->kind != kPaddleBall || g->result != GR_PLAYING || mg_drag_press_dead(y)) return;
++    paddle_follow(g, y);
++}
++
+ void maipai_grid_release(int x0, int y0, int x1, int y1, uint32_t held_ms)
+ {
+     Grid* g = s_grid;
+@@ -1212,10 +1235,7 @@
+         return;
+     }
+     if (g->kind == kPaddleBall && g->result == GR_PLAYING) {
+-        const pg_t before = g->paddleball;
+-        pg_drag(&g->paddleball, y1 - PG_Y0);
+-        g->last_input_ms = now_ms();
+-        pgs::invalidate_dirty(g->root, before, g->paddleball);
++        paddle_follow(g, y1);
+         return;
+     }
+     if ((g->kind == kSlide || g->kind == kSnake) && g->result == GR_PLAYING) {
+diff --git a/firmware/main/hal/maipai_games.h b/firmware/main/hal/maipai_games.h
+--- a/firmware/main/hal/maipai_games.h
++++ b/firmware/main/hal/maipai_games.h
+@@ -28,7 +28,9 @@
+ void maipai_games_touch(int x, int y);
+ void maipai_games_tap(int x, int y);  // patch SC01: the tap a finger made (the press is remembered; the lift calls this when it did not drag)
+ // Patch UI13: the finger lifted (LVGL task, lock held). Only a game that takes its taps on release uses it (a swipe left or right, or a tap).
+ void maipai_games_release(int x0, int y0, int x1, int y1, uint32_t held_ms);
++// Patch UX39: the finger is down and moving, in screen pixels (LVGL task, lock held). Paddle Ball follows it; the other games ignore it.
++void maipai_games_drag(int x, int y);
+ enum { MAIPAI_GAME_EV_SHAKE = 5, MAIPAI_GAME_EV_PET = 6 };  // equal to MG_EV_SHAKE and MG_EV_PET (checked in maipai_games.cc)
+ // Patch UI13: inputs from the unit's sensors, safe from any task (atomics only, no lock, flash, NVS or allocation; the imu and head touch
+ // tasks run on PSRAM stacks). An event is one of the MG_EV_* numbers of maipai_games_core.h (shake 5, pet 6).
+@@ -52,6 +54,7 @@
+ inline void maipai_games_touch(int, int) {}
+ inline void maipai_games_tap(int, int) {}
+ inline void maipai_games_release(int, int, int, int, unsigned) {}
++inline void maipai_games_drag(int, int) {}
+ inline void maipai_games_post_input(int) {}
+ enum { MAIPAI_GAME_EV_SHAKE = 5, MAIPAI_GAME_EV_PET = 6 };
+ inline void maipai_games_imu_feed(float, float, float, unsigned) {}
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -1143,7 +1143,12 @@
+     mg_tap(&g->run, x, y, now_ms());
+     after_event(g);
+ }
+ 
++void maipai_games_drag(int x, int y)
++{
++    maipai_grid_drag(x, y);  // patch UX39: does nothing unless Paddle Ball runs
++}
++
+ // Patch UI13: the finger lifted (LVGL task, lock held). A game that takes taps on release gets a swipe left or right as its own event and a
+ // still touch as a tap where it began; a swipe down or up is the unit's (stop, quick settings) and never reaches here.
+ void maipai_games_release(int x0, int y0, int x1, int y1, uint32_t held_ms)
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -463,6 +463,15 @@
+             maipai_games_touch(point.x, point.y);
+         }
+     }, LV_EVENT_PRESSED, nullptr);
++    // Patch UX39: while the finger is down on a running game that is not in the screen edges, it is handed on (Paddle Ball's paddle follows it).
++    lv_obj_add_event_cb(avatar_panel, [](lv_event_t*) {
++        if (!maipai_games_active() || s_trace.region0 == MTC_REGION_EDGE) return;
++        lv_point_t p;
++        if (lv_indev_t* indev = lv_indev_active()) {
++            lv_indev_get_point(indev, &p);
++            maipai_games_drag(p.x, p.y);
++        }
++    }, LV_EVENT_PRESSING, nullptr);
+     // A touch that ends still, in the place it began, toggles mute, vision or full quiet (patch 105).
+     lv_obj_add_event_cb(avatar_panel, &StackChanAvatarDisplay::OnFaceRelease, LV_EVENT_RELEASED, this);
+     lv_obj_add_event_cb(avatar_panel, &StackChanAvatarDisplay::OnFaceRelease, LV_EVENT_PRESS_LOST, this);

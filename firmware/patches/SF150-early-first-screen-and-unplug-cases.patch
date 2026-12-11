@@ -1,0 +1,127 @@
+# Intent: The first setup screen is drawn as early as the display exists (about 1.1 s after reset by the log timings of an earlier build; the face and the Wi-Fi decision come at about 4 s and the old path drew the screen at about 5.8 s). A robot with no saved Wi-Fi that is not adopted shows Connect to computer at once; the call that comes later is idempotent, so the screen is not redrawn. The unplug cases are one tested function, msq_boot_screen: a marker (record written by the installer before the app, never applied) with no valid app, or with a damaged app, is Finish setup; app running with the record applied and the host not finished is Adopting until self.adoption.finish (10 minute cap); finished is the regular screen; no record and no key is Start setup. The finish line now reads "Finish setup: plug me back in".
+# Placement: unit (first-run; one boot decision for every unplug case)
+# Upstream: the setup screen module and hal.cpp of SF147 and SF149 in this tree (MIT)
+# Check after a flash: measure from reset to the first drawn frame of Connect to computer on a fresh robot (goal about 1.5 s); unplug the cable after the record is written and before the app (needs the fallback app for a black-screen case; with one app the screen stays black); finish setup clears the Adopting ring.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -72,7 +72,7 @@ static inline size_t msq_wifi_payload_wpa(const char* ssid, const char* pass, ch
+  *   WIFI      connect to Wi-Fi: QR, "Scan to join", the network name. An adopted robot (key or applied record) with no working Wi-Fi,
+  *             or Settings > Wi-Fi > Change Wi-Fi.
+  *   ADOPTING  an adoption is in progress: the record was applied and the host has not yet confirmed the first paired connection.
+- *   COMPUTER  connect to computer: a USB graphic and one line. "Finish setup: open the dashboard" when a record is on the robot
++ *   COMPUTER  connect to computer: a USB graphic and one line. "Finish setup: plug me back in" when a record is on the robot
+  *             but was never applied (an interrupted adoption), otherwise "Start setup: plug me into your computer".
+  * Anything else: the regular screen, no setup screen. */
+ enum { MSQ_SCREEN_NONE = 0, MSQ_SCREEN_WIFI, MSQ_SCREEN_ADOPTING, MSQ_SCREEN_COMPUTER_START, MSQ_SCREEN_COMPUTER_FINISH };
+@@ -99,11 +99,25 @@ static inline int msq_services(int adopted)
+     return adopted ? MSQ_SVC_HOTSPOT : 0;
+ }
+ 
++/* What the robot shows right after power or reset, before the network starts (patch SF150), and what a firmware too damaged to start would show
++ * (the fallback app, a plan). Inputs are the adoption marks in NVS and whether the app image is valid:
++ *   valid_app  the app image verified and booted
++ *   rec_ver    mp_prov/ver (a record the installer wrote; the installer writes it BEFORE the app, so it survives an interrupted app flash)
++ *   rec_done   mp_prov/done (the app applied the record)
++ *   adopting   mp_prov/adopting (applied, and the host has not yet called self.adoption.finish)
++ * Unplug cases: a marker (record written, not finished) with no valid app shows "Finish setup"; with the app running it shows Adopting until
++ * the host finishes it (and gives way after 10 minutes); finished (no adopting) shows nothing; no marker and no record shows "Start setup". */
++static inline int msq_boot_screen(int valid_app, int adopted, int wifi_ok, int rec_ver, int rec_done, int adopting)
++{
++    if (!valid_app) return (rec_ver != 0 || adopting) ? MSQ_SCREEN_COMPUTER_FINISH : MSQ_SCREEN_COMPUTER_START;
++    return msq_screen(adopted, wifi_ok, rec_ver, rec_done, adopting);
++}
++
+ /* The words. lang: 0 English, 1 Spanish. slot: 0 "Scan to join", 1 start line, 2 finish line, 3 adopting caption, 4 "Cancel". Plain ASCII. */
+ static inline const char* msq_text(int lang, int slot)
+ {
+-    static const char* const en[] = {"Scan to join", "Start setup: plug me into your computer", "Finish setup: open the dashboard", "Setting me up...", "Cancel"};
+-    static const char* const es[] = {"Escanea para unirte", "Empezar: conectame a tu computadora", "Terminar: abre el panel", "Preparandome...", "Cancelar"};
++    static const char* const en[] = {"Scan to join", "Start setup: plug me into your computer", "Finish setup: plug me back in", "Setting me up...", "Cancel"};
++    static const char* const es[] = {"Escanea para unirte", "Empezar: conectame a tu computadora", "Terminar: conectame otra vez", "Preparandome...", "Cancelar"};
+     if (slot < 0 || slot > 4) return "";
+     return lang == 1 ? es[slot] : en[slot];
+ }
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -15,6 +15,7 @@
+ #include <application.h>
+ #include <mcp_server.h>
+ #include <wifi_manager.h>
++#include "ssid_manager.h"
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+ 
+@@ -26,6 +27,7 @@ constexpr uint32_t kAdoptMs = 600000;    // the Adopting ring gives way after 10
+ lv_obj_t* s_root = nullptr;      // Connect to Wi-Fi or Connect to computer
+ lv_timer_t* s_timer = nullptr;
+ bool s_computer = false;         // the root is Connect to computer
++bool s_computer_finish = false;  // which variant
+ bool s_change_pending = false;
+ bool s_change = false;           // opened from Settings > Wi-Fi > Change Wi-Fi (patch SF146)
+ uint32_t s_change_start = 0;
+@@ -167,7 +169,12 @@ void maipai_setupqr_show(const char* ssid, const char* password)
+ void maipai_setupqr_computer(bool finish)
+ {
+     if (!lvgl_port_lock(1000)) return;
++    if (s_computer && s_root != nullptr && s_computer_finish == finish) {  // already showing this one (the early draw): keep it, do not redraw
++        lvgl_port_unlock();
++        return;
++    }
+     teardown();
++    s_computer_finish = finish;
+     adopt_hide();
+     s_computer = true;
+     s_lang = language();
+@@ -247,3 +254,17 @@ extern "C" void maipai_setupqr_change_wifi(void)
+         maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_wifi_password());
+     });
+ }
++
++// Patch SF150: the first screen as early as the display exists (about 1.1 s after reset; the face and the Wi-Fi decision come at about 4 s). A robot with
++// no saved Wi-Fi that is not adopted shows Connect to computer at once. Adopted robots, and robots with Wi-Fi, draw nothing here: the Adopting ring has its
++// own watcher and the Wi-Fi screen needs the radio.
++extern "C" void maipai_setup_early(void)
++{
++    int ver = 0, done = 0, adopting = 0;
++    maipai_adoption_get(&ver, &done, &adopting);
++    const int wifi_ok = SsidManager::GetInstance().GetSsidList().empty() ? 0 : 1;
++    const int screen = msq_boot_screen(1, maipai_adopted(), wifi_ok, ver, done, adopting);
++    if (screen == MSQ_SCREEN_COMPUTER_START || screen == MSQ_SCREEN_COMPUTER_FINISH) {
++        maipai_setupqr_computer(screen == MSQ_SCREEN_COMPUTER_FINISH);
++    }
++}
+diff --git a/firmware/main/hal/maipai_setupqr.h b/firmware/main/hal/maipai_setupqr.h
+--- a/firmware/main/hal/maipai_setupqr.h
++++ b/firmware/main/hal/maipai_setupqr.h
+@@ -35,3 +35,6 @@ extern "C" void maipai_adoption_register_tools(void);
+ // Settings > Wi-Fi > Change Wi-Fi (patch SF146): the Connect to Wi-Fi screen on a robot that is online, with a Cancel button. It ends after a
+ // join, after Cancel, or after 5 minutes; Cancel and the timeout keep the old Wi-Fi.
+ extern "C" void maipai_setupqr_change_wifi(void);
++
++// Patch SF150: draws the Connect to computer screen right after the display exists when the robot has no Wi-Fi and is not adopted.
++extern "C" void maipai_setup_early(void);
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -5,7 +5,8 @@
+  */
+ #include "maipai_hostfind.h"
+ extern "C" void maipai_provision_apply(void);
+-extern "C" void maipai_adopting_start(void);  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
++extern "C" void maipai_adopting_start(void);
++extern "C" void maipai_setup_early(void);  // patch SF150  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+@@ -49,6 +50,7 @@ void Hal::init()
+     maipai_update_arm();  // patch 160: a new wireless image that never reaches the host rolls back
+     xiaozhi_board_init();
+     maipai_adopting_start();  // patch SF147: the display exists now
++    maipai_setup_early();     // patch SF150: and the first screen can be drawn now, not 4 s later
+     maipai_update_board_ready();  // patch FM01: a crash before this is the vendor camera's, not the image's
+     xiaozhi_mcp_init();
+     maipai_heal_boot_report();  // patch 085

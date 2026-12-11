@@ -1,0 +1,23 @@
+# Intent: A new asset kind, "kit" (index 9): the face kit pack MPK2 (maipai_parts_core.h), one slot, up to 65,535 bytes (one item of up to 16 sectors), signed like a style (the release key, here the developer key of a development build). The host installs it over the paired link exactly as it installs a style. schema/asset-kinds.json carries the same row and a test checks that the two agree.
+# Placement: unit (asset store), host installs
+# Upstream: main/hal/maipai_assets_core.h of patch SF89 in this tree (MIT)
+# Check after a flash: self.assets.list answers a kind "kit" with 1 slot and a 65,535 byte item limit; nothing installed changes.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_assets_core.h b/firmware/main/hal/maipai_assets_core.h
+--- a/firmware/main/hal/maipai_assets_core.h
++++ b/firmware/main/hal/maipai_assets_core.h
+@@ -39,11 +39,11 @@
+ /* ---- kinds: the table of schema/asset-kinds.json (a test checks they agree; the index is the position) ---- */
+ /* owner_trust: 0 the release key signs it, 1 the owner's own content (hash and length over the paired host link), 2 written by the unit itself (the host cannot install it) */
+ typedef struct { const char* name; uint8_t max_slots; uint32_t max_bytes; uint8_t owner_trust; } mas_kind_t;
+-#define MAS_KINDS 9
++#define MAS_KINDS 10
+ static const mas_kind_t MAS_KIND[MAS_KINDS] = {
+     {"language", 2, 16384u, 0}, {"font", 1, 800000u, 0},   {"style", 8, 256u, 0},   {"look", 2, 1000000u, 1},
+     {"game", 8, 16384u, 0},     {"sound", 2, 400000u, 0}, {"phrase", 1, 150000u, 0},
+-    {"pantry", 8, 40960u, 1},   {"heard", 1, 4096u, 2},
++    {"pantry", 8, 40960u, 1},   {"heard", 1, 4096u, 2},   {"kit", 1, 65535u, 0},
+ };
+ #define MAS_MAX_SLOTS 8
+ 

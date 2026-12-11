@@ -1,0 +1,213 @@
+# Intent: the avatar service really starts. Field report 2026-11-25 (build 12531, SF44b and SF44c flashed): self.avatar.status answered why "not_started" with every counter 0 after the boot. The call maipai_avatar_start() that SF44b put at the end of Hal::startXiaozhi sits after hal_bridge::start_xiaozhi_app(), whose run loop never returns, so it never ran (the same is true of the maipai_privacy_boot() line above it). Now maipai_avatar_tick(), which the update task calls every 20 ms, creates the service once the voice app is ready (first standby: the network is up). Every early return now sets a named reason and writes one WARN line when the reason changes: not_started, no_address, no_token, encrypted_link, address_not_plain, memory, task_failed (the avatar task or its semaphore could not be created), connect_failed (with the count), connected, disconnected. The reasons and the start rule are in maipai_avatar_core.h (mav_why_name, mav_start_due, mav_endpoint_why) and tested.
+# Placement: unit (the avatar worker of the robot firmware)
+# Verdict: REBUILD (moves one call to where it runs; adds names and WARN lines)
+# Kconfig: MAIPAI_AVATAR_TO_HOST (patch SF44).
+# Upstream: m5stack/StackChan firmware/main/hal/hal_ws_avatar.cpp and hal.cpp (MIT).
+# Memory: app image +1,088 bytes; no new task or buffer.
+# Check after a flash: the unit log shows "avatar: starting the service" within a minute of boot, then either "avatar: connected to the paired host" or one "avatar: not connecting: <reason>" line; self.avatar.status never stays at why not_started.
+
+diff --git a/firmware/main/hal/hal_ws_avatar.cpp b/firmware/main/hal/hal_ws_avatar.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal_ws_avatar.cpp
++++ b/firmware/main/hal/hal_ws_avatar.cpp
+@@ -48,7 +48,7 @@
+ std::atomic<bool> s_configured{false};
+ std::atomic<bool> s_connected{false};
+ std::atomic<bool> s_streaming{false};
+-std::atomic<const char*> s_why{"not_started"};
++std::atomic<const char*> s_why{"not_started"};  // mav_why_name(MAV_WHY_NOT_STARTED)
+ std::atomic<uint32_t> s_failures{0};
+ // The saved voice address, token and link mode, read from the saved settings by maipai_avatar_tick() on the update task. The avatar task runs on a PSRAM
+ // stack and must never reach flash or saved settings (psram-stack-lint, patches TC02 and FM05), so it only reads this copy.
+@@ -180,7 +180,8 @@
+             _remote_connected    = true;
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+             s_connected  = true;
+-            s_why        = "connected";
++            s_why        = mav_why_name(MAV_WHY_CONNECTED);
++            ESP_LOGW(_tag.c_str(), "avatar: connected to the paired host");
+             _connected_at = GetHAL().millis();
+ #endif
+             ESP_LOGI(_tag.c_str(), "Connected to server");
+@@ -190,7 +191,8 @@
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+             if (generation == _remote_generation) {
+                 s_connected = false;
+-                s_why       = "disconnected";
++                s_why       = mav_why_name(MAV_WHY_DISCONNECTED);
++                ESP_LOGW(_tag.c_str(), "avatar: the host closed the socket");
+                 // A socket the host closed within 15 s (not paired, link mode, a restart) counts as a failure: the next try waits longer, not 5 s.
+                 s_failures = GetHAL().millis() - _connected_at < 15000 ? s_failures + 1 : 0;
+                 // The host asks again on every connect: a frame stream that only this socket asked for ends with it.
+@@ -214,7 +216,8 @@
+             _remote_connected = false;
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+             s_failures = s_failures + 1;
+-            s_why      = "connect_failed";
++            s_why      = mav_why_name(MAV_WHY_CONNECT_FAILED);
++            ESP_LOGW(_tag.c_str(), "avatar: connect to the paired host failed (%u in a row)", static_cast<unsigned>(s_failures.load()));
+ #endif
+             ESP_LOGW(_tag.c_str(), "Connect to server failed; the LAN connection task continues");
+         } else {
+@@ -549,28 +552,31 @@
+             encrypted = s_cfg_encrypted;
+         }
+         s_configured = !voice.empty() && !token.empty();
+-        if (voice.empty()) return refuse("no_address");
+-        if (token.empty()) return refuse("no_token");
++        if (voice.empty()) return refuse(MAV_WHY_NO_ADDRESS);
++        if (token.empty()) return refuse(MAV_WHY_NO_TOKEN);
+ #if CONFIG_MAIPAI_LINK_PSK
+         // The avatar socket is plain TCP: a unit on the encrypted link sends no frames in the clear (the host would refuse a plain socket then anyway).
+-        if (encrypted) return refuse("encrypted_link");
++        if (encrypted) return refuse(MAV_WHY_ENCRYPTED_LINK);
+ #else
+         (void)encrypted;
+ #endif
+         char url[160];
+-        if (!mav_url(voice.c_str(), url, sizeof(url))) return refuse("address_not_plain");
++        if (!mav_url(voice.c_str(), url, sizeof(url))) return refuse(MAV_WHY_ADDRESS_NOT_PLAIN);
+         if (static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) < MAV_START_FLOOR) {
+             mav_note(&s_mav, MAV_MEMORY, GetHAL().millis());
+-            return refuse("memory");
++            return refuse(MAV_WHY_MEMORY);
+         }
+         _url = url;
+         if (token.find(' ') == std::string::npos) token = "Bearer " + token;
+         return true;
+     }
+ 
+-    bool refuse(const char* why)
++    // One WARN line each time the reason changes (not every 5 s), so the unit's log names the gate that keeps the socket shut.
++    bool refuse(int why)
+     {
+-        s_why = why;
++        const char* name = mav_why_name(why);
++        if (s_why.load() != name) ESP_LOGW(_tag.c_str(), "avatar: not connecting: %s", name);
++        s_why = name;
+         return false;
+     }
+ 
+@@ -630,7 +636,13 @@
+     void startRemoteTask()
+     {
+         _remote_stopped = xSemaphoreCreateBinary();
+-        if (_remote_stopped == nullptr) return;
++        if (_remote_stopped == nullptr) {
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            s_why = mav_why_name(MAV_WHY_TASK_FAILED);
++            ESP_LOGW(_tag.c_str(), "avatar: no semaphore for the avatar task: task_failed");
++#endif
++            return;
++        }
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+         if (xTaskCreatePinnedToCoreWithCaps(
+ #else
+@@ -675,6 +687,10 @@
+             _remote_stopped = nullptr;
+             _remote_task    = nullptr;
+             ESP_LOGE(_tag.c_str(), "Failed to start remote connection task");
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++            s_why = mav_why_name(MAV_WHY_TASK_FAILED);
++            ESP_LOGW(_tag.c_str(), "avatar: the avatar task could not be created (PSRAM stack): task_failed");
++#endif
+         }
+     }
+ 
+@@ -820,6 +836,7 @@
+ {
+     static WebSocketAvatar* service = nullptr;
+     if (service != nullptr) return;
++    ESP_LOGW("WS-Avatar", "avatar: starting the service");
+     service = new WebSocketAvatar();
+     service->init();
+ }
+@@ -830,6 +847,11 @@
+ // link mode for the avatar task, whose PSRAM stack must not reach saved settings.
+ void maipai_avatar_tick()
+ {
++    static bool started = false;
++    if (mav_start_due(started, hal_bridge::is_xiaozhi_ready())) {
++        started = true;
++        maipai_avatar_start();
++    }
+     static uint32_t last = 0;
+     static bool first    = true;
+     const uint32_t now   = GetHAL().millis();
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -299,8 +299,6 @@
+ 
+     // A unit that was muted or in full quiet when it went off comes back that way (patch 106).
+     maipai_privacy_boot();
+-
+-    maipai_avatar_start();  // patch SF44: the camera frames to the paired host (nothing unless MAIPAI_AVATAR_TO_HOST)
+ }
+ 
+ XiaozhiConfig_t Hal::getXiaozhiConfig()
+diff --git a/firmware/main/hal/maipai_avatar.h b/firmware/main/hal/maipai_avatar.h
+index 1111111..2222222 100644
+--- a/firmware/main/hal/maipai_avatar.h
++++ b/firmware/main/hal/maipai_avatar.h
+@@ -9,7 +9,7 @@
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+ // self.avatar.status {configured, connected, streaming, why, frames_sent, skipped{...}, last_frame_age_ms, failures}. Called once from the tool registration.
+ void maipai_avatar_register_tools();
+-// Starts the avatar service (the paired host's avatar socket and the frame loop). Called once from Hal::startXiaozhi.
++// Starts the avatar service (the paired host's avatar socket and the frame loop). Called by maipai_avatar_tick() once the voice app is ready (Hal::startXiaozhi never returns).
+ void maipai_avatar_start();
+ // Every 20 ms from the update task: refreshes the saved address and token copy the avatar task reads (it has a PSRAM stack and must not read saved settings).
+ void maipai_avatar_tick();
+diff --git a/firmware/main/hal/maipai_avatar_core.h b/firmware/main/hal/maipai_avatar_core.h
+index 1111111..2222222 100644
+--- a/firmware/main/hal/maipai_avatar_core.h
++++ b/firmware/main/hal/maipai_avatar_core.h
+@@ -20,6 +20,46 @@
+ #define MAV_RETRY_MAX_MS 60000
+ #define MAV_TYPE_JPEG 0x02 /* the host's CAMERA_FRAME (avatar/server.py) */
+ 
++/* Why the socket is or is not open (self.avatar.status "why"). One code per early return, so a status read names the exact gate. */
++enum {
++    MAV_WHY_NOT_STARTED = 0, /* the service was never created: Hal::startXiaozhi never returns, so it is started from the update task once the app is ready */
++    MAV_WHY_NO_ADDRESS,
++    MAV_WHY_NO_TOKEN,
++    MAV_WHY_ENCRYPTED_LINK,
++    MAV_WHY_ADDRESS_NOT_PLAIN,
++    MAV_WHY_MEMORY,
++    MAV_WHY_TASK_FAILED,
++    MAV_WHY_CONNECT_FAILED,
++    MAV_WHY_CONNECTED,
++    MAV_WHY_DISCONNECTED,
++    MAV_WHY_COUNT
++};
++
++static inline const char *mav_why_name(int why)
++{
++    static const char *const names[MAV_WHY_COUNT] = {"not_started", "no_address", "no_token", "encrypted_link", "address_not_plain",
++                                                     "memory", "task_failed", "connect_failed", "connected", "disconnected"};
++    return (why >= 0 && why < MAV_WHY_COUNT) ? names[why] : "unknown";
++}
++
++/* Whether the update task should create the avatar service now: once, and only after the voice app is ready (the network is up then). The call that
++ * used to sit after the app's run loop in Hal::startXiaozhi never ran, because that loop never returns. */
++static inline int mav_start_due(int already_started, int app_ready)
++{
++    return !already_started && app_ready;
++}
++
++/* Why the socket cannot be opened from what is saved, or MAV_WHY_CONNECTED when nothing stops it. */
++static inline int mav_endpoint_why(int have_url, int have_token, int link_encrypted, int url_is_plain_ws, int largest_internal)
++{
++    if (!have_url) return MAV_WHY_NO_ADDRESS;
++    if (!have_token) return MAV_WHY_NO_TOKEN;
++    if (link_encrypted) return MAV_WHY_ENCRYPTED_LINK;
++    if (!url_is_plain_ws) return MAV_WHY_ADDRESS_NOT_PLAIN;
++    if (largest_internal < MAV_START_FLOOR) return MAV_WHY_MEMORY;
++    return MAV_WHY_CONNECTED;
++}
++
+ /* Why a frame was not sent. The order is the order of the rules: a privacy rule always wins over memory and a busy camera. */
+ enum {
+     MAV_OK = 0,

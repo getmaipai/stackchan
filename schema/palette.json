@@ -1,0 +1,54 @@
+{
+  "note": "One palette for the icons of the top row and the light ring. Each token has the ring look that draws the same meaning (ring.py RING_RGB palette member; the ring rows are in the shared indicator standard, host/spec-vendor/indicator-standard.md) or none; a host test fails when an icon color differs from its ring color. Red and blue stay reserved for security alerts; the one red allowed outside them is the connection dot's 'down'.",
+  "tokens": {
+    "listening": {
+      "hex": "00FF1A",
+      "ring": "GREEN",
+      "icon": "MHS_ICON_HEAR"
+    },
+    "speaking": {
+      "hex": "00E6FF",
+      "ring": "CYAN",
+      "icon": "MHS_ICON_SPEAK"
+    },
+    "camera": {
+      "hex": "FF408C",
+      "ring": "PINK",
+      "icon": "MHS_ICON_CAMERA"
+    },
+    "face_seen": {
+      "hex": "FFD600",
+      "ring": "YELLOW",
+      "icon": "MHS_ICON_FACE"
+    },
+    "healthy": {
+      "hex": "00FF1A",
+      "ring": "GREEN",
+      "icon": "MHS_DOT_GREEN"
+    },
+    "trouble": {
+      "hex": "FF7300",
+      "ring": "AMBER",
+      "icon": "MHS_DOT_ORANGE"
+    },
+    "down": {
+      "hex": "FF4D4D",
+      "ring": null,
+      "icon": "MHS_DOT_RED"
+    },
+    "thinking": {
+      "hex": "FFFFE6",
+      "ring": "WHITE",
+      "icon": "MHS_BRAIN_THINKING"
+    },
+    "getting_data": {
+      "hex": "7300FF",
+      "ring": "VIOLET",
+      "icon": "MHS_BRAIN_DATA"
+    }
+  },
+  "gaps": [
+    "charging: ring only (the red light at the back and the screen's battery glyph).",
+    "down: icon only; red is never put on the ring. The host ATTENTION row (amber) already shows offline."
+  ]
+}

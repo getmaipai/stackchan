@@ -1,0 +1,142 @@
+# Intent: A best score saved under a game's old id is still read after the rename: the new id first, then each old id from one data header (maipai_game_aliases.h), and only the new id is written. Never shown.
+# Placement: unit (the body's own saved scores, owner rule 2026-11-19, docs/design/game-names.md)
+# Check after a flash: a unit that saved a best score under an old id shows the same best on the new game's card and game-over screen; the first new best writes the new key.
+
+diff --git a/firmware/main/hal/maipai_game_aliases.h b/firmware/main/hal/maipai_game_aliases.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_game_aliases.h
+@@ -0,0 +1,34 @@
++/* Hidden game aliases: the old id of each renamed game, so a best score saved under it is still read. Pure data. Never shown, never spoken.
++ * Owner rule 2026-11-19 (docs/design/game-names.md): the new id is read first, then each old id, and only the new id is written. */
++#pragma once
++#include <stddef.h>
++#include <string.h>
++
++struct mga_row {
++    const char* new_id;
++    const char* old_id;
++};
++
++static const mga_row kGameAliases[] = {
++    {"fleethunt", "battleship"},
++    {"paddleball", "pong"},
++    {"askorb", "eightball"},
++    {"molepop", "whack"},
++    {"fourrow", "connect4"},
++    {"doit", "bopit"},
++};
++
++/* The i-th old id of `new_id` (0 first), or NULL when there are no more. */
++static inline const char* mga_old_id(const char* new_id, int i)
++{
++    int seen = 0;
++    for (size_t k = 0; k < sizeof(kGameAliases) / sizeof(kGameAliases[0]); k++) {
++        if (strcmp(kGameAliases[k].new_id, new_id) == 0) {
++            if (seen == i) {
++                return kGameAliases[k].old_id;
++            }
++            seen++;
++        }
++    }
++    return NULL;
++}
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -44,6 +44,7 @@
+ #include <esp_timer.h>
+ #include <lvgl.h>
+ #include <nvs.h>
++#include "maipai_game_aliases.h"  // patch SF134
+ #include <nvs_flash.h>
+ #include <psa/crypto.h>
+ #include <strings.h>
+@@ -266,6 +267,27 @@ int slot_by_name(const char* name)
+ 
+ // ---- scores ----
+ 
++// Patch SF134: the saved scores of a game: under its id, else under an old id (maipai_game_aliases.h). Only the id is ever written.
++void read_scores(nvs_handle_t h, const char* id, uint16_t best[MG_SCORES])
++{
++    for (int a = -1; a < 8; a++) {
++        const char* use = a < 0 ? id : mga_old_id(id, a);
++        if (use == nullptr) {
++            return;
++        }
++        char key[16];
++        snprintf(key, sizeof(key), "s_%s", use);
++        uint8_t buf[2 * MG_SCORES];
++        size_t n = sizeof(buf);
++        if (nvs_get_blob(h, key, buf, &n) == ESP_OK && n == sizeof(buf)) {
++            for (int k = 0; k < MG_SCORES; k++) {
++                best[k] = mg_u16(buf + 2 * k);
++            }
++            return;
++        }
++    }
++}
++
+ void load_scores_locked()
+ {
+     if (s_loaded) {
+@@ -283,15 +305,7 @@ void load_scores_locked()
+         if (!have) {
+             continue;
+         }
+-        char key[16];
+-        snprintf(key, sizeof(key), "s_%s", p.id);
+-        uint8_t buf[2 * MG_SCORES];
+-        size_t n = sizeof(buf);
+-        if (nvs_get_blob(h, key, buf, &n) == ESP_OK && n == sizeof(buf)) {
+-            for (int k = 0; k < MG_SCORES; k++) {
+-                s_entries[i].best[k] = mg_u16(buf + 2 * k);
+-            }
+-        }
++        read_scores(h, p.id, s_entries[i].best);
+     }
+     if (have) {
+         nvs_close(h);
+@@ -310,15 +324,7 @@ void ensure_entry_locked(int i, const mg_pack_t& p)
+     if (nvs_open(kNamespace, NVS_READONLY, &h) != ESP_OK) {
+         return;
+     }
+-    char key[16];
+-    snprintf(key, sizeof(key), "s_%s", p.id);
+-    uint8_t buf[2 * MG_SCORES];
+-    size_t n = sizeof(buf);
+-    if (nvs_get_blob(h, key, buf, &n) == ESP_OK && n == sizeof(buf)) {
+-        for (int k = 0; k < MG_SCORES; k++) {
+-            s_entries[i].best[k] = mg_u16(buf + 2 * k);
+-        }
+-    }
++    read_scores(h, p.id, s_entries[i].best);
+     nvs_close(h);
+ }
+ 
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -56,6 +56,7 @@
+ #include <esp_timer.h>
+ #include <lvgl.h>
+ #include <nvs.h>
++#include "maipai_game_aliases.h"  // patch SF134
+ #include <mcp_server.h>
+ #include <atomic>
+ #include <esp_rom_sys.h>
+@@ -189,7 +190,13 @@ int load_best(int kind)
+     nvs_handle_t h;
+     if (nvs_open("mp_grid", NVS_READONLY, &h) != ESP_OK) return 0;
+     int32_t v = 0;
+-    if (nvs_get_i32(h, kInfo[kind].id, &v) != ESP_OK) v = 0;
++    if (nvs_get_i32(h, kInfo[kind].id, &v) != ESP_OK) {  // patch SF134: else the score saved under an old id
++        v = 0;
++        for (int a = 0; mga_old_id(kInfo[kind].id, a) != nullptr; a++) {
++            if (nvs_get_i32(h, mga_old_id(kInfo[kind].id, a), &v) == ESP_OK) break;
++            v = 0;
++        }
++    }
+     nvs_close(h);
+     return v > 0 ? static_cast<int>(v) : 0;
+ }

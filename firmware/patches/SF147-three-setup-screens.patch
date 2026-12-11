@@ -1,0 +1,663 @@
+# Intent: The robot has exactly THREE setup screens; everything else is the regular screen. (1) Connect to Wi-Fi: a QR, "Scan to join" and the network name, nothing else, for an adopted robot without working Wi-Fi or Settings > Wi-Fi > Change Wi-Fi. The hotspot is now WPA2 with a random 12-character password made fresh each session and carried only inside the QR (WIFI:T:WPA;S:<name>;P:<password>;;), so a phone joins in one scan and a passer-by cannot join; the setup page therefore needs no setup code and the code field and its lock are removed (risk in two lines in docs/design/hotspot-setup.md). (2) Adopting: a calm progress ring and "Setting me up..." while mp_prov/adopting is 1 (set when the record is applied; cleared when the host calls the new tool self.adoption.finish after the first paired connection); it gives way after 10 minutes and a failed Wi-Fi join goes to screen 1. (3) Connect to computer: a big USB graphic and one line, "Start setup: plug me into your computer", or "Finish setup: open the dashboard" when a record was left on the robot unapplied (an interrupted adoption); no hotspot. The choice of screen and the words are a tested core. The earlier USB strip, state caption and "Waiting for setup" line are removed.
+# Placement: unit (first-run; nothing leaves the home)
+# Upstream: the setup cover, portal, provisioning and board files of SF138 to SF146 (MIT); lv_spinner and lv_qrcode of LVGL (MIT)
+# Check after a flash: an adopted robot with a wrong Wi-Fi password boots to the QR screen (QR, "Scan to join", network name only); a phone camera scan joins the WPA2 hotspot with no typing and the page opens with no code field; an image with an applied record boots to "Setting me up..." with a gentle ring until the host calls self.adoption.finish, then the regular screen; with no call it ends after 10 minutes; a robot with no key and no record shows the USB screen "Start setup: plug me into your computer" and no hotspot; a record present but unapplied shows "Finish setup: open the dashboard".
+# Kconfig: none.
+
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -62,8 +62,7 @@ std::atomic<int> s_last_reason{0};  // the last Wi-Fi disconnect reason code (pa
+ // The two things the Improv reader needs that touch the class's private members; set from inside StartWebServer.
+ int (*s_nets_fn)(mp_net_t*, int) = nullptr;
+ bool (*s_join_fn)(const char*, const char*) = nullptr;
+-char s_code[MP_PORTAL_CODE_LEN + 1];
+-mp_guard_t s_guard;
++char s_pass[17];  // patch SF147: the hotspot password, random per session, carried only inside the screen's QR code
+ int s_lang = MP_LANG_EN;
+ esp_timer_handle_t s_window_timer = nullptr;
+ 
+@@ -229,7 +228,6 @@ void WifiConfigurationAp::SetSsidPrefix(const std::string& ssid_prefix)
+ void WifiConfigurationAp::Start()
+ {
+     // A new window: a new language check, no wrong tries, and (below) a new code and a timer that ends it.
+-    mp_guard_reset(&s_guard);
+     const char* unit_lang = maipai_portal_language ? maipai_portal_language() : nullptr;
+     s_lang = mp_lang_from_code(unit_lang ? unit_lang : language_.c_str());
+ 
+@@ -241,8 +239,6 @@ void WifiConfigurationAp::Start()
+                                                         &instance_got_ip_));
+ 
+     StartAccessPoint();
+-    // The radio is on now, so the random word has real noise in it.
+-    mp_code_make(esp_random(), s_code);
+     StartWebServer();
+     s_active = true;
+     s_self = this;
+@@ -357,9 +353,9 @@ extern "C" int maipai_adopted(void)
+ }
+ 
+ // Patch SF138: the six-digit setup code for the setup cover's QR screen; empty while the hotspot is closed.
+-extern "C" const char* maipai_portal_code(void)
++extern "C" const char* maipai_portal_wifi_password(void)
+ {
+-    return s_active.load() ? s_code : "";
++    return s_active.load() ? s_pass : "";
+ }
+ 
+ std::string WifiConfigurationAp::GetSsid()
+@@ -376,7 +372,7 @@ std::string WifiConfigurationAp::GetSsid()
+ std::string WifiConfigurationAp::GetWebServerUrl()
+ {
+     char buf[48];
+-    snprintf(buf, sizeof(buf), "http://192.168.4.1  %s %s", s_lang == MP_LANG_ES ? "Codigo:" : "Code:", s_code);
++    snprintf(buf, sizeof(buf), "http://192.168.4.1");
+     return std::string(buf);
+ }
+ 
+@@ -410,7 +406,18 @@ void WifiConfigurationAp::StartAccessPoint()
+     memcpy(wifi_config.ap.ssid, ssid.c_str(), ssid.length());
+     wifi_config.ap.ssid_len = ssid.length();
+     wifi_config.ap.max_connection = 3;
+-    wifi_config.ap.authmode = WIFI_AUTH_OPEN;
++    // Patch SF147: a WPA2 hotspot with a random per-session password that only the QR on the robot's screen carries, so a passer-by cannot join
++    // and the setup page needs no code.
++    {
++        static const char alphabet[] = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // no look-alike characters
++        uint8_t rnd[12];
++        esp_fill_random(rnd, sizeof(rnd));
++        for (size_t i = 0; i < sizeof(rnd); i++) s_pass[i] = alphabet[rnd[i] % (sizeof(alphabet) - 1)];
++        s_pass[sizeof(rnd)] = 0;
++        memcpy(wifi_config.ap.password, s_pass, sizeof(rnd) + 1);
++        memset(rnd, 0, sizeof(rnd));
++    }
++    wifi_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+ 
+     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
+@@ -562,14 +569,7 @@ void WifiConfigurationAp::StartWebServer()
+                 return (cJSON_IsString(it) && it->valuestring) ? it->valuestring : "";
+             };
+ 
+-            // 1. The setup code from the unit's screen. Five wrong tries lock the window.
+-            int bad = mp_guard_check(&s_guard, s_code, text("code"));
+-            if (bad >= 0) {
+-                ESP_LOGW(TAG, "Setup code refused (%d wrong so far)", s_guard.bad);
+-                cJSON_Delete(json);
+-                send_json_status(req, false, bad);
+-                return ESP_OK;
+-            }
++            // 1. No setup code: only a device that joined the hotspot with the password from the robot's QR code can reach this page.
+             // 2. The fields (patch SF145: Wi-Fi name and password only; an adopted robot already knows its host, name and pairing).
+             std::string ssid = text("ssid");
+             std::string password = text("password");
+@@ -769,6 +769,6 @@ void WifiConfigurationAp::Stop()
+         std::lock_guard<std::mutex> lock(mutex_);
+         std::vector<wifi_ap_record_t>().swap(ap_records_);
+     }
+-    memset(s_code, 0, sizeof(s_code));
++    memset(s_pass, 0, sizeof(s_pass));
+     ESP_LOGI(TAG, "Setup portal closed");
+ }
+diff --git a/firmware/portal/maipai_portal_page.h b/firmware/portal/maipai_portal_page.h
+--- a/firmware/portal/maipai_portal_page.h
++++ b/firmware/portal/maipai_portal_page.h
+@@ -29,7 +29,6 @@ input:focus,button:focus{outline:2px solid var(--ac)}
+ .r{display:flex;gap:8px}.r input{flex:1}.r button{min-width:72px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--ln);border-radius:8px}
+ </style></head><body><main><h1 data-t=0></h1>
+ <form id=f autocomplete=off>
+-<label for=c data-t=1></label><input id=c inputmode=numeric maxlength=8 required>
+ <h2 data-t=2></h2><div id=l><p data-t=3></p></div>
+ <label for=n data-t=5 hidden></label><input id=n maxlength=32 hidden autocapitalize=off autocorrect=off>
+ <label for=p data-t=6></label><div class=r><input id=p type=password maxlength=64><button id=s type=button data-t=7></button></div>
+@@ -47,7 +46,7 @@ b.appendChild(s);b.onclick=function(){$("n").value=x[0];$("p").focus()};l.append
+ var o=document.createElement("button");o.type="button";o.textContent=T[4];o.onclick=other;l.appendChild(o)}).catch(function(){})}
+ $("s").onclick=function(){var p=$("p");p.type=p.type=="password"?"text":"password"};
+ $("f").onsubmit=function(e){e.preventDefault();if(!$("n").value){other();return}var b=$("b");b.disabled=busy=1;say(9,1);
+-fetch("/submit",{method:"POST",body:JSON.stringify({code:$("c").value,ssid:$("n").value,password:$("p").value})})
++fetch("/submit",{method:"POST",body:JSON.stringify({ssid:$("n").value,password:$("p").value})})
+ .then(function(r){return r.json()}).then(function(r){say(r.ok?10:r.e,r.ok);busy=0;b.disabled=!!r.ok;if(r.ok){$("p").value=""}})
+ .catch(function(){say(16);busy=0;b.disabled=0})};
+ scan();setInterval(scan,6000)
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -135,6 +135,7 @@ extern "C" void maipai_provision_apply(void)
+             nvs_commit(w);
+             nvs_close(w);
+         }
++        nvs_set_u8(h, "adopting", 1);  // patch SF147: the adoption is in progress until the host confirms the first paired connection
+         nvs_set_u8(h, "done", 1);
+         // The secrets now live where the firmware reads them; the second copy in the record is erased.
+         nvs_erase_key(h, "pairkey");
+@@ -152,3 +153,31 @@ extern "C" void maipai_provision_apply(void)
+     delete r;
+     nvs_close(h);
+ }
++
++// Patch SF147: where the adoption stands, for the setup screens. ver: a record is on the robot; done: it was applied; adopting: applied and the
++// host has not confirmed the first paired connection yet. All zero when there is no record.
++extern "C" void maipai_adoption_get(int* ver, int* done, int* adopting)
++{
++    uint8_t v = 0, d = 0, a = 0;
++    nvs_handle_t h;
++    if (nvs_open(MPV_NS, NVS_READONLY, &h) == ESP_OK) {
++        nvs_get_u8(h, "ver", &v);
++        nvs_get_u8(h, "done", &d);
++        nvs_get_u8(h, "adopting", &a);
++        nvs_close(h);
++    }
++    if (ver) *ver = v;
++    if (done) *done = d;
++    if (adopting) *adopting = a;
++}
++
++// The host calls this (tool self.adoption.finish) after the first paired connection: the adoption is over. Returns 1 when the mark was cleared.
++extern "C" int maipai_adoption_finish(void)
++{
++    nvs_handle_t h;
++    if (nvs_open(MPV_NS, NVS_READWRITE, &h) != ESP_OK) return 0;
++    nvs_erase_key(h, "adopting");  // not there is fine: the adoption is over either way
++    const bool ok = nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok ? 1 : 0;
++}
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -1,64 +1,80 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The no-Wi-Fi screens (patches SF138 and SF144). Built only while needed and deleted when done, so an idle unit holds
+- * none of it. One layer draws in setup mode: the old status caption is no longer written.
++ * The three setup screens (patches SF138, SF144, SF147). Each is built only while needed and deleted when done, so an idle unit holds none of
++ * it. Only one layer draws in setup mode. The choice and the words are in maipai_setupqr_core.h.
+  */
+ #include "maipai_setupqr.h"
+ #include "maipai_setupqr_core.h"
++#include <atomic>
+ #include <cstring>
+-#include <driver/usb_serial_jtag.h>
+ #include <esp_log.h>
+ #include <esp_lvgl_port.h>
++#include <esp_timer.h>
+ #include <lvgl.h>
+-#include <wifi_manager.h>
+ #include <application.h>
++#include <mcp_server.h>
++#include <wifi_manager.h>
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+-extern "C" size_t maipai_setup_state_line(int lang, char* out, size_t cap, unsigned* rev);  // patch SF141
+-extern "C" void maipai_setup_state_set(int state, int code, const char* detail);
+ 
+ namespace {
+ const char* kTag = "MAIPAI-SETUPQR";
+-constexpr int kUnadoptedNoUsb = 10, kUnadoptedUsb = 11;  // MSS_UNADOPTED_NO_USB, MSS_UNADOPTED_USB (portal/maipai_setupstate_core.h)
+-lv_obj_t* s_root = nullptr;
+-lv_obj_t* s_label = nullptr;
++constexpr uint32_t kChangeMs = 300000;   // Change Wi-Fi ends after 5 minutes
++constexpr uint32_t kAdoptMs = 600000;    // the Adopting ring gives way after 10 minutes
++
++lv_obj_t* s_root = nullptr;      // Connect to Wi-Fi or Connect to computer
+ lv_timer_t* s_timer = nullptr;
+-bool s_usb_mode = false;
++bool s_computer = false;         // the root is Connect to computer
+ bool s_change_pending = false;
+-bool s_change = false;          // opened from Settings > Wi-Fi > Change Wi-Fi (patch SF146)
++bool s_change = false;           // opened from Settings > Wi-Fi > Change Wi-Fi (patch SF146)
+ uint32_t s_change_start = 0;
+-constexpr uint32_t kChangeMs = 300000;  // 5 minutes
+-unsigned s_rev = 0xFFFFFFFFu;
+ int s_lang = 0;
+ 
++lv_obj_t* s_adopt = nullptr;     // Adopting
++lv_timer_t* s_adopt_timer = nullptr;
++std::atomic<bool> s_adopting{false};
++std::atomic<bool> s_adopt_started{false};
++
++int language()
++{
++    const char* l = maipai_portal_language ? maipai_portal_language() : nullptr;
++    return (l && l[0] == 'e' && l[1] == 's') ? 1 : 0;
++}
++
+ void teardown()  // LVGL lock held
+ {
+     if (s_timer) lv_timer_delete(s_timer);
+     if (s_root) lv_obj_delete(s_root);  // deletes the children with it
+     s_timer = nullptr;
++    s_root = nullptr;
+     s_change = false;
+-    s_root = s_label = nullptr;
+-    s_rev = 0xFFFFFFFFu;
++    s_computer = false;
+ }
+ 
+-int language()
+-{
+-    const char* l = maipai_portal_language ? maipai_portal_language() : nullptr;
+-    return (l && l[0] == 'e' && l[1] == 's') ? 1 : 0;
+-}
+-
+-lv_obj_t* panel(int x, int y, int w, int h, uint32_t bg)
++lv_obj_t* panel(int x, int y, int w, int h)
+ {
+     lv_obj_t* o = lv_obj_create(lv_layer_top());
+     lv_obj_remove_style_all(o);
+     lv_obj_set_pos(o, x, y);
+     lv_obj_set_size(o, w, h);
+-    lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
++    lv_obj_set_style_bg_color(o, lv_color_hex(0x0E1016), 0);
+     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+     return o;
+ }
+ 
++lv_obj_t* label(lv_obj_t* parent, const char* text, const lv_font_t* font, int w)
++{
++    lv_obj_t* l = lv_label_create(parent);
++    lv_label_set_text(l, text);
++    lv_obj_set_width(l, w);
++    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
++    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
++    lv_obj_set_style_text_font(l, font, 0);
++    lv_obj_set_style_text_color(l, lv_color_white(), 0);
++    return l;
++}
++
+ void on_timer(lv_timer_t*)  // LVGL lock held
+ {
+     auto& wifi = WifiManager::GetInstance();
+@@ -66,109 +82,149 @@ void on_timer(lv_timer_t*)  // LVGL lock held
+         Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); });
+         s_change_start = lv_tick_get();  // do not ask again before the stop has happened
+     }
+-    if (s_usb_mode ? wifi.IsConnected() : !wifi.IsConfigMode()) {
++    if (s_computer ? wifi.IsConnected() : !wifi.IsConfigMode()) {
+         const bool change = s_change;
+         teardown();
+         if (change) Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StartStation(); });  // joined, cancelled or timed out: back to normal
+-        return;
+     }
+-    if (s_usb_mode) {  // a computer on the USB port changes the line: the owner sees the robot was found
+-        maipai_setup_state_set(usb_serial_jtag_is_connected() ? kUnadoptedUsb : kUnadoptedNoUsb, 0, nullptr);
+-        char line[80];
+-        unsigned rev = 0;
+-        if (s_label && maipai_setup_state_line(s_lang, line, sizeof(line), &rev) > 0 && rev != s_rev) {
+-            s_rev = rev;
+-            lv_label_set_text(s_label, line);
+-        }
++}
++
++void adopt_hide()  // LVGL lock held
++{
++    if (s_adopt) lv_obj_delete(s_adopt);
++    s_adopt = nullptr;
++}
++
++void on_adopt_timer(lv_timer_t*)  // LVGL lock held, every 500 ms
++{
++    static uint32_t s_since = 0;
++    if (s_since == 0) s_since = lv_tick_get();
++    const bool want = s_adopting.load() && lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode() && s_root == nullptr;
++    if (want && !s_adopt) {
++        s_lang = language();
++        s_adopt = panel(0, 0, 320, 240);
++        lv_obj_t* ring = lv_spinner_create(s_adopt);  // gentle: a quarter arc, one turn in 2 seconds
++        lv_spinner_set_anim_params(ring, 2000, 90);
++        lv_obj_set_size(ring, 96, 96);
++        lv_obj_align(ring, LV_ALIGN_CENTER, 0, -22);
++        lv_obj_set_style_arc_width(ring, 8, LV_PART_MAIN);
++        lv_obj_set_style_arc_width(ring, 8, LV_PART_INDICATOR);
++        lv_obj_set_style_arc_color(ring, lv_color_hex(0x2A2F3A), LV_PART_MAIN);
++        lv_obj_set_style_arc_color(ring, lv_color_white(), LV_PART_INDICATOR);
++        lv_obj_t* l = label(s_adopt, msq_text(s_lang, 3), &lv_font_montserrat_20, 300);
++        lv_obj_align(l, LV_ALIGN_CENTER, 0, 60);
++        ESP_LOGI(kTag, "Adopting screen shown");
++    } else if (!want && s_adopt) {
++        adopt_hide();
+     }
+ }
+ }  // namespace
+ 
+-extern "C" int maipai_adopted(void);
+-
+-void maipai_setupqr_show(const char* ssid, const char* code)
++void maipai_setupqr_show(const char* ssid, const char* password)
+ {
+-    if (!ssid || !code) return;
++    if (!ssid || !password) return;
+     char join[MSQ_PAYLOAD_MAX + 8];
+-    size_t jn = msq_wifi_payload(ssid, join, sizeof(join));
++    size_t jn = msq_wifi_payload_wpa(ssid, password, join, sizeof(join));
+     if (jn == 0) {
+-        ESP_LOGW(kTag, "Hotspot name does not fit a code; the hotspot is still open");
++        ESP_LOGW(kTag, "Hotspot name or password does not fit a code; the hotspot is still open");
+         return;
+     }
+     if (!lvgl_port_lock(1000)) return;
+     teardown();
+-    s_usb_mode = false;
++    adopt_hide();
+     s_lang = language();
+-    s_root = panel(0, 0, 320, 240, 0x0E1016);
++    s_root = panel(0, 0, 320, 240);
+     lv_obj_t* q = lv_qrcode_create(s_root);
+-    lv_qrcode_set_size(q, 170);
++    lv_qrcode_set_size(q, 150);
+     lv_qrcode_set_quiet_zone(q, true);
+     lv_qrcode_set_dark_color(q, lv_color_black());
+     lv_qrcode_set_light_color(q, lv_color_white());
+     if (lv_qrcode_update(q, join, static_cast<uint32_t>(jn)) != LV_RESULT_OK) {
+         ESP_LOGW(kTag, "The join code did not fit; the hotspot is still open");
+     }
+-    lv_obj_set_pos(q, 10, 35);
+-    lv_obj_t* l = lv_label_create(s_root);  // the setup code, big: the only text
+-    lv_label_set_text(l, code);
+-    lv_obj_set_style_text_font(l, &lv_font_montserrat_24, 0);
+-    lv_obj_set_style_text_color(l, lv_color_white(), 0);
+-    lv_obj_align(l, LV_ALIGN_RIGHT_MID, -10, 0);
++    lv_obj_align(q, LV_ALIGN_TOP_MID, 0, 14);
++    lv_obj_t* l1 = label(s_root, msq_text(s_lang, 0), &lv_font_montserrat_20, 300);  // "Scan to join"
++    lv_obj_align(l1, LV_ALIGN_TOP_MID, 0, 172);
++    lv_obj_t* l2 = label(s_root, ssid, &lv_font_montserrat_14, 300);                 // the network name
++    lv_obj_align(l2, LV_ALIGN_TOP_MID, 0, 202);
+     if (s_change_pending) {  // patch SF146: a visible way out; it keeps the old Wi-Fi
+         s_change_pending = false;
+         s_change = true;
+         s_change_start = lv_tick_get();
+         lv_obj_t* b = lv_button_create(s_root);
+-        lv_obj_set_size(b, 110, 40);
+-        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -10, -8);
++        lv_obj_set_size(b, 92, 36);
++        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -6, -4);
+         lv_obj_t* bl = lv_label_create(b);
+-        lv_label_set_text(bl, s_lang == 1 ? "Cancelar" : "Cancel");
++        lv_label_set_text(bl, msq_text(s_lang, 4));
+         lv_obj_center(bl);
+         lv_obj_add_event_cb(b, [](lv_event_t*) { Application::GetInstance().Schedule([]() { WifiManager::GetInstance().StopConfigAp(); }); }, LV_EVENT_CLICKED, nullptr);
+     }
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lvgl_port_unlock();
+-    ESP_LOGI(kTag, "Wi-Fi setup cover shown for %s", ssid);
++    ESP_LOGI(kTag, "Connect to Wi-Fi screen shown for %s", ssid);
+ }
+ 
+-void maipai_setupqr_usb()
++void maipai_setupqr_computer(bool finish)
+ {
+     if (!lvgl_port_lock(1000)) return;
+     teardown();
+-    s_usb_mode = true;
++    adopt_hide();
++    s_computer = true;
+     s_lang = language();
+-    s_root = panel(0, 188, 320, 52, 0x0E1016);  // a strip: the face above it stays visible
+-    // A USB-C plug: a rounded outline with a small bar inside.
++    s_root = panel(0, 0, 320, 240);
++    // A big USB-C plug: a rounded outline with a bar inside, and a cable stub above it.
+     lv_obj_t* plug = lv_obj_create(s_root);
+     lv_obj_remove_style_all(plug);
+-    lv_obj_set_size(plug, 34, 16);
+-    lv_obj_set_pos(plug, 12, 18);
+-    lv_obj_set_style_radius(plug, 8, 0);
+-    lv_obj_set_style_border_width(plug, 2, 0);
++    lv_obj_set_size(plug, 150, 74);
++    lv_obj_align(plug, LV_ALIGN_TOP_MID, 0, 54);
++    lv_obj_set_style_radius(plug, 37, 0);
++    lv_obj_set_style_border_width(plug, 6, 0);
+     lv_obj_set_style_border_color(plug, lv_color_white(), 0);
+     lv_obj_t* bar = lv_obj_create(plug);
+     lv_obj_remove_style_all(bar);
+-    lv_obj_set_size(bar, 16, 4);
++    lv_obj_set_size(bar, 74, 18);
+     lv_obj_center(bar);
+-    lv_obj_set_style_radius(bar, 2, 0);
++    lv_obj_set_style_radius(bar, 9, 0);
+     lv_obj_set_style_bg_color(bar, lv_color_white(), 0);
+     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+-    s_label = lv_label_create(s_root);
+-    lv_obj_set_pos(s_label, 58, 14);
+-    lv_obj_set_width(s_label, 252);
+-    lv_label_set_long_mode(s_label, LV_LABEL_LONG_MODE_CLIP);
+-    lv_obj_set_style_text_font(s_label, &lv_font_montserrat_20, 0);
+-    lv_obj_set_style_text_color(s_label, lv_color_white(), 0);
+-    maipai_setup_state_set(usb_serial_jtag_is_connected() ? kUnadoptedUsb : kUnadoptedNoUsb, 0, nullptr);
+-    char line[80];
+-    unsigned rev = 0;
+-    if (maipai_setup_state_line(s_lang, line, sizeof(line), &rev) > 0) {
+-        s_rev = rev;
+-        lv_label_set_text(s_label, line);
+-    }
++    lv_obj_t* cable = lv_obj_create(s_root);
++    lv_obj_remove_style_all(cable);
++    lv_obj_set_size(cable, 12, 36);
++    lv_obj_align(cable, LV_ALIGN_TOP_MID, 0, 18);
++    lv_obj_set_style_bg_color(cable, lv_color_white(), 0);
++    lv_obj_set_style_bg_opa(cable, LV_OPA_COVER, 0);
++    lv_obj_t* l = label(s_root, msq_text(s_lang, finish ? 2 : 1), &lv_font_montserrat_20, 300);
++    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 160);
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lvgl_port_unlock();
+-    ESP_LOGI(kTag, "USB screen shown: this robot is not adopted yet");
++    ESP_LOGI(kTag, "Connect to computer screen shown (%s)", finish ? "finish setup" : "start setup");
++}
++
++extern "C" void maipai_adopting_start(void)
++{
++    if (s_adopt_started.exchange(true)) return;
++    int ver = 0, done = 0, adopting = 0;
++    maipai_adoption_get(&ver, &done, &adopting);
++    s_adopting = adopting != 0;
++    if (!s_adopting.load()) return;  // nothing to watch: an idle robot builds no timer
++    if (!lvgl_port_lock(1000)) {
++        s_adopt_started = false;
++        return;
++    }
++    s_adopt_timer = lv_timer_create(on_adopt_timer, 500, nullptr);
++    lvgl_port_unlock();
++}
++
++extern "C" void maipai_adoption_register_tools(void)
++{
++    McpServer::GetInstance().AddTool("self.adoption.finish",
++                                     "The host calls this after the first paired connection (and the face style) worked: the adoption is over and the robot's Setting me up screen goes away. "
++                                     "Returns whether the mark was cleared.",
++                                     PropertyList(), [](const PropertyList&) -> ReturnValue {
++                                         const bool ok = maipai_adoption_finish() == 1;
++                                         s_adopting = false;
++                                         return ok;
++                                     });
+ }
+ 
+ extern "C" void maipai_setupqr_change_wifi(void)
+@@ -184,6 +240,6 @@ extern "C" void maipai_setupqr_change_wifi(void)
+             return;
+         }
+         s_change_pending = true;
+-        maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_code());
++        maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_wifi_password());
+     });
+ }
+diff --git a/firmware/main/hal/maipai_setupqr.h b/firmware/main/hal/maipai_setupqr.h
+--- a/firmware/main/hal/maipai_setupqr.h
++++ b/firmware/main/hal/maipai_setupqr.h
+@@ -1,24 +1,37 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The no-Wi-Fi screens (patches SF138 and SF144). The words come from the setup state (portal/maipai_setupstate_core.h).
++ * The three setup screens (patches SF138, SF144, SF147): Connect to Wi-Fi, Adopting, Connect to computer. Everything else is the regular
++ * screen. The choice and the words are maipai_setupqr_core.h.
+  */
+ #pragma once
+ 
+ // 1 when the robot is adopted: it holds a pairing key (mp_link/k) or an applied provisioning record (mp_prov/done). Reset clears both.
+ extern "C" int maipai_adopted(void);
+ 
+-// The six-digit setup code of the open hotspot; "" while the hotspot is closed.
+-extern "C" const char* maipai_portal_code(void);
++// The hotspot's WPA2 password (random per session, "" while the hotspot is closed). It is shown only inside the QR code.
++extern "C" const char* maipai_portal_wifi_password(void);
+ 
+-// ADOPTED robot with no working Wi-Fi: the join QR for the hotspot `ssid` and the setup code, big, nothing else. It removes itself
+-// when the hotspot closes. Takes the LVGL lock itself; safe from any task.
+-void maipai_setupqr_show(const char* ssid, const char* code);
++// Where the adoption stands (see portal/maipai_provision.cc).
++extern "C" void maipai_adoption_get(int* ver, int* done, int* adopting);
++extern "C" int maipai_adoption_finish(void);
+ 
+-// UNADOPTED robot: a strip under the face with a USB-C cable icon and one line ("Plug me into your computer"; "Connected to your computer"
+-// once a computer is on the USB port). No hotspot, no code, no address. It removes itself when Wi-Fi is up.
+-void maipai_setupqr_usb();
++// CONNECT TO WI-FI: a QR that joins the open hotspot `ssid` with its password, "Scan to join" and the network name; nothing else. It removes
++// itself when the hotspot closes. Takes the LVGL lock itself; safe from any task.
++void maipai_setupqr_show(const char* ssid, const char* password);
+ 
+-// Patch SF146: Settings > Wi-Fi > Change Wi-Fi. Opens the adopted-robot hotspot screen (QR, setup code, a Cancel button) on a robot that is online.
+-// It ends after a join, after Cancel, or after 5 minutes; Cancel and the timeout keep the old Wi-Fi (the station restarts on the saved networks).
++// CONNECT TO COMPUTER: a big USB graphic and one line; `finish` picks "Finish setup: open the dashboard" (an interrupted adoption) over
++// "Start setup: plug me into your computer". It removes itself when Wi-Fi is up.
++void maipai_setupqr_computer(bool finish);
++
++// ADOPTING: a calm progress ring and "Setting me up..." while the adoption is in progress (the record was applied and the host has not
++// confirmed the first paired connection). Call once after the display exists; it watches by itself, and gives way after 10 minutes
++// so a lost host never traps the screen.
++extern "C" void maipai_adopting_start(void);
++
++// Tool self.adoption.finish: the host says the first paired connection worked; the ring goes away.
++extern "C" void maipai_adoption_register_tools(void);
++
++// Settings > Wi-Fi > Change Wi-Fi (patch SF146): the Connect to Wi-Fi screen on a robot that is online, with a Cancel button. It ends after a
++// join, after Cancel, or after 5 minutes; Cancel and the timeout keep the old Wi-Fi.
+ extern "C" void maipai_setupqr_change_wifi(void);
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -3,7 +3,7 @@
+  *
+  * The text of the setup-hotspot QR codes (patch SF138), plain C99, no ESP-IDF. The standard Wi-Fi join string that a
+  * phone camera reads (WIFI:T:nopass;S:<name>;;) and the address of the setup page, both sized to fit QR version 3
+- * (53 bytes at low error correction), plus the on-screen lines in English and Spanish (plain ASCII).
++ * (53 bytes at low error correction), plus the choice of setup screen and the words (English and Spanish, plain ASCII).
+  */
+ #ifndef MAIPAI_SETUPQR_CORE_H
+ #define MAIPAI_SETUPQR_CORE_H
+@@ -39,12 +39,57 @@ static inline size_t msq_wifi_payload(const char* ssid, char* out, size_t cap)
+     return n > MSQ_PAYLOAD_MAX - 1 ? 0 : n;
+ }
+ 
+-/* The words next to the codes. lang: 0 English, 1 Spanish. slot: 0 title, 1 step one, 2 step two (the code),
+- * 3 the touch hint for the page QR, 4 the touch hint for the join QR. */
++/* The Wi-Fi join string for a hotspot with a password (WPA2): WIFI:T:WPA;S:<name>;P:<password>;;, characters \ ; , : " escaped.
++ * The password is random per hotspot session and lives only inside this code (patch SF147). Returns the length, 0 when it would not fit. */
++static inline size_t msq_wifi_payload_wpa(const char* ssid, const char* pass, char* out, size_t cap)
++{
++    if (!ssid || !ssid[0] || !pass || strlen(pass) < 8 || cap < 8) return 0;
++    size_t n = 0;
++    const char* head = "WIFI:T:WPA;S:";
++    size_t hl = strlen(head);
++    if (hl + 3 >= cap) return 0;
++    memcpy(out, head, hl);
++    n = hl;
++    for (int part = 0; part < 2; part++) {
++        const char* p = part == 0 ? ssid : pass;
++        if (part == 1) {
++            if (n + 3 + 1 > cap) return 0;
++            out[n++] = ';'; out[n++] = 'P'; out[n++] = ':';
++        }
++        for (; *p; p++) {
++            int esc = (*p == '\\' || *p == ';' || *p == ',' || *p == ':' || *p == '"');
++            if (n + (esc ? 2 : 1) + 3 > cap) return 0;
++            if (esc) out[n++] = '\\';
++            out[n++] = *p;
++        }
++    }
++    if (n + 3 > cap) return 0;
++    out[n++] = ';'; out[n++] = ';'; out[n] = 0;
++    return n > MSQ_PAYLOAD_MAX - 1 ? 0 : n;
++}
++
++/* The three setup screens (patch SF147) and what picks them.
++ *   WIFI      connect to Wi-Fi: QR, "Scan to join", the network name. An adopted robot (key or applied record) with no working Wi-Fi,
++ *             or Settings > Wi-Fi > Change Wi-Fi.
++ *   ADOPTING  an adoption is in progress: the record was applied and the host has not yet confirmed the first paired connection.
++ *   COMPUTER  connect to computer: a USB graphic and one line. "Finish setup: open the dashboard" when a record is on the robot
++ *             but was never applied (an interrupted adoption), otherwise "Start setup: plug me into your computer".
++ * Anything else: the regular screen, no setup screen. */
++enum { MSQ_SCREEN_NONE = 0, MSQ_SCREEN_WIFI, MSQ_SCREEN_ADOPTING, MSQ_SCREEN_COMPUTER_START, MSQ_SCREEN_COMPUTER_FINISH };
++
++static inline int msq_screen(int adopted, int wifi_ok, int record_ver, int record_done, int adopting)
++{
++    if (adopting) return MSQ_SCREEN_ADOPTING;
++    if (wifi_ok) return MSQ_SCREEN_NONE;
++    if (adopted) return MSQ_SCREEN_WIFI;
++    return (record_ver != 0 && !record_done) ? MSQ_SCREEN_COMPUTER_FINISH : MSQ_SCREEN_COMPUTER_START;
++}
++
++/* The words. lang: 0 English, 1 Spanish. slot: 0 "Scan to join", 1 start line, 2 finish line, 3 adopting caption, 4 "Cancel". Plain ASCII. */
+ static inline const char* msq_text(int lang, int slot)
+ {
+-    static const char* const en[] = {"Set up Wi-Fi", "1. Scan to join:", "2. Setup code:", "Touch: page code", "Touch: join code"};
+-    static const char* const es[] = {"Configurar Wi-Fi", "1. Escanea para unirte:", "2. Codigo:", "Toca: codigo de la pagina", "Toca: codigo de Wi-Fi"};
++    static const char* const en[] = {"Scan to join", "Start setup: plug me into your computer", "Finish setup: open the dashboard", "Setting me up...", "Cancel"};
++    static const char* const es[] = {"Escanea para unirte", "Empezar: conectame a tu computadora", "Terminar: abre el panel", "Preparandome...", "Cancelar"};
+     if (slot < 0 || slot > 4) return "";
+     return lang == 1 ? es[slot] : en[slot];
+ }
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -5,6 +5,7 @@
+  */
+ #include "maipai_hostfind.h"
+ extern "C" void maipai_provision_apply(void);
++extern "C" void maipai_adopting_start(void);  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+@@ -47,6 +48,7 @@ void Hal::init()
+ #endif
+     maipai_update_arm();  // patch 160: a new wireless image that never reaches the host rolls back
+     xiaozhi_board_init();
++    maipai_adopting_start();  // patch SF147: the display exists now
+     maipai_update_board_ready();  // patch FM01: a crash before this is the vendor camera's, not the image's
+     xiaozhi_mcp_init();
+     maipai_heal_boot_report();  // patch 085
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -3,6 +3,7 @@
+  *
+  * SPDX-License-Identifier: MIT
+  */
++extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_setupqr.cc)
+ #include "hal.h"
+ #include "device_events.h"
+ #include "maipai_privacy.h"
+@@ -742,6 +743,7 @@ void Hal::xiaozhi_mcp_init()
+ 
+     // self.screen.get_level, and the bench touch (patch W01).
+     maipai_screen_register_tools();
++    maipai_adoption_register_tools();  // patch SF147: self.adoption.finish
+ 
+     // self.look.claim, release, status and calibrate, and the seek task (patch S12).
+     maipai_seek_register_tools();
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -716,9 +716,11 @@ public:
+         // the USB screen says to plug it into a computer (USB is the only way to add a robot).
+         if (maipai_adopted()) {
+             wifi.StartConfigAp();
+-            maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_code());
++            maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_wifi_password());  // Connect to Wi-Fi: a QR, "Scan to join", the name
+         } else {
+-            maipai_setupqr_usb();
++            int ver = 0, done = 0, adopting = 0;
++            maipai_adoption_get(&ver, &done, &adopting);
++            maipai_setupqr_computer(ver != 0 && done == 0);  // Connect to computer: "Finish setup" when a record was left unapplied, else "Start setup"
+         }
+ #else
+         ESP_LOGW(TAG, "WiFi setup required; opening StackChan App setup");

@@ -1,0 +1,45 @@
+# Intent: Quick Actions "Say hi" speaks. It only showed "Hi!" and played a chime, because the unit has no voice of its own for a greeting (Quick Actions ran on the unit and nothing asked the host to talk). Now the unit pushes the device event page_hello with the screen language (lang en or es) to its host, which says a short greeting through its own voice (host/maipai_body/bodies/stackchan/hello.py: a pool of greetings, never the same twice in a row, silent while muted or in full quiet). With no host link the unit says so on screen instead: "No voice: the robot is not connected to its host. Check that the host is on." (Spanish too), so a silent tap is never a mystery.
+# Placement: unit (the event and the on-screen reason); the host half is the voice
+# Upstream: firmware/main/hal/maipai_pages_unit.cc (ours)
+# Check after a flash: with the host up and the robot not muted, Quick Actions, Say hi: the happy face, a chime and a spoken greeting within a couple of seconds; muted: the face and the words only; stop the host (or take the robot off Wi-Fi) and tap again: the notice "No voice: the robot is not connected to its host. Check that the host is on." shows for 4 s.
+# Kconfig: none
+# Memory cost: none
+
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -25,6 +25,7 @@
+ #include "maipai_lock.h"
+ #include "board/hal_bridge.h"
+ #include "hal.h"
++#include "device_events.h"
+ #include <application.h>
+ #include <board.h>
+ #include <backlight.h>
+@@ -347,11 +348,21 @@
+                 break;
+             }
+             default:  // hello: a happy face, the words and a cheerful sound; no host needed
+-                Application::GetInstance().Schedule([]() {
+-                    hal_bridge::react_face("happy", 1800);
+-                    hal_bridge::notice("Hi!", 1800);
+-                    maipai_sounds_play("success");
+-                });
++                // Patch UX40: the unit has no voice of its own for a greeting, so it asks its host (event page_hello, language en or es) and the
++                // host says it. With no host link the screen says so, instead of a silent chime that looks like a fault.
++                {
++                    const bool es = spanish();
++                    Application::GetInstance().Schedule([es]() {
++                        hal_bridge::react_face("happy", 1800);
++                        maipai_sounds_play("success");
++                        if (hal_bridge::hub_link_up()) {
++                            hal_bridge::notice(es ? "Hola!" : "Hi!", 1800);
++                            device_events_push("page_hello", es ? "\"lang\":\"es\"" : "\"lang\":\"en\"");
++                        } else {
++                            hal_bridge::notice(es ? "Sin voz: la unidad no esta conectada a su host. Revisa que el host este encendido." : "No voice: the robot is not connected to its host. Check that the host is on.", 4000);
++                        }
++                    });
++                }
+                 break;
+         }
+     }

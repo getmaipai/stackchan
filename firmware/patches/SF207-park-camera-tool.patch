@@ -1,0 +1,84 @@
+# Intent: Hold the camera in reset and pull down GPIO45 and GPIO46 before a flash reset.
+# Placement: unit (board reset path, development tool).
+# Upstream: firmware/main/hal/board/stackchan.cc of this tree (MIT).
+# Check after a flash: Run self.system.park_camera; GPIO45 should read 0 before reset and the robot should boot after flashing.
+# Kconfig: Uses CONFIG_MAIPAI_DEV_CAPTURE (default n).
+
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -263,7 +263,7 @@
+     // Patch SF186: P1 bit 0 is the camera's reset (low = reset, the other bits as the init above).
+     void HoldCameraReset()
+     {
+-        WriteReg(0x03, 0b10001110);
++        WriteReg(0x03, 0b10001110);  // SF207: the flash tool and shutdown handler share this hold.
+     }
+ };
+ 
+@@ -883,6 +883,16 @@
+     return camera;
+ }
+ 
++bool hal_bridge::park_camera(int* gpio45, int* gpio46)
++{
++    auto& board = Board::GetInstance();
++    if (board.GetCamera() == nullptr || gpio45 == nullptr || gpio46 == nullptr) return false;
++    hold_camera_for_restart();
++    *gpio45 = gpio_get_level(GPIO_NUM_45);
++    *gpio46 = gpio_get_level(GPIO_NUM_46);
++    return true;
++}
++
+ int hal_bridge::board_get_battery_level()
+ {
+     auto& board      = Board::GetInstance();
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -69,6 +69,7 @@
+ 
+ i2c_master_bus_handle_t board_get_i2c_bus();
+ StackChanCamera* board_get_camera();
++bool park_camera(int* gpio45, int* gpio46);
+ int board_get_battery_level();
+ bool board_is_battery_charging();
+ // The battery gauge (patch T01): false while the unit has no reading. `on_cable` is true while any outside power is in.
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -1,5 +1,5 @@
+ #include <sdkconfig.h>
+-#if CONFIG_MAIPAI_DEV_CAPTURE
++#if CONFIG_MAIPAI_DEV_CAPTURE  // SF207 park tool is absent from release images.
+ #include "maipai_capture.h"
+ #include "maipai_capture_core.h"
+ #include "maipai_privacy.h"
+@@ -7,6 +7,7 @@
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
+ #include "hal.h"
++#include "board/hal_bridge.h"
+ #include "maipai_fx.h"
+ #include <mcp_server.h>
+ #include <esp_heap_caps.h>
+@@ -125,6 +126,19 @@
+ void maipai_capture_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.system.park_camera",
++        "Hold the camera in reset and pull down GPIO45 and GPIO46 before a flash reset.",
++        PropertyList({Property("source", kPropertyTypeString, std::string("")),
++                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            int gpio45 = 0, gpio46 = 0;
++            if (!hal_bridge::park_camera(&gpio45, &gpio46))
++                return std::string(R"({"ok":false,"error":"Could not park the camera. Restart the robot and try again."})");
++            return std::string("{\"ok\":true,\"parked\":true,\"gpio45\":") + std::to_string(gpio45) +
++                   ",\"gpio46\":" + std::to_string(gpio46) + "}";
++        });
+     mcp.AddTool("self.screen.capture_begin",
+         "Capture the current screen for development checks over the paired host link. Refused while a privacy look is on. Set on_blink to wait for a blink before the capture; timeout_ms sets the wait limit.",
+         PropertyList({Property("source", kPropertyTypeString, std::string("")),

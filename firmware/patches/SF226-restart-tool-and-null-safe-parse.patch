@@ -1,0 +1,49 @@
+# Intent: Two development helpers. (1) The reason pointer of mk_parse_recipe is optional: with NULL it no longer writes through it, so no caller can crash the unit that way again (SF213 passed nullptr and panicked at boot). (2) Dev tool self.system.restart (devcapture builds, remote gate like capture, refused unless the device is idle): restarts the robot after 800 ms through the normal shutdown handlers, so a first-frame test needs no cable.
+# Placement: unit (kit parser core, dev tools).
+# Upstream: firmware/main/hal/maipai_kit_core.h of SF171 and maipai_capture.cc of SF177 in this tree (MIT).
+# Check after a flash: self.system.restart answers ok when idle and the robot restarts 0.8 s later; mk_parse_recipe(ids, pal, &r, NULL) returns 0 or -1 and never crashes.
+# Kconfig: CONFIG_MAIPAI_DEV_CAPTURE (the tool only)
+
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -64,6 +64,8 @@
+ /* Reads "a,b,c,..." as 13 part ids (0 to 255) and "rrggbb,..." as 17 colors. Returns 0, or -1 with a plain sentence in *why. */
+ static inline int mk_parse_recipe(const char* ids, const char* pal, mk_recipe_t* r, const char** why)
+ {
++    const char* why_sink = "";   /* patch SF226: the reason pointer is optional: a caller that does not want it (SF213 once passed nullptr) must not crash the unit */
++    if (why == NULL) why = &why_sink;
+     memset(r, 0, sizeof(*r));
+     unsigned n = 0;
+     const char* p = ids;
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -10,6 +10,8 @@
+ #include "board/hal_bridge.h"
+ #include "maipai_fx.h"
+ #include <mcp_server.h>
++#include <application.h>
++#include <esp_system.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
+ #include <esp_timer.h>
+@@ -138,6 +140,18 @@
+                 return std::string(R"({"ok":false,"error":"Could not park the camera. Restart the robot and try again."})");
+             return std::string("{\"ok\":true,\"parked\":true,\"gpio45\":") + std::to_string(gpio45) +
+                    ",\"gpio46\":" + std::to_string(gpio46) + "}";
++        });
++    mcp.AddTool("self.system.restart",
++        "Development: restart the robot after a short delay (the shutdown handlers run: the camera is held in reset). Refused unless the robot is idle. Answers {ok,restarting_in_ms}.",
++        PropertyList({Property("source", kPropertyTypeString, std::string("")),
++                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            if (Application::GetInstance().GetDeviceState() != kDeviceStateIdle)
++                return std::string(R"({"ok":false,"error":"The robot is busy. Try again when it is idle."})");
++            Application::GetInstance().Schedule([]() { vTaskDelay(pdMS_TO_TICKS(800)); esp_restart(); });
++            return std::string(R"({"ok":true,"restarting_in_ms":800})");
+         });
+     mcp.AddTool("self.screen.capture_begin",
+         "Capture the current screen for development checks over the paired host link. Refused while a privacy look is on. Set on_blink to wait for a blink before the capture; timeout_ms sets the wait limit.",

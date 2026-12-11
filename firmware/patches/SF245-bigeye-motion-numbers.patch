@@ -1,0 +1,802 @@
+# Intent: REBUILD: the live Big eyes motion numbers in the kit face motion core. A spring on the pose numbers (k 900, zeta 0.62), the gaze spring (k 2600, zeta 0.65) over gaze, drift and idle jitter, the lid exponential with the sleepy nod loop, closing, waking and yawn, the blink factor, the mouth stroke numbers with their taus, the tint ease, thinking dots, heart beat, snore and drool, a per-kit switch for the old whole-frame kick, and the generated constants for all of them. Numbers only, no drawing.
+# Placement: unit (firmware/main/hal/maipai_kitmotion_core.h and maipai_kit_anim_const.h; applied after SF244). Host test: host/tests/firmware/kitmotion_core_test.c.
+# Upstream: none (MaiPai own code; numbers come from docs/design/kit-animation-spec.json).
+# Check after a flash: none on its own until the wiring patch reads mkm_live_t; then the face eases to each state in about 210 ms with an 8 percent overshoot, blinks first at 2.5 s, and the idle face stays still when the lid is open and no drift is due.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kit_anim_const.h b/firmware/main/hal/maipai_kit_anim_const.h
+index e4bc303..5a2f9a8 100644
+--- a/firmware/main/hal/maipai_kit_anim_const.h
++++ b/firmware/main/hal/maipai_kit_anim_const.h
+@@ -7,6 +7,7 @@
+ #define MKA_MOTION_SETTING_LOW_AMPLITUDE_FACTOR    0.5f
+ #define MKA_UPDATE_TICK_MS                         33
+ #define MKA_UPDATE_MAX_PART_MOVES_PER_TICK         3
++#define MKA_UPDATE_REFRESH_MS                      20
+ #define MKA_PARTS_SWAY_K                           40
+ #define MKA_PARTS_SWAY_ZETA                        0.9f
+ #define MKA_PARTS_SWAY_DELAY_MS                    0
+@@ -54,6 +55,18 @@
+ #define MKA_DRIFT_SCALE_BY_STATE_EXCITED           1.5f
+ #define MKA_DRIFT_SCALE_BY_STATE_LOVE              0.0f
+ #define MKA_DRIFT_SCALE_BY_STATE_SLEEPING          0.0f
++#define MKA_DRIFT_GATE_OPEN_PCT                    40.0f
++#define MKA_GAZE_RANGE_PX                          10.0f
++#define MKA_GAZE_RANGE_UNITS                       100.0f
++#define MKA_GAZE_IDLE_INTERVAL_MS_N                2
++#define MKA_GAZE_IDLE_INTERVAL_MS_0                2000
++#define MKA_GAZE_IDLE_INTERVAL_MS_1                6000
++#define MKA_GAZE_IDLE_X_PX                         2.0f
++#define MKA_GAZE_IDLE_Y_PX                         1.5f
++#define MKA_GAZE_IDLE_MOVE_PCT                     70
++#define MKA_GAZE_IDLE_RESET_PCT                    20
++#define MKA_GAZE_MOUTH_FOLLOW_X                    0.8f
++#define MKA_GAZE_MOUTH_FOLLOW_Y                    0.2f
+ #define MKA_LARGE_LOOK_INTERVAL_MS_N               2
+ #define MKA_LARGE_LOOK_INTERVAL_MS_0               6000
+ #define MKA_LARGE_LOOK_INTERVAL_MS_1               10000
+@@ -72,6 +85,7 @@
+ #define MKA_BLINK_HEIGHT_SCALE_CLOSED              0.03f
+ #define MKA_BLINK_SLEEPY_CLOSE_MS                  160
+ #define MKA_BLINK_SLEEPY_OPEN_MS                   220
++#define MKA_BLINK_WINK_MS                          900
+ #define MKA_ANTICIPATION_HEIGHT_SCALE              0.96f
+ #define MKA_ANTICIPATION_MS                        60
+ #define MKA_SURPRISE_SCALE                         1.12f
+@@ -130,6 +144,12 @@
+ #define MKA_MOUTH_YAWN_SCALE_X                     0.73f
+ #define MKA_MOUTH_MOOD_MS                          90
+ #define MKA_MOUTH_OPEN_POSE                        6
++#define MKA_MOUTH_THICKNESS_TAU_FACTOR             0.8f
++#define MKA_MOUTH_PILL_THICKNESS_PX                28.087f
++#define MKA_MOUTH_PILL_WIDTH_PX                    9.913f
++#define MKA_MOUTH_FLATTEN_GAIN                     2.2f
++#define MKA_MOUTH_YAWN_ADD_THICKNESS_PX            18
++#define MKA_MOUTH_YAWN_SUB_WIDTH_PX                4
+ #define MKA_STATES_IDLE_SACCADE_INTERVAL_MS_N      2
+ #define MKA_STATES_IDLE_SACCADE_INTERVAL_MS_0      700
+ #define MKA_STATES_IDLE_SACCADE_INTERVAL_MS_1      2200
+@@ -193,6 +213,7 @@
+ #define MKA_POSE_SPRING_MOUTH_SQUASH               0.12f
+ #define MKA_POSE_SPRING_MOUTH_WIDEN                0.05f
+ #define MKA_POSE_SPRING_BROW_PX                    2
++#define MKA_POSE_SPRING_DT_CAP_MS                  50
+ #define MKA_LIDS_SHUT_OPEN_PCT                     12.5f
+ #define MKA_LIDS_CLOSING_MS                        1500
+ #define MKA_LIDS_WAKE_TO_HALF_MS                   220
+@@ -225,8 +246,46 @@
+ #define MKA_LIDS_SLEEPY_FIRST_BLINK_MS             3200
+ #define MKA_LIDS_SCALE_MAX                         1.15f
+ #define MKA_LIDS_TIRED_BASE_PCT                    55
++#define MKA_LIDS_TAU_CLOSING_MS                    28
++#define MKA_LIDS_TAU_OPENING_MS                    85
++#define MKA_LIDS_SNAP_PCT                          0.4f
++#define MKA_LIDS_ARCS_BELOW_PCT                    26
++#define MKA_LIDS_ARCS_SPAN_PCT                     12
++#define MKA_LIDS_TIRED_LOW_BATTERY_DROP_PCT        12
++#define MKA_LIDS_THINKING_CAP_PCT                  82
+ #define MKA_LOVE_BEAT_HZ                           1.2f
+ #define MKA_LOVE_BEAT_AMOUNT                       0.14f
++#define MKA_TINT_TAU_MS                            220
++#define MKA_DOTS_COUNT                             3
++#define MKA_DOTS_PERIOD_MS                         1200
++#define MKA_DOTS_OFFSET_MS                         400
++#define MKA_DOTS_RISE_PX                           8
++#define MKA_DOTS_ALPHA_MIN                         89
++#define MKA_DOTS_ALPHA_SPAN                        166
++#define MKA_DOTS_DIAMETER_PX                       13
++#define MKA_DOTS_SPACING_PX                        26
++#define MKA_SNORE_PERIOD_MS                        3400
++#define MKA_SNORE_IN_MS                            1100
++#define MKA_SNORE_HOLD_MS                          300
++#define MKA_SNORE_OUT_MS                           1300
++#define MKA_SNORE_WEIGHT_PCT                       30
++#define MKA_SNORE_PUFF_DX                          34
++#define MKA_SNORE_PUFF_DY                          -6
++#define MKA_SNORE_PUFF_TRAVEL_X                    10
++#define MKA_SNORE_PUFF_TRAVEL_Y                    16
++#define MKA_SNORE_PUFF_D                           10
++#define MKA_SNORE_PUFF_OPA                         200
++#define MKA_SNORE_DROOL_DX                         -30
++#define MKA_SNORE_DROOL_DY                         10
++#define MKA_SNORE_DROOL_TRAVEL_PX                  16
++#define MKA_SNORE_DROOL_MS                         1600
++#define MKA_SNORE_DROOL_D                          6
++#define MKA_SNORE_DROOL_OPA_FROM                   220
++#define MKA_SNORE_DROOL_OPA_TO                     70
++#define MKA_SNORE_DROOL_FIRST_MS                   4000
++#define MKA_SNORE_DROOL_GAP_MS_N                   2
++#define MKA_SNORE_DROOL_GAP_MS_0                   6000
++#define MKA_SNORE_DROOL_GAP_MS_1                   14999
+ 
+ static const char* const MKA_MOUTH_LEVEL_NAME[5] = {"closed", "small", "mid", "wide", "round"};
+ 
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+index eb4d6d7..57e36dd 100644
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -9,6 +9,17 @@
+  * The parts are the eyes, the brows and the mouth; the head sway is one more spring whose offset is added to every part. At rest every offset is 0 and every scale
+  * is 1000, so the layers at rest still equal the whole frame.
+  *
++ * The live Big eyes numbers (patch SF245): when mkm_targets_t.live.on is 1 the same step also runs the old face's motion model and hands back NUMBERS, never sprite
++ * scales (mkm_live_t): a spring on the pose numbers (sw sh dy lid slant cheek rscale rlift gx gy, the brow group, heart, mouth on; k 900, zeta 0.62;
++ * a step counts as at most 50 ms; every spring in this core is solved exactly, so its curve does not depend on the step size), the gaze spring (k 2600, zeta 0.65) over the host gaze, the idle jitter and the drift, the lid (an exponential of 28 ms closing and
++ * 85 ms opening that follows the target of the sleepy nod loop, the closing, the waking stretch or the emotion's own lid), the blink factor b (every awake state, first at
++ * 2500 ms, then 2600 + rand mod 2600 ms), the mouth stroke (w, bend, t, wob, split, tilt: the emotion's resting stroke opened by the voice, the yawn or the snore, with taus
++ * of 40 ms opening, 105 ms closing and 90 ms for a mood change, the thickness 0.8 of those), the tint colour (tau 220 ms), the thinking dots, the heart beat, the snore
++ * puff and the drool. mkm_set_kick(s, 0) turns the whole-frame pose kick off for this kit. No drawing here; the drawer reads the numbers.
++ * Stepping contract: one mkm_step_live per display refresh (20 ms, the LVGL period) with the real milliseconds since the last call. The schedulers (lid phases, blink,
++ * drift, idle jitter, snore) run on the true clock; the springs treat a step as at most MKM_MAX_DT_MS (50) so a stalled frame never throws a part; the exponentials are
++ * exact for any dt.
++ *
+  * Gaze drift (SF238): both eyes share one target, new every 700 to 2200 ms, x within 5 px and y within 3.5 px times the caller's drift scale for the state; the drift
+  * follows with an exponential of 260 ms and stops (target 0) while the lid is at 40 percent or less.
+  * Blink: 55 ms closing (linear), 85 ms opening with (1-t)^2, the height down to 0.03, the width up by 0.06 of the blink factor. A new frame (a pose change) kicks a pose
+@@ -27,18 +38,23 @@
+ enum { MKM_EYE_L, MKM_EYE_R, MKM_BROW_L, MKM_BROW_R, MKM_MOUTH, MKM_PARTS };
+ enum { MKM_OFF = 0, MKM_LOW = 1, MKM_NORMAL = 2 };
+ #define MKM_QUEUE 4          /* target changes waiting out their lag delay, per axis */
+-#define MKM_SUBSTEP_MS 8     /* the spring is integrated in steps of at most this many ms (stable at the stiffest k) */
+-#define MKM_MAX_DT_MS 100    /* time past this in one call counts for the schedulers but not for the springs, which are at rest by then */
++#define MKM_MAX_DT_MS MKA_POSE_SPRING_DT_CAP_MS     /* time past this in one call counts for the schedulers but not for the springs (the dt cap) */
+ #define MKM_REST_PX 0.5f     /* within this of the target and slow: the part is at rest for mkm_busy (the caller may stop its timer) */
+ #define MKM_REST_SPEED 20.0f /* px per second */
+ #define MKM_SNAP_PX 0.05f    /* within this of the target and nearly still: the spring snaps to the target (after the overshoot has had its say) */
+ #define MKM_SNAP_SPEED 2.0f
+ 
+-enum { MKM_LID_AWAKE = 0, MKM_LID_TIRED = 1, MKM_LID_SLEEPY = 2, MKM_LID_SHUT = 3 };
++enum { MKM_LID_AWAKE = 0, MKM_LID_TIRED = 1, MKM_LID_SLEEPY = 2, MKM_LID_SHUT = 3, MKM_LID_LOWERED = 4 /* camera off: the lid goes to 0, no blink, no drift */ };
+ enum { MKM_LP_FREE = 0, MKM_LP_NOD, MKM_LP_CLOSE, MKM_LP_WAKE };
+-#define MKM_DRIFT_GATE_PCT 40.0f   /* the drift stops while the lid is at or under this */
++#define MKM_DRIFT_GATE_PCT MKA_DRIFT_GATE_OPEN_PCT   /* the drift stops while the lid is at or under this */
+ #define MKM_TWO_PI 6.28318530718f
+ 
++/* The sprung pose numbers of the live face: eye scale sw sh (factors), dy (px), lid (fraction covered), slant, cheek, rscale and rlift (the right eye), gx gy (px), the brow
++ * group (brow 0 to 1, blift px, btilt, br px), heart 0 to 1 and mon (the mouth shows) 0 to 1. lid, cheek, brow, heart and mon are held in 0 to 1. */
++enum { MKM_PS_SW, MKM_PS_SH, MKM_PS_DY, MKM_PS_LID, MKM_PS_SLANT, MKM_PS_CHEEK, MKM_PS_RSCALE, MKM_PS_RLIFT, MKM_PS_GX, MKM_PS_GY, MKM_PS_BROW, MKM_PS_BLIFT, MKM_PS_BTILT, MKM_PS_BR, MKM_PS_HEART, MKM_PS_MON, MKM_PS_N };
++/* The mouth stroke: chord w (px), bend (px, positive smiles), thickness t (px), wobble, split (0 one curve, 1 two), tilt (degrees). */
++enum { MKM_MS_W, MKM_MS_BEND, MKM_MS_T, MKM_MS_WOB, MKM_MS_SPLIT, MKM_MS_TILT, MKM_MS_N };
++
+ typedef struct { float pos, vel, tgt, last_in; float qv[MKM_QUEUE]; uint32_t qt[MKM_QUEUE]; int qn; } mkm_axis_t;
+ 
+ typedef struct {
+@@ -73,19 +89,61 @@ typedef struct {
+     float flip_open;                    /* the fallback open amount now */
+     int flip_state;
+     int beating;                        /* the love beat or the yawn runs: always busy */
++    float lid_target;                   /* the percent the lid is easing toward now (the emotion's, or the sequence's) */
++    int no_kick;                        /* 1: the whole-frame pose kick is off for this kit (mkm_set_kick) */
++    /* the live pose numbers (patch SF245); all of it idle while live.on is 0 */
++    int live_init;                      /* 0: the next live step snaps every number to its target */
++    float ps_x[MKM_PS_N], ps_v[MKM_PS_N], ps_tgt[MKM_PS_N];
++    float mo_cur[MKM_MS_N], mo_tgt[MKM_MS_N];
++    float tint_cur[3], tint_tgt[3];
++    uint32_t blink_next, idle_next, wink_until, dots_t0, snore_t0, drool_at, drool_next;
++    int dots_on, snore_on;
++    float idle_x, idle_y;               /* the idle jitter target, px */
+ } mkm_state_t;
+ 
+ typedef struct { float x, y; } mkm_vec_t;
+ /* part: where each part should be, in px from its rest place. sway: the head sway target. blink_start: 1 asks for one eased blink (consumed; ignored while the lid
+  * nods, which replaces blinking). lid_mode: MKM_LID_*. wake: one shot, the waking stretch from shut. kick: one shot, a pose change. speaking and level: the voice
+  * (level 0 to 100, -1 when there is no fresh level). love, yawn: the heart beat and the tired yawn. drift_scale: the state's gaze drift factor (0 stops it). */
++/* The live Big eyes inputs (patch SF245). on 0 leaves the whole block idle (a caller that zero-fills mkm_targets_t is unchanged). pose: the emotion's targets (mkm_pose_rest
++ * fills a neutral one); mouth: its resting stroke after the style's scale; tint: the state's face colour, 0 to 255 per channel; lid_open_pct: the emotion's own lid in percent
++ * open for awake, tired and sleepy (0 keeps the mode's default), lid_cap_pct: a ceiling (the thinking cap, time of day; 0 none), lid_drop_pct: taken off (tired at low battery);
++ * gaze_x, gaze_y: the host's gaze, -100 to 100 (10 px at the edge); idle: the idle face jitter; blink_auto: the blink scheduler runs here; wink_start: one shot, the right eye
++ * shut for 900 ms; snore: the sleeping snore and drool; dots: the thinking dots. */
++typedef struct {
++    int on;
++    float pose[MKM_PS_N], mouth[MKM_MS_N], tint[3];
++    float lid_open_pct, lid_cap_pct, lid_drop_pct, gaze_x, gaze_y;
++    int idle, blink_auto, wink_start, snore, dots;
++} mkm_live_in_t;
++
+ typedef struct {
+     mkm_vec_t part[MKM_PARTS]; mkm_vec_t sway;
+     int blink_start, lid_mode, wake, kick, speaking, level, love, yawn;
+     float drift_scale;
++    mkm_live_in_t live;
+ } mkm_targets_t;
+ typedef struct { int dx, dy, sx, sy; } mkm_part_out_t;   /* px, px, permille, permille */
+ 
++/* The live numbers one step hands back (only when the caller passes a mkm_live_t). Distances px, angles degrees, percents 0 to 100. */
++typedef struct {
++    float pose[MKM_PS_N];               /* the sprung pose numbers */
++    float lid_pct;                      /* the lid now, percent open (the exponential) */
++    float closed;                       /* the closed arc fade, 0 open to 1 shut: clamp((26 - lid_pct) / 12) */
++    float blink_b, blink_b_r;           /* the blink factor 0 open to 1 shut (the right eye forced to 1 while it winks) */
++    float gaze_x, gaze_y;               /* the eyes' gaze spring: host gaze + idle jitter + drift (the pupil and the brows read it) */
++    float drift_x, drift_y;             /* the drift alone */
++    float mouth_dx, mouth_dy;           /* the mouth's follow of the gaze */
++    float mouth[MKM_MS_N];              /* the stroke now */
++    float open;                         /* the smoothed voice open amount 0 to 1 (attack 40 ms, release 105 ms) */
++    float heart_beat;                   /* the heart size factor, 1 + 0.14 sin^3 while loving, else 1 */
++    float yawn;                         /* the yawn open amount 0 to 1 */
++    int tint[3];                        /* the eased colour, 0 to 255 */
++    float dot_k[3]; int dot_opa[3];     /* the thinking dots: the wave position 0 to 1 and the alpha 0 to 255 (0 while the dots are off) */
++    int puff_dx, puff_dy, puff_opa;     /* the snore puff from the mouth centre (opa 0 hidden) */
++    int drool_dx, drool_dy, drool_opa;  /* the drool drop from the mouth centre (opa 0 hidden) */
++} mkm_live_t;
++
+ static inline uint32_t mkm_rand(mkm_state_t* s)
+ {
+     uint32_t x = s->rng;
+@@ -133,9 +191,20 @@ static inline void mkm_init(mkm_state_t* s, uint32_t seed, int level)
+     s->level = level < 0 ? 0 : (level > MKM_NORMAL ? MKM_NORMAL : level);
+     s->blink_h = 1.0f;
+     s->lid = 100.0f;
++    s->lid_target = 100.0f;
+     s->drift_next = mkm_range(s, MKA_DRIFT_INTERVAL_MS_0, MKA_DRIFT_INTERVAL_MS_1);
+ }
+ 
++/* The whole-frame pose kick on (1, the default) or off (0): the live Big eyes kit moves its pose by the pose spring and wants no kick. */
++static inline void mkm_set_kick(mkm_state_t* s, int enabled)
++{
++    s->no_kick = enabled ? 0 : 1;
++    if (!enabled) { s->kick_pos = 0.0f; s->kick_vel = 0.0f; }
++}
++
++/* The next live step snaps the pose, the mouth stroke and the tint to their targets (a new face, not a mood change). */
++static inline void mkm_live_snap(mkm_state_t* s) { s->live_init = 0; }
++
+ /* Back to rest now (the layer view left, or the setting went to off). The drift schedule stays armed from the current time. */
+ static inline void mkm_rest(mkm_state_t* s)
+ {
+@@ -143,8 +212,10 @@ static inline void mkm_rest(mkm_state_t* s)
+     s->drift_tx = s->drift_ty = s->drift_x = s->drift_y = 0.0f;
+     s->blink_phase = 0; s->blink_pending = 0; s->blink_h = 1.0f; s->blink_b = 0.0f;
+     s->kick_pos = s->kick_vel = 0.0f;
+-    s->lid = 100.0f; s->lid_phase = MKM_LP_FREE; s->lid_mode = MKM_LID_AWAKE; s->wake_stage = 0;
++    s->lid = 100.0f; s->lid_target = 100.0f; s->lid_phase = MKM_LP_FREE; s->lid_mode = MKM_LID_AWAKE; s->wake_stage = 0;
+     s->mouth_open = 0.0f; s->mouth_on = 0;
++    s->live_init = 0; s->blink_next = 0; s->idle_next = 0; s->wink_until = 0; s->dots_on = 0; s->snore_on = 0; s->drool_at = 0;
++    s->idle_x = s->idle_y = 0.0f;
+     if (s->drift_next <= s->t) s->drift_next = s->t + mkm_range(s, MKA_DRIFT_INTERVAL_MS_0, MKA_DRIFT_INTERVAL_MS_1);
+ }
+ 
+@@ -156,6 +227,23 @@ static inline void mkm_set_level(mkm_state_t* s, int level)
+     mkm_rest(s);
+ }
+ 
++/* A neutral pose: full size, no lid, no slant, the right eye as big as the left, no brows, the mouth shown. */
++static inline void mkm_pose_rest(float p[MKM_PS_N])
++{
++    for (int i = 0; i < MKM_PS_N; i++) p[i] = 0.0f;
++    p[MKM_PS_SW] = 1.0f; p[MKM_PS_SH] = 1.0f; p[MKM_PS_RSCALE] = 1.0f; p[MKM_PS_MON] = 1.0f;
++}
++
++/* The live inputs at rest and switched on: the neutral pose, a plain mouth stroke, a white face colour. */
++static inline void mkm_live_in_rest(mkm_live_in_t* L)
++{
++    memset(L, 0, sizeof(*L));
++    L->on = 1;
++    mkm_pose_rest(L->pose);
++    L->mouth[MKM_MS_W] = 25.3f; L->mouth[MKM_MS_BEND] = 8.0f; L->mouth[MKM_MS_T] = 7.5f;
++    L->tint[0] = L->tint[1] = L->tint[2] = 255.0f;
++}
++
+ static inline void mkm_axis_in(mkm_axis_t* a, float v, uint32_t t, uint32_t delay)
+ {
+     if (v == a->last_in) return;
+@@ -178,6 +266,29 @@ static inline void mkm_axis_due(mkm_axis_t* a, uint32_t t)
+ 
+ static inline float mkm_ease(float u) { return u <= 0.0f ? 0.0f : (u >= 1.0f ? 1.0f : u * u * (3.0f - 2.0f * u)); }
+ static inline float mkm_tri(float u, float peak) { return u <= 0.0f || u >= 1.0f ? 0.0f : (u < peak ? u / peak : (1.0f - u) / (1.0f - peak)); }
++static inline float mkm_clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
++
++/* A damped spring (zeta under 1) solved exactly: the change of x - tgt and of v over dt seconds, so the curve is the same at a 1 ms step, the 20 ms display refresh or the 50 ms
++ * cap. (Sub-stepping the old face's way, 8 ms at most, made the overshoot depend on the frame time: 8.0 percent at 1 ms but 6.0 at 20 ms for the pose spring, 6.3 against 3.1
++ * for the gaze spring.) */
++typedef struct { float e, cs, sn, a, wd; } mkm_spring_c_t;
++static inline mkm_spring_c_t mkm_spring_coef(float k, float zeta, float dt)
++{
++    mkm_spring_c_t c;
++    const float w0 = sqrtf(k), z = zeta > 0.999f ? 0.999f : zeta;
++    c.a = z * w0;
++    c.wd = w0 * sqrtf(1.0f - z * z);
++    c.e = expf(-c.a * dt);
++    c.cs = cosf(c.wd * dt);
++    c.sn = sinf(c.wd * dt);
++    return c;
++}
++static inline void mkm_spring_adv(const mkm_spring_c_t* c, float* x, float* v, float tgt)
++{
++    const float x0 = *x - tgt, v0 = *v, c2 = (v0 + c->a * x0) / c->wd;
++    *x = tgt + c->e * (x0 * c->cs + c2 * c->sn);
++    *v = c->e * (v0 * c->cs - (c->a * c2 + c->wd * x0) * c->sn);
++}
+ 
+ static inline float mkm_lid_base(int mode)
+ {
+@@ -185,10 +296,23 @@ static inline float mkm_lid_base(int mode)
+         case MKM_LID_SLEEPY: return (float)MKA_LIDS_SLEEPY_BASE_PCT;
+         case MKM_LID_TIRED: return (float)MKA_LIDS_TIRED_BASE_PCT;
+         case MKM_LID_SHUT: return MKA_LIDS_SHUT_OPEN_PCT;
++        case MKM_LID_LOWERED: return 0.0f;
+         default: return 100.0f;
+     }
+ }
+ 
++/* The lid the emotion asks for, percent open: the mode's default, or the live emotion's own value, under the cap, less the low battery drop. Shut and lowered stay as they are. */
++static inline float mkm_lid_base_for(const mkm_targets_t* tg, int mode)
++{
++    float b = mkm_lid_base(mode);
++    const mkm_live_in_t* L = &tg->live;
++    if (!L->on || mode == MKM_LID_SHUT || mode == MKM_LID_LOWERED) return b;
++    if (L->lid_open_pct > 0.0f) b = L->lid_open_pct;
++    if (L->lid_cap_pct > 0.0f && b > L->lid_cap_pct) b = L->lid_cap_pct;
++    b -= L->lid_drop_pct;
++    return b < MKA_LIDS_SHUT_OPEN_PCT ? MKA_LIDS_SHUT_OPEN_PCT : b;
++}
++
+ /* The blink factor at el ms into a blink: 0 to 1 linearly over the closing time, then 1 to 0 as (1-t)^2 over the opening time. Past the end: -1. */
+ static inline float mkm_blink_factor(uint32_t el)
+ {
+@@ -199,17 +323,23 @@ static inline float mkm_blink_factor(uint32_t el)
+     return -1.0f;
+ }
+ 
+-/* True while anything is moving: a drift, a blink, a kick, a lid, the mouth, a part spring or a beat. At rest: 0 (the caller may stop its 33 ms timer; the schedulers
++/* True while anything is moving: a drift, a blink, a kick, a lid, the mouth, a part spring, a beat or the live pose. At rest: 0 (the caller may stop its timer; the schedulers
+  * still need mkm_step now and then, which the 100 ms face tick gives them). */
+ static inline int mkm_busy(const mkm_state_t* s)
+ {
+     if (s->level == MKM_OFF) return 0;
+     if (s->blink_phase != 0 || s->blink_pending || s->lid_phase != MKM_LP_FREE || s->lid_mode == MKM_LID_SLEEPY || s->beating || s->mouth_open > 0.002f) return 1;
+-    if (fabsf(s->kick_pos) > 0.002f || fabsf(s->kick_vel) > 0.02f || fabsf(s->lid - mkm_lid_base(s->lid_mode)) > 0.4f) return 1;
++    if (fabsf(s->kick_pos) > 0.002f || fabsf(s->kick_vel) > 0.02f || fabsf(s->lid - s->lid_target) > MKA_LIDS_SNAP_PCT) return 1;
+     if (fabsf(s->drift_x - s->drift_tx) >= 0.3f || fabsf(s->drift_y - s->drift_ty) >= 0.3f) return 1;
+     for (int p = 0; p <= MKM_PARTS; p++)
+         for (int a = 0; a < 2; a++)
+             if (s->ax[p][a].qn > 0 || fabsf(s->ax[p][a].pos - s->ax[p][a].tgt) >= MKM_REST_PX || fabsf(s->ax[p][a].vel) >= MKM_REST_SPEED) return 1;
++    if (s->live_init) {
++        if (s->dots_on || s->snore_on || (s->wink_until != 0 && (int32_t)(s->wink_until - s->t) > 0)) return 1;
++        for (int i = 0; i < MKM_PS_N; i++) if (fabsf(s->ps_x[i] - s->ps_tgt[i]) > 0.002f || fabsf(s->ps_v[i]) > 0.05f) return 1;
++        for (int i = 0; i < MKM_MS_N; i++) if (fabsf(s->mo_cur[i] - s->mo_tgt[i]) > 0.01f) return 1;
++        for (int i = 0; i < 3; i++) if (fabsf(s->tint_cur[i] - s->tint_tgt[i]) > 0.5f) return 1;
++    }
+     return 0;
+ }
+ 
+@@ -219,7 +349,6 @@ static inline void mkm_nod_start(mkm_state_t* s, int step)
+ {
+     s->nod_step = step;
+     s->lid_t0 = s->t;
+-    s->lid_from = s->lid;
+     switch (step) {
+         case 0: s->lid_dur = mkm_range(s, MKA_LIDS_SLEEPY_STARE_MS_0, MKA_LIDS_SLEEPY_STARE_MS_1); break;
+         case 1: s->lid_dur = mkm_range(s, MKA_LIDS_SLEEPY_DROOP_MS_0, MKA_LIDS_SLEEPY_DROOP_MS_1); break;
+@@ -230,67 +359,66 @@ static inline void mkm_nod_start(mkm_state_t* s, int step)
+     }
+ }
+ 
+-/* The lid, one step. mode: MKM_LID_*; wake: the waking stretch starts now. */
+-static inline void mkm_lid_step(mkm_state_t* s, uint32_t dt_ms, int mode, int wake)
++/* The lid, one step: the sequence (closing, waking, the nod loop) or the emotion's own lid gives a target in percent open, and the lid follows it with an exponential, 28 ms when
++ * it closes and 85 ms when it opens, snapping when it is within 0.4 percent. mode: MKM_LID_*; wake: the waking stretch starts now; base: the emotion's lid (mkm_lid_base_for). */
++static inline void mkm_lid_step(mkm_state_t* s, uint32_t dt_ms, int mode, int wake, float base)
+ {
+     const uint32_t t = s->t;
+     const float shut = MKA_LIDS_SHUT_OPEN_PCT;
+     if (wake && mode != MKM_LID_SHUT) {
+-        s->lid_phase = MKM_LP_WAKE; s->lid_t0 = t; s->lid = shut; s->lid_mode = mode;
++        s->lid_phase = MKM_LP_WAKE; s->lid_t0 = t; s->lid_mode = mode;
+     } else if (mode != s->lid_mode) {
+         s->lid_mode = mode;
+         s->lid_t0 = t; s->lid_from = s->lid;
+         if (mode == MKM_LID_SHUT) s->lid_phase = MKM_LP_CLOSE;
+-        else if (mode == MKM_LID_SLEEPY) { s->lid_phase = MKM_LP_NOD; mkm_nod_start(s, 0); s->lid_dur = (uint32_t)MKA_LIDS_SLEEPY_FIRST_BLINK_MS; }
++        else if (mode == MKM_LID_SLEEPY) { s->lid_phase = MKM_LP_NOD; mkm_nod_start(s, 1); s->blink_next = t + (uint32_t)MKA_LIDS_SLEEPY_FIRST_BLINK_MS; }   /* the loop starts at the droop */
+         else s->lid_phase = MKM_LP_FREE;
+     }
+-    const float base = mkm_lid_base(mode);
+     const uint32_t el = t - s->lid_t0;
++    float target = base;
+     switch (s->lid_phase) {
+         case MKM_LP_CLOSE: {
+-            const float u = (float)el / (float)MKA_LIDS_CLOSING_MS;
+             const float from = s->lid_from > shut ? s->lid_from : shut;
+-            s->lid = from + (shut - from) * mkm_ease(u);
+-            if (el >= (uint32_t)MKA_LIDS_CLOSING_MS) { s->lid_phase = MKM_LP_FREE; s->lid = shut; }   /* shut: it stays there */
++            target = from + (shut - from) * mkm_ease((float)el / (float)MKA_LIDS_CLOSING_MS);
++            if (el >= (uint32_t)MKA_LIDS_CLOSING_MS) { s->lid_phase = MKM_LP_FREE; target = shut; }   /* shut: it stays there */
+             break;
+         }
+         case MKM_LP_WAKE: {
+             const uint32_t a = MKA_LIDS_WAKE_TO_HALF_MS, b = MKA_LIDS_WAKE_TO_BASE_MS, c = MKA_LIDS_STRETCH_MS;
++            const float half = (float)MKA_LIDS_HALF_OPEN_PCT;
+             const float wake_base = base < 100.0f ? base : 100.0f;
+-            if (el < a) s->lid = shut + ((float)MKA_LIDS_HALF_OPEN_PCT - shut) * ((float)el / (float)a);
+-            else if (el < a + b) s->lid = (float)MKA_LIDS_HALF_OPEN_PCT + (wake_base - (float)MKA_LIDS_HALF_OPEN_PCT) * ((float)(el - a) / (float)b);
++            if (el < a) target = shut + (half - shut) * mkm_ease((float)el / (float)a);
++            else if (el < a + b) target = half + (wake_base - half) * mkm_ease((float)(el - a) / (float)b);
+             else if (el < a + b + c) {
+                 const float u = (float)(el - a - b) / (float)c;
+-                s->lid = wake_base - (wake_base - (shut + (float)MKA_LIDS_STRETCH_DIP_OVER_SHUT_PCT)) * mkm_tri(u, MKA_LIDS_STRETCH_PEAK);
+-            } else { s->lid_phase = MKM_LP_FREE; s->lid = wake_base; }
++                target = wake_base - (wake_base - (shut + (float)MKA_LIDS_STRETCH_DIP_OVER_SHUT_PCT)) * mkm_tri(u, MKA_LIDS_STRETCH_PEAK);
++            } else { s->lid_phase = MKM_LP_FREE; target = wake_base; }
+             break;
+         }
+-        case MKM_LP_NOD: {
+-            if (el >= s->lid_dur) {
+-                const int next = s->nod_step == 5 ? 0 : s->nod_step + 1;
+-                mkm_nod_start(s, next);
+-                s->lid_from = s->lid;
+-            }
+-            const uint32_t e2 = t - s->lid_t0;
+-            const float u = s->lid_dur ? (float)e2 / (float)s->lid_dur : 1.0f;
+-            const float stare = (float)MKA_LIDS_SLEEPY_STARE_PCT;
++        case MKM_LP_NOD: {   /* the six step loop: stare, droop, shut, snap open, settle, a half droop that it catches */
++            if (el >= s->lid_dur) mkm_nod_start(s, s->nod_step == 5 ? 0 : s->nod_step + 1);
++            const float u = s->lid_dur ? (float)(t - s->lid_t0) / (float)s->lid_dur : 1.0f;
++            const float held = base + ((float)MKA_LIDS_SLEEPY_STARE_PCT - (float)MKA_LIDS_SLEEPY_BASE_PCT);   /* the eyes held up with effort */
++            const float snap = (float)MKA_LIDS_SLEEPY_SNAP_PCT;
+             switch (s->nod_step) {
+-                case 0: { const float k = 1.0f - expf(-(float)dt_ms / 85.0f); s->lid += (stare - s->lid) * k; break; }
+-                case 1: s->lid = s->lid_from + (MKA_LIDS_SLEEPY_DROOP_PCT - s->lid_from) * mkm_ease(u); break;
+-                case 2: s->lid = shut; break;
+-                case 3: s->lid = shut + ((float)MKA_LIDS_SLEEPY_SNAP_PCT - shut) * mkm_ease(u); break;
+-                case 4: s->lid = (float)MKA_LIDS_SLEEPY_SNAP_PCT + (stare - (float)MKA_LIDS_SLEEPY_SNAP_PCT) * mkm_ease(u); break;
+-                default: s->lid = stare - (stare - base) * mkm_tri(u, MKA_LIDS_SLEEPY_HALF_PEAK); break;
++                case 0: target = held; break;
++                case 1: target = held + (MKA_LIDS_SLEEPY_DROOP_PCT - held) * mkm_ease(u); break;
++                case 2: target = shut; break;
++                case 3: target = snap; break;
++                case 4: target = snap + (held - snap) * mkm_ease(u); break;
++                default: target = held - (held - base) * mkm_tri(u, MKA_LIDS_SLEEPY_HALF_PEAK); break;
+             }
+             break;
+         }
+-        default: {   /* exponential: 28 ms closing, 85 ms opening, snapped when within 0.4 percent */
+-            const float tau = base < s->lid ? 28.0f : 85.0f;
+-            s->lid += (base - s->lid) * (1.0f - expf(-(float)dt_ms / tau));
+-            if (fabsf(base - s->lid) < 0.4f) s->lid = base;
+-            break;
+-        }
++        default: break;
+     }
++    if (target < 0.0f) target = 0.0f;
++    if (target > 100.0f) target = 100.0f;
++    const float moved = fabsf(target - s->lid_target);   /* how far the target itself went this step */
++    s->lid_target = target;
++    const float tau = target < s->lid ? (float)MKA_LIDS_TAU_CLOSING_MS : (float)MKA_LIDS_TAU_OPENING_MS;
++    s->lid += (target - s->lid) * (1.0f - expf(-(float)dt_ms / tau));
++    if (fabsf(target - s->lid) < MKA_LIDS_SNAP_PCT && moved < 0.05f) s->lid = target;   /* snap only when the target is still, so a short step never glues the lid to a moving one */
+     if (s->lid < 0.0f) s->lid = 0.0f;
+     if (s->lid > 100.0f) s->lid = 100.0f;
+ }
+@@ -304,12 +432,176 @@ static inline float mkm_mouth_weight(int level)
+     return ((float)MKA_MOUTH_WEIGHT_MIN + (1.0f - (1.0f - x) * (1.0f - x)) * (float)MKA_MOUTH_WEIGHT_SPAN) / 100.0f;
+ }
+ 
+-/* One step: dt_ms milliseconds passed. Writes the offset and scale of every part into out. */
+-static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t* tg, mkm_part_out_t out[MKM_PARTS])
++/* The yawn open amount, 0 to 1: sin^2 from 10 to 60 percent of every 6000 ms. */
++static inline float mkm_yawn_open(uint32_t t)
++{
++    const float ph = (float)(t % (uint32_t)MKA_MOUTH_YAWN_PERIOD_MS) / (float)MKA_MOUTH_YAWN_PERIOD_MS;
++    if (ph < MKA_MOUTH_YAWN_FROM || ph > MKA_MOUTH_YAWN_TO) return 0.0f;
++    const float sn = sinf(3.14159265f * (ph - MKA_MOUTH_YAWN_FROM) / (MKA_MOUTH_YAWN_TO - MKA_MOUTH_YAWN_FROM));
++    return sn * sn;
++}
++
++/* The stroke the mouth eases toward: the resting stroke, the yawn on it (thickness up, chord down), then the open amount (0 to 1) turns it into the pill: thickness and chord go
++ * to the pill's by the amount, and the curve (bend, split, wobble) flattens first, times (1 - min(1, 2.2 open)). */
++static inline void mkm_mouth_target(const float base[MKM_MS_N], float open, float yawn, float out[MKM_MS_N])
++{
++    for (int i = 0; i < MKM_MS_N; i++) out[i] = base[i];
++    out[MKM_MS_T] += yawn * (float)MKA_MOUTH_YAWN_ADD_THICKNESS_PX;
++    out[MKM_MS_W] -= yawn * (float)MKA_MOUTH_YAWN_SUB_WIDTH_PX;
++    if (open <= 0.0f) return;
++    if (open > 1.0f) open = 1.0f;
++    out[MKM_MS_T] += open * (MKA_MOUTH_PILL_THICKNESS_PX - out[MKM_MS_T]);
++    out[MKM_MS_W] += open * (MKA_MOUTH_PILL_WIDTH_PX - out[MKM_MS_W]);
++    const float flat = open * MKA_MOUTH_FLATTEN_GAIN > 1.0f ? 1.0f : open * MKA_MOUTH_FLATTEN_GAIN;
++    out[MKM_MS_BEND] *= 1.0f - flat; out[MKM_MS_SPLIT] *= 1.0f - flat; out[MKM_MS_WOB] *= 1.0f - flat;
++}
++
++/* The pose spring: k 900, zeta 0.62, a step counts as at most 50 ms. About 8 percent overshoot, settled in about 210 ms, at any step size. */
++static inline void mkm_pose_spring(mkm_state_t* s, uint32_t dt_ms)
++{
++    const float dt = (float)(dt_ms > (uint32_t)MKM_MAX_DT_MS ? (uint32_t)MKM_MAX_DT_MS : dt_ms) / 1000.0f;
++    if (dt <= 0.0f) return;
++    const mkm_spring_c_t c = mkm_spring_coef((float)MKA_POSE_SPRING_K, MKA_POSE_SPRING_ZETA, dt);
++    for (int i = 0; i < MKM_PS_N; i++) {
++        mkm_spring_adv(&c, &s->ps_x[i], &s->ps_v[i], s->ps_tgt[i]);
++        if (i == MKM_PS_LID || i == MKM_PS_CHEEK || i == MKM_PS_BROW || i == MKM_PS_HEART || i == MKM_PS_MON) s->ps_x[i] = mkm_clamp01(s->ps_x[i]);
++    }
++    for (int i = 0; i < MKM_PS_N; i++)
++        if (fabsf(s->ps_tgt[i] - s->ps_x[i]) < 0.002f && fabsf(s->ps_v[i]) < 0.05f) { s->ps_x[i] = s->ps_tgt[i]; s->ps_v[i] = 0.0f; }
++}
++
++/* The live block of one step: the targets in, the pose spring, the snore, the dots, the mouth stroke, the tint. want: the open amount the voice asks for now (instant, 0 to 1).
++ * still: the motion setting is off, so every number lands on its target at once (no easing, no voice, no yawn, no snore, no wave). */
++static inline void mkm_live_run(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t* tg, float want, int still)
++{
++    const mkm_live_in_t* L = &tg->live;
++    const uint32_t t = s->t;
++    const int first = !s->live_init;
++    s->live_init = 1;
++    for (int i = 0; i < MKM_PS_N; i++) s->ps_tgt[i] = L->pose[i];
++    for (int i = 0; i < 3; i++) s->tint_tgt[i] = L->tint[i];
++    if (first || still) { for (int i = 0; i < MKM_PS_N; i++) { s->ps_x[i] = s->ps_tgt[i]; s->ps_v[i] = 0.0f; } }
++    else mkm_pose_spring(s, dt_ms);
++
++    /* the snore: the mouth weight cycle (in, hold, out, rest) with the puff on the way out, and the drool now and then */
++    if (L->snore && !still) {
++        if (!s->snore_on) { s->snore_on = 1; s->snore_t0 = t; s->drool_at = 0; s->drool_next = t + (uint32_t)MKA_SNORE_DROOL_FIRST_MS; }
++        if (s->drool_at == 0 && (int32_t)(t - s->drool_next) >= 0) s->drool_at = t ? t : 1u;
++        if (s->drool_at != 0 && t - s->drool_at >= (uint32_t)MKA_SNORE_DROOL_MS) {
++            s->drool_at = 0;
++            s->drool_next = t + mkm_range(s, MKA_SNORE_DROOL_GAP_MS_0, MKA_SNORE_DROOL_GAP_MS_1);   /* now and then, never on a beat */
++        }
++    } else { s->snore_on = 0; s->drool_at = 0; }
++
++    /* the thinking dots wave from where the dots began */
++    if (L->dots && !still) { if (!s->dots_on) { s->dots_on = 1; s->dots_t0 = t; } } else s->dots_on = 0;
++
++    /* the mouth stroke: the resting stroke opened by the voice, or the snore, or yawned; eased with the tau of the reason it moves */
++    float open = tg->speaking ? want : 0.0f, yawn = 0.0f;
++    if (!still) {
++        if (!tg->speaking && s->snore_on) {
++            const uint32_t ph = (t - s->snore_t0) % (uint32_t)MKA_SNORE_PERIOD_MS;
++            float w = 0.0f;
++            if (ph < (uint32_t)MKA_SNORE_IN_MS) w = (float)MKA_SNORE_WEIGHT_PCT * ((float)ph / (float)MKA_SNORE_IN_MS);
++            else if (ph < (uint32_t)(MKA_SNORE_IN_MS + MKA_SNORE_HOLD_MS)) w = (float)MKA_SNORE_WEIGHT_PCT;
++            else if (ph < (uint32_t)(MKA_SNORE_IN_MS + MKA_SNORE_HOLD_MS + MKA_SNORE_OUT_MS))
++                w = (float)MKA_SNORE_WEIGHT_PCT * (1.0f - (float)(ph - MKA_SNORE_IN_MS - MKA_SNORE_HOLD_MS) / (float)MKA_SNORE_OUT_MS);
++            open = (float)(int)w / 100.0f;   /* the old face set the weight in whole percents */
++        }
++        if (tg->yawn && !tg->speaking) yawn = mkm_yawn_open(t);
++    }
++    mkm_mouth_target(L->mouth, open, yawn, s->mo_tgt);
++    if (first || still) { for (int i = 0; i < MKM_MS_N; i++) s->mo_cur[i] = s->mo_tgt[i]; for (int i = 0; i < 3; i++) s->tint_cur[i] = s->tint_tgt[i]; }
++    else {
++        const int voice = tg->speaking || s->mouth_open > 0.002f;
++        const float tau = (s->mo_tgt[MKM_MS_T] > s->mo_cur[MKM_MS_T] && open > 0.0f) ? (float)MKA_MOUTH_ATTACK_MS : (voice ? (float)MKA_MOUTH_RELEASE_MS : (float)MKA_MOUTH_MOOD_MS);
++        for (int i = 0; i < MKM_MS_N; i++) {
++            const float ti = i == MKM_MS_T ? tau * MKA_MOUTH_THICKNESS_TAU_FACTOR : tau;
++            s->mo_cur[i] += (s->mo_tgt[i] - s->mo_cur[i]) * (1.0f - expf(-(float)dt_ms / ti));
++            if (fabsf(s->mo_tgt[i] - s->mo_cur[i]) < 0.01f) s->mo_cur[i] = s->mo_tgt[i];
++        }
++        const float kt = 1.0f - expf(-(float)dt_ms / (float)MKA_TINT_TAU_MS);
++        for (int i = 0; i < 3; i++) {
++            s->tint_cur[i] += (s->tint_tgt[i] - s->tint_cur[i]) * kt;
++            if (fabsf(s->tint_tgt[i] - s->tint_cur[i]) < 0.5f) s->tint_cur[i] = s->tint_tgt[i];
++        }
++    }
++}
++
++/* The live numbers for the caller, from the state (after mkm_live_run and the springs). */
++static inline void mkm_live_out(const mkm_state_t* s, const mkm_targets_t* tg, int still, mkm_live_t* lv)
++{
++    const mkm_live_in_t* L = &tg->live;
++    const uint32_t t = s->t;
++    memset(lv, 0, sizeof(*lv));
++    for (int i = 0; i < MKM_PS_N; i++) lv->pose[i] = s->ps_x[i];
++    lv->lid_pct = s->lid;
++    lv->closed = mkm_clamp01(((float)MKA_LIDS_ARCS_BELOW_PCT - s->lid) / (float)MKA_LIDS_ARCS_SPAN_PCT);
++    lv->blink_b = s->blink_b;
++    lv->blink_b_r = (s->wink_until != 0 && (int32_t)(s->wink_until - t) > 0) ? 1.0f : s->blink_b;   /* 0 means no wink (also safe past 24 days of uptime) */
++    if (still) {
++        float gx = L->gaze_x, gy = L->gaze_y;
++        gx = gx > MKA_GAZE_RANGE_UNITS ? MKA_GAZE_RANGE_UNITS : (gx < -MKA_GAZE_RANGE_UNITS ? -MKA_GAZE_RANGE_UNITS : gx);
++        gy = gy > MKA_GAZE_RANGE_UNITS ? MKA_GAZE_RANGE_UNITS : (gy < -MKA_GAZE_RANGE_UNITS ? -MKA_GAZE_RANGE_UNITS : gy);
++        lv->gaze_x = gx * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS; lv->gaze_y = gy * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS;
++        lv->mouth_dx = lv->gaze_x * MKA_GAZE_MOUTH_FOLLOW_X; lv->mouth_dy = lv->gaze_y * MKA_GAZE_MOUTH_FOLLOW_Y;
++    } else {
++        lv->gaze_x = s->ax[MKM_EYE_L][0].pos + s->ax[MKM_PARTS][0].pos; lv->gaze_y = s->ax[MKM_EYE_L][1].pos + s->ax[MKM_PARTS][1].pos;
++        lv->drift_x = s->drift_x; lv->drift_y = s->drift_y;
++        lv->mouth_dx = s->ax[MKM_MOUTH][0].pos + s->ax[MKM_PARTS][0].pos; lv->mouth_dy = s->ax[MKM_MOUTH][1].pos + s->ax[MKM_PARTS][1].pos;
++    }
++    for (int i = 0; i < MKM_MS_N; i++) lv->mouth[i] = s->mo_cur[i];
++    lv->open = s->mouth_open > 1.0f ? 1.0f : s->mouth_open;
++    lv->heart_beat = 1.0f;
++    if (tg->love) { const float sn = sinf(MKM_TWO_PI * MKA_LOVE_BEAT_HZ * (float)(t % 100000u) / 1000.0f); lv->heart_beat = 1.0f + MKA_LOVE_BEAT_AMOUNT * sn * sn * sn; }
++    if (tg->yawn && !tg->speaking && !still) lv->yawn = mkm_yawn_open(t);
++    for (int i = 0; i < 3; i++) { const int v = mkm_round(s->tint_cur[i]); lv->tint[i] = v < 0 ? 0 : (v > 255 ? 255 : v); }
++    for (int i = 0; i < MKA_DOTS_COUNT; i++) {   /* dot i: a wave runs left to right, each dot 400 ms behind the one before */
++        if (still) { lv->dot_k[i] = 1.0f; lv->dot_opa[i] = L->dots ? 255 : 0; continue; }
++        if (!s->dots_on) continue;
++        const uint32_t period = (uint32_t)MKA_DOTS_PERIOD_MS, half = period / 2u;
++        const uint32_t ph = ((t - s->dots_t0) + (uint32_t)(MKA_DOTS_COUNT - i) * (uint32_t)MKA_DOTS_OFFSET_MS) % period;
++        const uint32_t up = ph < half ? ph : period - ph;
++        lv->dot_k[i] = (float)up / (float)half;
++        lv->dot_opa[i] = (int)MKA_DOTS_ALPHA_MIN + mkm_round(lv->dot_k[i] * (float)MKA_DOTS_ALPHA_SPAN);
++    }
++    if (s->snore_on) {
++        const uint32_t ph = (t - s->snore_t0) % (uint32_t)MKA_SNORE_PERIOD_MS;
++        const uint32_t out0 = (uint32_t)(MKA_SNORE_IN_MS + MKA_SNORE_HOLD_MS);
++        if (ph >= out0 && ph < out0 + (uint32_t)MKA_SNORE_OUT_MS) {
++            const float k = (float)(ph - out0) / (float)MKA_SNORE_OUT_MS;
++            lv->puff_dx = MKA_SNORE_PUFF_DX + (int)((float)MKA_SNORE_PUFF_TRAVEL_X * k);
++            lv->puff_dy = MKA_SNORE_PUFF_DY - (int)((float)MKA_SNORE_PUFF_TRAVEL_Y * k);
++            lv->puff_opa = (int)((float)MKA_SNORE_PUFF_OPA * (1.0f - k));
++        }
++        if (s->drool_at != 0) {
++            const uint32_t el = t - s->drool_at;
++            if (el < (uint32_t)MKA_SNORE_DROOL_MS) {
++                lv->drool_dx = MKA_SNORE_DROOL_DX;
++                lv->drool_dy = MKA_SNORE_DROOL_DY + (int)(el * (uint32_t)MKA_SNORE_DROOL_TRAVEL_PX / (uint32_t)MKA_SNORE_DROOL_MS);
++                lv->drool_opa = MKA_SNORE_DROOL_OPA_FROM - (int)(el * (uint32_t)(MKA_SNORE_DROOL_OPA_FROM - MKA_SNORE_DROOL_OPA_TO) / (uint32_t)MKA_SNORE_DROOL_MS);
++            }
++        }
++    }
++}
++
++/* One step: dt_ms milliseconds passed. Writes the offset and scale of every part into out, and, when lv is not NULL and tg->live.on is 1, the live numbers into lv.
++ * Call once per display refresh with the real elapsed time (see the stepping contract in the header comment). */
++static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t* tg, mkm_part_out_t out[MKM_PARTS], mkm_live_t* lv)
+ {
+     s->t += dt_ms;
++    const mkm_live_in_t* L = &tg->live;
++    const int live = L->on != 0;
++    if (!live) s->live_init = 0;
++    const float base_lid = mkm_lid_base_for(tg, tg->lid_mode);
+     if (s->level == MKM_OFF) {
+         for (int p = 0; p < MKM_PARTS; p++) { out[p].dx = 0; out[p].dy = 0; out[p].sx = 1000; out[p].sy = 1000; }
++        if (live) {   /* off draws the still pose: every number on its target, nothing moving */
++            s->lid_mode = tg->lid_mode; s->lid_phase = MKM_LP_FREE; s->lid = s->lid_target = base_lid;
++            s->blink_phase = 0; s->blink_pending = 0; s->blink_b = 0.0f; s->blink_h = 1.0f; s->drift_x = s->drift_y = 0.0f; s->mouth_open = 0.0f; s->wink_until = 0;
++            mkm_live_run(s, dt_ms, tg, 0.0f, 1);
++            if (lv != NULL) mkm_live_out(s, tg, 1, lv);
++        }
+         return;
+     }
+     const float amp = s->level == MKM_LOW ? MKA_MOTION_SETTING_LOW_AMPLITUDE_FACTOR : 1.0f;
+@@ -318,7 +610,7 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+     s->beating = tg->love || tg->yawn;
+ 
+     /* the lid first: the drift and the blink look at it */
+-    mkm_lid_step(s, dt_ms, tg->lid_mode, tg->wake);
++    mkm_lid_step(s, dt_ms, tg->lid_mode, tg->wake, base_lid);
+ 
+     /* the gaze drift: a new shared target now and then, followed exponentially; no drift while the lid is low */
+     const int gate = s->lid > MKM_DRIFT_GATE_PCT && tg->drift_scale > 0.0f;
+@@ -337,8 +629,29 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+         if (fabsf(s->drift_y - s->drift_ty) < 0.02f) s->drift_y = s->drift_ty;
+     }
+ 
++    /* the idle face jitter (only while idle): every 2 to 6 s the eyes move a little (70 percent), stay (10), or go back to the middle (20) */
++    if (live && L->idle) {
++        if (s->idle_next == 0) s->idle_next = t + mkm_range(s, MKA_GAZE_IDLE_INTERVAL_MS_0, MKA_GAZE_IDLE_INTERVAL_MS_1);
++        else if ((int32_t)(t - s->idle_next) >= 0) {
++            s->idle_next = t + mkm_range(s, MKA_GAZE_IDLE_INTERVAL_MS_0, MKA_GAZE_IDLE_INTERVAL_MS_1);
++            const int r = (int)(mkm_rand(s) % 100u);
++            if (r < MKA_GAZE_IDLE_MOVE_PCT) { s->idle_x = mkm_unit(s) * (float)MKA_GAZE_IDLE_X_PX; s->idle_y = mkm_unit(s) * (float)MKA_GAZE_IDLE_Y_PX; }
++            else if (r >= 100 - MKA_GAZE_IDLE_RESET_PCT) { s->idle_x = 0.0f; s->idle_y = 0.0f; }
++        }
++    } else { s->idle_next = 0; s->idle_x = 0.0f; s->idle_y = 0.0f; }
++
+     /* the blink: one at a time, never during the sleepy nod loop (it replaces blinking), no double blink */
+     if (tg->blink_start && tg->lid_mode != MKM_LID_SLEEPY && s->lid_mode != MKM_LID_SLEEPY) s->blink_pending = 1;
++    if (live && L->blink_auto) {   /* the scheduler of the old face: first at 2500 ms, then 2600 + rand mod 2600 ms after a blink ends, for every awake state */
++        if (s->blink_next == 0) s->blink_next = t + (uint32_t)MKA_BLINK_FIRST_GAP_MS;
++        const int awake = (s->lid_mode == MKM_LID_AWAKE || s->lid_mode == MKM_LID_TIRED) && s->lid_phase == MKM_LP_FREE;
++        if (awake && (int32_t)(t - s->blink_next) >= 0) {
++            s->blink_pending = 1;
++            s->blink_next = t + (uint32_t)(MKA_BLINK_CLOSE_MS + MKA_BLINK_HOLD_MS + MKA_BLINK_OPEN_MS) + (uint32_t)MKA_BLINK_GAP_MIN_MS + mkm_rand(s) % (uint32_t)MKA_BLINK_GAP_SPAN_MS;
++        }
++    }
++    if (live && L->wink_start) { s->wink_until = t + (uint32_t)MKA_BLINK_WINK_MS; if (s->wink_until == 0) s->wink_until = 1; }
++    else if (s->wink_until != 0 && (int32_t)(t - s->wink_until) >= 0) s->wink_until = 0;
+     if (s->blink_pending && s->blink_phase == 0) {
+         s->blink_pending = 0; s->blink_phase = 1; s->blink_t0 = t; s->blink_starts++; s->blink_last_start = t;
+     } else if (s->blink_pending) {
+@@ -354,23 +667,21 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+         }
+     }
+ 
+-    /* the pose spring: a kick starts it away from rest, and it rings back */
+-    if (tg->kick) { s->kick_pos = 1.0f; s->kick_vel = 0.0f; }   /* it starts now: the time of the step it starts in (long after an idle stretch) is not part of it */
++    /* the pose spring: a kick starts it away from rest, and it rings back (off for a kit that sets mkm_set_kick(s, 0)) */
++    const int kick = tg->kick && !s->no_kick;
++    if (kick) { s->kick_pos = 1.0f; s->kick_vel = 0.0f; }   /* it starts now: the time of the step it starts in (long after an idle stretch) is not part of it */
+     {
+-        const float kk = (float)MKA_POSE_SPRING_K, cc = 2.0f * MKA_POSE_SPRING_ZETA * sqrtf(kk);
+-        uint32_t left = tg->kick ? 0u : (dt_ms > MKM_MAX_DT_MS ? MKM_MAX_DT_MS : dt_ms);
+-        const uint32_t n = left == 0 ? 0 : (left + MKM_SUBSTEP_MS - 1) / MKM_SUBSTEP_MS;
+-        for (uint32_t i = 0; i < n; i++) {
+-            const float h = ((float)left / (float)n) / 1000.0f;
+-            s->kick_vel += (-kk * s->kick_pos - cc * s->kick_vel) * h;
+-            s->kick_pos += s->kick_vel * h;
++        const uint32_t left = kick ? 0u : (dt_ms > (uint32_t)MKM_MAX_DT_MS ? (uint32_t)MKM_MAX_DT_MS : dt_ms);
++        if (left > 0) {
++            const mkm_spring_c_t c = mkm_spring_coef((float)MKA_POSE_SPRING_K, MKA_POSE_SPRING_ZETA, (float)left / 1000.0f);
++            mkm_spring_adv(&c, &s->kick_pos, &s->kick_vel, 0.0f);
+         }
+         if (fabsf(s->kick_pos) < 0.002f && fabsf(s->kick_vel) < 0.05f) { s->kick_pos = 0.0f; s->kick_vel = 0.0f; }
+     }
+ 
+     /* the speaking mouth: the voice's level, or a flip every 180 ms when there is none, opens it fast and closes it slower */
++    float want = 0.0f;
+     {
+-        float want = 0.0f;
+         if (tg->speaking) {
+             if (tg->level >= 0) want = mkm_mouth_weight(tg->level);
+             else {
+@@ -390,32 +701,43 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+         else if (s->mouth_on && s->mouth_open < MKA_MOUTH_CLOSED_BELOW_OPEN) s->mouth_on = 0;
+     }
+ 
+-    /* the targets in, each after its lag delay (the drift goes to both eyes) */
++    /* the targets in, each after its lag delay: the eyes take the host gaze, the idle jitter and the drift (the drift goes to both eyes); the mouth follows the gaze */
++    float hgx = 0.0f, hgy = 0.0f;
++    if (live) {
++        float gx = L->gaze_x, gy = L->gaze_y;
++        gx = gx > MKA_GAZE_RANGE_UNITS ? MKA_GAZE_RANGE_UNITS : (gx < -MKA_GAZE_RANGE_UNITS ? -MKA_GAZE_RANGE_UNITS : gx);
++        gy = gy > MKA_GAZE_RANGE_UNITS ? MKA_GAZE_RANGE_UNITS : (gy < -MKA_GAZE_RANGE_UNITS ? -MKA_GAZE_RANGE_UNITS : gy);
++        hgx = gx * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS; hgy = gy * MKA_GAZE_RANGE_PX / MKA_GAZE_RANGE_UNITS;
++    }
+     for (int p = 0; p < MKM_PARTS; p++) {
+         const int eye = p == MKM_EYE_L || p == MKM_EYE_R;
+-        mkm_axis_in(&s->ax[p][0], (tg->part[p].x + (eye ? s->drift_x : 0.0f)) * amp, t, mkm_delay(p));
+-        mkm_axis_in(&s->ax[p][1], (tg->part[p].y + (eye ? s->drift_y : 0.0f)) * amp, t, mkm_delay(p));
++        float tx = tg->part[p].x * amp, ty = tg->part[p].y * amp;
++        if (eye) { tx = (tg->part[p].x + s->drift_x + s->idle_x) * amp + hgx; ty = (tg->part[p].y + s->drift_y + s->idle_y) * amp + hgy; }
++        else if (p == MKM_MOUTH && live) { tx += (hgx + s->idle_x * amp) * MKA_GAZE_MOUTH_FOLLOW_X; ty += (hgy + s->idle_y * amp) * MKA_GAZE_MOUTH_FOLLOW_Y; }
++        mkm_axis_in(&s->ax[p][0], tx, t, mkm_delay(p));
++        mkm_axis_in(&s->ax[p][1], ty, t, mkm_delay(p));
+     }
+     mkm_axis_in(&s->ax[MKM_PARTS][0], tg->sway.x * amp, t, mkm_delay(MKM_PARTS));
+     mkm_axis_in(&s->ax[MKM_PARTS][1], tg->sway.y * amp, t, mkm_delay(MKM_PARTS));
+ 
+     /* the springs */
+-    uint32_t left = dt_ms > MKM_MAX_DT_MS ? MKM_MAX_DT_MS : dt_ms;
+-    const uint32_t n = left == 0 ? 0 : (left + MKM_SUBSTEP_MS - 1) / MKM_SUBSTEP_MS;
++    const uint32_t left = dt_ms > (uint32_t)MKM_MAX_DT_MS ? (uint32_t)MKM_MAX_DT_MS : dt_ms;
+     for (int p = 0; p <= MKM_PARTS; p++) {
+-        const float k = mkm_k(p), c = 2.0f * mkm_zeta(p) * sqrtf(k);
++        const mkm_spring_c_t c = mkm_spring_coef(mkm_k(p), mkm_zeta(p), (float)left / 1000.0f);
+         for (int a = 0; a < 2; a++) {
+             mkm_axis_t* ax = &s->ax[p][a];
+             mkm_axis_due(ax, t);
+-            for (uint32_t i = 0; i < n; i++) {
+-                const float h = ((float)left / (float)n) / 1000.0f;
+-                ax->vel += (k * (ax->tgt - ax->pos) - c * ax->vel) * h;
+-                ax->pos += ax->vel * h;
+-            }
++            if (left > 0) mkm_spring_adv(&c, &ax->pos, &ax->vel, ax->tgt);
+             if (ax->qn == 0 && fabsf(ax->pos - ax->tgt) < MKM_SNAP_PX && fabsf(ax->vel) < MKM_SNAP_SPEED) { ax->pos = ax->tgt; ax->vel = 0.0f; }
+         }
+     }
+ 
++    /* the live numbers: the pose spring, the mouth stroke, the tint, the dots and the snore */
++    if (live) {
++        mkm_live_run(s, dt_ms, tg, want, 0);
++        if (lv != NULL) mkm_live_out(s, tg, 0, lv);
++    }
++
+     /* the output */
+     float widen = 1.0f + MKA_SQUASH_STRETCH_VOLUME_FACTOR * (1.0f - s->blink_h);
+     if (widen < MKA_SQUASH_STRETCH_CLAMP_0) widen = MKA_SQUASH_STRETCH_CLAMP_0;
+@@ -431,12 +753,9 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+         mo_sy *= MKA_MOUTH_SCALE_Y_MIN + (MKA_MOUTH_SCALE_Y_MAX - MKA_MOUTH_SCALE_Y_MIN) * f;
+         mo_sx *= MKA_MOUTH_SCALE_X_MIN + (MKA_MOUTH_SCALE_X_MAX - MKA_MOUTH_SCALE_X_MIN) * f;
+     } else if (tg->yawn) {
+-        const float ph = (float)(t % (uint32_t)MKA_MOUTH_YAWN_PERIOD_MS) / (float)MKA_MOUTH_YAWN_PERIOD_MS;
+-        if (ph >= MKA_MOUTH_YAWN_FROM && ph <= MKA_MOUTH_YAWN_TO) {
+-            const float sn = sinf(3.14159265f * (ph - MKA_MOUTH_YAWN_FROM) / (MKA_MOUTH_YAWN_TO - MKA_MOUTH_YAWN_FROM));
+-            mo_sy *= 1.0f + (MKA_MOUTH_YAWN_SCALE_Y - 1.0f) * sn * sn;
+-            mo_sx *= 1.0f + (MKA_MOUTH_YAWN_SCALE_X - 1.0f) * sn * sn;
+-        }
++        const float y = mkm_yawn_open(t);
++        mo_sy *= 1.0f + (MKA_MOUTH_YAWN_SCALE_Y - 1.0f) * y;
++        mo_sx *= 1.0f + (MKA_MOUTH_YAWN_SCALE_X - 1.0f) * y;
+     }
+     const float swx = s->ax[MKM_PARTS][0].pos, swy = s->ax[MKM_PARTS][1].pos;
+     for (int p = 0; p < MKM_PARTS; p++) {
+@@ -451,4 +770,10 @@ static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t*
+     }
+ }
+ 
++/* The old call: the part outputs only (the live numbers, when tg->live.on is 1, still step and can be read from the state through mkm_step_live). */
++static inline void mkm_step(mkm_state_t* s, uint32_t dt_ms, const mkm_targets_t* tg, mkm_part_out_t out[MKM_PARTS])
++{
++    mkm_step_live(s, dt_ms, tg, out, NULL);
++}
++
+ #endif /* MAIPAI_KITMOTION_CORE_H */

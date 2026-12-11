@@ -1,0 +1,33 @@
+{
+  "about": "The one parameter file for the sprite face (docs/design/faces/glass-fidelity-plan.md). Numbers are the owner's Face Design Board, ported as is: round_eyes is its Flat big eyes skin (an ellipse, pupil 0.3, two glints) with the mouth off, eyes_only is its Eyes only style, and the states and the decor are its Cell engine (SPEC, eye(), deco()). scripts/export-face-sprites.py renders every sprite from this file; the unit only places, blinks and swaps them. Change a number here, run the exporter, compare on glass with scripts/glass-diff.py.",
+  "screen": {"w": 320, "h": 240, "face_rgb": [244, 244, 244], "status_row_h": 26},
+  "supersample": 4,
+  "snapshot_t": 0.6,
+  "blink_levels": [0.5, 0.8, 0.9],
+  "styles": {
+    "round_eyes": {"label": "Big eyes: the Board's Flat big eyes skin with the mouth off (two round balls, a black pupil and two glints)", "variant": 2, "shape": "ellipse",
+                 "ew": 96, "eh": 104, "r": 1.0, "gap": 170, "ey": 118, "drift": 6, "pupil": true,
+                 "pupil_r": 0.3, "pupil_dy": 0.03, "pupil_gx": 1.2, "pupil_gy": 1.2, "glint1": [-0.34, -0.36, 0.28], "glint2": [0.4, 0.36, 0.12]},
+    "eyes_only": {"label": "Eyes only: the Board's Eyes only skin (rounded near-square blocks, no pupil, no mouth)", "variant": 3, "shape": "rr",
+                  "ew": 84, "eh": 88, "r": 0.55, "gap": 150, "ey": 120, "drift": 8, "pupil": false}
+  },
+  "states": {
+    "neutral": {},
+    "happy": {"cheek": 1, "dy": -2, "decor": "sparkles"},
+    "sad": {"slant": -0.55, "lid": 0.16, "sh": 0.95, "gy": 5, "decor": "tears"},
+    "angry": {"slant": 0.85, "lid": 0.3, "decor": "anger"},
+    "doubt": {"rScale": 0.62, "rLift": -12, "lid": 0.2, "slant": 0.15, "gx": 6, "gy": -3, "decor": "q"},
+    "sleepy": {"lid": 0.55, "slant": -0.15, "gy": 3},
+    "speaking": {"cheek": 0.12},
+    "thinking": {"gx": 12, "gy": -10, "lid": 0.18, "slant": 0.2, "rScale": 0.88, "decor": "dots"},
+    "listening": {"sw": 1.06, "sh": 1.1, "decor": "listen"},
+    "surprised": {"sw": 1.1, "sh": 1.28, "decor": "sweat"},
+    "love": {"heart": 1, "decor": "hearts"},
+    "dizzy": {"spiral": 1, "decor": "stars"},
+    "sleeping": {"closed": 1, "dim": 0.6, "decor": "zzz"},
+    "lowbat": {"lid": 0.45, "slant": -0.2, "sh": 0.95, "gy": 6, "dim": 0.85},
+    "offline": {"lid": 0.3, "slant": -0.3, "gy": 4, "dim": 0.55},
+    "muted": {},
+    "quiet": {"lid": 0.5, "dim": 0.5}
+  }
+}

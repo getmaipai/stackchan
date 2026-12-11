@@ -1,0 +1,11 @@
+# id	task	expected_file (any alternative, separated by |)	expected_command (any alternative, separated by |)
+# One row per recipe in docs/design/recipes.md (8 of 9; "Add a test" is generic and skipped).
+# Read by scripts/plan-regression.sh. Tabs separate the four columns.
+web-endpoint	Add a settings page route that returns a status for a new host API	host/maipai_body/settings_page.py|host/tests/test_stackchan_settings_page.py	scripts/test-fast.sh -k settings_page|test_stackchan_settings_page
+settings-key	Add a new robot behavior setting key and its row on the settings page	host/maipai_body/settings_keys.py|host/maipai_body/app.py|host/maipai_body/settings_ui_p_behavior.py	scripts/test-fast.sh -k|test-fast.sh
+firmware-patch	Add a new firmware patch and place it in the patch order	firmware/patches/ORDER|firmware/patches	scripts/fw-rebuild.sh|scripts/check.sh
+protocol-tool	Change a unit tool that the host calls over the protocol	schema/tools.json|scripts/virtual-unit/tools_extract.py	tools_extract.py
+dashboard	Change a dashboard page that shows robot telemetry	host/maipai_body/dashboard/server.py|host/maipai_body/static/dashboard.js|host/maipai_body/static/dashboard.html	scripts/test-fast.sh -k dashboard|scripts/dev-dashboard.sh|dashboard-words-check.py
+phrase-language	Add a spoken phrase pack entry for a new language	host/maipai_body/phrase_packs.py|host/maipai_body/language_packs.py	scripts/test-fast.sh -k i18n|i18n-gaps.py
+face-golden	Add a new face and regenerate its golden images	host/maipai_body/faces.py|host/maipai_body/kit_faces.py	golden-stamp.py|scenarios.py
+load-no-cable	Load a new build onto the robot without the cable	scripts/fw-ship-dev.sh|scripts/dev-ota.sh	fw-ship-dev.sh|dev-ota.sh

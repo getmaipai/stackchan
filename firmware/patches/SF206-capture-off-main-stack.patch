@@ -1,0 +1,164 @@
+# Intent: Run development screen rendering on a PSRAM stack to prevent main-task overflow.
+# Placement: unit, CONFIG_MAIPAI_DEV_CAPTURE builds only.
+# Upstream: Rebuild on SF177/SF184/SF185; the capture source remains locally owned.
+# Check after a flash: Run self.screen.capture_begin and verify the captured screen and caller stack logs.
+# Kconfig: CONFIG_MAIPAI_DEV_CAPTURE
+
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -10,18 +10,23 @@
+ #include "maipai_fx.h"
+ #include <mcp_server.h>
+ #include <esp_heap_caps.h>
++#include <esp_log.h>
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
++#include <freertos/semphr.h>
+ #include <mbedtls/base64.h>
+ #include <lvgl.h>
+ #include <src/draw/snapshot/lv_snapshot.h>
+ #include <mutex>
+ #include <cstdio>
+ #include <cstring>
++#include <atomic>
++#include <new>
+ #include <string>
+ 
+ namespace {
++constexpr char TAG[] = "maipai_capture";
+ uint8_t* s_capture = nullptr;
+ esp_timer_handle_t s_expiry = nullptr;
+ std::mutex s_capture_mutex;
+@@ -33,10 +38,9 @@
+     s_capture = nullptr;
+ }
+ 
+-void blend_layer(lv_draw_buf_t* buf, lv_obj_t* layer)
+-{
+-    lv_draw_buf_t* top = buf != nullptr ? lv_snapshot_take(layer, LV_COLOR_FORMAT_ARGB8888) : nullptr;
+-    if (top == nullptr) return;
++void blend_layer(lv_draw_buf_t* buf, lv_draw_buf_t* top)
++{
++    if (buf == nullptr || top == nullptr) return;
+     const uint32_t w = top->header.w < buf->header.w ? top->header.w : buf->header.w;
+     const uint32_t h = top->header.h < buf->header.h ? top->header.h : buf->header.h;
+     for (uint32_t y = 0; y < h; ++y) {
+@@ -53,6 +57,55 @@
+         }
+     }
+     lv_draw_buf_destroy(top);
++}
++
++struct CaptureSnapshotJob {
++    uint8_t* fresh;
++    lv_draw_buf_t* snap;
++    SemaphoreHandle_t done;
++    std::atomic<int> refs;
++    // 0 = running, 1 = finished, 2 = caller timed out.
++    std::atomic<int> state;
++    bool ok;
++};
++
++void release_snapshot_job(CaptureSnapshotJob* job)
++{
++    if (job->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
++        vSemaphoreDelete(job->done);
++        delete job;
++    }
++}
++
++void capture_snapshot_task(void* arg)
++{
++    auto* job = static_cast<CaptureSnapshotJob*>(arg);
++    job->snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
++    if (job->snap != nullptr) {
++        blend_layer(job->snap, lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888));
++        blend_layer(job->snap, lv_snapshot_take(lv_layer_sys(), LV_COLOR_FORMAT_ARGB8888));
++#if CONFIG_MAIPAI_FX && CONFIG_MAIPAI_FACE_BENCH
++        maipai_fx_snapshot_post(job->snap->data, job->snap->header.w, job->snap->header.h, job->snap->header.stride);
++#endif
++        if (job->snap->header.w == MCAP_W && job->snap->header.h == MCAP_H && job->snap->header.stride >= MCAP_W * 2) {
++            for (int y = 0; y < MCAP_H; ++y) std::memcpy(job->fresh + y * MCAP_W * 2, job->snap->data + y * job->snap->header.stride, MCAP_W * 2);
++            job->ok = true;
++        }
++        lv_draw_buf_destroy(job->snap);
++        job->snap = nullptr;
++    }
++
++    int expected = 0;
++    if (!job->state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
++        heap_caps_free(job->fresh);
++        job->fresh = nullptr;
++    } else if (!job->ok) {
++        heap_caps_free(job->fresh);
++        job->fresh = nullptr;
++    }
++    xSemaphoreGive(job->done);
++    release_snapshot_job(job);
++    vTaskDeleteWithCaps(nullptr);
+ }
+ 
+ std::string blink_timeout_text(int timeout_ms, const char* pose, const char* why)
+@@ -97,26 +150,41 @@
+             }
+             uint8_t* fresh = static_cast<uint8_t*>(heap_caps_malloc(MCAP_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+             if (fresh == nullptr) return error_text(MCAP_E_MEMORY);
+-            lv_draw_buf_t* snap = nullptr;
++            CaptureSnapshotJob* job = new (std::nothrow) CaptureSnapshotJob{};
++            if (job == nullptr) { heap_caps_free(fresh); return error_text(MCAP_E_MEMORY); }
++            job->fresh = fresh;
++            job->done = xSemaphoreCreateBinary();
++            if (job->done == nullptr) { delete job; heap_caps_free(fresh); return error_text(MCAP_E_MEMORY); }
++            job->refs.store(2, std::memory_order_relaxed);
++            job->state.store(0, std::memory_order_relaxed);
++            TaskHandle_t task = nullptr;
++            bool timed_out = false;
++            ESP_LOGI(TAG, "capture caller stack bytes left before snapshot: %u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+             {
+-                LvglLockGuard lock;  // The optional blink wait above stays outside the LVGL lock.
+-                snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+-                if (snap != nullptr) {
+-                    blend_layer(snap, lv_layer_top());
+-                    blend_layer(snap, lv_layer_sys());
+-#if CONFIG_MAIPAI_FX && CONFIG_MAIPAI_FACE_BENCH   // that hook exists only in bench builds: a devcapture build shows the screen without the glow and overlay effects
+-                    maipai_fx_snapshot_post(snap->data, snap->header.w, snap->header.h, snap->header.stride);
+-#endif
+-                    if (snap->header.w == MCAP_W && snap->header.h == MCAP_H && snap->header.stride >= MCAP_W * 2) {
+-                        for (int y=0; y<MCAP_H; ++y) std::memcpy(fresh + y * MCAP_W * 2, snap->data + y * snap->header.stride, MCAP_W * 2);
+-                    } else {
+-                        lv_draw_buf_destroy(snap); heap_caps_free(fresh);
+-                        return error_text(MCAP_E_MEMORY);
+-                    }
+-                    lv_draw_buf_destroy(snap);
+-                }
+-            }
+-            if (snap == nullptr) { heap_caps_free(fresh); return error_text(MCAP_E_MEMORY); }
++                LvglLockGuard lock;  // Held across the wait; the worker uses LVGL while this caller is blocked and does not take the guard again.
++                if (xTaskCreatePinnedToCoreWithCaps(capture_snapshot_task, "capture_snap", 16384, job, 5, &task, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
++                    job->refs.store(1, std::memory_order_relaxed);
++                    release_snapshot_job(job);
++                    heap_caps_free(fresh);
++                    return error_text(MCAP_E_MEMORY);
++                }
++                if (xSemaphoreTake(job->done, pdMS_TO_TICKS(20000)) != pdTRUE) {
++                    int expected = 0;
++                    if (job->state.compare_exchange_strong(expected, 2, std::memory_order_acq_rel, std::memory_order_acquire)) timed_out = true;
++                }
++            }
++            ESP_LOGI(TAG, "capture caller stack bytes left after snapshot: %u", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
++            if (timed_out) {
++                release_snapshot_job(job);
++                return error_text(MCAP_E_MEMORY);
++            }
++            if (job->state.load(std::memory_order_acquire) != 1 || !job->ok) {
++                release_snapshot_job(job);
++                return error_text(MCAP_E_MEMORY);
++            }
++            fresh = job->fresh;
++            job->fresh = nullptr;
++            release_snapshot_job(job);
+             {
+                 std::lock_guard<std::mutex> lock(s_capture_mutex);
+                 if (s_expiry == nullptr) {

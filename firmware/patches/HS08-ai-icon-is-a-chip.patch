@@ -1,0 +1,72 @@
+# Intent: The top-right AI icon is a chip (a square body, a small die, three pins on each side) instead of two lobes that read as two circles (owner, 2026-11-30: could not tell what it was). Same states, colors, pulse and cross as HS05; the dot of the data state runs down beside the chip.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_banner.cc (HS05)
+# Check after a flash: the icon beside the speaker looks like a small computer chip, same weight as its neighbors; idle it is faint white, down it has the amber cross.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -46,7 +46,8 @@
+ // Patch HS01: the hearing and speaking glyphs. Shapes are boxes only (no image, no font); the colors are the face's own, never red.
+ lv_obj_t *s_hear_cap = nullptr, *s_hear_cradle = nullptr, *s_hear_stem = nullptr, *s_hear_dot_a = nullptr, *s_hear_dot_b = nullptr, *s_hear_slash = nullptr;
+ lv_obj_t *s_spk_body = nullptr, *s_spk_cone = nullptr, *s_spk_w1 = nullptr, *s_spk_w2 = nullptr, *s_spk_slash = nullptr;
+-lv_obj_t *s_br_l = nullptr, *s_br_r = nullptr, *s_br_dot = nullptr, *s_br_slash = nullptr;  // patch HS05: the brain icon
++lv_obj_t *s_br_l = nullptr, *s_br_r = nullptr, *s_br_dot = nullptr, *s_br_slash = nullptr;  // patch HS05: the AI icon (patch HS08: a chip: body, die, 12 pins)
++lv_obj_t* s_br_pin[12] = {};  // patch HS08
+ int s_hs_brain = MHS_IDLE, s_br_sub = 0, s_br_hand = -1;
+ lv_obj_t *s_face_slash = nullptr, *s_cam_slash = nullptr;  // patch HS02: the amber crosses of the face and camera icons
+ int s_hs_hear = MHS_IDLE, s_hs_speak = MHS_IDLE, s_hs_face = MHS_IDLE, s_hs_cam = MHS_IDLE, s_wave_drawn = -1;
+@@ -268,9 +269,16 @@
+             break;
+         }
+         case MB_FLAG_BRAIN: {  // patch HS05: a brain: two lobes side by side with a dot that orbits while it gets data; crossed out when the AI cannot be reached
+-            s_br_l = box(s_glyph[i], 1, 3, 10, 13, 5);
+-            s_br_r = box(s_glyph[i], 9, 3, 10, 13, 5);
+-            s_br_dot = box(s_glyph[i], 8, 0, 3, 3, LV_RADIUS_CIRCLE);
++            // patch HS08: a chip (the AI mark): a square body, a small die in it and three pins on each side; the dot runs down the right side
++            s_br_l = box(s_glyph[i], 5, 4, 10, 11, 2);
++            s_br_r = box(s_glyph[i], 8, 7, 4, 5, 1);
++            for (int k = 0; k < 3; k++) {
++                s_br_pin[k]     = box(s_glyph[i], 6 + k * 3, 1, 2, 3, 0);    // top
++                s_br_pin[3 + k] = box(s_glyph[i], 6 + k * 3, 15, 2, 3, 0);   // bottom
++                s_br_pin[6 + k] = box(s_glyph[i], 2, 6 + k * 3, 3, 2, 0);    // left
++                s_br_pin[9 + k] = box(s_glyph[i], 15, 6 + k * 3, 3, 2, 0);   // right
++            }
++            s_br_dot = box(s_glyph[i], 17, 2, 3, 3, LV_RADIUS_CIRCLE);
+             s_br_slash = line(s_glyph[i], s_cross_pts, 2, lv_color_make(255, 176, 0), 2);
+             break;
+         }
+@@ -296,7 +304,7 @@
+     if (i == MB_FLAG_FACE) s_face_head = s_face_eye_a = s_face_eye_b = s_face_mouth = s_face_slash = nullptr;
+     if (i == MB_FLAG_BATTERY) s_batt_fill = s_batt_nub = nullptr;
+     if (i == MB_FLAG_HEAR) s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;
+-    if (i == MB_FLAG_BRAIN) s_br_l = s_br_r = s_br_dot = s_br_slash = nullptr;
++    if (i == MB_FLAG_BRAIN) { s_br_l = s_br_r = s_br_dot = s_br_slash = nullptr; for (auto& pn : s_br_pin) pn = nullptr; }
+     if (i == MB_FLAG_SPEAK) s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     if (i == MB_FLAG_WIFI) {
+         for (auto& w : s_wifi_bars) w = nullptr;
+@@ -482,9 +490,12 @@
+         const bool think = s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_THINKING;
+         hout(s_br_l, c, 2, think && phase == 0 ? LV_OPA_50 : o);  // thinking: a soft pulse
+         hout(s_br_r, c, 2, think && phase == 0 ? LV_OPA_50 : o);
+-        if (s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_DATA) {  // getting data: a dot that orbits the top of the brain
+-            static const int8_t kx[3] = {2, 8, 15};
+-            lv_obj_set_pos(s_br_dot, kx[phase % 3], phase % 3 == 1 ? 0 : 1);
++        for (lv_obj_t* pn : s_br_pin) {
++            if (pn != nullptr) hfill(pn, c, think && phase == 0 ? LV_OPA_50 : o);  // patch HS08
++        }
++        if (s_hs_brain == MHS_ACTIVE && s_br_sub == MHS_BRAIN_DATA) {  // getting data: a dot that runs down beside the chip
++            static const int8_t ky[3] = {2, 7, 12};  // patch HS08: the dot runs down the right side, clear of the pins
++            lv_obj_set_pos(s_br_dot, 17, ky[phase % 3]);
+             hfill(s_br_dot, c, LV_OPA_COVER);
+             lv_obj_remove_flag(s_br_dot, LV_OBJ_FLAG_HIDDEN);
+         } else {
+@@ -555,6 +566,7 @@
+     s_hear_cap = s_hear_cradle = s_hear_stem = s_hear_dot_a = s_hear_dot_b = s_hear_slash = nullptr;  // patch HS01
+     s_spk_body = s_spk_cone = s_spk_w1 = s_spk_w2 = s_spk_slash = nullptr;
+     s_br_l = s_br_r = s_br_dot = s_br_slash = nullptr;
++    for (auto& pn : s_br_pin) pn = nullptr;  // patch HS08
+     for (auto& w : s_wifi_bars) w = nullptr;
+ }
+ 

@@ -1,0 +1,78 @@
+# Intent: Owner report 2026-12-03 on build 12672: the clock still sat too high. The space between the top swipe bar (ends at glass row 35) and the clock must equal the space between the clock and the page dots (start at row 228). Measured on the real glass with the new bench tool, the gaps are now 19 and 18 px (classic), 14 and 14 (ring), 28 and 28 (date and time); every style moved down 10 to 12 px. Also adds the bench tool self.page.clock_style {style 0 to 2}, which shows the clock page in that style (memory only), so each style can be captured on the glass.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, firmware/main/hal/maipai_pages_unit.cc (ours)
+# Check after a flash: call self.page.clock_style for 0, 1 and 2 and capture each: the gap under the swipe bar equals the gap above the page dots (within 2 px).
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -909,16 +909,16 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+     mpg_clock_layout_t l;
+     memset(&l, 0, sizeof(l));
+     style = mpg_clock_style_clamp(style);
+-    /* Patch SF304: every style is centered on the 320 by 240 glass (the zone starts at glass row 28, so glass row 120 is zone row 92), and every label sits whole inside the screen
+-     * and inside the ring: the ring is 166 px (its top at glass row 37, under the grabber, its bottom at 203, over the page dots), the AM/PM mark sits centered above the ring's digits. */
++    /* Patch SF304: every style is centered on the 320 by 240 glass (the zone starts at glass row 28; the clock's middle is the middle of the band between the grabber bar, which ends at glass row 35, and the page dots, which start at 228: glass row 131, zone row 103; measured on the real glass and trimmed by 1 to 2 px), and every label sits whole inside the screen
++     * and inside the ring: the ring is 166 px (its top at glass row 50, under the grabber, its bottom at 216, over the page dots), the AM/PM mark sits centered above the ring's digits. */
+     if (style == 1) {
+         l.digit_w = 30; l.digit_h = 60; l.bar = 6; l.gap = 5; l.colon_w = 13;  /* h = 3 bar + 2 L: 18 + 42 */
+         l.ring = 166;
+         l.ring_cx = MPG_ZONE_W / 2;
+-        l.ring_cy = 92;
++        l.ring_cy = 104;
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 60;                    /* AM/PM 36, digits 60 to 120, date 128 to 150: the block's middle is the ring's */
++        l.y0 = 72;                    /* AM/PM 48, digits 72 to 132, date 140 to 162: the block's middle is the ring's */
+         l.date_y = l.y0 + l.digit_h + 8;
+         l.ampm_x = MPG_ZONE_W / 2 - 14;
+         l.ampm_y = l.y0 - 24;
+@@ -928,18 +928,18 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+         l.digit_w = 46; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 20;  /* h = 3 bar + 2 L: 30 + 68 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - (w + 36)) / 2;
+-        l.y0 = 24;                    /* digits 24 to 122, date 142 to 166: the block's middle is zone row 92 */
++        l.y0 = 35;                    /* digits 35 to 133, date 153 to 177: the block's middle is zone row 92 */
+         l.date_y = l.y0 + l.digit_h + 20;
+         l.date_big = 1;
+         l.ampm_x = l.x0 + w + 6;
+         l.ampm_y = l.y0 + l.digit_h - 20;
+         l.icon_x = 10;
+         l.icon_y = 14;
+-    } else {   /* digits 62 by 128; the block of digits and date (15 to 176) has its middle on zone row 92 */
++    } else {   /* digits 62 by 128; the block of digits and date (26 to 187) has its middle on zone row 92 */
+         l.digit_w = 62; l.digit_h = 128; l.bar = 14; l.gap = 10; l.colon_w = 28;  /* h = 3 bar + 2 L: 42 + 86 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 15;
++        l.y0 = 26;
+         l.date_y = l.y0 + l.digit_h + 10;
+         l.ampm_x = l.x0 + w - 34;
+         l.ampm_y = l.date_y + 3;
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -830,6 +830,22 @@ void maipai_pages_unit_register_tools()
+                     LvglLockGuard lock;
+                     return maipai_pages_show(type) ? std::string("{\"ok\":true}") : error_json("That page cannot show right now. Try again in a moment.");
+                 });
++    mcp.AddTool("self.page.clock_style",
++                "Bench only: choose the clock page style (0 classic, 1 ring, 2 date and time) and show the clock page in it, so each style can be measured on the glass. "
++                "The style is kept in memory only. Answers {ok} or {ok:false,error}.",
++                PropertyList({Property("style", kPropertyTypeInteger, 0, 0, 2)}), [](const PropertyList& properties) -> ReturnValue {   // patch SF306
++                    const int style = properties["style"].value<int>();
++                    if (!maipai_display_ready()) {
++                        return error_json("The unit is still starting up. Try again in a few seconds.");
++                    }
++                    if (maipai_lock_locked()) {
++                        return error_json("The unit is locked. Unlock it with the code on its screen first.");
++                    }
++                    LvglLockGuard lock;
++                    maipai_face_set_clock_style(style);
++                    (void)maipai_pages_show(-1);   // the page that is up is the same page: close it so the new style is built
++                    return maipai_pages_show(MPG_P_CLOCK) ? std::string("{\"ok\":true}") : error_json("The clock page cannot show right now. Try again in a moment.");
++                });
+     mcp.AddTool("self.page.tiles",
+                 "Send the tiles for the Dashboard page: json is an array of up to six objects {icon, label, value}; icon is one of sun, cloud, rain, home, "
+                 "bell, heart, lamp, temp, check or none; label up to 12 and value up to 10 plain characters. An empty array clears them. The unit has no "

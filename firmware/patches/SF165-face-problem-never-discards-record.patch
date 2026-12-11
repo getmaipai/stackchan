@@ -1,0 +1,85 @@
+# Intent: A face word the robot does not know never discards the rest of the setup record. Each of face_style, face_color and face_bg is checked on its own: a word the robot knows applies, an unknown one (a recipe name before its asset is installed, a typo) leaves that field at its default, and the console names it. Wi-Fi, host, token, pairing key, brain route and the finish flag always apply, and adopting and done are set. Fixes the owner's failed Adopt (face_style "hose" made the whole record bad).
+# Placement: unit (adoption by cable)
+# Upstream: main/hal/maipai_face_core.h, main/hal/maipai_provision_face.cc and portal/maipai_provision.cc of SF142 in this tree (MIT)
+# Check after a flash: write a record with a valid network and face_style "hose": the console shows "face_style 'hose' is not a base style" and "Setup record applied", the robot joins the network and adopting is set; the face stays the default style.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_face_core.h b/firmware/main/hal/maipai_face_core.h
+--- a/firmware/main/hal/maipai_face_core.h
++++ b/firmware/main/hal/maipai_face_core.h
+@@ -458,4 +458,18 @@
+     return MF_OK;
+ }
+ 
++/* Patch SF165: the setup record's face words, one field at a time. A word the face does not know (a recipe name before its asset is installed, a typo)
++ * leaves that field at its default and never touches the others. Returns a bitmask of the rejected fields: 1 style, 2 color, 4 background; 0 when all took. */
++#define MF_WORD_STYLE 1
++#define MF_WORD_COLOR 2
++#define MF_WORD_BG 4
++static inline int mf_apply_words(mf_config_t* c, const char* style, const char* color, const char* bg)
++{
++    int bad = 0;
++    if (style && style[0]) { mf_config_t t = *c; if (mf_set_style_name(&t, style) == MF_OK) *c = t; else bad |= MF_WORD_STYLE; }
++    if (color && color[0]) { mf_config_t t = *c; if (mf_set_colour(&t, color) == MF_OK) *c = t; else bad |= MF_WORD_COLOR; }
++    if (bg && bg[0]) { mf_config_t t = *c; if (mf_set_background(&t, bg) == MF_OK) *c = t; else bad |= MF_WORD_BG; }
++    return bad;
++}
++
+ #endif /* MAIPAI_FACE_CORE_H */
+diff --git a/firmware/main/hal/maipai_provision_face.cc b/firmware/main/hal/maipai_provision_face.cc
+--- a/firmware/main/hal/maipai_provision_face.cc
++++ b/firmware/main/hal/maipai_provision_face.cc
+@@ -9,19 +9,19 @@
+ #include <nvs.h>
+ #include "maipai_face_core.h"
+ 
++// Patch SF165: returns the bitmask of rejected words (1 style, 2 color, 4 background; 0 all accepted), or -1 when the save failed.
++// The accepted words apply, the rejected ones leave the default; a face word never decides whether the record applies.
+ extern "C" int maipai_provision_face(const char* style, const char* color, const char* bg, int apply)
+ {
+     mf_config_t c;
+     mf_default(&c);
+-    if (style && style[0] && mf_set_style_name(&c, style) != MF_OK) return -1;
+-    if (color && color[0] && mf_set_colour(&c, color) != MF_OK) return -1;
+-    if (bg && bg[0] && mf_set_background(&c, bg) != MF_OK) return -1;
+-    if (!apply) return 0;
++    const int bad = mf_apply_words(&c, style, color, bg);
++    if (!apply) return bad;
+     uint8_t buf[MF_BLOB_MAX];
+     const size_t n = mf_save(&c, buf, sizeof(buf));
+     nvs_handle_t h;
+     if (n == 0 || nvs_open("mp_face", NVS_READWRITE, &h) != ESP_OK) return -1;
+     const bool ok = nvs_set_blob(h, "v1", buf, n) == ESP_OK && nvs_commit(h) == ESP_OK;
+     nvs_close(h);
+-    return ok ? 0 : -1;
++    return ok ? bad : -1;
+ }
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -83,10 +83,6 @@
+     int rc = mpv_check(r, url, sizeof(url), err, sizeof(err));
+     if (rc == MPV_BAD) {
+         ESP_LOGE(TAG, "%s The robot opens its setup hotspot instead.", err);
+-    } else if (rc == MPV_OK && (r->face_style[0] || r->face_color[0] || r->face_bg[0]) &&
+-               maipai_provision_face(r->face_style, r->face_color, r->face_bg, 0) != 0) {
+-        ESP_LOGE(TAG, "The face in the setup record is not one the robot knows (style, color or background). Fix the words and write the record again. The robot opens its setup hotspot instead.");
+-        rc = MPV_BAD;
+     } else if (rc == MPV_OK) {
+         // The travel key first: if it cannot be kept, nothing else is written (the same order the setup page uses).
+         bool travel = r->hub[0] && r->tskey[0];
+@@ -134,7 +130,13 @@
+                 nvs_close(w);
+             }
+         }
+-        if (r->face_style[0] || r->face_color[0] || r->face_bg[0]) maipai_provision_face(r->face_style, r->face_color, r->face_bg, 1);
++        if (r->face_style[0] || r->face_color[0] || r->face_bg[0]) {
++            // Patch SF165: a face problem never discards the rest of the record. Each word the face does not know is named and skipped; the others apply.
++            const int bad = maipai_provision_face(r->face_style, r->face_color, r->face_bg, 1);
++            if (bad > 0 && (bad & 1)) ESP_LOGW(TAG, "face_style '%s' is not a base style (a recipe waits for its asset): kept the default style, applied the rest of the record.", r->face_style);
++            if (bad > 0 && (bad & 2)) ESP_LOGW(TAG, "face_color '%s' is not a color the robot knows: kept the default, applied the rest of the record.", r->face_color);
++            if (bad > 0 && (bad & 4)) ESP_LOGW(TAG, "face_bg '%s' is not a background the robot knows: kept the default, applied the rest of the record.", r->face_bg);
++        }
+         if (r->finish == 1 && nvs_open("mp_firstrun", NVS_READWRITE, &w) == ESP_OK) {
+             nvs_set_i32(w, "done", 1);  // the first-run screens do not run: the installer asked every question
+             nvs_commit(w);

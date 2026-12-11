@@ -1,0 +1,541 @@
+# Intent: REBUILD: the Big eyes kit moves and looks like the old procedural Big eyes. For the recipe with the bigeye eyes part and the cute mouth part the kit face draws live with LVGL primitives (the pupil, the lids, the blink, the mouth stroke, the tint, the dots, the pause bars, the snore) on the existing layer objects: no eye, brow or mouth sprite is built for it, the layer set is the background plus two colours. The motion core (SF245) is stepped once per display refresh (20 ms, LV_EVENT_REFR_START) and by the 100 ms tick for an idle face; the whole-frame pose kick is off (mkm_set_kick 0); emotion, thinking, held words, mute, camera off and quiet map to the old states, speaking and listening keep the current emotion; angry and sad stay live (a tint is a colour, not a picture). Any other recipe keeps the sprite layers and the whole-frame images exactly as before.
+# Placement: unit (firmware/main/hal/maipai_kitface.cc and maipai_kitface_core.h; applied after SF245). Host test: host/tests/firmware/kitface_core_test.c.
+# Upstream: none (MaiPai own code).
+# Check after a flash: status shows layers_built true, layers_live true and layers_bytes 0 on the Big eyes recipe; the face shows white eyes with black pupils, blinks first at about 2.5 s, drifts a little, eases to each emotion in about 210 ms, angry and sad tint the face and still blink, the mouth widens into a pill while speaking, the thinking dots wave, and an idle face invalidates nothing (static screen 0 px); another recipe shows its sprite layers.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+index 1735575..4cfdfae 100644
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -9,6 +9,7 @@
+ #include "maipai_kitface_core.h"
+ #include "maipai_kitlayer_core.h"
+ #include "maipai_kitmotion_core.h"
++#include "maipai_bigeye_draw.h"
+ #include "maipai_heapmark.h"
+ #include "maipai_faceprov_core.h"
+ #include "maipai_rle16_core.h"
+@@ -95,6 +96,9 @@ struct LayerSet {
+     mkl_boxes_t boxes = {};     // the tight window of each layer for this recipe (SF228c)
+     uint64_t ok_frames = 0;     // the frames the build checked equal to the whole frame (bit n: frame n); only these may show as layers
+     uint32_t bytes = 0;         // PSRAM held by the sprites
++    bool live = false;          // patch SF246: the live Big eyes set: the background only, the eyes, brows, mouth and extras are drawn live (no sprites)
++    uint8_t eye_rgb[3] = {};    // patch SF246: the eye colour and the screen colour of the recipe (live set only)
++    uint8_t screen_rgb[3] = {};
+ };
+ std::atomic<LayerSet*> s_layers_next{nullptr};   // published by the worker, taken by the LVGL task
+ LayerSet* s_layers = nullptr;                    // LVGL task only
+@@ -104,6 +108,7 @@ const uint8_t* s_layer_data[MKL_LAYERS] = {};    // what each object shows now
+ bool s_layer_on = false;
+ std::atomic<uint32_t> s_layers_bytes{0};
+ std::atomic<bool> s_layers_shown{false};
++std::atomic<bool> s_live_status{false};                   // patch SF246: the live Big eyes face is on screen (status)
+ std::atomic<bool> s_layers_built{false};                 // a set was built and published for the face on screen
+ std::atomic<const char*> s_layers_why{"no recipe composed yet"};   // why the layer view is not available, or "ok"
+ mkl_boxes_t s_status_boxes = {};                         // the windows of the published set, for status (written before s_layers_built is set)
+@@ -138,6 +143,10 @@ uint32_t s_mot_last = 0;
+ mkm_part_out_t s_mot_applied[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
+ const int kPartLayer[MKM_PARTS] = {MKL_EYE_L, MKL_EYE_R, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH};
+ void motion_reset(bool apply);
++void live_free();
++void live_hide();
++void live_refr_cb(lv_event_t*);
++lv_display_t* s_live_disp = nullptr;   // patch SF246: the display whose refresh steps the live face (LVGL task only)
+ 
+ uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+ 
+@@ -188,9 +197,12 @@ void remove_ui()
+         s_layer_data[l] = nullptr;
+     }
+     s_layer_on = false;
++    if (s_live_disp != nullptr) lv_display_remove_event_cb_with_user_data(s_live_disp, live_refr_cb, nullptr);
++    s_live_disp = nullptr;
+     if (s_root != nullptr) lv_obj_delete(s_root);
+     s_root = nullptr;
+     s_image = nullptr;
++    live_free();   // after the objects: their draw callbacks point into it
+     free_layers_all();
+     s_shown = -1;
+     s_shown_frame.store(-1);
+@@ -247,6 +259,8 @@ bool build_ui()
+         s_layer_data[l] = nullptr;
+     }
+     s_layer_on = false;
++    s_live_disp = lv_obj_get_display(s_root);   // patch SF246: the live Big eyes face steps once per display refresh (20 ms)
++    if (s_live_disp != nullptr) lv_display_add_event_cb(s_live_disp, live_refr_cb, LV_EVENT_REFR_START, nullptr);
+     s_hidden = false;
+     s_blink = mkf_blink_t{};
+     mkf_blink_init(&s_blink, now_ms(), now_ms() ^ 0x51f181bu);
+@@ -258,13 +272,18 @@ bool build_ui()
+ void motion_tick(lv_timer_t*);
+ 
+ // The state and the timer, made once when the layer view first shows (PSRAM for the state; the timer is one small LVGL record). False when out of memory: no motion.
+-bool motion_ensure()
++bool motion_state_ensure()
+ {
+     if (s_mot == nullptr) {
+         s_mot = static_cast<mkm_state_t*>(heap_caps_calloc(1, sizeof(mkm_state_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+         if (s_mot == nullptr) return false;
+         mkm_init(s_mot, now_ms() ^ 0x6d6f7469u, s_motion_level.load());
+     }
++    return true;
++}
++bool motion_ensure()
++{
++    if (!motion_state_ensure()) return false;
+     if (s_motion_timer == nullptr) {
+         s_motion_timer = lv_timer_create(motion_tick, kLayerMotionTickMs, nullptr);
+         if (s_motion_timer == nullptr) return false;
+@@ -304,6 +323,20 @@ void bind_slot(int l, const uint8_t* data, const mkl_box_t& box)
+     if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+ }
+ 
++// Patch SF246: the background layer shows (the whole-face picture of the recipe without its moving parts). LVGL task only.
++void bind_bg()
++{
++    const uint8_t* data = reinterpret_cast<const uint8_t*>(s_layers->bg);
++    if (data != s_layer_data[MKL_BG]) {
++        lv_image_cache_drop(&s_layer_dsc[MKL_BG]);
++        s_layer_dsc[MKL_BG].data = data;
++        lv_image_set_src(s_layer_obj[MKL_BG], &s_layer_dsc[MKL_BG]);
++        lv_obj_invalidate(s_layer_obj[MKL_BG]);
++        s_layer_data[MKL_BG] = data;
++    }
++    if (lv_obj_has_flag(s_layer_obj[MKL_BG], LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(s_layer_obj[MKL_BG], LV_OBJ_FLAG_HIDDEN);
++}
++
+ // Writes the offsets and scales that changed onto the five moving layer objects (existing objects, no allocation). Scale 256 is 1.0 in LVGL.
+ void motion_apply(const mkm_part_out_t out[MKM_PARTS])
+ {
+@@ -389,11 +422,240 @@ void motion_tick(lv_timer_t*)
+     motion_run(now_ms());
+ }
+ 
++// ---- Patch SF246: the live Big eyes face. The eyes, brows, mouth and extras are shape lists (maipai_bigeye_core.h) drawn with LVGL primitives (maipai_bigeye_draw.cc) in the
++// draw callbacks of five of the layer objects, at their final size, every refresh. No sprite, no pixel buffer: the objects keep their place in the stack and take their reach as
++// size. One motion step runs per display refresh (20 ms); the 100 ms tick decides the state and keeps an idle face's schedulers (blink, drift) running. LVGL task only.
++struct LiveFace {
++    mbe_part_t eye[2], brow[2], mouth, props;
++    mbe_shape_t sh[MBE_MAX_SHAPES];   // scratch: one list is built here, then copied into its part
++    mkm_targets_t tg;
++    mkm_live_t lv;
++    bool attached;
++};
++constexpr int kLiveEyeCap = 24, kLiveBrowCap = 2, kLiveMouthCap = 24, kLivePropsCap = 8;   // shapes per part: 84 in all, about 3 KB in PSRAM
++LiveFace* s_lf = nullptr;                       // PSRAM; made when the first live set shows, freed with the UI
++bool s_live_on = false;                         // the live objects are set up and shown
++mkf_look_t s_look = {};                         // what the face shows, decided on the 100 ms tick
++bool s_look_wink_seen = false;
++std::atomic<int> s_named_row{-1};               // the MBE_NAMES row of the held word (show_named)
++
++// The reach of each live object, centred on the point its list is built around (the drawer clips to the object, so the box holds everything the list can touch).
++// Odd sizes keep the centre on a whole pixel. Eyes and brows: the eye's resting centre (90 or 230, 92); the mouth and the dots: (160, 162); the props: the face zone's middle (160, 106).
++struct LiveBox { int layer, cx, cy, w, h; };
++const LiveBox kLiveBoxes[] = {
++    {MKL_EYE_L, 90, 92, 151, 151}, {MKL_EYE_R, 230, 92, 151, 151}, {MKL_BROW_L, 90, 92, 151, 151}, {MKL_BROW_R, 230, 92, 151, 151},
++    {MKL_MOUTH, 160, 162, 141, 65}, {MKL_PROPS, 160, 106, 113, 173},
++};
++
++int live_row_of(const char* name)
++{
++    if (name != nullptr)
++        for (int i = 0; i < MBE_NAME_COUNT; ++i)
++            if (strcmp(name, MBE_NAMES[i].name) == 0) return i;
++    return 0;   // "neutral", what the old face drew for a word it did not know
++}
++
++void live_free()
++{
++    s_live_on = false;
++    s_live_status.store(false);
++    if (s_lf == nullptr) return;
++    for (auto& p : s_lf->eye) mbe_part_free(&p);
++    for (auto& p : s_lf->brow) mbe_part_free(&p);
++    mbe_part_free(&s_lf->mouth);
++    mbe_part_free(&s_lf->props);
++    heap_caps_free(s_lf);
++    s_lf = nullptr;
++}
++
++mbe_part_t* live_part_of(LiveFace* lf, int layer)
++{
++    switch (layer) {
++        case MKL_EYE_L: return &lf->eye[0];
++        case MKL_EYE_R: return &lf->eye[1];
++        case MKL_BROW_L: return &lf->brow[0];
++        case MKL_BROW_R: return &lf->brow[1];
++        case MKL_MOUTH: return &lf->mouth;
++        default: return &lf->props;
++    }
++}
++
++// The parts, made once (PSRAM) with their draw callbacks on the layer objects. False when out of memory (the whole-frame image keeps showing).
++bool live_parts_ensure()
++{
++    if (s_lf == nullptr) {
++        s_lf = static_cast<LiveFace*>(heap_caps_calloc(1, sizeof(LiveFace), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (s_lf == nullptr) return false;
++        bool ok = true;
++        for (auto& p : s_lf->eye) ok = mbe_part_init(&p, kLiveEyeCap, 0, 0) && ok;
++        for (auto& p : s_lf->brow) ok = mbe_part_init(&p, kLiveBrowCap, 0, 0) && ok;
++        ok = mbe_part_init(&s_lf->mouth, kLiveMouthCap, 0, 0) && ok;
++        ok = mbe_part_init(&s_lf->props, kLivePropsCap, 0, 0) && ok;
++        if (!ok) { live_free(); return false; }
++    }
++    if (!s_lf->attached) {
++        for (const auto& b : kLiveBoxes) mbe_part_attach(s_layer_obj[b.layer], live_part_of(s_lf, b.layer));
++        s_lf->attached = true;
++    }
++    return true;
++}
++
++// Puts the live face on screen: the background shows, the five live objects take their reach and lose their picture, the whole-frame image hides. False when it cannot.
++bool live_show()
++{
++    if (s_live_on) return true;
++    if (s_layers == nullptr || !s_layers->live || s_layer_obj[MKL_BG] == nullptr || !live_parts_ensure() || !motion_state_ensure()) return false;
++    mkm_set_kick(s_mot, 0);   // this kit moves by the pose spring: no whole-frame kick on a pose change
++    mkm_live_snap(s_mot);
++    s_mot_last = 0;
++    if (!s_layer_on) {
++        s_layer_on = true;
++        s_layers_shown.store(true);
++        if (s_image != nullptr) lv_obj_add_flag(s_image, LV_OBJ_FLAG_HIDDEN);
++        ESP_LOGI(TAG, "live view on");
++    }
++    bind_bg();
++    for (const auto& b : kLiveBoxes) {
++        lv_obj_t* obj = s_layer_obj[b.layer];
++        lv_image_set_src(obj, nullptr);
++        s_layer_data[b.layer] = nullptr;
++        s_cur_box[b.layer] = mkl_box_t{0, 0, 0, 0};
++        lv_obj_set_size(obj, b.w, b.h);
++        lv_obj_set_pos(obj, b.cx - b.w / 2, b.cy - b.h / 2);
++        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
++        mbe_part_show(obj, live_part_of(s_lf, b.layer), true);
++    }
++    if (s_layer_obj[MKL_FRONT] != nullptr) lv_obj_add_flag(s_layer_obj[MKL_FRONT], LV_OBJ_FLAG_HIDDEN);
++    s_live_on = true;
++    s_live_status.store(true);
++    return true;
++}
++
++// The live objects go back to ordinary picture layers (another set was adopted, or the face is cleared).
++void live_hide()
++{
++    if (!s_live_on) return;
++    s_live_on = false;
++    s_live_status.store(false);
++    for (const auto& b : kLiveBoxes) {
++        lv_obj_t* obj = s_layer_obj[b.layer];
++        if (obj == nullptr) continue;
++        if (s_lf != nullptr) mbe_part_show(obj, live_part_of(s_lf, b.layer), false);
++        lv_obj_set_size(obj, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
++    }
++}
++
++// One step of the live face with the real time since the last one: the motion core, then the shape lists, then the parts (each invalidates its own old and new bounds only
++// when its list changed). Called once per display refresh and by the 100 ms tick.
++void live_step(uint32_t now)
++{
++    LiveFace* lf = s_lf;
++    if (!s_live_on || lf == nullptr || s_mot == nullptr || s_layers == nullptr) return;
++    uint32_t dt = s_mot_last == 0 ? kMotionTickMs : now - s_mot_last;
++    if (dt == 0) return;
++    s_mot_last = now;
++    mkm_set_level(s_mot, s_motion_level.load());
++    const mkf_look_t& lk = s_look;
++    mkm_targets_t& tg = lf->tg;
++    memset(&tg, 0, sizeof(tg));
++    tg.lid_mode = lk.lid_mode;
++    tg.drift_scale = mbe_drift_scale(lk.emotion);
++    tg.love = lk.love;
++    tg.yawn = lk.yawn;
++    tg.speaking = s_speaking.load();
++    tg.wake = s_mot_wake ? 1 : 0;
++    s_mot_wake = false;
++    tg.level = -1;
++    if (tg.speaking) {
++        const int fed = s_speech_level.load();
++        if (fed >= 0 && static_cast<uint32_t>(now - s_speech_stamp.load()) < static_cast<uint32_t>(MKA_MOUTH_LEVEL_FRESH_MS)) tg.level = fed;
++        else { int lvl = 0; if (maipai_speech_level(&lvl)) tg.level = lvl < 0 ? 0 : (lvl > 100 ? 100 : lvl); }
++    }
++    mkm_live_in_t& L = tg.live;
++    mkm_live_in_rest(&L);
++    static_assert(static_cast<int>(MBE_P_N) == static_cast<int>(MKM_PS_N), "the geometry pose and the motion pose have the same numbers");
++    mbe_pose_target(lk.emotion, lk.thinking, L.pose);
++    const mbe_mouth_t base = mbe_mouth_target(lk.emotion, lk.sealed, 1 /* the yawn is the motion core's */, static_cast<float>(lk.grin) / 100.0f, 0);
++    L.mouth[MKM_MS_W] = base.w; L.mouth[MKM_MS_BEND] = base.bend; L.mouth[MKM_MS_T] = base.t;
++    L.mouth[MKM_MS_WOB] = base.wob; L.mouth[MKM_MS_SPLIT] = base.split; L.mouth[MKM_MS_TILT] = base.tilt;
++    mbe_palette_t pal;
++    mbe_palette_make(s_layers->eye_rgb, s_layers->screen_rgb, lk.tint, 0.6f, &pal);
++    for (int i = 0; i < 3; ++i) L.tint[i] = static_cast<float>(pal.fg[i]);
++    L.lid_open_pct = mbe_emotion_open_pct(lk.emotion, lk.thinking);
++    L.lid_cap_pct = lk.thinking ? 82.0f : 0.0f;
++    L.idle = !tg.speaking && !s_listening.load() && !lk.thinking && lk.lid_mode == MKM_LID_AWAKE;
++    L.blink_auto = 1;
++    L.wink_start = lk.wink && !s_look_wink_seen;
++    s_look_wink_seen = lk.wink != 0;
++    L.snore = lk.snore;
++    L.dots = lk.dots;
++    mkm_part_out_t out[MKM_PARTS];
++    mkm_live_t& lv = lf->lv;
++    mkm_step_live(s_mot, dt, &tg, out, &lv);
++
++    mbe_palette_t cur;
++    for (int i = 0; i < 3; ++i) { cur.fg[i] = cur.hl[i] = static_cast<uint8_t>(lv.tint[i]); cur.bg[i] = s_layers->screen_rgb[i]; }
++    mbe_frame_in_t f;
++    memset(&f, 0, sizeof(f));
++    f.open_pct = lv.lid_pct;
++    f.beat = lv.heart_beat;
++    f.gaze_x = lv.gaze_x;
++    f.gaze_y = lv.gaze_y;
++    f.shut_both = lk.shut_both;
++    for (int i = 0; i < 2; ++i) {
++        const int side = i == 0 ? -1 : 1;
++        lv_obj_t* eye_obj = s_layer_obj[i == 0 ? MKL_EYE_L : MKL_EYE_R];
++        lv_obj_t* brow_obj = s_layer_obj[i == 0 ? MKL_BROW_L : MKL_BROW_R];
++        f.blink = side > 0 ? lv.blink_b_r : lv.blink_b;
++        int ox = 0, oy = 0;
++        int n = mbe_eye_frame(lv.pose, side, &f, lf->sh, MBE_MAX_SHAPES, &ox, &oy);
++        mbe_part_set_palette(eye_obj, &lf->eye[i], &cur);
++        mbe_part_set(eye_obj, &lf->eye[i], lf->sh, n, ox, oy);
++        n = mbe_brow_frame(lv.pose, side, &f, lf->sh, MBE_MAX_SHAPES);
++        mbe_part_set_palette(brow_obj, &lf->brow[i], &cur);
++        mbe_part_set(brow_obj, &lf->brow[i], lf->sh, n, 0, 0);
++    }
++    {   // the mouth stroke (already opened by the voice, the yawn or the snore) or, while the mouth is hidden, the thinking dots
++        mbe_mouth_t m;
++        m.w = lv.mouth[MKM_MS_W]; m.bend = lv.mouth[MKM_MS_BEND]; m.t = lv.mouth[MKM_MS_T];
++        m.wob = lv.mouth[MKM_MS_WOB]; m.split = lv.mouth[MKM_MS_SPLIT]; m.tilt = lv.mouth[MKM_MS_TILT];
++        const float mon = lv.pose[MKM_PS_MON];
++        const float phase = static_cast<float>(now % 2400u) / 2400.0f;
++        int n = mbe_mouth_frame(&m, phase, mon, lk.tongue, lf->sh, MBE_MAX_SHAPES);
++        if (s_mot->dots_on) {
++            int nd = mbe_dots_shapes(s_mot->t - s_mot->dots_t0, 1.0f - mon, lf->sh + n, MBE_MAX_SHAPES - n);
++            mbe_round_shapes(lf->sh + n, nd);
++            n += nd;
++        }
++        mbe_part_set_palette(s_layer_obj[MKL_MOUTH], &lf->mouth, &cur);
++        mbe_part_set(s_layer_obj[MKL_MOUTH], &lf->mouth, lf->sh, n, static_cast<int>(lroundf(lv.mouth_dx)), static_cast<int>(lroundf(lv.mouth_dy)));
++    }
++    {   // the extras around the zone's middle: the quiet face's two bars, the snore's puff and drool
++        int n = lk.pause_bars ? mbe_pause_shapes(lf->sh, MBE_MAX_SHAPES) : 0;
++        const float puff_k = lv.puff_opa > 0 ? 1.0f - static_cast<float>(lv.puff_opa) / static_cast<float>(MKA_SNORE_PUFF_OPA) : 0.0f;
++        const float drool_k = lv.drool_opa > 0 ? static_cast<float>(MKA_SNORE_DROOL_OPA_FROM - lv.drool_opa) / static_cast<float>(MKA_SNORE_DROOL_OPA_FROM - MKA_SNORE_DROOL_OPA_TO) : -1.0f;
++        n += mbe_snore_shapes(puff_k, drool_k, lf->sh + n, MBE_MAX_SHAPES - n);
++        mbe_part_set_palette(s_layer_obj[MKL_PROPS], &lf->props, &cur);
++        mbe_part_set(s_layer_obj[MKL_PROPS], &lf->props, lf->sh, n, 0, 0);
++    }
++    s_motion_ticks.fetch_add(1);
++    s_blinks.store(s_mot->blink_starts);
++    s_dbg_mouth_pm.store(static_cast<int>(lv.open * 1000.0f));
++    s_dbg_lid_pm.store(static_cast<int>(lv.lid_pct * 10.0f));
++    s_dbg_mouth_on.store(0);
++}
++
++void live_refr_cb(lv_event_t*)
++{
++    if (s_live_on && s_layer_on && !s_hidden) live_step(now_ms());
++}
++
+ // LVGL task. Takes a layer set the worker published (the old one is dropped first: no object shows it any more).
+ void adopt_layers()
+ {
+     LayerSet* next = s_layers_next.exchange(nullptr);
+     if (next == nullptr) return;
++    live_hide();   // patch SF246: a new set (any recipe) takes the live objects back; the next tick shows the live face again when the new set is a live one
+     motion_reset(true);
+     if (s_layer_on) {
+         s_layer_on = false;
+@@ -461,15 +723,7 @@ void show_layers(const int idx[MKL_LAYERS])
+     for (int l = 0; l < MKL_LAYERS; ++l) {
+         const int use = (l == MKL_MOUTH && s_mot != nullptr && s_mot->mouth_on && s_layers->mouth_open_idx >= 0) ? s_layers->mouth_open_idx : idx[l];   // SF238: the open mouth while it is open
+         if (l != MKL_BG) { bind_slot(l, s_layers->slot[l][use].data, s_layers->slot[l][use].box); continue; }
+-        const uint8_t* data = reinterpret_cast<const uint8_t*>(s_layers->bg);
+-        if (data != s_layer_data[l]) {
+-            lv_image_cache_drop(&s_layer_dsc[l]);
+-            s_layer_dsc[l].data = data;
+-            lv_image_set_src(s_layer_obj[l], &s_layer_dsc[l]);
+-            lv_obj_invalidate(s_layer_obj[l]);
+-            s_layer_data[l] = data;
+-        }
+-        if (lv_obj_has_flag(s_layer_obj[l], LV_OBJ_FLAG_HIDDEN)) lv_obj_remove_flag(s_layer_obj[l], LV_OBJ_FLAG_HIDDEN);
++        bind_bg();
+     }
+ }
+ 
+@@ -546,6 +800,22 @@ void tick(lv_timer_t*)
+         }
+     }
+     if (hide) return;
++    if (s_layers != nullptr && s_layers->live) {   // patch SF246: the live Big eyes face: decide the look here, step it (also once per display refresh)
++        mbe_map_t named;
++        const mbe_map_t* named_map = nullptr;
++        const int row = force_active ? live_row_of(MK_ALL_FRAME_NAME[forced]) : (state.named_frame >= 0 ? s_named_row.load() : -1);
++        if (row >= 0 && row < MBE_NAME_COUNT) { named = MBE_NAMES[row].m; named_map = &named; }
++        mkf_look(&state, named_map, &s_look);
++        const int emotion_live = s_emotion.load();
++        if ((s_prev_emotion == 8 || s_prev_emotion == 9) && emotion_live != 8 && emotion_live != 9) s_mot_wake = true;   // the waking stretch
++        s_prev_emotion = emotion_live;
++        if (live_show()) {
++            live_step(now);
++            const int shown = mkf_pick_available(force_active ? forced : want, ready);
++            if (shown >= 0 && shown != s_shown) { s_shown = shown; s_shown_frame.store(shown); }
++            return;
++        }
++    }
+     int wanted = force_active ? forced : mkf_choose(&state);
+     // Patch SF229: with the layer view on and motion not off, a blink is the eased squash of the eye layers, not a swap to the blink frame. The frame under it stays the
+     // one the face would show without the blink; any other case keeps the whole-frame blink.
+@@ -780,11 +1050,60 @@ bool maipai_kitface_frame_store(int id)
+ // Patch SF228b and SF228c. Worker side, with the kit still in memory: fits the windows to this recipe, draws the background and the sprites of the neutral and blink
+ // poses, checks every frame those sprites could show against the whole frame, then publishes the set for the LVGL task. All PSRAM. Returns false when it could not
+ // (the whole-frame image keeps showing, and status says why).
++// Patch SF246: the live Big eyes set: the background only (the face without eyes, brows, mouth, glasses and props) plus the two colours the live drawing needs. No sprites, no
++// per-frame check: the eyes, brows, mouth and extras are drawn at their final size every refresh. All PSRAM. Same publishing as the sprite set.
++static bool layers_build_live(const mpp_pack_t* pk, const mk_recipe_t* r)
++{
++    s_writers.fetch_add(1);
++    maipai_heap_mark("kit_layers_before");
++    const int64_t t0 = esp_timer_get_time();
++    const char* why = "ok";
++    const auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
++    LayerSet* set = static_cast<LayerSet*>(heap_caps_calloc(1, sizeof(LayerSet), caps));
++    bool ok = set != nullptr;
++    if (!ok) why = "the robot is low on large memory";
++    if (ok) {
++        set->live = true;
++        set->mouth_open_idx = -1;
++        set->boxes.b[MKL_BG] = mkl_box_t{0, 0, MPP_FACE_W, MPP_FACE_H};
++        set->bg = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps));
++        ok = set->bg != nullptr && mkl_render_bg(pk, r, set->bg) >= 0;
++        if (!ok) why = "the background could not be drawn";
++    }
++    if (ok && (s_cancelled.load() || s_clear_requested.load())) { ok = false; why = "the face was cleared while the layers were drawn"; }
++    if (ok) {
++        const uint16_t eye = r->pal[3], screen = r->pal[0];   // the white and the background of the recipe's palette
++        const unsigned eye_c[3] = {(eye >> 11) & 31u, (eye >> 5) & 63u, eye & 31u}, screen_c[3] = {(screen >> 11) & 31u, (screen >> 5) & 63u, screen & 31u};
++        static const unsigned kBits[3] = {5, 6, 5};
++        for (int i = 0; i < 3; ++i) {   // RGB565 to 8 bits by bit replication, as mk_rgb565_to_hex does
++            set->eye_rgb[i] = static_cast<uint8_t>((eye_c[i] << (8 - kBits[i])) | (eye_c[i] >> (2 * kBits[i] - 8)));
++            set->screen_rgb[i] = static_cast<uint8_t>((screen_c[i] << (8 - kBits[i])) | (screen_c[i] >> (2 * kBits[i] - 8)));
++        }
++    }
++    if (ok) {
++        s_layers_bytes.store(set->bytes);
++        s_status_boxes = set->boxes;
++        s_layers_why.store("ok");
++        s_layers_built.store(true);
++        free_layer_set(s_layers_next.exchange(set));
++        ESP_LOGW(TAG, "live layers built: background only, %u ms", static_cast<unsigned>((esp_timer_get_time() - t0) / 1000));
++    } else {
++        s_layers_built.store(false);
++        s_layers_why.store(why);
++        free_layer_set(set);
++        ESP_LOGW(TAG, "live layers not built (%s); the whole-frame image keeps showing", why);
++    }
++    maipai_heap_mark("kit_layers_after");
++    s_writers.fetch_sub(1);
++    return ok;
++}
++
+ bool maipai_kitface_layers_build(const void* pack, const void* recipe)
+ {
+     const mpp_pack_t* pk = static_cast<const mpp_pack_t*>(pack);
+     const mk_recipe_t* r = static_cast<const mk_recipe_t*>(recipe);
+     if (pk == nullptr || r == nullptr || s_cancelled.load() || s_clear_requested.load()) return false;
++    if (mkf_live_recipe(r->ids)) return layers_build_live(pk, r);   // patch SF246
+     s_writers.fetch_add(1);
+     maipai_heap_mark("kit_layers_before");
+     const int64_t t0 = esp_timer_get_time();
+@@ -955,8 +1274,8 @@ size_t maipai_kitface_layers_json(char* out, size_t cap)
+     if (out == nullptr || cap == 0) return 0;
+     static const char* const names[MKL_LAYERS] = {"bg", "props", "eye_l", "eye_r", "front", "brow_l", "brow_r", "mouth"};
+     const bool built = s_layers_built.load();
+-    int n = snprintf(out, cap, ",\"layers_built\":%s,\"layers_bytes\":%u,\"layers_on\":%s,\"layers_why\":\"%s\",\"layers_boxes\":[", built ? "true" : "false",
+-                     static_cast<unsigned>(s_layers_bytes.load()), s_layers_shown.load() ? "true" : "false", s_layers_why.load());
++    int n = snprintf(out, cap, ",\"layers_built\":%s,\"layers_bytes\":%u,\"layers_on\":%s,\"layers_live\":%s,\"layers_why\":\"%s\",\"layers_boxes\":[", built ? "true" : "false",
++                     static_cast<unsigned>(s_layers_bytes.load()), s_layers_shown.load() ? "true" : "false", s_live_status.load() ? "true" : "false", s_layers_why.load());
+     for (int l = 0; l < MKL_LAYERS && n > 0 && static_cast<size_t>(n) < cap; ++l) {
+         const mkl_box_t b = built ? s_status_boxes.b[l] : mkl_box_t{0, 0, 0, 0};
+         n += snprintf(out + n, cap - n, "%s\"%d,%d,%d,%d\"", l ? "," : "", b.x, b.y, b.w, b.h);
+@@ -1056,6 +1375,7 @@ void maipai_kitface_show_named(const char* name, uint32_t hold_ms)
+         frame = MKF_NEUTRAL;
+     }
+     if (frame < 0 || hold_ms == 0) { s_named_frame.store(-1); s_motion_request.fetch_add(1); return; }
++    s_named_row.store(live_row_of(name));   // patch SF246: the live Big eyes face reads the word itself
+     s_named_until.store(now_ms() + hold_ms);
+     s_named_frame.store(frame);
+     s_motion_request.fetch_add(1);
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+index fea77c5..7d05c82 100644
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -6,6 +6,8 @@
+ #include "maipai_kit_core.h"
+ #include "maipai_emotions_table.h"
+ #include "maipai_kit_anim_const.h"
++#include "maipai_bigeye_core.h"
++#include "maipai_kitmotion_core.h"
+ 
+ enum {
+     MKF_NEUTRAL = 0,
+@@ -162,4 +164,56 @@ static inline int mkf_tear_frame(uint32_t elapsed_ms)
+     return MEM_TEAR_FRAMES[(elapsed_ms / 250u) % 4u];
+ }
+ 
++
++/* ---- Patch SF246: the live Big eyes face. The Big eyes recipe (the bigeye eyes part with the cute mouth part) is drawn live with LVGL shapes on the layer objects instead of
++ * from sprites; this is what the face looks like for a state, as plain numbers for the motion core and the geometry core. Part ids are the kit's: the eyes shelf lists
++ * bigeye 17th, the mouth shelf lists cute 13th (scripts/face-kit-art.py SHELVES; the default recipe holds ids 17 and 13). */
++#define MKF_LIVE_EYES_ID 17
++#define MKF_LIVE_MOUTH_ID 13
++static inline int mkf_live_recipe(const uint8_t ids[MPP_SHELVES])
++{
++    return ids != 0 && ids[MPP_SH_EYES] == MKF_LIVE_EYES_ID && ids[MPP_SH_MOUTH] == MKF_LIVE_MOUTH_ID;
++}
++
++typedef struct {
++    int emotion;     /* MBE_*: the pose the eyes, brows and mouth ease toward */
++    int thinking;    /* the doubt pose plus the thinking override and the dots */
++    int sealed, lowered, pause_bars;
++    int lid_mode;    /* MKM_LID_* */
++    int love, yawn, snore, dots;
++    int grin, wink, tongue, shut_both;
++    int tint;        /* MBE_TINT_* */
++} mkf_look_t;
++
++/* What the face shows for a state. named is the host's held word (NULL for none). Speaking and listening keep the emotion (only the mouth moves); an error shows the
++ * neutral face; thinking beats a held word as in mkf_choose; mute seals the mouth, camera off lowers the lids, quiet is the sleeping face with the two pause bars. */
++static inline void mkf_look(const mkf_state_t* s, const mbe_map_t* named, mkf_look_t* o)
++{
++    memset(o, 0, sizeof(*o));
++    const int talk = s->speaking || s->listening;
++    int emotion = mbe_emotion_ok(s->emotion) ? s->emotion : MBE_NEUTRAL;
++    if (s->error) {
++        emotion = MBE_NEUTRAL;
++    } else if (!talk && s->thinking) {
++        emotion = MBE_DOUBT;
++        o->thinking = 1;
++    } else if (named != 0) {
++        if (named->emotion != MBE_KEEP) emotion = named->emotion;
++        o->thinking = named->thinking;
++        o->grin = named->grin; o->wink = named->wink; o->tongue = named->tongue; o->shut_both = named->shut_both;
++        o->sealed = named->sealed; o->lowered = named->lowered; o->pause_bars = named->pause_bars;
++    }
++    if (s->muted) o->sealed = 1;
++    if (s->vision_off) o->lowered = 1;
++    if (s->quiet) { emotion = MBE_SLEEPING; o->pause_bars = 1; o->thinking = 0; }
++    o->emotion = emotion;
++    o->lid_mode = o->lowered ? MKM_LID_LOWERED : emotion == MBE_SLEEPY ? MKM_LID_SLEEPY : emotion == MBE_TIRED ? MKM_LID_TIRED
++                  : (emotion == MBE_CLOSING || emotion == MBE_SLEEPING) ? MKM_LID_SHUT : MKM_LID_AWAKE;
++    o->love = emotion == MBE_LOVE;
++    o->yawn = emotion == MBE_TIRED && !s->speaking && !o->sealed;
++    o->snore = emotion == MBE_SLEEPING;
++    o->dots = o->thinking && !o->sealed;
++    o->tint = mbe_tint_of(emotion);
++}
++
+ #endif /* MAIPAI_KITFACE_CORE_H */

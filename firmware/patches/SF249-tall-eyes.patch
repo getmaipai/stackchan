@@ -1,0 +1,736 @@
+# Intent: REBUILD: the default live face is the tall eyes, the Eyes only skin of the owner's Face Design Board in our own proportions (owner, 2026-11-25: "the eyes are supposed to take up the entire screen, not perfectly circular, taller, and remove its mouth"). Two soft rounded boxes 112 by 172 px (aspect 1.54, corner radius 62 percent of half the width) centred at x 94 and 226, y 132, which fill the screen below the 20 px status row. No mouth, no pupil, no iris, no glint, no tint: the white only dims. The new core maipai_twineyes_core.h holds every number in named constants and one state table (neutral, happy arches, sad, angry, doubt, sleepy, speaking, thinking, listening, surprised, love hearts, dizzy spirals, sleeping arcs, tired, offline, quiet) and the player: the Board's spring (k 420, damping 0.62, about 8 percent overshoot, settled in about 350 ms), blink (random gap 2.5 to 6 s, 55 ms close and 85 ms open, sleepy 320 ms, 15 percent doubles, 6 percent squash), gaze drift (a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s), breathing (4 s, 1.6 px, 1.2 percent; sleeping 5 s, 3 px) and the speaking pulse (eyes 14 percent taller with the voice: open 38 ms, close 105 ms). maipai_kitface.cc draws it through the same shape lists and drawer as the Big eyes and keeps the Big eyes selectable: maipai_kitface_set_variant(1) (0 is the default); maipai_kitface_set_mouth(true) is the one mouth switch (off by default).
+# Placement: unit (firmware/main/hal/maipai_twineyes_core.h new, maipai_kitface.cc, maipai_kitface.h; applied after SF248 and every later patch of ORDER). A face part, not a feature: no Home code, no new buffer (the live parts' shape caps grow from 84 to 170 entries in PSRAM, about 3 KB more).
+# Upstream: none (MaiPai own code).
+# Check after a flash: the default face is two tall white boxes filling the screen; say "hello": the eyes pulse taller with the voice; wait 10 s: a blink every 2.5 to 6 s with the width squashing a little; emotion sleeping: two closed arcs, dim, floating z; emotion happy: two arches. Read self.character.status: layers_live true.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -7,6 +7,7 @@
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
++#include "maipai_twineyes_core.h"
+ #include "maipai_kitlayer_core.h"
+ #include "maipai_kitmotion_core.h"
+ #include "maipai_bigeye_draw.h"
+@@ -433,14 +434,21 @@ struct LiveFace {
+     mbe_shape_t sh[MBE_MAX_SHAPES];   // scratch: one list is built here, then copied into its part
+     mkm_targets_t tg;
+     mkm_live_t lv;
++    twe_t tw;                         // patch SF249: the tall eyes player
+     bool attached;
+ };
+-constexpr int kLiveEyeCap = 24, kLiveBrowCap = 2, kLiveMouthCap = 24, kLivePropsCap = 8;   // shapes per part: 84 in all, about 3 KB in PSRAM
++constexpr int kLiveEyeCap = 48, kLiveBrowCap = 2, kLiveMouthCap = 24, kLivePropsCap = 48;   // shapes per part (SF249: the spiral and the marks need more): 170 in all, about 6 KB in PSRAM
+ LiveFace* s_lf = nullptr;                       // PSRAM; made when the first live set shows, freed with the UI
+ bool s_live_on = false;                         // the live objects are set up and shown
+ mkf_look_t s_look = {};                         // what the face shows, decided on the 100 ms tick
+ bool s_look_wink_seen = false;
+ std::atomic<int> s_named_row{-1};               // the MBE_NAMES row of the held word (show_named)
++// Patch SF249: which live face draws. 0 the tall eyes (default), 1 the Big eyes. The mouth switch: off by default in both; the tall eyes never draw one unless a recipe asks.
++std::atomic<int> s_face_variant{0};
++std::atomic<bool> s_mouth_on{false};
++int s_tw_row = -1;                              // the held word's row, for the effect words (dizzy, loving)
++bool s_tw_started = false;
++int s_boxes_variant = -1;                       // the variant whose boxes the live objects hold now
+ 
+ // The reach of each live object, centred on the point its list is built around (the drawer clips to the object, so the box holds everything the list can touch).
+ // Odd sizes keep the centre on a whole pixel. Eyes and brows: the eye's resting centre (90 or 230, 92); the mouth and the dots: (160, 162); the props: the face zone's middle (160, 106).
+@@ -450,6 +458,17 @@ const LiveBox kLiveBoxes[] = {
+     {MKL_MOUTH, 160, 162, 141, 65}, {MKL_PROPS, 160, 106, 113, 173},
+ };
+ 
++// Patch SF249: the tall eyes' reach. The eyes are centred on (160 -/+ 66, 132); the marks around the middle of the face area cover the whole screen.
++const LiveBox kTwinBoxes[] = {
++    {MKL_EYE_L, TWE_CX - TWE_SEP / 2, TWE_CY, 171, 237}, {MKL_EYE_R, TWE_CX + TWE_SEP / 2, TWE_CY, 171, 237}, {MKL_BROW_L, TWE_CX - TWE_SEP / 2, TWE_CY, 3, 3},
++    {MKL_BROW_R, TWE_CX + TWE_SEP / 2, TWE_CY, 3, 3}, {MKL_MOUTH, 160, 162, 141, 65}, {MKL_PROPS, TWE_CX, TWE_CY, 321, 265},
++};
++struct BoxList { const LiveBox* b; size_t n; const LiveBox* begin() const { return b; } const LiveBox* end() const { return b + n; } };
++inline BoxList live_boxes_of(int variant)
++{
++    return variant == 0 ? BoxList{kTwinBoxes, sizeof(kTwinBoxes) / sizeof(kTwinBoxes[0])} : BoxList{kLiveBoxes, sizeof(kLiveBoxes) / sizeof(kLiveBoxes[0])};
++}
++
+ int live_row_of(const char* name)
+ {
+     if (name != nullptr)
+@@ -518,7 +537,9 @@ bool live_show()
+         ESP_LOGI(TAG, "live view on");
+     }
+     bind_bg();
+-    for (const auto& b : kLiveBoxes) {
++    s_boxes_variant = s_face_variant.load();
++    s_tw_started = false;
++    for (const auto& b : live_boxes_of(s_boxes_variant)) {
+         lv_obj_t* obj = s_layer_obj[b.layer];
+         lv_image_set_src(obj, nullptr);
+         s_layer_data[b.layer] = nullptr;
+@@ -540,7 +561,7 @@ void live_hide()
+     if (!s_live_on) return;
+     s_live_on = false;
+     s_live_status.store(false);
+-    for (const auto& b : kLiveBoxes) {
++    for (const auto& b : live_boxes_of(s_boxes_variant < 0 ? 1 : s_boxes_variant)) {
+         lv_obj_t* obj = s_layer_obj[b.layer];
+         if (obj == nullptr) continue;
+         if (s_lf != nullptr) mbe_part_show(obj, live_part_of(s_lf, b.layer), false);
+@@ -657,9 +678,81 @@ void live_step(uint32_t now)
+     s_dbg_mouth_on.store(0);
+ }
+ 
++// ---- Patch SF249: the tall eyes. The Eyes only skin of the Face Design Board (maipai_twineyes_core.h): two tall soft boxes that fill the face area, no mouth, no pupil.
++// One step with the real time since the last one; returns true when any part changed (the tick then stays at 20 ms).
++bool twin_step(uint32_t now)
++{
++    LiveFace* lf = s_lf;
++    if (!s_live_on || lf == nullptr || s_layers == nullptr) return false;
++    uint32_t dt = s_mot_last == 0 ? kMotionTickMs : now - s_mot_last;
++    if (dt == 0) return false;
++    s_mot_last = now;
++    const mkf_look_t& lk = s_look;
++    twe_t& tw = lf->tw;
++    if (!s_tw_started) { twe_init(&tw, now | 1u); s_tw_started = true; }
++    const bool speaking = s_speaking.load() != 0;
++    int emotion = lk.emotion;
++    bool dizzy = false;
++    if (s_tw_row >= 0 && s_tw_row < MBE_NAME_COUNT) {
++        const char* w = MBE_NAMES[s_tw_row].name;
++        dizzy = strcmp(w, "dizzy") == 0;
++        if (strcmp(w, "loving") == 0) emotion = MBE_LOVE;
++    }
++    int st = twe_state_of(emotion, lk.thinking, s_listening.load() != 0, speaking, lk.lowered, lk.pause_bars, dizzy);
++    if (lk.shut_both && st == TWE_NEUTRAL) st = TWE_HAPPY;   // serene: the happy arches
++    if (st != tw.state) twe_set_state(&tw, st);
++    float voice = -1.0f;
++    if (speaking) {
++        const int fed = s_speech_level.load();
++        if (fed >= 0 && static_cast<uint32_t>(now - s_speech_stamp.load()) < static_cast<uint32_t>(MKA_MOUTH_LEVEL_FRESH_MS)) voice = static_cast<float>(fed) / 100.0f;
++        else { int lvl = 0; if (maipai_speech_level(&lvl)) voice = static_cast<float>(lvl < 0 ? 0 : (lvl > 100 ? 100 : lvl)) / 100.0f; }
++    }
++    float gdx = 0.0f, gdy = 0.0f;
++    const bool gz = s_gaze_until.load() != 0 && static_cast<int32_t>(s_gaze_until.load() - now) > 0;
++    if (gz) { gdx = static_cast<float>(s_gaze_x.load()); gdy = static_cast<float>(s_gaze_y.load()); }   // the host's gaze (SF247) leads while it lasts
++    twe_step(&tw, static_cast<float>(dt) / 1000.0f, speaking ? 1 : 0, voice, lk.wink);
++    mbe_palette_t cur;
++    const float dim = twe_dim(&tw);
++    for (int i = 0; i < 3; ++i) { cur.fg[i] = cur.hl[i] = static_cast<uint8_t>(lroundf(static_cast<float>(s_layers->eye_rgb[i]) * dim)); cur.bg[i] = s_layers->screen_rgb[i]; }
++    bool changed = false;
++    for (int i = 0; i < 2; ++i) {
++        const int side = i == 0 ? -1 : 1;
++        lv_obj_t* eye_obj = s_layer_obj[i == 0 ? MKL_EYE_L : MKL_EYE_R];
++        lv_obj_t* brow_obj = s_layer_obj[i == 0 ? MKL_BROW_L : MKL_BROW_R];
++        int ox = 0, oy = 0;
++        const int n = twe_eye_shapes(&tw, side, lf->sh, MBE_MAX_SHAPES, &ox, &oy);
++        if (gz) { ox += static_cast<int>(lroundf(gdx)); oy += static_cast<int>(lroundf(gdy)); }
++        changed |= mbe_part_set_palette(eye_obj, &lf->eye[i], &cur);
++        changed |= mbe_part_set(eye_obj, &lf->eye[i], lf->sh, n, ox, oy);
++        changed |= mbe_part_set(brow_obj, &lf->brow[i], lf->sh, 0, 0, 0);
++    }
++    {   // no mouth (TWE_HAS_MOUTH 0); the switch brings back the Big eyes stroke for a recipe that lists a mouth part
++        int n = 0;
++        if (TWE_HAS_MOUTH || s_mouth_on.load()) {
++            const mbe_mouth_t m = mbe_mouth_target(emotion, lk.sealed, speaking, tw.v, 0);
++            n = mbe_mouth_frame(&m, 0.0f, 1.0f, 0, lf->sh, MBE_MAX_SHAPES);
++        }
++        changed |= mbe_part_set_palette(s_layer_obj[MKL_MOUTH], &lf->mouth, &cur);
++        changed |= mbe_part_set(s_layer_obj[MKL_MOUTH], &lf->mouth, lf->sh, n, 0, 0);
++    }
++    {
++        const int n = twe_prop_shapes(&tw, lf->sh, MBE_MAX_SHAPES);
++        changed |= mbe_part_set_palette(s_layer_obj[MKL_PROPS], &lf->props, &cur);
++        changed |= mbe_part_set(s_layer_obj[MKL_PROPS], &lf->props, lf->sh, n, 0, 0);
++    }
++    s_motion_ticks.fetch_add(1);
++    s_blinks.store(tw.blinks);
++    s_dbg_mouth_pm.store(static_cast<int>(tw.v * 1000.0f));
++    s_dbg_mouth_on.store(0);
++    return changed;
++}
++
+ void live_refr_cb(lv_event_t*)
+ {
+-    if (s_live_on && s_layer_on && !s_hidden) live_step(now_ms());
++    if (s_live_on && s_layer_on && !s_hidden) {
++        if (s_boxes_variant == 0) twin_step(now_ms());
++        else live_step(now_ms());
++    }
+ }
+ 
+ // LVGL task. Takes a layer set the worker published (the old one is dropped first: no object shows it any more).
+@@ -818,12 +911,19 @@ void tick(lv_timer_t*)
+         const int row = force_active ? live_row_of(MK_ALL_FRAME_NAME[forced]) : (state.named_frame >= 0 ? s_named_row.load() : -1);
+         if (row >= 0 && row < MBE_NAME_COUNT) { named = MBE_NAMES[row].m; named_map = &named; }
+         mkf_look(&state, named_map, &s_look);
++        s_tw_row = row;
++        if (s_live_on && s_boxes_variant != s_face_variant.load()) live_hide();   // patch SF249: the face variant changed: the live objects take the other set's reach
+         const int emotion_live = s_emotion.load();
+         if ((s_prev_emotion == 8 || s_prev_emotion == 9) && emotion_live != 8 && emotion_live != 9) s_mot_wake = true;   // the waking stretch
+         s_prev_emotion = emotion_live;
+         if (live_show()) {
++            if (s_boxes_variant == 0) {   // patch SF249: the tall eyes breathe, so the tick stays at 20 ms while anything changes
++                const bool moved = twin_step(now);
++                lv_timer_set_period(s_timer, moved ? kMotionTickMs : 50);
++            } else {
+             live_step(now);
+-            lv_timer_set_period(s_timer, (s_mot != nullptr && mkm_busy(s_mot) != 0) ? kMotionTickMs : 50);   // patch SF247: a moving face steps every 20 ms (an idle one has no refresh to step on); at rest every 50 ms (the core counts at most 50 ms a step, so a slower tick ran its clock slow)
++            lv_timer_set_period(s_timer, (s_mot != nullptr && mkm_busy(s_mot) != 0) ? kMotionTickMs : 50);
++            }   // patch SF247: a moving face steps every 20 ms (an idle one has no refresh to step on); at rest every 50 ms (the core counts at most 50 ms a step, so a slower tick ran its clock slow)
+             const int shown = mkf_pick_available(force_active ? forced : want, ready);
+             if (shown >= 0 && shown != s_shown) { s_shown = shown; s_shown_frame.store(shown); }
+             return;
+@@ -1402,6 +1502,10 @@ void maipai_kitface_show_named(const char* name, uint32_t hold_ms)
+     s_motion_request.fetch_add(1);
+ }
+ void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); s_motion_request.fetch_add(1); }
++// Patch SF249: 0 the tall eyes (default), 1 the old Big eyes; the mouth switch (off by default).
++void maipai_kitface_set_variant(int variant) { s_face_variant.store(variant == 1 ? 1 : 0); }
++int maipai_kitface_variant() { return s_face_variant.load(); }
++void maipai_kitface_set_mouth(bool on) { s_mouth_on.store(on); }
+ void maipai_kitface_set_speaking(bool on) { s_speaking.store(on ? 1 : 0); }
+ void maipai_kitface_set_listening(bool on) { s_listening.store(on ? 1 : 0); }
+ void maipai_kitface_set_thinking(bool on) { s_thinking.store(on ? 1 : 0); }
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -42,6 +42,9 @@ void maipai_kitface_clear();
+ void maipai_kitface_compose_begin();
+ void maipai_kitface_compose_end();
+ void maipai_kitface_set_emotion(int emotion);
++void maipai_kitface_set_variant(int variant);
++int maipai_kitface_variant();
++void maipai_kitface_set_mouth(bool on);
+ void maipai_kitface_set_speaking(bool on);
+ void maipai_kitface_set_listening(bool on);
+ void maipai_kitface_set_thinking(bool on);
+@@ -77,6 +80,9 @@ inline void maipai_kitface_clear() {}
+ inline void maipai_kitface_compose_begin() {}
+ inline void maipai_kitface_compose_end() {}
+ inline void maipai_kitface_set_emotion(int) {}
++inline void maipai_kitface_set_variant(int) {}
++inline int maipai_kitface_variant() { return 0; }
++inline void maipai_kitface_set_mouth(bool) {}
+ inline void maipai_kitface_set_speaking(bool) {}
+ inline void maipai_kitface_set_listening(bool) {}
+ inline void maipai_kitface_set_thinking(bool) {}
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -0,0 +1,515 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Tall eyes, the default live face (patch SF249): the "Eyes only" skin of the Face Design Board, in our own proportions. Pure logic in plain C99 with floats, no heap,
++ * no clock, no LVGL: the player (springs, drift, blink, breathing, voice pulse), the state table and the shape lists. The drawer is maipai_bigeye_draw.cc (the same
++ * shape kinds as the Big eyes face); the wiring is maipai_kitface.cc. Host test: host/tests/firmware/twineyes_core_test.c.
++ *
++ * Rules (owner, 2026-11-25): two tall soft rounded boxes that fill the face area below the status row; no mouth, no pupil, no iris, no glint; the expression is the
++ * eyes' size, lids, arcs and a few outside marks. An effect (heart, spiral) may draw inside an eye. Every number sits in the named table below.
++ *
++ * Coordinates: an eye list is built around the eye's resting centre (screen (TWE_CX -/+ TWE_SEP/2, TWE_CY)); the offset (ox, oy) of that centre (gaze, breathing, pose)
++ * comes back beside the list. The props list is built around (TWE_CX, TWE_CY).
++ */
++#ifndef MAIPAI_TWINEYES_CORE_H
++#define MAIPAI_TWINEYES_CORE_H
++
++#include <math.h>
++#include <stdint.h>
++#include <string.h>
++#include "maipai_bigeye_core.h"
++
++/* ---------------------------------------------------------------- the one place for every number */
++#define TWE_EW 112          /* eye width, pixels */
++#define TWE_EH 172          /* eye height: aspect 1.54, never round */
++#define TWE_SEP 132         /* distance between the two eye centres: a 20 px gap */
++#define TWE_CX 160          /* the middle of the face area */
++#define TWE_CY 132          /* eye centre line: the face area is the screen below the 20 px status row */
++#define TWE_RADIUS_PCT 62   /* corner radius, percent of half the short side (soft rounded box, never a stadium or a circle) */
++#define TWE_TOP 26          /* nothing lit above this y (the status row is 20 px) */
++#define TWE_BOTTOM 238      /* nothing lit below this y */
++#define TWE_HAS_MOUTH 0     /* the Twin face draws no mouth; 1 only for a recipe that lists a mouth part */
++
++#define TWE_SPRING_K 420.0f         /* Board: spring on every pose number */
++#define TWE_SPRING_ZETA 0.62f       /* about 8 percent overshoot, settles in about 350 ms */
++#define TWE_BLINK_GAP_MIN 2.5f      /* seconds between blinks, random */
++#define TWE_BLINK_GAP_MAX 6.0f
++#define TWE_BLINK_CLOSE 0.055f      /* seconds: 55 close, 85 open (140 ms in all) */
++#define TWE_BLINK_OPEN 0.085f
++#define TWE_BLINK_SLOW_CLOSE 0.12f  /* sleepy blinks: 320 ms */
++#define TWE_BLINK_SLOW_OPEN 0.20f
++#define TWE_BLINK_DOUBLE 0.0f       /* chance of a random double blink: none (the spec has no double blink; the forced one is the Twin card) */
++#define TWE_BLINK_SQUASH 0.06f      /* width grows 6 percent while the height closes */
++#define TWE_BLINK_MIN_H 0.03f       /* shut: 3 percent of the height stays (the eye never vanishes) */
++#define TWE_DRIFT_PX 9.0f           /* gaze drift radius in pixels (the Board's 8, scaled for the bigger eye) */
++#define TWE_DRIFT_EVERY_MIN 0.7f    /* a new gaze spot every 0.7 to 2.2 s */
++#define TWE_DRIFT_EVERY_MAX 2.2f
++#define TWE_LOOK_EVERY_MIN 5.0f     /* a wider look every 5 to 9 s */
++#define TWE_LOOK_EVERY_MAX 9.0f
++#define TWE_LOOK_WIDE 2.2f          /* the wider look is this many drift radii */
++#define TWE_GAZE_TAU 0.09f          /* seconds, the gaze glide */
++#define TWE_GAZE_ASYM 0.94f         /* the left eye follows the gaze by this much: a slight asymmetry so the look never locks */
++#define TWE_BREATH_S 4.0f           /* breathing: 4 s cycle, 1.6 px bob, 1.2 percent scale */
++#define TWE_BREATH_PX 1.6f
++#define TWE_BREATH_SCALE 0.012f
++#define TWE_BREATH_SLEEP_S 5.0f     /* sleeping: 5 s, 3 px, 2 percent */
++#define TWE_BREATH_SLEEP_PX 3.0f
++#define TWE_BREATH_SLEEP_SCALE 0.02f
++#define TWE_VOICE_PULSE 0.14f       /* speaking: the eyes grow 14 percent in height with the voice and narrow 4 percent */
++#define TWE_VOICE_NARROW 0.04f
++#define TWE_VOICE_OPEN_TAU 0.038f   /* the voice opens in 38 ms and closes in 105 ms */
++#define TWE_VOICE_CLOSE_TAU 0.105f
++#define TWE_HEART_K 0.6f            /* heart size as a share of the eye width (two hearts must not touch) */
++#define TWE_HEART_BEAT_HZ 1.2f
++#define TWE_SPIRAL_K 0.46f          /* spiral radius as a share of the eye's short side */
++#define TWE_SLANT_K 0.30f           /* lid slant: this share of the eye width is the drop at the inner corner at slant 1 */
++#define TWE_ARC_W 0.95f             /* the closed and happy arcs: width as a share of the eye width */
++#define TWE_ARC_SLEEP_PX 11.0f      /* stroke of the sleeping arc */
++#define TWE_ARC_HAPPY_PX 24.0f      /* stroke of the happy arch: thick and round, it reads as a smile of the eye */
++
++#define TWE_MAX_SHAPES 48
++
++typedef enum {
++    TWE_NEUTRAL = 0, TWE_HAPPY, TWE_SAD, TWE_ANGRY, TWE_DOUBT, TWE_SLEEPY, TWE_SPEAKING, TWE_THINKING, TWE_LISTENING, TWE_SURPRISED, TWE_LOVE, TWE_DIZZY,
++    TWE_SLEEPING, TWE_LOWBAT, TWE_OFFLINE, TWE_QUIET, TWE_STATE_COUNT
++} twe_state_t;
++
++typedef enum { TWE_D_NONE = 0, TWE_D_SPARK, TWE_D_TEAR, TWE_D_ANGER, TWE_D_ZZZ, TWE_D_DOTS, TWE_D_LISTEN, TWE_D_SWEAT, TWE_D_Q, TWE_D_HEARTS, TWE_D_STARS } twe_deco_t;
++
++/* The Board's SP table. sw sh scale the eye; dy lifts it; lid is the share of the height the upper lid covers; slant tilts the lid edge (positive drops the inner
++ * corner); cheek is the happy arch; rscale and rlift size and lift the right eye; gx gy are the state's own gaze; dr scales the drift; speed scales time; heart and
++ * spiral replace the eye by that effect; closed replaces it by a closed arc; dim is the brightness. */
++typedef struct {
++    float sw, sh, dy, lid, slant, cheek, rscale, rlift, gx, gy, dr, speed, heart, spiral, closed, dim;
++    uint8_t blink_slow, blink_off, deco;
++} twe_spec_t;
++
++#define TWE_S(...) {__VA_ARGS__}
++static const twe_spec_t TWE_SPEC[TWE_STATE_COUNT] = {
++    /*            sw    sh    dy  lid  slant cheek rsc  rlift gx  gy  dr  spd  heart spir clos dim  slow off deco */
++    /* neutral */ {1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_NONE},
++    /* happy   */ {1.0f, 1.0f, -2, 0.0f, 0.0f, 1.0f, 1.0f, 0, 0, 0, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_SPARK},
++    /* sad     */ {1.0f, 0.95f, 0, 0.16f, -0.55f, 0.0f, 1.0f, 0, 0, 5, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_TEAR},
++    /* angry   */ {1.0f, 1.0f, 0, 0.30f, 0.85f, 0.0f, 1.0f, 0, 0, 0, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_ANGER},
++    /* doubt   */ {1.0f, 1.0f, 0, 0.20f, 0.15f, 0.0f, 0.62f, -12, 6, -3, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_Q},
++    /* sleepy  */ {1.0f, 1.0f, 0, 0.55f, -0.15f, 0.0f, 1.0f, 0, 0, 3, 0.5f, 1.0f, 0, 0, 0, 1.0f, 1, 0, TWE_D_ZZZ},
++    /* speaking*/ {1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_NONE},
++    /* thinking*/ {1.0f, 1.0f, 0, 0.18f, 0.20f, 0.0f, 0.88f, 0, 12, -10, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_DOTS},
++    /* listen  */ {1.06f, 1.08f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 0.35f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_LISTEN},
++    /* surpris */ {1.08f, 1.14f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 1.0f, 1.0f, 0, 0, 0, 1.0f, 0, 0, TWE_D_SWEAT},
++    /* love    */ {1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 0.0f, 1.0f, 1, 0, 0, 1.0f, 0, 0, TWE_D_HEARTS},
++    /* dizzy   */ {1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 0.0f, 1.0f, 0, 1, 0, 1.0f, 0, 0, TWE_D_STARS},
++    /* sleeping*/ {1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 0.0f, 1.0f, 0, 0, 1, 0.6f, 0, 1, TWE_D_ZZZ},
++    /* lowbat  */ {1.0f, 0.95f, 0, 0.45f, -0.20f, 0.0f, 1.0f, 0, 0, 6, 0.4f, 1.0f, 0, 0, 0, 0.85f, 1, 0, TWE_D_NONE},
++    /* offline */ {1.0f, 1.0f, 0, 0.30f, -0.30f, 0.0f, 1.0f, 0, 0, 4, 0.3f, 1.0f, 0, 0, 0, 0.55f, 0, 0, TWE_D_NONE},
++    /* quiet   */ {1.0f, 1.0f, 0, 0.50f, 0.0f, 0.0f, 1.0f, 0, 0, 0, 0.3f, 0.45f, 0, 0, 0, 0.5f, 1, 0, TWE_D_NONE},
++};
++#undef TWE_S
++
++/* The pose numbers the spring eases (the Board's KEYS). */
++enum { TWE_K_SW, TWE_K_SH, TWE_K_DY, TWE_K_LID, TWE_K_SLANT, TWE_K_CHEEK, TWE_K_RSC, TWE_K_RLIFT, TWE_K_HEART, TWE_K_SPIRAL, TWE_K_CLOSED, TWE_K_DIM, TWE_K_N };
++
++static inline int twe_key_is_unit(int k) { return k == TWE_K_LID || k == TWE_K_CHEEK || k == TWE_K_HEART || k == TWE_K_SPIRAL || k == TWE_K_CLOSED; }
++
++typedef struct {
++    int state;
++    const twe_spec_t* spec;
++    float P[TWE_K_N], V[TWE_K_N], T[TWE_K_N];
++    float t, speed;
++    float gx, gy, gtx, gty, gnext, bignext;
++    float blink, blink_r, wink, bstart, bnext, bdur0, bdur1;
++    int bdouble;
++    unsigned blinks;   /* blinks started, for the status */
++    float v, vtarget, vt;
++    int deco, deco_want;
++    float dA;
++    uint32_t rng;
++} twe_t;
++
++static inline float twe_rand01(twe_t* e)
++{
++    uint32_t x = e->rng ? e->rng : 0x9e3779b9u;
++    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
++    e->rng = x;
++    return (float)(x & 0xffffffu) / 16777216.0f;
++}
++static inline float twe_rand(twe_t* e, float a, float b) { return a + twe_rand01(e) * (b - a); }
++static inline float twe_clampf(float x, float a, float b) { return x < a ? a : (x > b ? b : x); }
++
++static inline void twe_targets(int state, float T[TWE_K_N])
++{
++    const twe_spec_t* s = &TWE_SPEC[state];
++    T[TWE_K_SW] = s->sw; T[TWE_K_SH] = s->sh; T[TWE_K_DY] = s->dy; T[TWE_K_LID] = s->lid; T[TWE_K_SLANT] = s->slant; T[TWE_K_CHEEK] = s->cheek;
++    T[TWE_K_RSC] = s->rscale; T[TWE_K_RLIFT] = s->rlift; T[TWE_K_HEART] = s->heart; T[TWE_K_SPIRAL] = s->spiral; T[TWE_K_CLOSED] = s->closed; T[TWE_K_DIM] = s->dim;
++}
++
++static inline void twe_init(twe_t* e, uint32_t seed)
++{
++    memset(e, 0, sizeof(*e));
++    e->rng = seed ? seed : 1u;
++    e->state = TWE_NEUTRAL;
++    e->spec = &TWE_SPEC[TWE_NEUTRAL];
++    twe_targets(TWE_NEUTRAL, e->T);
++    memcpy(e->P, e->T, sizeof(e->P));
++    e->speed = 1.0f;
++    e->gnext = twe_rand(e, 0.3f, 1.2f);
++    e->bignext = twe_rand(e, TWE_LOOK_EVERY_MIN, TWE_LOOK_EVERY_MAX);
++    e->bstart = -1.0f;
++    e->bnext = twe_rand(e, 1.0f, 3.0f);
++    e->bdur0 = TWE_BLINK_CLOSE; e->bdur1 = TWE_BLINK_OPEN;
++    e->dA = 1.0f;
++}
++
++/* Picks the state the springs ease toward; the first pose of the face is snapped by twe_snap. */
++static inline void twe_set_state(twe_t* e, int state)
++{
++    if (state < 0 || state >= TWE_STATE_COUNT) state = TWE_NEUTRAL;
++    e->state = state;
++    e->spec = &TWE_SPEC[state];
++    twe_targets(state, e->T);
++    e->deco_want = e->spec->deco;
++    if (e->deco == TWE_D_NONE) e->deco = e->deco_want;
++}
++static inline void twe_snap(twe_t* e) { memcpy(e->P, e->T, sizeof(e->P)); memset(e->V, 0, sizeof(e->V)); e->deco = e->deco_want; e->dA = 1.0f; }
++
++/* One step. dt in seconds. voice01 is the voice level 0..1 while speaking, or negative for a made-up syllable pattern (the Board's). wink is 1 while the right eye
++ * is held shut. */
++static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01, int wink)
++{
++    const twe_spec_t* sp = e->spec;
++    float dt = (dt_raw > 0.05f ? 0.05f : dt_raw) * sp->speed;
++    if (dt <= 0.0f) return;
++    e->t += dt;
++    const float cz = 2.0f * sqrtf(TWE_SPRING_K) * TWE_SPRING_ZETA;
++    for (int n = 0; n < 2; n++) {
++        const float h = dt * 0.5f;
++        for (int k = 0; k < TWE_K_N; k++) {
++            const float x = e->P[k];
++            e->V[k] += (TWE_SPRING_K * (e->T[k] - x) - cz * e->V[k]) * h;
++            e->P[k] = x + e->V[k] * h;
++            if (twe_key_is_unit(k)) e->P[k] = twe_clampf(e->P[k], 0.0f, 1.0f);
++        }
++    }
++    /* the voice: opens fast, closes slower */
++    if (speaking) {
++        if (voice01 >= 0.0f) e->vtarget = twe_clampf(voice01, 0.0f, 1.0f);
++        else {
++            e->vt -= dt;
++            if (e->vt <= 0.0f) {
++                if (twe_rand01(e) < 0.22f) { e->vtarget = 0.0f; e->vt = twe_rand(e, 0.15f, 0.45f); }
++                else { e->vtarget = twe_rand(e, 0.35f, 1.0f); e->vt = twe_rand(e, 0.08f, 0.18f); }
++            }
++        }
++        const float tau = e->vtarget > e->v ? TWE_VOICE_OPEN_TAU : TWE_VOICE_CLOSE_TAU;
++        e->v += (e->vtarget - e->v) * dt / (tau + dt);
++    } else {
++        e->v += (0.0f - e->v) * dt / (0.1f + dt);
++    }
++    /* the gaze: a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s */
++    const float R = TWE_DRIFT_PX * sp->dr;
++    e->gnext -= dt;
++    if (e->gnext <= 0.0f) {
++        e->gnext = twe_rand(e, TWE_DRIFT_EVERY_MIN, TWE_DRIFT_EVERY_MAX);
++        e->gtx = twe_rand(e, -R, R);
++        e->gty = twe_rand(e, -R * 0.6f, R * 0.6f);
++    }
++    e->bignext -= dt;
++    if (e->bignext <= 0.0f && sp->dr > 0.5f) {
++        e->bignext = twe_rand(e, TWE_LOOK_EVERY_MIN, TWE_LOOK_EVERY_MAX);
++        e->gtx = (twe_rand01(e) < 0.5f ? -1.0f : 1.0f) * R * TWE_LOOK_WIDE;
++        e->gty = twe_rand(e, -R, R);
++        e->gnext = twe_rand(e, 0.9f, 1.4f);
++    }
++    {
++        const float a = dt / (TWE_GAZE_TAU + dt);
++        e->gx += (e->gtx + sp->gx - e->gx) * a;
++        e->gy += (e->gty + sp->gy - e->gy) * a;
++    }
++    /* the blink: 55 ms to close, 85 ms to open (sleepy 120 and 200), squash on the width, 15 percent double */
++    if (e->bstart < 0.0f) {
++        e->bnext -= dt;
++        if (e->bnext <= 0.0f && !sp->blink_off && e->P[TWE_K_HEART] < 0.3f && e->P[TWE_K_SPIRAL] < 0.3f) {
++            e->bstart = e->t;
++            e->blinks++;
++            e->bdur0 = sp->blink_slow ? TWE_BLINK_SLOW_CLOSE : TWE_BLINK_CLOSE;
++            e->bdur1 = sp->blink_slow ? TWE_BLINK_SLOW_OPEN : TWE_BLINK_OPEN;
++        }
++    }
++    if (e->bstart >= 0.0f) {
++        const float el = e->t - e->bstart;
++        if (el < e->bdur0) e->blink = el / e->bdur0;
++        else if (el < e->bdur0 + e->bdur1) { const float u = 1.0f - (el - e->bdur0) / e->bdur1; e->blink = u * u; }
++        else {
++            e->blink = 0.0f; e->bstart = -1.0f;
++            if (TWE_BLINK_DOUBLE > 0.0f && !e->bdouble && twe_rand01(e) < TWE_BLINK_DOUBLE) { e->bdouble = 1; e->bnext = 0.18f; }
++            else { e->bdouble = 0; e->bnext = twe_rand(e, TWE_BLINK_GAP_MIN, TWE_BLINK_GAP_MAX); }
++        }
++    }
++    {   /* a wink holds the right eye shut, eased in and out */
++        const float a = dt / (0.05f + dt);
++        e->wink += ((wink ? 1.0f : 0.0f) - e->wink) * a;
++        e->blink_r = e->blink > e->wink ? e->blink : e->wink;
++    }
++    /* the outside mark fades out, swaps and fades in */
++    if (e->deco != e->deco_want) { e->dA -= dt / 0.18f; if (e->dA <= 0.0f) { e->deco = e->deco_want; e->dA = 0.0f; } }
++    else e->dA = e->dA + dt / 0.25f > 1.0f ? 1.0f : e->dA + dt / 0.25f;
++}
++
++/* The brightness of the face, 0..1 (the caller multiplies the eye colour by it). No red, no blue: only the white is dimmed. */
++static inline float twe_dim(const twe_t* e) { return twe_clampf(e->P[TWE_K_DIM], 0.0f, 1.0f); }
++
++/* breathing: the bob in pixels and the scale */
++static inline void twe_breath(const twe_t* e, float* bob, float* scale)
++{
++    const int sl = e->state == TWE_SLEEPING;
++    const float ph = sinf(e->t * 6.2831853f / (sl ? TWE_BREATH_SLEEP_S : TWE_BREATH_S));
++    *bob = ph * (sl ? TWE_BREATH_SLEEP_PX : TWE_BREATH_PX);
++    *scale = 1.0f + (sl ? TWE_BREATH_SLEEP_SCALE : TWE_BREATH_SCALE) * ph;
++}
++
++/* A soft arc stroke: a quadratic curve from (-w/2, ye) to (w/2, ye) bent toward yc, six round segments. */
++static inline void twe_arc(mbe_shape_t* out, int* n, int max, float w, float ye, float yc, float lw, float opa)
++{
++    float lx = -w * 0.5f, ly = ye;
++    for (int i = 1; i <= 6; i++) {
++        const float t = (float)i / 6.0f, u = 1.0f - t;
++        const float x = u * u * (-w * 0.5f) + t * t * (w * 0.5f);
++        const float y = u * u * ye + 2.0f * u * t * yc + t * t * ye;
++        mbe_shape_t* l = mbe_sh(out, n, max, MBE_SH_LINE, MBE_COL_FG, opa);
++        if (l) { l->v[0] = lx; l->v[1] = ly; l->v[2] = x; l->v[3] = y; l->v[4] = lw; }
++        lx = x; ly = y;
++    }
++}
++
++static inline int twe_eye_cx(int side) { return TWE_CX + side * (TWE_SEP / 2); }
++
++/* The eye of one side: shapes around the resting centre (screen (eye cx, TWE_CY)), whole pixels, and the offset (*ox, *oy) of that centre. */
++static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int max, int* ox, int* oy)
++{
++    int n = 0;
++    const float* P = e->P;
++    float bob, bs;
++    twe_breath(e, &bob, &bs);
++    const float es = side > 0 ? P[TWE_K_RSC] : 1.0f;
++    float beat = 1.0f;
++    if (e->state == TWE_LOVE) { const float s = sinf(e->t * 6.2831853f * TWE_HEART_BEAT_HZ); beat = 1.0f + 0.1f * (s > 0.0f ? s * s * s : 0.0f); }
++    float ew = TWE_EW * P[TWE_K_SW] * bs * es, eh = TWE_EH * P[TWE_K_SH] * bs * es;
++    if (e->v > 0.001f) { eh *= 1.0f + TWE_VOICE_PULSE * e->v; ew *= 1.0f - TWE_VOICE_NARROW * e->v; }
++    const float bl = side > 0 ? e->blink_r : e->blink;
++    const float heart = twe_clampf(P[TWE_K_HEART], 0.0f, 1.0f), spiral = twe_clampf(P[TWE_K_SPIRAL], 0.0f, 1.0f), closed = twe_clampf(P[TWE_K_CLOSED], 0.0f, 1.0f);
++    const float lid = twe_clampf(P[TWE_K_LID], 0.0f, 1.0f), slant = P[TWE_K_SLANT], cheek = twe_clampf(P[TWE_K_CHEEK], 0.0f, 1.0f);
++    float fx = heart > spiral ? heart : spiral;
++    if (closed > fx) fx = closed;
++    if (cheek > fx) fx = cheek;
++    const float eyeA = 1.0f - fx;
++    if (eyeA > 0.02f) {
++        const float ww = ew * (1.0f + TWE_BLINK_SQUASH * bl);
++        float hh = eh * (1.0f - bl * (1.0f - TWE_BLINK_MIN_H));
++        if (hh < 3.0f) hh = 3.0f;
++        const float sm = ww < hh ? ww : hh;
++        mbe_shape_t* r = mbe_sh(out, &n, max, MBE_SH_RRECT, MBE_COL_FG, eyeA);
++        if (r) { r->v[2] = ww; r->v[3] = hh; r->v[4] = sm * 0.5f * (float)TWE_RADIUS_PCT / 100.0f; }
++        const float top = -hh * 0.5f;
++        if (lid > 0.005f || fabsf(slant) > 0.005f) {
++            const float x0 = -ww * 0.5f - 3.0f, x1 = ww * 0.5f + 3.0f;
++            const float k = slant * ww * TWE_SLANT_K * (float)(-side) / (ww * 0.5f);
++            const float y0 = top + lid * hh + k * x0, y1 = top + lid * hh + k * x1, T = top - 6.0f;
++            if (y0 > T || y1 > T) {
++                float a0 = x0, b0 = T, a1 = x1, b1 = T, a2 = x1, b2 = y1, a3 = x0, b3 = y0;
++                if (y0 <= T) { const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0); a0 = xc; a3 = xc; b3 = T; }
++                else if (y1 <= T) { const float xc = x0 + (T - y0) / (y1 - y0) * (x1 - x0); a1 = xc; a2 = xc; b2 = T; }
++                mbe_shape_t* q = mbe_sh(out, &n, max, MBE_SH_QUAD, MBE_COL_BG, 1.0f);
++                if (q) { q->v[0] = a0; q->v[1] = b0; q->v[2] = a1; q->v[3] = b1; q->v[4] = a2; q->v[5] = b2; q->v[6] = a3; q->v[7] = b3; }
++            }
++        }
++    }
++    if (closed > 0.02f) twe_arc(out, &n, max, TWE_EW * TWE_ARC_W, -3.0f, 21.0f, TWE_ARC_SLEEP_PX, closed);   /* a sleeping eye: a soft arch turned down */
++    if (cheek > 0.02f) twe_arc(out, &n, max, TWE_EW * TWE_ARC_W, 14.0f, -42.0f, TWE_ARC_HAPPY_PX, cheek);   /* a happy eye: an arch turned up (^) */
++    if (heart > 0.02f) {
++        mbe_shape_t* h = mbe_sh(out, &n, max, MBE_SH_HEART, MBE_COL_FG, heart);
++        if (h) { h->v[0] = 0; h->v[1] = 2; h->v[2] = TWE_EW * TWE_HEART_K * beat; }
++    }
++    if (spiral > 0.02f) {
++        const float R = (float)(TWE_EW < TWE_EH ? TWE_EW : TWE_EH) * TWE_SPIRAL_K;
++        const int N = 24;
++        float lx = 0, ly = 0;
++        for (int i = 0; i <= N; i++) {
++            const float a = (float)i * (16.0f / (float)N) + e->t * 5.0f * (float)(-side), r = R * (float)i / (float)N;
++            const float x = cosf(a) * r, y = sinf(a) * r;
++            if (i > 0) {
++                mbe_shape_t* l = mbe_sh(out, &n, max, MBE_SH_LINE, MBE_COL_FG, spiral);
++                if (l) { l->v[0] = lx; l->v[1] = ly; l->v[2] = x; l->v[3] = y; l->v[4] = 6.0f; }
++            }
++            lx = x; ly = y;
++        }
++    }
++    mbe_round_shapes(out, n);
++    /* the offset: the pose's lift, the bob, the right eye's lift and the gaze */
++    const float gain = side < 0 ? TWE_GAZE_ASYM : 1.0f;
++    float oyf = P[TWE_K_DY] + bob + e->gy + (side > 0 ? P[TWE_K_RLIFT] : 0.0f);
++    *ox = (int)lroundf(e->gx * gain);
++    int y = (int)lroundf(oyf);
++    float bb[4];
++    if (mbe_lit_bbox(out, n, bb)) {   /* keep the lit shapes inside the face area */
++        const float lo = (float)TWE_TOP - (float)TWE_CY - bb[1], hi = (float)TWE_BOTTOM - (float)TWE_CY - bb[3];
++        if ((float)y > hi) y = (int)floorf(hi);
++        if ((float)y < lo) y = (int)ceilf(lo);
++    }
++    *oy = y;
++    return n;
++}
++
++/* ---------------------------------------------------------------- the marks outside the eyes, around (TWE_CX, TWE_CY) */
++static inline mbe_shape_t* twe_line(mbe_shape_t* out, int* n, int max, float x0, float y0, float x1, float y1, float w, float opa)
++{
++    mbe_shape_t* l = mbe_sh(out, n, max, MBE_SH_LINE, MBE_COL_FG, opa);
++    if (l) { l->v[0] = x0 - TWE_CX; l->v[1] = y0 - TWE_CY; l->v[2] = x1 - TWE_CX; l->v[3] = y1 - TWE_CY; l->v[4] = w; }
++    return l;
++}
++static inline void twe_star4(mbe_shape_t* out, int* n, int max, float x, float y, float r, float opa)
++{
++    const float k = r * 0.28f;
++    mbe_shape_t* a = mbe_sh(out, n, max, MBE_SH_QUAD, MBE_COL_FG, opa);
++    if (a) { a->v[0] = x - TWE_CX; a->v[1] = y - r - TWE_CY; a->v[2] = x + k - TWE_CX; a->v[3] = y - TWE_CY; a->v[4] = x - TWE_CX; a->v[5] = y + r - TWE_CY; a->v[6] = x - k - TWE_CX; a->v[7] = y - TWE_CY; }
++    mbe_shape_t* b = mbe_sh(out, n, max, MBE_SH_QUAD, MBE_COL_FG, opa);
++    if (b) { b->v[0] = x - r - TWE_CX; b->v[1] = y - TWE_CY; b->v[2] = x - TWE_CX; b->v[3] = y - k - TWE_CY; b->v[4] = x + r - TWE_CX; b->v[5] = y - TWE_CY; b->v[6] = x - TWE_CX; b->v[7] = y + k - TWE_CY; }
++}
++static inline void twe_drop(mbe_shape_t* out, int* n, int max, float x, float y, float s, float opa)
++{
++    mbe_shape_t* c = mbe_sh(out, n, max, MBE_SH_CIRCLE, MBE_COL_FG, opa);
++    if (c) { c->v[0] = x - TWE_CX; c->v[1] = y + s * 0.3f - TWE_CY; c->v[2] = s; }
++    mbe_shape_t* q = mbe_sh(out, n, max, MBE_SH_QUAD, MBE_COL_FG, opa);
++    if (q) { q->v[0] = x - TWE_CX; q->v[1] = y - s * 1.5f - TWE_CY; q->v[2] = x + s * 0.92f - TWE_CX; q->v[3] = y + s * 0.1f - TWE_CY; q->v[4] = x - TWE_CX; q->v[5] = y + s * 0.5f - TWE_CY; q->v[6] = x - s * 0.92f - TWE_CX; q->v[7] = y + s * 0.1f - TWE_CY; }
++}
++
++/* The outside mark of the state (sparkles, tears, anger mark, z, dots, listening arcs, sweat, question mark, floating hearts, orbiting stars). */
++static inline int twe_prop_shapes(const twe_t* e, mbe_shape_t* out, int max)
++{
++    int n = 0;
++    const float a = e->dA * 0.9f, t = e->t;
++    if (a <= 0.02f || e->deco == TWE_D_NONE) return 0;
++    const float Lx = (float)twe_eye_cx(-1), Rx = (float)twe_eye_cx(1);
++    switch (e->deco) {
++        case TWE_D_SPARK: {
++            const float px[2] = {Lx - TWE_EW * 0.62f, Rx + TWE_EW * 0.62f}, py[2] = {TWE_CY - TWE_EH * 0.50f, TWE_CY - TWE_EH * 0.28f}, ph[2] = {0.0f, 1.3f};
++            for (int i = 0; i < 2; i++) { const float s = 0.5f + 0.5f * sinf(t * 3.0f + ph[i]); twe_star4(out, &n, max, px[i], py[i], 10.0f + 12.0f * s, a); }
++            break;
++        }
++        case TWE_D_TEAR: {
++            for (int i = 0; i < 2; i++) {
++                const float ph = fmodf(t + (float)i, 2.0f) / 2.0f, x = i ? Rx + TWE_EW * 0.5f + 12.0f : Lx - TWE_EW * 0.5f - 12.0f, y = TWE_CY + 20.0f + ph * 70.0f;
++                twe_drop(out, &n, max, x, y, 7.0f, a * (1.0f - ph * ph));
++            }
++            break;
++        }
++        case TWE_D_ANGER: {
++            const float s = 1.0f + 0.12f * sinf(t * 9.0f), x = 298.0f, y = 50.0f;
++            for (int i = 0; i < 4; i++) {
++                const float c = cosf((float)i * 1.5707963f), sn = sinf((float)i * 1.5707963f);
++                const float p0x = 4.0f * c + 12.0f * sn, p0y = 4.0f * sn - 12.0f * c, p1x = 4.0f * c + 4.0f * sn, p1y = 4.0f * sn - 4.0f * c, p2x = 12.0f * c + 4.0f * sn, p2y = 12.0f * sn - 4.0f * c;
++                twe_line(out, &n, max, x + p0x * s * 1.4f, y + p0y * s * 1.4f, x + p1x * s * 1.4f, y + p1y * s * 1.4f, 5.0f, a);
++                twe_line(out, &n, max, x + p1x * s * 1.4f, y + p1y * s * 1.4f, x + p2x * s * 1.4f, y + p2y * s * 1.4f, 5.0f, a);
++            }
++            break;
++        }
++        case TWE_D_ZZZ: {
++            for (int i = 0; i < 3; i++) {
++                const float ph = fmodf(t / 3.0f + (float)i / 3.0f, 1.0f), sz = 10.0f + (float)i * 5.0f, x = 262.0f + ph * 22.0f, y = 70.0f - ph * 30.0f, al = a * sinf(ph * 3.1415927f);
++                twe_line(out, &n, max, x - sz * 0.5f, y - sz * 0.5f, x + sz * 0.5f, y - sz * 0.5f, 4.0f, al);
++                twe_line(out, &n, max, x + sz * 0.5f, y - sz * 0.5f, x - sz * 0.5f, y + sz * 0.5f, 4.0f, al);
++                twe_line(out, &n, max, x - sz * 0.5f, y + sz * 0.5f, x + sz * 0.5f, y + sz * 0.5f, 4.0f, al);
++            }
++            break;
++        }
++        case TWE_D_DOTS: {
++            for (int i = 0; i < 3; i++) {
++                float ph = fmodf(t / 1.2f - (float)i * 0.18f, 1.0f);
++                if (ph < 0.0f) ph += 1.0f;
++                const float b = sinf(ph * 3.1415927f * 1.6f) > 0.0f ? sinf(ph * 3.1415927f * 1.6f) : 0.0f;
++                mbe_shape_t* c = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, a * (0.35f + 0.65f * b));
++                if (c) { c->v[0] = (float)((i - 1) * 26); c->v[1] = 228.0f - b * 8.0f - TWE_CY; c->v[2] = 6.5f; }
++            }
++            break;
++        }
++        case TWE_D_LISTEN: {
++            for (int s = -1; s <= 1; s += 2)
++                for (int i = 0; i < 2; i++) {
++                    const float ph = fmodf(t / 1.4f + (float)i * 0.5f, 1.0f), r = 8.0f + ph * 22.0f, al = a * (1.0f - ph) * 0.8f, cx = 160.0f + (float)s * 148.0f, cy = 120.0f;
++                    float lx = 0, ly = 0;
++                    for (int k = 0; k <= 4; k++) {
++                        const float ang = (s < 0 ? -1.19f : 1.95f) + 2.39f * (float)k / 4.0f, x = cx + cosf(ang) * r, y = cy + sinf(ang) * r;
++                        if (k > 0) twe_line(out, &n, max, lx, ly, x, y, 4.0f, al);
++                        lx = x; ly = y;
++                    }
++                }
++            break;
++        }
++        case TWE_D_SWEAT: {
++            const float ph = fmodf(t, 1.6f) / 1.6f;
++            twe_drop(out, &n, max, Lx - TWE_EW * 0.5f - 10.0f, 70.0f + ph * 24.0f, 8.0f, a);
++            break;
++        }
++        case TWE_D_Q: {
++            const float x = Rx + TWE_EW * 0.5f + 24.0f, y = 50.0f;
++            float lx = 0, ly = 0;
++            for (int k = 0; k <= 7; k++) {
++                const float ang = 3.29f + (7.7f - 3.29f) * (float)k / 7.0f, px = x + cosf(ang) * 11.0f, py = y + sinf(ang) * 11.0f;
++                if (k > 0) twe_line(out, &n, max, lx, ly, px, py, 5.0f, a);
++                lx = px; ly = py;
++            }
++            twe_line(out, &n, max, lx, ly, x, y + 16.0f, 5.0f, a);
++            mbe_shape_t* c = mbe_sh(out, &n, max, MBE_SH_CIRCLE, MBE_COL_FG, a);
++            if (c) { c->v[0] = x - TWE_CX; c->v[1] = y + 28.0f - TWE_CY; c->v[2] = 3.5f; }
++            break;
++        }
++        case TWE_D_HEARTS: {
++            const float xs[3] = {22.0f, 298.0f, 160.0f};
++            for (int i = 0; i < 3; i++) {
++                const float ph = fmodf(t / 2.6f + (float)i / 3.0f, 1.0f), y = 214.0f - ph * 150.0f, al = sinf(ph * 3.1415927f);
++                mbe_shape_t* h = mbe_sh(out, &n, max, MBE_SH_HEART, MBE_COL_FG, a * al);
++                if (h) { h->v[0] = xs[i] + sinf(t * 2.0f + (float)i) * 6.0f - TWE_CX; h->v[1] = y - TWE_CY; h->v[2] = 10.0f + (float)i * 2.0f; }
++            }
++            break;
++        }
++        case TWE_D_STARS: {
++            for (int i = 0; i < 3; i++) {
++                const float ang = t * 2.4f + (float)i * 2.0943951f;
++                twe_star4(out, &n, max, 160.0f + cosf(ang) * 92.0f, 42.0f + sinf(ang) * 9.0f, 9.0f, a);
++            }
++            break;
++        }
++        default: break;
++    }
++    mbe_round_shapes(out, n);
++    return n;
++}
++
++/* ---------------------------------------------------------------- from the firmware's look to a state */
++/* emotion: MBE_*; thinking, listening, speaking, lowered (camera off), quiet, dizzy: flags. */
++static inline int twe_state_of(int emotion, int thinking, int listening, int speaking, int lowered, int quiet, int dizzy)
++{
++    if (quiet) return TWE_QUIET;
++    if (dizzy) return TWE_DIZZY;
++    if (thinking) return TWE_THINKING;
++    int st;
++    switch (emotion) {
++        case MBE_HAPPY: case MBE_JOY: case MBE_CONTENT: case MBE_EXCITED: st = TWE_HAPPY; break;
++        case MBE_ANGRY: st = TWE_ANGRY; break;
++        case MBE_SAD: case MBE_WORRIED: st = TWE_SAD; break;
++        case MBE_DOUBT: case MBE_CURIOUS: st = TWE_DOUBT; break;
++        case MBE_SLEEPY: st = TWE_SLEEPY; break;
++        case MBE_TIRED: st = TWE_LOWBAT; break;
++        case MBE_SURPRISED: case MBE_SHOCKED: st = TWE_SURPRISED; break;
++        case MBE_LOVE: st = TWE_LOVE; break;
++        case MBE_CLOSING: case MBE_SLEEPING: st = TWE_SLEEPING; break;
++        default: st = TWE_NEUTRAL; break;
++    }
++    if (st == TWE_NEUTRAL) {
++        if (lowered) st = TWE_OFFLINE;
++        else if (speaking) st = TWE_SPEAKING;
++        else if (listening) st = TWE_LISTENING;
++    }
++    return st;
++}
++
++#endif /* MAIPAI_TWINEYES_CORE_H */

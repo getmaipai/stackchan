@@ -1,0 +1,95 @@
+# Intent: REBUILD: the dance reaches the live Big eyes face. (a) The dance's side to side eyes (BeatDanceModifier, the music dance ladder step 1 and every step after it) set the avatar eye position, which the live face never reads; each beat now also hands the same x and y (-100 to 100) to the live face as a gaze held a beat and a half (mdl_gaze_hold_ms), and the end of the dance lets it go. (b) A reaction face (hal_bridge::react_face: the dance ladder's happy, serene, laughing, love, surprised, wink, silly and excited, the music mood faces, pickup, games, word reactions) only set the avatar shell, so nothing showed; it now also holds the word on the live face for its hold time.
+# Placement: unit (firmware/main/stackchan/modifiers/beat_dance.h, hal/maipai_dance_ladder_core.h, hal/hal_mcp.cpp, hal/board/stackchan_display.cc; applied after SF247).
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.robot.dance happy: for the first 1.5 to 3 s the pupils swing left and right on the beat (about 10 px each way, 600 ms apart), then the faces change every few seconds; the eyes look ahead again when the dance ends.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -1666,6 +1666,7 @@
+         return;
+     }
+     DisplayLockGuard lock(this);
++    maipai_kitface_show_named(emotion, static_cast<uint32_t>(hold_ms > 0 ? hold_ms : 3500));  // patch SF248: the live Big eyes face reads the word itself (wink, silly, serene, excited, laughing and the rest too); the avatar shell below only keeps the state
+     Emotion e = Emotion::Neutral;
+     if (strcmp(emotion, "happy") == 0) {
+         e = Emotion::Happy;
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -14,6 +14,7 @@
+ #include "maipai_daily.h"
+ #include "maipai_mood.h"
+ #include "maipai_face.h"
++#include "maipai_kitface.h"
+ #include "maipai_fx.h"
+ #include "maipai_react.h"
+ #include "maipai_tz.h"
+@@ -230,6 +231,7 @@
+         if (was > 0 && GetStackChan().hasAvatar()) {
+             GetStackChan().avatar().leftEye().setPosition(uitk::Vector2i(0, 0));
+             GetStackChan().avatar().rightEye().setPosition(uitk::Vector2i(0, 0));
++            maipai_kitface_set_gaze(0, 0, 0);  // patch SF248: the live eyes look ahead again
+             if (was >= 2) {
+                 GetStackChan().motion().moveWithSpeed(0, 0, 200);
+             }
+diff --git a/firmware/main/hal/maipai_dance_ladder_core.h b/firmware/main/hal/maipai_dance_ladder_core.h
+--- a/firmware/main/hal/maipai_dance_ladder_core.h
++++ b/firmware/main/hal/maipai_dance_ladder_core.h
+@@ -191,6 +191,12 @@
+     int speed;
+ } mdl_pose_t;
+ 
++/* Patch SF248: how long the live face holds one dance gaze: a beat and a half, between 400 ms and 2500 ms, so the next beat's gaze arrives before it lets go and a lost beat lets the eyes go. */
++static inline uint32_t mdl_gaze_hold_ms(uint32_t period_ms)
++{
++    const uint32_t hold = period_ms + period_ms / 2u;
++    return hold < 400u ? 400u : (hold > 2500u ? 2500u : hold);
++}
+ #define MDL_EYE_FULL 100
+ #define MDL_EYE_SMALL 40
+ #define MDL_EYE_TILT 30
+diff --git a/firmware/main/stackchan/modifiers/beat_dance.h b/firmware/main/stackchan/modifiers/beat_dance.h
+--- a/firmware/main/stackchan/modifiers/beat_dance.h
++++ b/firmware/main/stackchan/modifiers/beat_dance.h
+@@ -11,6 +11,7 @@
+ #pragma once
+ #include "../modifiable.h"
+ #include "../../hal/maipai_dance_ladder_core.h"
++#include "../../hal/maipai_kitface.h"
+ #include <hal/hal.h>
+ #include <esp_timer.h>
+ #include <cstdint>
+@@ -36,6 +37,7 @@
+     ~BeatDanceModifier() override
+     {
+         ring_dark();
++        maipai_kitface_set_gaze(0, 0, 0);  // patch SF248: the dance lets the live eyes go
+     }
+ 
+     void _update(Modifiable& stackchan) override
+@@ -73,7 +75,7 @@
+             _last_eb = eb;
+             const int side = (eb & 1) ? 1 : -1;
+             const mdl_pose_t pose = mdl_pose(eff, side, static_cast<int>(hb), period * static_cast<uint32_t>(step), maipai_music_level() >= MDL_LEVEL_HIGH);
+-            gaze(stackchan, pose.eye_x, pose.eye_y);
++            gaze(stackchan, pose.eye_x, pose.eye_y, mdl_gaze_hold_ms(period));
+             if (eff == 1 && _head_moved) {
+                 // Back to the eyes only: the head goes level once.
+                 stackchan.motion().moveWithSpeed(0, 0, 200);
+@@ -132,10 +134,13 @@
+         return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+     }
+ 
+-    static void gaze(Modifiable& stackchan, int x, int y)
++    static void gaze(Modifiable& stackchan, int x, int y, uint32_t hold_ms)
+     {
+         stackchan.avatar().leftEye().setPosition(uitk::Vector2i(x, y));
+         stackchan.avatar().rightEye().setPosition(uitk::Vector2i(x, y));
++        // Patch SF248: the live Big eyes face draws its own pupils and never reads the avatar eye position, so the dance's side to side eyes reach it
++        // as the gaze (x and y are -100 to 100 in both). Each beat sets it again; it lets go by itself a beat and a half after the last one.
++        maipai_kitface_set_gaze(x, y, hold_ms);
+     }
+ 
+     void ring_dark()

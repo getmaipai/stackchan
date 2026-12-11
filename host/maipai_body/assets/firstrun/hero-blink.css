@@ -1,0 +1,13 @@
+/* Blink for the hero picture. Stack the three screen frames over hero-body-light.svg (or -dark) and play this.
+   The body file has an empty black screen at x 20..180, y 15..135 of a 200 by 150 head (the percent offsets below match it at the hero's scale of 1.85). */
+.hero{position:relative;width:640px;max-width:100%;aspect-ratio:4/3}
+.hero>img,.hero .eyes img{position:absolute}
+.hero>img{inset:0;width:100%;height:100%}
+.hero .eyes{position:absolute;left:26.9%;top:12%;width:46.25%;aspect-ratio:4/3}
+.hero .eyes img{inset:0;width:100%;height:100%;border-radius:6%}
+.hero .eyes .b1,.hero .eyes .b2,.hero .eyes .b3{opacity:0;animation:blink 5s infinite}
+.hero .eyes .b1{animation-name:blink1}.hero .eyes .b2{animation-name:blink2}.hero .eyes .b3{animation-name:blink3}
+@keyframes blink1{0%,92%,96.6%,100%{opacity:0}93%,96%{opacity:1}}
+@keyframes blink2{0%,93%,96%,100%{opacity:0}94%,95.4%{opacity:1}}
+@keyframes blink3{0%,95.4%,98%,100%{opacity:0}96%,97%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.hero .eyes img.b1,.hero .eyes img.b2,.hero .eyes img.b3{animation:none}}

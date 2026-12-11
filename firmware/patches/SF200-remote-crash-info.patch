@@ -1,0 +1,272 @@
+# Intent: after a panic, watchdog or brownout the unit keeps a short crash summary in RAM (reset reason, task, pc, cause, backtrace, build sha) and reports it in the websocket hello as last_crash and in the tool self.system.crash_info, so a crash can be read without a cable
+# Placement: unit (reset diagnostics); scripts/fw-coredump.py --summary decodes it on the host
+# Upstream: ESP-IDF esp_core_dump_get_summary (Apache-2.0) and main/hal/maipai_heal.cc of this tree (ours, patches 085, Z01, FM02)
+# Check after a flash: after a forced panic the next hello in the host log holds last_crash with the task, pc and backtrace and self.system.crash_info answers the same object; after a normal start the hello has no last_crash and the tool answers {"ok":true,"crash":null}; python3 scripts/fw-coredump.py --summary-file crash.json --elf firmware/build/stackchan.elf names the functions.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_crash.cc b/firmware/main/hal/maipai_crash.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_crash.cc
+@@ -0,0 +1,95 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Remote crash info (patch SF200). Logic: maipai_crash_core.h.
++ */
++#include "maipai_crash.h"
++#include "maipai_crash_core.h"
++
++#include <sdkconfig.h>
++#include <esp_attr.h>
++#include <esp_core_dump.h>
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <esp_system.h>
++#include <mcp_server.h>
++
++#include <cstring>
++#include <string>
++
++namespace {
++const char* const kTag = "maipai_crash";
++char s_json[MCRASH_BUF];   // one static buffer in .bss; empty when there was no crash
++bool s_have = false;
++
++const char* crash_word(esp_reset_reason_t rr)
++{
++    switch (rr) {
++    case ESP_RST_PANIC: return "PANIC";
++    case ESP_RST_INT_WDT: return "INT_WDT";
++    case ESP_RST_TASK_WDT: return "TASK_WDT";
++    case ESP_RST_WDT: return "WDT";
++    case ESP_RST_BROWNOUT: return "BROWNOUT";
++    default: return nullptr;
++    }
++}
++}  // namespace
++
++// Main task only (app_main). The core dump API reads flash and must not run on a task with a PSRAM stack.
++void maipai_crash_collect()
++{
++    const char* word = crash_word(esp_reset_reason());
++    if (word == nullptr) return;   // a normal start: nothing to report
++    s_have = false;
++    s_json[0] = '\0';
++    bool done = false;
++#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
++    if (std::strcmp(word, "BROWNOUT") != 0 && esp_core_dump_image_check() == ESP_OK) {
++        auto* sum = static_cast<esp_core_dump_summary_t*>(
++            heap_caps_calloc(1, sizeof(esp_core_dump_summary_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (sum != nullptr) {
++            if (esp_core_dump_get_summary(sum) == ESP_OK) {
++                char task[sizeof(sum->exc_task) + 1];
++                std::memcpy(task, sum->exc_task, sizeof(sum->exc_task));
++                task[sizeof(sum->exc_task)] = '\0';
++                char sha[APP_ELF_SHA256_SZ + 1];
++                std::memcpy(sha, sum->app_elf_sha256, APP_ELF_SHA256_SZ);
++                sha[APP_ELF_SHA256_SZ] = '\0';
++                mcrash_build(s_json, sizeof(s_json), word, task, 1, sum->exc_pc, sum->ex_info.exc_cause,
++                             sum->ex_info.exc_vaddr, sum->exc_bt_info.bt, sum->exc_bt_info.depth,
++                             sum->exc_bt_info.corrupted ? 1 : 0, sha);
++                done = true;
++            }
++            heap_caps_free(sum);
++        }
++    }
++    // The dump is left in flash: the boot_core event (patch FM02) and the bench cable read (scripts/fw-coredump.py) still use it,
++    // and a release image erases it after that report (patch SF11).
++#endif
++    if (!done) {
++        mcrash_build(s_json, sizeof(s_json), word, "", 0, 0, 0, 0, nullptr, 0, 0, nullptr);
++    }
++    s_have = s_json[0] != '\0';
++    ESP_LOGW(kTag, "last crash: %s", s_json);
++}
++
++const char* maipai_crash_json()
++{
++    return s_have ? s_json : nullptr;
++}
++
++void maipai_crash_register_tools()
++{
++    McpServer::GetInstance().AddTool(
++        "self.system.crash_info",
++        "Why the unit last restarted after a panic, a watchdog or a brownout, kept until the next restart. Answers "
++        "{ok,crash} where crash is {reason,task,dump,pc,cause,vaddr,sha,bt_n,bt_bad,bt} or null when the last start was normal. "
++        "Decode pc and bt with scripts/fw-coredump.py --summary and the ELF of the build.",
++        std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
++            const char* j = maipai_crash_json();
++            std::string out = "{\"ok\":true,\"crash\":";
++            out += j != nullptr ? j : "null";
++            out += "}";
++            return out;
++        });
++}
+diff --git a/firmware/main/hal/maipai_crash.h b/firmware/main/hal/maipai_crash.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_crash.h
+@@ -0,0 +1,17 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Remote crash info (patch SF200). After a panic, watchdog or brownout reset the boot keeps one short JSON summary in RAM
++ * and reports it in the websocket hello ("last_crash") and the tool self.system.crash_info. Nothing is written to flash.
++ */
++#pragma once
++
++// Boot, once, on the main task (app_main), before maipai_heal_boot_report: reads the flash core dump summary when it is valid
++// and stores the JSON. Never call it from a task with a PSRAM stack or from an interrupt.
++void maipai_crash_collect();
++
++// The stored JSON, or nullptr when the last reset was not a crash (or nothing could be read). Read only; any task may call it.
++const char* maipai_crash_json();
++
++// Registers self.system.crash_info (one tool, read only).
++void maipai_crash_register_tools();
+diff --git a/firmware/main/hal/maipai_crash_core.h b/firmware/main/hal/maipai_crash_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_crash_core.h
+@@ -0,0 +1,77 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Crash summary as one compact JSON string (patch SF200). Pure C: no IDF calls, so a host test compiles it.
++ * The output never overflows the buffer it is given and is always a whole JSON object. When the buffer is short,
++ * the backtrace is cut first (the head fields stay), then the head shrinks to the reason alone, then to "{}".
++ */
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#define MCRASH_BUF 640     /* the unit keeps one static buffer of this size */
++#define MCRASH_BT_MAX 16   /* the IDF summary holds at most 16 return addresses */
++
++/* A task name or reason word goes into a JSON string: quotes, backslashes and control characters become '_'. */
++static inline void mcrash_clean(char* dst, size_t cap, const char* src)
++{
++    size_t n = 0;
++    if (cap == 0) return;
++    for (; src != NULL && src[n] != '\0' && n + 1 < cap; n++) {
++        unsigned char c = (unsigned char)src[n];
++        dst[n] = (c == '"' || c == '\\' || c < 32 || c > 126) ? '_' : (char)c;
++    }
++    dst[n] = '\0';
++}
++
++/* reason: a word such as "PANIC". task may be NULL or empty. dump: 1 when the values came from a valid core dump.
++ * sha: the first characters of the build's ELF sha256 (up to 16 are kept), NULL when unknown.
++ * Returns the length written (not counting the NUL); out is always a NUL-terminated JSON object when cap >= 3. */
++static inline size_t mcrash_build(char* out, size_t cap, const char* reason, const char* task, int dump, uint32_t pc,
++                                  uint32_t cause, uint32_t vaddr, const uint32_t* bt, uint32_t nbt, int bt_corrupt,
++                                  const char* sha)
++{
++    char r[16], t[20], s[20], head[300];
++    size_t pos = 0;
++    int n;
++    if (out == NULL || cap == 0) return 0;
++    out[0] = '\0';
++    if (cap < 3) return 0;
++    mcrash_clean(r, sizeof(r), reason != NULL ? reason : "");
++    mcrash_clean(t, sizeof(t), task != NULL ? task : "");
++    mcrash_clean(s, 17, sha != NULL ? sha : "");
++    if (nbt > MCRASH_BT_MAX) nbt = MCRASH_BT_MAX;
++    if (bt == NULL) nbt = 0;
++    if (dump) {
++        n = snprintf(head, sizeof(head),
++                     "{\"reason\":\"%s\",\"task\":\"%s\",\"dump\":1,\"pc\":\"%x\",\"cause\":%u,\"vaddr\":\"%x\",\"sha\":\"%s\","
++                     "\"bt_n\":%u,\"bt_bad\":%d,\"bt\":[",
++                     r, t, (unsigned)pc, (unsigned)cause, (unsigned)vaddr, s, (unsigned)nbt, bt_corrupt ? 1 : 0);
++    } else {
++        n = snprintf(head, sizeof(head), "{\"reason\":\"%s\",\"task\":\"%s\",\"dump\":0,\"bt\":[", r, t);
++    }
++    if (n > 0 && (size_t)n + 2 < cap && (size_t)n < sizeof(head)) {
++        memcpy(out, head, (size_t)n);
++        pos = (size_t)n;
++        for (uint32_t i = 0; i < nbt; i++) {
++            char e[16];
++            int m = snprintf(e, sizeof(e), "%s\"%x\"", i > 0 ? "," : "", (unsigned)bt[i]);
++            if (m <= 0 || pos + (size_t)m + 2 >= cap) break;
++            memcpy(out + pos, e, (size_t)m);
++            pos += (size_t)m;
++        }
++        out[pos++] = ']';
++        out[pos++] = '}';
++        out[pos] = '\0';
++        return pos;
++    }
++    n = snprintf(head, sizeof(head), "{\"reason\":\"%s\"}", r);
++    if (n > 0 && (size_t)n < cap) {
++        memcpy(out, head, (size_t)n + 1);
++        return (size_t)n;
++    }
++    memcpy(out, "{}", 3);
++    return 2;
++}
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -14,6 +14,7 @@
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
++#include "maipai_crash.h"   // patch SF200
+ #if CONFIG_MAIPAI_RESET_ON_DEVICE
+ #include "maipai_reset.h"
+ #endif
+@@ -82,6 +83,7 @@
+ #endif
+     maipai_update_board_ready();  // patch FM01: a crash before this is the vendor camera's, not the image's
+     xiaozhi_mcp_init();
++    maipai_crash_collect();     // patch SF200: the crash summary is read first, while the flash core dump is still there (main task)
+     maipai_heal_boot_report();  // patch 085
+     head_touch_init();
+     io_expander_init();
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -21,6 +21,7 @@
+ #include "maipai_timesrc.h"  // patch SF135
+ #include "maipai_nettest.h"
+ #include "maipai_version.h"
++#include "maipai_crash.h"   // patch SF200
+ #include "maipai_update.h"
+ #include "maipai_tailnet.h"
+ #include "maipai_music.h"
+@@ -802,6 +803,9 @@
+     // self.version.get (patch U05).
+     maipai_version_register_tools();
+ 
++    // self.system.crash_info (patch SF200).
++    maipai_crash_register_tools();
++
+     // self.tailnet.status and self.tailnet.set (patch TN01).
+     maipai_tailnet_register_tools();
+ 
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -28,6 +28,7 @@
+ #include <hal/maipai_tailnet.h>
+ #include <hal/maipai_super.h>
+ #include <hal/maipai_heal.h>
++#include <hal/maipai_crash.h>   // patch SF200
+ #include <hal/maipai_banner.h>
+ #include <hal/maipai_banner_core.h>
+ #include <atomic>
+@@ -590,6 +591,10 @@
+     }
+ #endif
+     cJSON_AddItemToObject(root, "features", features);
++    {   // patch SF200: after a panic, watchdog or brownout the hello carries the crash summary once per boot (absent otherwise)
++        const char* crash = maipai_crash_json();
++        if (crash != nullptr) cJSON_AddRawToObject(root, "last_crash", crash);
++    }
+     AddTextFontCapabilities(root);
+     cJSON_AddStringToObject(root, "transport", "websocket");
+     cJSON* audio_params = cJSON_CreateObject();

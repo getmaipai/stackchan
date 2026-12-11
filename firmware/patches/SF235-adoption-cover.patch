@@ -1,0 +1,440 @@
+# Intent: Adoption and the first boot after the flash show the update cover (same background and bar) with a title and one caption line, in six languages, instead of the kit's Adopting screen and the plain boot message. A pure core (maipai_cover_core.h) holds the words, the ring steps (adopting 0, wifi 33, host search 66, adopted 100, failure none) and the dwell rule (a cover stays 1500 ms before the next replaces it; Adopted holds 2000 ms, a failure 5000 ms and shows at once). StackChanAvatarDisplay::ShowStateCover draws it on the update cover's own objects (no new object while off) and keeps the boot status and the link look off the glass while it is up. maipai_setupqr.cc shows it at the 0xF2 announce, from the first frame after the flash reset, per setup state (2 or 3 wifi, 5, 6, 12 and 13 finding, 4 failure) and as Adopted for two seconds when the host calls self.adoption.finish. Dev builds add the tool self.system.show_cover.
+# Placement: unit (pure core maipai_cover_core.h; device side stackchan_display.cc, maipai_setupqr.cc, maipai_capture.cc).
+# Upstream: none (MaiPai own code).
+# Check after a flash: On a devcapture image, self.system.show_cover with state adopting, wifi, finding, adopted and fail each shows its words and bar for 20 s then the face, and off ends it; capture each. On an adoption run the cover reads Adopting with the cable text at the announce, stays through the flash reset into the first frame, steps to Connecting and Joined, and ends on Adopted for 2 s then the face. internal_big stays at or above 24,000 B.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_cover_core.h b/firmware/main/hal/maipai_cover_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_cover_core.h
+@@ -0,0 +1,109 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The state cover (patch SF235, docs/design/adoption-screens.md, last section): adoption and the first boot after the flash use the update cover (same background, ring and type)
++ * with a title and one caption line instead of "Updating". This core is the one definition of which state shows which words (English plus the six languages of the boot UI: en es fr de
++ * pt it), where the ring stands, and how long a cover must stay up before the next one replaces it. Pure C99: no LVGL, no heap, no clock (the caller passes milliseconds).
++ */
++#ifndef MAIPAI_COVER_CORE_H
++#define MAIPAI_COVER_CORE_H
++
++#include <stddef.h>
++#include <string.h>
++
++#define MCV_LANGS 6 /* en es fr de pt it, the order of maipai_boot_ui_core.h */
++
++enum { MCV_ADOPTING = 0, MCV_WIFI, MCV_FINDING, MCV_ADOPTED, MCV_FAIL, MCV_OFF, MCV_COUNT };
++
++#define MCV_MIN_DWELL_MS 1500   /* a cover stays up at least this long before the next state replaces it */
++#define MCV_ADOPTED_MS 2000     /* the Adopted cover stays up this long, then the face */
++#define MCV_FAIL_MS 5000        /* a failure stays up this long (long enough to read it) before a later step may replace it */
++#define MCV_NO_RING (-1)
++
++typedef struct {
++    const char* name;
++    const char* title[MCV_LANGS];
++    const char* caption[MCV_LANGS];
++    int ring_pct;               /* 0 to 100, or MCV_NO_RING */
++} mcv_row_t;
++
++static const mcv_row_t MCV_ROWS[MCV_COUNT] = {
++    {"adopting",
++     {"Adopting", "Adoptando", "Adoption", "Adoption", "Adotando", "Adozione"},
++     {"Installing. Keep the cable plugged in.", "Instalando. Deja el cable conectado.", "Installation. Laissez le câble branché.", "Installiere. Lass das Kabel stecken.",
++      "Instalando. Deixe o cabo conectado.", "Installo. Lascia il cavo collegato."},
++     0},
++    {"wifi",
++     {"Adopting", "Adoptando", "Adoption", "Adoption", "Adotando", "Adozione"},
++     {"Connecting to your Wi-Fi...", "Conectando a tu Wi-Fi...", "Connexion à votre Wi-Fi...", "Verbinde mit deinem WLAN...", "Conectando ao seu Wi-Fi...", "Mi collego al tuo Wi-Fi..."},
++     33},
++    {"finding",
++     {"Adopting", "Adoptando", "Adoption", "Adoption", "Adotando", "Adozione"},
++     {"Joined. Finding your computer...", "Conectado. Buscando tu ordenador...", "Connecté. Je cherche l'ordinateur...", "Verbunden. Suche deinen Computer...",
++      "Conectado. Procurando o computador...", "Collegato. Cerco il computer..."},
++     66},
++    {"adopted",
++     {"Adopted", "Adoptado", "Adopté", "Adoptiert", "Adotado", "Adottato"},
++     {"All set.", "Todo listo.", "Tout est prêt.", "Alles bereit.", "Tudo pronto.", "Tutto pronto."},
++     100},
++    {"fail",
++     {"Could not finish", "No se pudo terminar", "Échec de l'installation", "Nicht fertig geworden", "Não foi possível terminar", "Non sono riuscito a finire"},
++     {"The Wi-Fi did not accept the password. Check it on your computer and try again.", "El Wi-Fi no aceptó la contraseña. Revísala en tu ordenador e inténtalo de nuevo.",
++      "Le Wi-Fi a refusé le mot de passe. Vérifiez-le sur l'ordinateur et réessayez.", "Das WLAN hat das Passwort nicht angenommen. Prüfe es am Computer und versuche es noch einmal.",
++      "O Wi-Fi não aceitou a senha. Confira no computador e tente de novo.", "Il Wi-Fi non ha accettato la password. Controllala sul computer e riprova."},
++     MCV_NO_RING},
++    {"off", {"", "", "", "", "", ""}, {"", "", "", "", "", ""}, MCV_NO_RING},
++};
++
++static inline int mcv_ok_state(int state) { return state >= 0 && state < MCV_COUNT; }
++static inline int mcv_lang_ok(int lang) { return lang >= 0 && lang < MCV_LANGS ? lang : 0; }
++
++/* the state named s ("adopting", "wifi", "finding", "adopted", "fail", "off"), or -1 */
++static inline int mcv_from_name(const char* s)
++{
++    if (s == NULL) return -1;
++    for (int i = 0; i < MCV_COUNT; i++) {
++        if (strcmp(s, MCV_ROWS[i].name) == 0) return i;
++    }
++    return -1;
++}
++
++static inline const char* mcv_name(int state) { return mcv_ok_state(state) ? MCV_ROWS[state].name : "off"; }
++static inline const char* mcv_title(int state, int lang) { return mcv_ok_state(state) ? MCV_ROWS[state].title[mcv_lang_ok(lang)] : ""; }
++static inline const char* mcv_caption(int state, int lang) { return mcv_ok_state(state) ? MCV_ROWS[state].caption[mcv_lang_ok(lang)] : ""; }
++static inline int mcv_ring_pct(int state) { return mcv_ok_state(state) ? MCV_ROWS[state].ring_pct : MCV_NO_RING; }
++
++/* the cover for a setup state (the codes of maipai_setup_state_get): 2 or 3 joining Wi-Fi, 4 Wi-Fi failed, 5, 6, 12 and 13 on Wi-Fi and finding or waiting for the host, anything else the
++ * start of the adoption */
++static inline int mcv_from_setup_state(int setup_state)
++{
++    switch (setup_state) {
++    case 2: case 3: return MCV_WIFI;
++    case 4: return MCV_FAIL;
++    case 5: case 6: case 12: case 13: return MCV_FINDING;
++    default: return MCV_ADOPTING;
++    }
++}
++
++/* How long the cover `cur` must stay up before another state may replace it: the Adopted cover holds MCV_ADOPTED_MS, a failure MCV_FAIL_MS, every other cover MCV_MIN_DWELL_MS, off nothing. */
++static inline unsigned mcv_hold_ms(int cur)
++{
++    if (cur == MCV_ADOPTED) return MCV_ADOPTED_MS;
++    if (cur == MCV_FAIL) return MCV_FAIL_MS;
++    if (cur == MCV_OFF || !mcv_ok_state(cur)) return 0;
++    return MCV_MIN_DWELL_MS;
++}
++
++/* The dwell rule. cur is the state on screen, shown_ms how long it has been up, want the state the flow asks for. Returns the state to show now: want once the cover on screen has held its
++ * time (mcv_hold_ms), else cur. A failure is exempt from waiting (it shows at once) and, with the Adopted cover, is never cut short: it holds its full time. Nothing waits to leave off; the latest
++ * request wins, so a burst of steps shows the first and the last. */
++static inline int mcv_next(int cur, unsigned shown_ms, int want)
++{
++    if (!mcv_ok_state(want)) return cur;
++    if (want == cur) return cur;
++    if (cur == MCV_OFF || !mcv_ok_state(cur)) return want;
++    if (want == MCV_FAIL && cur != MCV_ADOPTED) return want;
++    return shown_ms >= mcv_hold_ms(cur) ? want : cur;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -8,6 +8,8 @@
+ #include "maipai_setupqr.h"
+ #include "maipai_setupqr_core.h"
+ #include "maipai_boot_ui.h"
++#include "maipai_cover_core.h"   // patch SF235: the state cover
++#include "board/hal_bridge.h"
+ #include "maipai_ui_lights.h"   // patch UX38 (the light patterns) wired by SF157
+ #include <atomic>
+ #include <cstring>
+@@ -46,8 +48,9 @@
+ uint32_t s_wait_t0 = 0;
+ lv_obj_t* s_wait = nullptr;              // non-null while the Waiting for adoption screen (b) is up, over the Connect to computer screen
+ 
+-mbui::Screen s_adopt = {};               // Adopting
+-bool s_adopt_up = false;
++int s_cv = MCV_OFF;                      // patch SF235: the state cover on screen (MCV_*)
++uint32_t s_cv_t0 = 0;                    // when it came up
++bool s_adopt_up = false;                 // the adoption cover is being driven (it shows from the announce or the first frame after the flash reset)
+ uint32_t s_adopt_t0 = 0;
+ int s_adopt_step = -1;
+ lv_timer_t* s_adopt_timer = nullptr;
+@@ -85,12 +88,37 @@
+     s_change = false;
+ }
+ 
++// Patch SF235: adoption shows the update cover with a title, a caption and a ring (maipai_cover_core.h) instead of the kit's Adopting screen. The dwell rule is the core's.
++void cover_apply(int state)  // LVGL lock held
++{
++    s_cv = state;
++    s_cv_t0 = lv_tick_get();
++    hal_bridge::show_cover(state);
++}
++
++void cover_want(int want)  // LVGL lock held: the state the flow asks for, held back by the dwell rule
++{
++    const int next = mcv_next(s_cv, lv_tick_elaps(s_cv_t0), want);
++    if (next != s_cv) cover_apply(next);
++}
++
++void cover_off()  // LVGL lock held: the Adopted cover is never cut short (its own timer ends it)
++{
++    if (s_cv == MCV_OFF) return;
++    if (s_cv == MCV_ADOPTED && lv_tick_elaps(s_cv_t0) < MCV_ADOPTED_MS) return;
++    cover_apply(MCV_OFF);
++}
++
++int cover_for_setup_state()
++{
++    return mcv_from_setup_state(maipai_setup_state_get(nullptr, nullptr, 0, nullptr));
++}
++
+ void adopt_hide()  // LVGL lock held
+ {
+     maipai_ui_lights_stop();
+-    if (s_adopt_up && s_adopt.root) lv_obj_delete(s_adopt.root);
++    if (s_adopt_up) cover_off();
+     s_adopt_up = false;
+-    s_adopt = {};
+     s_adopt_step = -1;
+ }
+ 
+@@ -201,12 +229,11 @@
+ 
+ void adopt_show()  // LVGL lock held
+ {
+-    mbui::Params prm;
+-    prm.step = s_adopt_step = adopt_step();
+-    s_adopt = mbui::build(lv_layer_top(), MBU_SCR_ADOPTING, language(), prm);
+-    s_adopt_up = s_adopt.root != nullptr;
++    s_adopt_step = adopt_step();
++    s_adopt_up = true;
+     s_adopt_t0 = lv_tick_get();
+-    ESP_LOGW(kTag, "Adopting screen shown");
++    cover_want(s_cv == MCV_OFF ? MCV_ADOPTING : cover_for_setup_state());   // the first frame is always the adopting cover
++    ESP_LOGW(kTag, "Adopting cover shown (%s)", mcv_name(s_cv));
+ }
+ 
+ void on_adopt_timer(lv_timer_t*)  // LVGL lock held
+@@ -222,16 +249,13 @@
+     }
+     if (s_adopt_up) {
+         const int step = adopt_step();
+-        if (step != s_adopt_step) {
+-            s_adopt_step = step;
+-            mbui::set_step(s_adopt, step, lv_tick_elaps(s_adopt_t0));
+-        }
++        s_adopt_step = step;
++        cover_want(cover_for_setup_state());
+         const int shown = step > 3 ? 3 : step;   // the light bar: four fill steps; later steps keep the last one
+         maipai_ui_lights_show(static_cast<uint8_t>(MUL_ID_ADOPTING_STEP_1_OF_4 + shown), lv_tick_get());
+         maipai_ui_lights_fill(static_cast<uint16_t>((shown + 1) * 250));
+         maipai_ui_lights_tick(lv_tick_get(), true);
+         log_lights(lv_tick_get());
+-        mbui::tick(s_adopt, lv_tick_elaps(s_adopt_t0));
+     }
+ }
+ }  // namespace
+@@ -344,7 +368,7 @@
+         adopt_show();
+         if (step > 0) {
+             s_adopt_step = step;
+-            mbui::set_step(s_adopt, step, 0);
++            cover_apply(step == 1 ? MCV_WIFI : MCV_FINDING);   // the bench's step 1 is joining Wi-Fi, 2 and up finding the computer
+         }
+     } else if (state == "wifi_setup" || state == "wifi_failed") {
+         lvgl_port_unlock();
+@@ -368,7 +392,7 @@
+     s_adopting = true;
+     s_announced = lv_tick_get() | 1;
+     if (!s_adopt_timer) s_adopt_timer = lv_timer_create(on_adopt_timer, kFrameMs, nullptr);
+-    adopt_hide();
++    if (s_cv != MCV_ADOPTING) cover_apply(MCV_ADOPTING);   // patch SF235: at once, whatever was on the glass; the flash then leaves this cover up
+     adopt_show();
+     lvgl_port_unlock();
+ }
+@@ -393,6 +417,14 @@
+                                      PropertyList(), [](const PropertyList&) -> ReturnValue {
+                                          const bool ok = maipai_adoption_finish() == 1;
+                                          s_adopting = false;
++                                         if (ok && lvgl_port_lock(1000)) {   // patch SF235: Adopted for two seconds, then the face
++                                             if (s_adopt_up && s_cv != MCV_OFF) {
++                                                 cover_apply(MCV_ADOPTED);
++                                                 lv_timer_t* t = lv_timer_create([](lv_timer_t*) { if (s_cv == MCV_ADOPTED) cover_apply(MCV_OFF); }, MCV_ADOPTED_MS, nullptr);
++                                                 lv_timer_set_repeat_count(t, 1);
++                                             }
++                                             lvgl_port_unlock();
++                                         }
+                                          return ok;
+                                      });
+ }
+@@ -431,5 +463,8 @@
+              static_cast<unsigned>(esp_timer_get_time() / 1000));
+     if (screen == MSQ_SCREEN_COMPUTER_START || screen == MSQ_SCREEN_COMPUTER_FINISH) {
+         maipai_setupqr_computer(screen == MSQ_SCREEN_COMPUTER_FINISH);
+-    }
+-}
++    } else if (screen == MSQ_SCREEN_ADOPTING && lvgl_port_lock(1000)) {   // patch SF235: the cover the robot showed before the flash, from the first frame, not the plain boot message
++        if (s_cv == MCV_OFF) cover_apply(MCV_ADOPTING);
++        lvgl_port_unlock();
++    }
++}
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -123,6 +123,8 @@
+ // first face the same states use the full link screen. Safe from any task.
+ void link_look(int look);
+ void update_cover(int percent);
++// Patch SF235: the update cover with the title, caption and ring of one MCV_* state (maipai_cover_core.h); MCV_OFF hides it. Takes the LVGL lock; safe from any task.
++void show_cover(int state);
+ // The hub has been unreachable for a while: look 2 (offline) and its dim amber ring, cleared (look 0) when
+ // the link returns. offline_indicator_refresh() is kept for callers and does nothing: the strip is not a
+ // speech bubble, so a message cannot cover it.
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include <hal/maipai_setupqr_core.h>
++#include <hal/maipai_cover_core.h>  // patch SF235
++extern "C" const char* maipai_portal_language(void) __attribute__((weak));
+ extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <hal/maipai_time_core.h>
+ #include "stackchan_display.h"
+@@ -748,6 +750,9 @@
+         return;
+     }
+     hal_bridge::leds_offline(link_look_ == 2);
++    if (state_cover_) {  // patch SF235
++        return;
++    }
+     if (!boot_done_) {
+         if (link_look_ == 3) {
+             ShowBootCover("Waiting for Home\nto approve me", 2, 2);
+@@ -814,8 +819,57 @@
+     }
+ }
+ 
++void hal_bridge::show_cover(int state)
++{
++    auto display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
++    if (display != nullptr) {
++        display->LvglLock();
++        display->ShowStateCover(state);
++        display->LvglUnlock();
++    }
++}
++
++// Patch SF235: the update cover with one state's title, caption and ring. It reuses the cover, label and bar the update path builds (no object exists while it is off).
++void StackChanAvatarDisplay::ShowStateCover(int state)
++{
++    if (state == MCV_OFF || !mcv_ok_state(state)) {
++        state_cover_ = false;
++        if (update_bar_ != nullptr) lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
++        if (boot_done_) HideBootCover();   // before the first face the boot status draws its own cover again at its next change
++        return;
++    }
++    int lang = 0;
++    const char* code = maipai_portal_language ? maipai_portal_language() : nullptr;
++    static const char* const codes[MCV_LANGS] = {"en", "es", "fr", "de", "pt", "it"};
++    for (int i = 0; code != nullptr && code[0] != '\0' && code[1] != '\0' && i < MCV_LANGS; i++) {
++        if (code[0] == codes[i][0] && code[1] == codes[i][1]) lang = i;
++    }
++    char text[160];
++    snprintf(text, sizeof(text), "%s\n%s", mcv_title(state, lang), mcv_caption(state, lang));
++    state_cover_ = true;
++    ShowBootCover(text, state == MCV_FAIL ? 2 : 1, -1);
++    const int pct = mcv_ring_pct(state);
++    if (pct == MCV_NO_RING) {
++        if (update_bar_ != nullptr) lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
++        return;
++    }
++    if (update_bar_ == nullptr) {
++        update_bar_ = lv_bar_create(boot_cover_);
++        lv_obj_set_size(update_bar_, 200, 14);
++        lv_obj_set_style_bg_color(update_bar_, maipai_ui_style::surface(), LV_PART_MAIN);
++        lv_obj_set_style_bg_opa(update_bar_, LV_OPA_COVER, LV_PART_MAIN);
++        lv_obj_set_style_bg_color(update_bar_, maipai_ui_style::accent(), LV_PART_INDICATOR);
++        lv_obj_set_style_radius(update_bar_, 7, LV_PART_MAIN);
++        lv_obj_set_style_radius(update_bar_, 7, LV_PART_INDICATOR);
++    }
++    lv_obj_remove_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
++    lv_bar_set_range(update_bar_, 0, 100);
++    lv_bar_set_value(update_bar_, pct, LV_ANIM_OFF);
++}
++
+ void StackChanAvatarDisplay::ShowUpdateCover(int percent)
+ {
++    state_cover_ = false;  // patch SF235: the update path owns the cover now
+     if (percent == -1) {
+         if (update_bar_ != nullptr) lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);  // the bar belongs to this cover only
+         HideBootCover();
+@@ -2530,7 +2584,9 @@
+             maipai_speech_set_active(false);  // patch H02: the mouth stops following the voice
+         }
+     // Before the host takes over, the firmware owns the ring and the boot cover
+-    if (!boot_done_) {
++    if (state_cover_) {
++        // patch SF235: a state cover (adopting, wifi, finding, adopted, fail) owns the screen until its own off
++    } else if (!boot_done_) {
+         if (strcmp(status, Lang::Strings::STANDBY) == 0) {
+             HideBootCover();
+         } else if (strcmp(status, Lang::Strings::WIFI_CONFIG_MODE) == 0 || strcmp(status, Lang::Strings::CONNECT_TO_HOTSPOT) == 0 ||
+diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
+--- a/firmware/main/hal/board/stackchan_display.h
++++ b/firmware/main/hal/board/stackchan_display.h
+@@ -57,6 +57,7 @@
+     lv_obj_t*   update_bar_         = nullptr;
+     lv_timer_t* boot_ring_timer_    = nullptr;
+     bool        boot_done_          = false;
++    bool        state_cover_        = false;  // patch SF235: a state cover is up; the boot status and the link look leave the screen alone
+     uint32_t    boot_ring_start_ms_ = 0;
+     int         boot_ring_kind_     = 0;
+     bool        boot_ring_last_on_  = false;
+@@ -136,6 +137,7 @@
+     // The link look from the hub connection (hal_bridge::link_look); takes the LVGL lock.
+     void SetLinkLook(int look);
+     void ShowUpdateCover(int percent);  // patch UX04: public, hal_bridge::update_cover calls it from outside the class
++    void ShowStateCover(int state);     // patch SF235: the same cover with a title and a caption (maipai_cover_core.h); hal_bridge::show_cover calls it
+ 
+     // A word reaction's face for a few seconds (hal_bridge::react_face, patch U02).
+     void ReactFace(const char* emotion, int hold_ms);
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -9,6 +9,7 @@
+ #include "hal.h"
+ #include "board/hal_bridge.h"
+ #include "maipai_fx.h"
++#include "maipai_cover_core.h"   // patch SF235
+ #include <mcp_server.h>
+ #include <application.h>
+ #include <esp_system.h>
+@@ -34,6 +35,10 @@
+ esp_timer_handle_t s_expiry = nullptr;
+ std::mutex s_capture_mutex;
+ 
++esp_timer_handle_t s_cover_timer = nullptr;   // patch SF235: ends the development state cover
++
++void expire_cover(void*) { hal_bridge::show_cover(MCV_OFF); }
++
+ void expire_capture(void*)
+ {
+     std::lock_guard<std::mutex> lock(s_capture_mutex);
+@@ -140,6 +145,31 @@
+                 return std::string(R"({"ok":false,"error":"Could not park the camera. Restart the robot and try again."})");
+             return std::string("{\"ok\":true,\"parked\":true,\"gpio45\":") + std::to_string(gpio45) +
+                    ",\"gpio46\":" + std::to_string(gpio46) + "}";
++        });
++    mcp.AddTool("self.system.show_cover",
++        "Development: show the adoption cover of one state (adopting, wifi, finding, adopted, fail) for 20 seconds, then the face; off ends it at once. Refused unless the robot is idle. Answers {ok,state}.",
++        PropertyList({Property("state", kPropertyTypeString, std::string("")),
++                      Property("source", kPropertyTypeString, std::string("")),
++                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            if (Application::GetInstance().GetDeviceState() != kDeviceStateIdle)
++                return std::string(R"({"ok":false,"error":"The robot is busy. Try again when it is idle."})");
++            const std::string name = p["state"].value<std::string>();
++            const int state = mcv_from_name(name.c_str());
++            if (state < 0)
++                return std::string(R"({"ok":false,"error":"The state must be adopting, wifi, finding, adopted, fail or off. Send one of those."})");
++            if (s_cover_timer == nullptr) {
++                esp_timer_create_args_t args = {};
++                args.callback = expire_cover; args.name = "cover_expiry";
++                if (esp_timer_create(&args, &s_cover_timer) != ESP_OK)
++                    return std::string(R"({"ok":false,"error":"Not enough memory for the cover timer. Restart the robot and try again."})");
++            }
++            esp_timer_stop(s_cover_timer);
++            hal_bridge::show_cover(state);
++            if (state != MCV_OFF) esp_timer_start_once(s_cover_timer, 20000000);
++            return std::string("{\"ok\":true,\"state\":\"") + name + "\"}";
+         });
+     mcp.AddTool("self.system.restart",
+         "Development: restart the robot after a short delay (the shutdown handlers run: the camera is held in reset). Refused unless the robot is idle. Answers {ok,restarting_in_ms}.",

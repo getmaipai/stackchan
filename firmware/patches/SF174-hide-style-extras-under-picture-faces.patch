@@ -1,0 +1,69 @@
+# Intent: While a picture or kit face is shown the style's own decorations such as hair strands and cheeks are hidden, because they were drawn over the face.
+# Placement: unit (picture faces, face kit)
+# Upstream: main/stackchan/avatar/skins/default of patch UXF01 and main/hal/maipai_picface.cc of patch H04 in this tree (MIT)
+# Check after a flash: with a kit face shown (self.character.set) no hair strands, cheeks or other style decorations appear over it; self.character.clear brings the drawn face back with its decorations.
+# Kconfig: none.
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.h b/firmware/main/stackchan/avatar/skins/default/default.h
+--- a/firmware/main/stackchan/avatar/skins/default/default.h
++++ b/firmware/main/stackchan/avatar/skins/default/default.h
+@@ -43,6 +43,7 @@
+     int look() const { return _style; }
+     // The fixed decorations of the style (patch UXF01), drawn by one object that exists only while the style has any.
+     void drawExtras(lv_event_t* e);
++    void setExtrasHidden(bool hidden);
+     // The low-battery look (patch X01): 0 none, 1 tired, 2 more droop. The emotion that shows it is Tired (the display picks it).
+     void setTiredLevel(int level);
+     // The gentle emotion tint (patch X01): on by default; off draws every emotion in the plain foreground colour.
+@@ -70,6 +71,7 @@
+     int _drawn_rgb          = -1;
+     lv_obj_t* _dots[ML_DOT_COUNT] = {};
+     lv_obj_t* _extras = nullptr;   // patch UXF01
++    bool _extras_hidden = false;
+     void rebuild_extras();
+     int _dot_key[ML_DOT_COUNT]    = {-1, -1, -1};
+ };
+diff --git a/firmware/main/stackchan/avatar/skins/default/default.cpp b/firmware/main/stackchan/avatar/skins/default/default.cpp
+--- a/firmware/main/stackchan/avatar/skins/default/default.cpp
++++ b/firmware/main/stackchan/avatar/skins/default/default.cpp
+@@ -143,6 +143,18 @@
+     gloss_colors(ml_style(_style), shownColor());
+ }
+ 
++void DefaultAvatar::setExtrasHidden(bool hidden)
++{
++    _extras_hidden = hidden;
++    if (_extras != nullptr) {
++        if (hidden) {
++            lv_obj_add_flag(_extras, LV_OBJ_FLAG_HIDDEN);
++        } else {
++            lv_obj_remove_flag(_extras, LV_OBJ_FLAG_HIDDEN);
++        }
++    }
++}
++
+ // Patch UXF01: the decorations of the style, one object in the face zone that draws a short shape list; it is deleted when the style has none.
+ void DefaultAvatar::rebuild_extras()
+ {
+@@ -158,6 +170,11 @@
+     lv_obj_remove_style_all(_extras);
+     lv_obj_remove_flag(_extras, LV_OBJ_FLAG_SCROLLABLE);
+     lv_obj_remove_flag(_extras, LV_OBJ_FLAG_CLICKABLE);
++    if (_extras_hidden) {
++        lv_obj_add_flag(_extras, LV_OBJ_FLAG_HIDDEN);
++    } else {
++        lv_obj_remove_flag(_extras, LV_OBJ_FLAG_HIDDEN);
++    }
+     lv_obj_set_size(_extras, 320, 156);
+     lv_obj_set_pos(_extras, 0, 0);
+     lv_obj_move_background(_extras);
+diff --git a/firmware/main/hal/maipai_picface.cc b/firmware/main/hal/maipai_picface.cc
+--- a/firmware/main/hal/maipai_picface.cc
++++ b/firmware/main/hal/maipai_picface.cc
+@@ -163,6 +163,7 @@
+     face->leftEye().setVisible(visible);
+     face->rightEye().setVisible(visible);
+     face->mouth().setVisible(visible);
++    face->setExtrasHidden(!visible);
+ }
+ 
+ void teardown_ui()  // LVGL lock held

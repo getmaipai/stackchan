@@ -1,0 +1,46 @@
+# Intent: A page change on the games wall and the apps wall is slow (screen recording on build 12701: 104 to 356 ms between refreshes while swiping, stalls up to 1270 ms). Each page change rebuilt the tiles in the brighter pop color and then redrew all four tiles again 70 ms later. A page change now draws the tiles once in their own color; the pop stays for the wall opening.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_apps.cc (ours)
+# Check after a flash: open the games wall, swipe to page 2 and back: the tiles change at once with no brighter flash; opening the wall still pops.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_apps.cc b/firmware/main/hal/maipai_apps.cc
+--- a/firmware/main/hal/maipai_apps.cc
++++ b/firmware/main/hal/maipai_apps.cc
+@@ -345,6 +345,8 @@
+ void async_close(void*) { close_all(); }
+ void async_view(void* p) { if (S != nullptr) build(static_cast<int>(reinterpret_cast<intptr_t>(p))); }
+ void request_view(int view) { lv_async_call(async_view, reinterpret_cast<void*>(static_cast<intptr_t>(view))); }
++bool s_page_flip = false;  // patch GP01: a page change on a wall draws the tiles once in their own color (no pop frame, no second redraw)
++
+ void async_page(void* p)
+ {
+     if (S == nullptr || (S->view != MAV_APPS && S->view != MAV_GAMES)) {
+@@ -353,7 +355,9 @@
+     const int np = mac_wall_step(S->page, S->n_items, static_cast<int>(reinterpret_cast<intptr_t>(p)));
+     if (np != S->page) {
+         S->page = np;
++        s_page_flip = true;
+         build(S->view);
++        s_page_flip = false;
+     }
+ }
+ 
+@@ -504,7 +508,7 @@
+         // patch UX32: a game tile takes the game's own color (mac_game_accent: the family colors of docs/design/games-look.md); an app tile keeps its identity color
+         const lv_color_t ac = view == MAV_APPS ? tile_identity_color(S->apps[idx]) : lv_color_hex(mac_game_accent(gid_buf));
+         const lv_color_t tile_bg = acc(ac, MAC_TILE_BG_PCT);
+-        lv_obj_t* b = box(S->root, x, Y(y), w, h, acc(ac, MAC_TILE_BG_PCT + 16), 12, true);  // one frame brighter: the pop when the wall opens
++        lv_obj_t* b = box(S->root, x, Y(y), w, h, s_page_flip ? tile_bg : acc(ac, MAC_TILE_BG_PCT + 16), 12, true);  // one frame brighter: the pop when the wall opens (not on a page change, patch GP01)
+         S->tile_obj[slot] = b;
+         S->tile_bg[slot]  = tile_bg;
+         lv_obj_set_style_border_width(b, 2, 0);
+@@ -552,7 +556,7 @@
+             lv_obj_align(bl, LV_ALIGN_CENTER, 0, 0);
+         }
+     }
+-    if (S->wall_timer == nullptr && count > 0) {  // the pop: next frame the tiles settle to their own color
++    if (S->wall_timer == nullptr && count > 0 && !s_page_flip) {  // the pop: next frame the tiles settle to their own color
+         S->wall_timer = lv_timer_create(wall_settle, 70, nullptr);
+         lv_timer_set_repeat_count(S->wall_timer, 1);
+     }

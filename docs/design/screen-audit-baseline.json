@@ -1,0 +1,137 @@
+{
+ "clock-classic": {
+  "fails": 0
+ },
+ "clock-classic-asleep": {
+  "fails": 0
+ },
+ "clock-datetime": {
+  "fails": 0
+ },
+ "clock-datetime-12h": {
+  "fails": 0
+ },
+ "clock-datetime-asleep": {
+  "fails": 0
+ },
+ "clock-ring": {
+  "fails": 0
+ },
+ "clock-ring-asleep": {
+  "fails": 0
+ },
+ "clock-tap-to-datetime": {
+  "fails": 0
+ },
+ "es-apps-wall": {
+  "fails": 0
+ },
+ "es-control-sheet": {
+  "fails": 0
+ },
+ "es-control-sheet-tiles": {
+  "fails": 0
+ },
+ "es-more-menu": {
+  "fails": 0
+ },
+ "es-page-actions": {
+  "fails": 0
+ },
+ "es-page-timers": {
+  "fails": 0
+ },
+ "es-settings-general": {
+  "fails": 0
+ },
+ "es-settings-info": {
+  "fails": 0
+ },
+ "first-run-1": {
+  "fails": 5
+ },
+ "first-run-2": {
+  "fails": 20
+ },
+ "first-run-4": {
+  "fails": 8
+ },
+ "first-run-5": {
+  "fails": 1
+ },
+ "first-run-6": {
+  "fails": 0
+ },
+ "first-run-next": {
+  "fails": 2
+ },
+ "more-games": {
+  "fails": 0
+ },
+ "more-menu": {
+  "fails": 0
+ },
+ "more-version": {
+  "fails": 0
+ },
+ "screen-apps-wall": {
+  "fails": 0
+ },
+ "screen-camera-on": {
+  "fails": 0
+ },
+ "screen-control-sheet": {
+  "fails": 0
+ },
+ "screen-control-sheet-tiles": {
+  "fails": 0
+ },
+ "screen-games-wall": {
+  "fails": 0
+ },
+ "screen-page-actions": {
+  "fails": 0
+ },
+ "screen-page-clock": {
+  "fails": 0
+ },
+ "screen-page-games": {
+  "fails": 0
+ },
+ "screen-page-games-end": {
+  "fails": 0
+ },
+ "screen-page-games-scrolled": {
+  "fails": 0
+ },
+ "screen-page-timers": {
+  "fails": 0
+ },
+ "screen-page-timers-running": {
+  "fails": 3
+ },
+ "screen-settings-faces": {
+  "fails": 0
+ },
+ "screen-settings-general": {
+  "fails": 0
+ },
+ "screen-settings-info": {
+  "fails": 0
+ },
+ "screen-settings-network": {
+  "fails": 0
+ },
+ "screen-subtitles": {
+  "fails": 0
+ },
+ "screen-timers-app": {
+  "fails": 7
+ },
+ "screen-hear-speak-with-note": {
+  "fails": 1
+ },
+ "screen-dot-red-with-note": {
+  "fails": 1
+ }
+}

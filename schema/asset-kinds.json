@@ -1,0 +1,100 @@
+{
+ "version": 1,
+ "note": "Seeded by the playground track from docs/plan/installed-set.md section C (2026-11-18): the firmware track owns the numbers; the host and the virtual unit read this file so nothing can disagree. Index in the asset header is the position in this list.",
+ "pool": {
+  "sectors": 382,
+  "sector_bytes": 4096,
+  "directory_ring_sectors": 8,
+  "source": "docs/plan/installed-set.md section C"
+ },
+ "kinds": [
+  {
+   "kind": "language",
+   "title": "Language pack",
+   "max_slots": 2,
+   "max_item_bytes": 16384,
+   "trust": "signed",
+   "holds": "words of one language (and its font need)"
+  },
+  {
+   "kind": "font",
+   "title": "Font pack",
+   "max_slots": 1,
+   "max_item_bytes": 800000,
+   "trust": "signed",
+   "holds": "glyph subset for a script"
+  },
+  {
+   "kind": "style",
+   "title": "Retired: face style",
+   "max_slots": 8,
+   "max_item_bytes": 256,
+   "trust": "signed",
+   "holds": "nothing: the row keeps its number in the directory on flash, and the unit erases any item of it at boot (patch SF242)"
+  },
+  {
+   "kind": "look",
+   "title": "Retired: picture face or character pack",
+   "max_slots": 2,
+   "max_item_bytes": 1000000,
+   "trust": "owner",
+   "holds": "nothing: the row keeps its number, and the unit erases any item of it at boot (patch SF242)"
+  },
+  {
+   "kind": "game",
+   "title": "Game pack",
+   "max_slots": 8,
+   "max_item_bytes": 16384,
+   "trust": "signed",
+   "holds": "one game pack"
+  },
+  {
+   "kind": "sound",
+   "title": "Sound pack",
+   "max_slots": 2,
+   "max_item_bytes": 400000,
+   "trust": "signed",
+   "holds": "filler sounds and effects"
+  },
+  {
+   "kind": "phrase",
+   "title": "Offline phrase pack",
+   "max_slots": 1,
+   "max_item_bytes": 150000,
+   "trust": "signed",
+   "holds": "spoken phrases for when the host is away"
+  },
+  {
+   "kind": "pantry",
+   "title": "Content shelf (jokes, riddles, trivia, stories)",
+   "max_slots": 8,
+   "max_item_bytes": 40960,
+   "trust": "owner",
+   "holds": "text records the unit tells with no host: one shelf per kind and language"
+  },
+  {
+   "kind": "heard",
+   "title": "Heard list",
+   "max_slots": 1,
+   "max_item_bytes": 4096,
+   "trust": "unit",
+   "holds": "which pantry records were told (written by the unit itself, never installed by the host)"
+  },
+  {
+   "kind": "kit",
+   "title": "Face kit",
+   "max_slots": 1,
+   "max_item_bytes": 65535,
+   "trust": "signed",
+   "holds": "the parts of the face kit: heads, eyes, brows, mouths, noses, tops, glasses, cheeks, hats, facial hair, ears, neck pieces, headphones and the mood marks (pack MPK2)"
+  },
+  {
+   "kind": "kitfirst",
+   "title": "Saved kit first frames",
+   "max_slots": 1,
+   "max_item_bytes": 65535,
+   "trust": "unit",
+   "holds": "saved recipe neutral, blink and sleepy frames written by firmware"
+  }
+ ]
+}

@@ -1,0 +1,18 @@
+# Intent: REBUILD: the old Big eyes variant is back exactly as it was before the clean-eyes and tall-eyes changes (owner, 2026-11-26: "did you change Big eyes, he looks different"). Commit 228135b0 had removed the pupil, the glints and the ring from the shared Big eyes shape code (SF244) and SF250 had put the Big eyes mouth behind the new mouth switch; neither was asked for. SF244 is restored to its text before 228135b0 (pupil, glints, ring mask and the original numbers; the effect-word list is gone with the rule), and the Big eyes variant draws its mouth again whatever the switch says: the mouth switch, brows, night palette and clean eyes belong to the tall eyes only. Selecting the old face is unchanged: maipai_kitface_set_variant(1) or self.face.set variant 1. host/tests/test_bigeyes_classic.py renders the Big eyes variant across states and compares it with renders made from the commit before 228135b0 (host/tests/golden/bigeyes-classic), and checks the SF244 text, so it cannot drift again.
+# Placement: unit (firmware/main/hal/maipai_kitface.cc, one line; the SF244 text change is in its own patch file). No new RAM.
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.face.set variant=1 shows the Big eyes with pupils, glints, the ring and the mouth, as on the 12527 build; the default (tall eyes) is unchanged.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -660,7 +660,7 @@ void live_step(uint32_t now)
+         m.wob = lv.mouth[MKM_MS_WOB]; m.split = lv.mouth[MKM_MS_SPLIT]; m.tilt = lv.mouth[MKM_MS_TILT];
+         const float mon = lv.pose[MKM_PS_MON];
+         const float phase = static_cast<float>(now % 2400u) / 2400.0f;
+-        int n = s_mouth_on.load() ? mbe_mouth_frame(&m, phase, mon, lk.tongue, lf->sh, MBE_MAX_SHAPES) : 0;   // patch SF250: the mouth is behind one switch, off by default
++        int n = mbe_mouth_frame(&m, phase, mon, lk.tongue, lf->sh, MBE_MAX_SHAPES);   // the Big eyes always draw their mouth (patch SF253 restores it: the mouth switch is the tall eyes')
+         if (s_mot->dots_on) {
+             int nd = mbe_dots_shapes(s_mot->t - s_mot->dots_t0, 1.0f - mon, lf->sh + n, MBE_MAX_SHAPES - n);
+             mbe_round_shapes(lf->sh + n, nd);

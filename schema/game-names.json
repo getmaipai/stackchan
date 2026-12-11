@@ -1,0 +1,17 @@
+{
+  "$comment": "Owner rule 2026-11-19: no copyrighted or trademarked game names anywhere. One entry per game whose old name or id was a mark. Old ids stay only as hidden aliases (saved scores, voice recognition). Aliases are never shown.",
+  "games": [
+    {"id": "fleethunt", "old_ids": ["battleship"], "title": {"en": "Fleet Hunt", "es": "Caza de flota"}, "reason": "Battleship is a registered mark of a toy maker. The game is a hidden-ships grid search, so the plain description names it."},
+    {"id": "paddleball", "old_ids": ["pong"], "title": {"en": "Paddle Ball", "es": "Pelota y paleta"}, "reason": "Pong is a registered mark of a game company. The game is a paddle and a ball."},
+    {"id": "askorb", "old_ids": ["eightball", "magic8ball"], "title": {"en": "Ask the Orb", "es": "Pregunta al orbe"}, "reason": "Magic 8 Ball is a registered mark of a toy maker. The game is a yes-or-no answer from a shaken sphere."},
+    {"id": "molepop", "old_ids": ["whack", "whackamole"], "title": {"en": "Mole Pop", "es": "Topos"}, "reason": "Whack-a-Mole is a registered mark. The game is tapping moles as they pop up."},
+    {"id": "fourrow", "old_ids": ["connect4"], "title": {"en": "Four in a Row", "es": "Cuatro en raya"}, "reason": "Connect Four is a registered mark. Four in a Row is the plain description; only the id changes."},
+    {"id": "doit", "old_ids": ["bopit"], "title": {"en": "Do It", "es": "Hazlo"}, "reason": "Bop It is a registered mark. The title was already Do It; the id and the file names change."},
+    {"id": "mines", "old_ids": [], "title": {"en": "Mine Finder", "es": "Detector de minas"}, "reason": "Minesweeper is a registered mark and Buscaminas is its Spanish name. English title already fine; the Spanish title changes."},
+    {"id": "slide", "old_ids": [], "title": {"en": "Tile Merge", "es": "Une fichas"}, "reason": "The title was the number 2048, which names a specific game. Tile Merge describes it; the id stays slide."},
+    {"id": "flyer", "old_ids": [], "title": {"en": "Flyer", "es": "Volador"}, "reason": "Fine. Docs call it tap-to-flap, never by the mark that inspired it."},
+    {"id": "memory", "old_ids": [], "title": {"en": "Color Memory", "es": "Memoria de colores"}, "reason": "Fine. Docs say a color-sequence game, never the toy mark."}
+  ],
+  "kept_generic": ["reversi", "hangman", "snake", "tictactoe", "hilo", "rps", "dicepoker", "maze", "balance", "racing", "flying", "twenty", "match"],
+  "banned_never_appear": ["Battleship", "Pong", "Magic 8 Ball", "Whack-a-Mole", "Connect Four", "Bop It", "Simon", "Minesweeper", "Othello", "Tetris", "Wordle", "Doom", "Cuphead", "Flappy"]
+}

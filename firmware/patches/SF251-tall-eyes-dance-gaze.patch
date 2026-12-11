@@ -1,0 +1,169 @@
+# Intent: REBUILD: the dance eyes and the host gaze of the tall eyes move like a spring, not a teleport, and nothing is clipped. Root cause found by reading SF250: the host's gaze (self.face.gaze, the dance's side to side eyes) is given as -100 to 100, where 100 is 16 px, but SF250 added it as raw pixels (up to 100 px) after the eye was placed, which threw the eye out of its LVGL object box so LVGL cut it (a closed bar or a wink bar cut in half) and moved it in one step. Now the gaze is a target of the player: twe_host_gaze(x100, y100) in the core (100 is 16 px across, 12 px up and down), one spring per eye (k 170, damping 0.62: a look arrives in 180 to 450 ms and overshoots about 8 percent), an anticipation (the eyes first dip about 2 px against the move), and the eye on the side of travel leads by 40 ms. The drift and the sweeps use the same springs. The eye list is kept inside the eye's object (TWE_OBJ_W 201 by TWE_OBJ_H 237, named, used for the objects too) and 4 px inside the screen edges at every gaze, so a wide look can never be cut; a test renders the closed bar, the wink bar and every state at five by three gaze positions. The face status gains nothing new. The player grows to 552 B (PSRAM).
+# Placement: unit (firmware/main/hal/maipai_twineyes_core.h, maipai_kitface.cc; applied after SF250). No new internal RAM object.
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.robot.dance happy: the eyes swing side to side on the beat in eased moves (about 0.3 s each, a tiny dip first, a small overshoot), never a jump, and a closed or winking eye stays a complete bar at the sides of the swing.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -466,8 +466,8 @@ const LiveBox kLiveBoxes[] = {
+ 
+ // Patch SF249: the tall eyes' reach. The eyes are centred on (160 -/+ 66, 132); the marks around the middle of the face area cover the whole screen.
+ const LiveBox kTwinBoxes[] = {
+-    {MKL_EYE_L, TWE_CX - TWE_SEP / 2, TWE_CY, 171, 237}, {MKL_EYE_R, TWE_CX + TWE_SEP / 2, TWE_CY, 171, 237}, {MKL_BROW_L, TWE_CX - TWE_SEP / 2, TWE_CY, 171, 237},
+-    {MKL_BROW_R, TWE_CX + TWE_SEP / 2, TWE_CY, 171, 237}, {MKL_MOUTH, 160, 162, 141, 65}, {MKL_PROPS, TWE_CX, TWE_CY, 321, 265},
++    {MKL_EYE_L, TWE_CX - TWE_SEP / 2, TWE_CY, TWE_OBJ_W, TWE_OBJ_H}, {MKL_EYE_R, TWE_CX + TWE_SEP / 2, TWE_CY, TWE_OBJ_W, TWE_OBJ_H}, {MKL_BROW_L, TWE_CX - TWE_SEP / 2, TWE_CY, TWE_OBJ_W, TWE_OBJ_H},
++    {MKL_BROW_R, TWE_CX + TWE_SEP / 2, TWE_CY, TWE_OBJ_W, TWE_OBJ_H}, {MKL_MOUTH, 160, 162, 141, 65}, {MKL_PROPS, TWE_CX, TWE_CY, 321, 265},
+ };
+ struct BoxList { const LiveBox* b; size_t n; const LiveBox* begin() const { return b; } const LiveBox* end() const { return b + n; } };
+ inline BoxList live_boxes_of(int variant)
+@@ -722,9 +722,8 @@ bool twin_step(uint32_t now)
+         if (fed >= 0 && static_cast<uint32_t>(now - s_speech_stamp.load()) < static_cast<uint32_t>(MKA_MOUTH_LEVEL_FRESH_MS)) voice = static_cast<float>(fed) / 100.0f;
+         else { int lvl = 0; if (maipai_speech_level(&lvl)) voice = static_cast<float>(lvl < 0 ? 0 : (lvl > 100 ? 100 : lvl)) / 100.0f; }
+     }
+-    float gdx = 0.0f, gdy = 0.0f;
+     const bool gz = s_gaze_until.load() != 0 && static_cast<int32_t>(s_gaze_until.load() - now) > 0;
+-    if (gz) { gdx = static_cast<float>(s_gaze_x.load()); gdy = static_cast<float>(s_gaze_y.load()); }   // the host's gaze (SF247) leads while it lasts
++    twe_host_gaze(&tw, gz ? 1 : 0, s_gaze_x.load(), s_gaze_y.load());   // the host's gaze (SF247) leads while it lasts: a target the eyes spring to, 100 is 16 px across
+     twe_step(&tw, static_cast<float>(dt) / 1000.0f, speaking ? 1 : 0, voice, lk.wink);
+     mbe_palette_t cur;
+     twe_fg(&tw, s_layers->eye_rgb, cur.fg);
+@@ -737,7 +736,6 @@ bool twin_step(uint32_t now)
+         int ox = 0, oy = 0;
+         const int n = twe_eye_shapes(&tw, side, lf->sh, MBE_MAX_SHAPES, &ox, &oy);
+         if (i == 0) { float lit[4]; if (mbe_lit_bbox(lf->sh, n, lit)) { s_twe_lit_w.store(static_cast<int>(lit[2] - lit[0])); s_twe_lit_h.store(static_cast<int>(lit[3] - lit[1])); } }
+-        if (gz) { ox += static_cast<int>(lroundf(gdx)); oy += static_cast<int>(lroundf(gdy)); }
+         changed |= mbe_part_set_palette(eye_obj, &lf->eye[i], &cur);
+         changed |= mbe_part_set(eye_obj, &lf->eye[i], lf->sh, n, ox, oy);
+         {   // the brows option: a soft arc above each eye
+diff --git a/firmware/main/hal/maipai_twineyes_core.h b/firmware/main/hal/maipai_twineyes_core.h
+--- a/firmware/main/hal/maipai_twineyes_core.h
++++ b/firmware/main/hal/maipai_twineyes_core.h
+@@ -31,6 +31,8 @@
+ #define TWE_RADIUS_PCT 62   /* corner radius, percent of half the short side (soft rounded box, never a stadium or a circle) */
+ #define TWE_TOP 26          /* nothing lit above this y (the status row is 20 px) */
+ #define TWE_BOTTOM 238      /* nothing lit below this y */
++#define TWE_OBJ_W 201       /* the LVGL object that carries one eye (and one brow): everything an eye list draws, bg cuts included, must stay inside it or LVGL clips the eye */
++#define TWE_OBJ_H 237
+ #define TWE_EDGE 4          /* the lit shapes never come closer than this to the left and right edge of the screen */
+ #define TWE_HAS_MOUTH 0     /* the Twin face draws no mouth; 1 only for a recipe that lists a mouth part */
+ 
+@@ -51,7 +53,13 @@
+ #define TWE_LOOK_EVERY_MIN 5.0f     /* a wider look every 5 to 9 s */
+ #define TWE_LOOK_EVERY_MAX 9.0f
+ #define TWE_LOOK_WIDE 2.2f          /* the wider look is this many drift radii */
+-#define TWE_GAZE_TAU 0.09f          /* seconds, the gaze glide */
++#define TWE_GAZE_K 170.0f           /* the gaze is a spring too, softer than the pose spring (the Board's damping 0.62): a look arrives in 250 to 450 ms and overshoots a little, never a jump */
++#define TWE_GAZE_ZETA TWE_SPRING_ZETA
++#define TWE_GAZE_MOVE_MIN 6.0f      /* a change of the gaze target of at least this many pixels is a move: it gets an anticipation and a lead */
++#define TWE_GAZE_ANTIC 60.0f        /* anticipation: the eyes first dip against the move (a kick of this many px/s, about 2 px) */
++#define TWE_GAZE_LEAD_S 0.04f       /* the eye on the side the gaze moves toward starts 40 ms before the other */
++#define TWE_GAZE_REACH_X 16.0f      /* the host's gaze (self.face.gaze, dance): 100 is this many pixels across and */
++#define TWE_GAZE_REACH_Y 12.0f      /* this many up and down */
+ #define TWE_GAZE_ASYM 0.94f         /* the left eye follows the gaze by this much: a slight asymmetry so the look never locks */
+ #define TWE_BREATH_S 4.0f           /* breathing: 4 s cycle, 1.6 px bob, 1.2 percent scale */
+ #define TWE_BREATH_PX 1.6f
+@@ -208,7 +216,10 @@ typedef struct {
+     twe_spec_t spec;
+     float P[TWE_K_N], V[TWE_K_N], T[TWE_K_N];
+     float t, speed;
+-    float gx, gy, gtx, gty, gnext, bignext;
++    float gx, gy, gtx, gty, gnext, bignext;   /* gx gy: the mean gaze of the two eyes; gtx gty: the drift target */
++    float gxp[2], gxv[2], gyp[2], gyv[2], tgx[2], tgy[2], lagt[2], ptx, pty, movx, movy;   /* the gaze springs, one per eye (0 left, 1 right) */
++    float hgx, hgy;
++    uint8_t hg_on;     /* the host holds a gaze (a dance, self.face.gaze) */
+     float blink, blink_r, wink, bstart, bnext, bdur0, bdur1;
+     int bdouble;
+     unsigned blinks;   /* blinks started, for the status */
+@@ -286,6 +297,15 @@ static inline void twe_set_state(twe_t* e, int state)
+ }
+ static inline void twe_snap(twe_t* e) { memcpy(e->P, e->T, sizeof(e->P)); memset(e->V, 0, sizeof(e->V)); e->deco = e->deco_want; e->dA = 1.0f; }
+ 
++/* The host holds a gaze (the dance, self.face.gaze): x and y from -100 to 100 (100 is TWE_GAZE_REACH_X and TWE_GAZE_REACH_Y pixels). It replaces the drift while it is on;
++ * the eyes spring to it, they never jump. */
++static inline void twe_host_gaze(twe_t* e, int on, int x100, int y100)
++{
++    e->hg_on = on ? 1 : 0;
++    e->hgx = twe_clampf((float)x100, -100.0f, 100.0f) * TWE_GAZE_REACH_X / 100.0f;
++    e->hgy = twe_clampf((float)y100, -100.0f, 100.0f) * TWE_GAZE_REACH_Y / 100.0f;
++}
++
+ /* Forces a double blink now (the Twin "blink_double" card). */
+ static inline void twe_double_blink(twe_t* e) { e->bdouble = 2; e->bnext = 0.0f; }
+ 
+@@ -354,7 +374,7 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+         e->v += (0.0f - e->v) * dt / (0.1f + dt);
+     }
+     /* the gaze: a new spot every 0.7 to 2.2 s, a wider look every 5 to 9 s */
+-    const float R = TWE_DRIFT_PX * sp->dr;
++    const float R = e->hg_on ? 0.0f : TWE_DRIFT_PX * sp->dr;
+     e->gnext -= dt;
+     if (e->gnext <= 0.0f) {
+         e->gnext = twe_rand(e, TWE_DRIFT_EVERY_MIN, TWE_DRIFT_EVERY_MAX);
+@@ -368,11 +388,39 @@ static inline void twe_step(twe_t* e, float dt_raw, int speaking, float voice01,
+         e->gty = twe_rand(e, -R, R);
+         e->gnext = twe_rand(e, 0.9f, 1.4f);
+     }
+-    {
++    {   /* the gaze: one spring per eye toward the target (drift, the state's own look, a sweep, or the host's gaze), the eye on the side of travel leading by 40 ms */
+         const float sweep = sp->sweep_s > 0.0f ? sp->sweep_amp * sinf(e->t * 6.2831853f / sp->sweep_s) : 0.0f;
+-        const float a = dt / (TWE_GAZE_TAU + dt);
+-        e->gx += (e->gtx + sp->gx + sweep - e->gx) * a;
+-        e->gy += (e->gty + sp->gy - e->gy) * a;
++        float Tx = (e->hg_on ? e->hgx : e->gtx + sweep) + sp->gx, Ty = (e->hg_on ? e->hgy : e->gty) + sp->gy;
++        const float dx = Tx - e->movx, dy = Ty - e->movy;
++        if (fabsf(dx) >= TWE_GAZE_MOVE_MIN || fabsf(dy) >= TWE_GAZE_MOVE_MIN) {   /* a move: anticipate against it, send the near eye first */
++            const float dir = dx >= 0.0f ? 1.0f : -1.0f;
++            const int lead = dx >= 0.0f ? 1 : 0;
++            for (int i = 0; i < 2; i++) {
++                e->gxv[i] -= dir * TWE_GAZE_ANTIC * (fabsf(dx) >= TWE_GAZE_MOVE_MIN ? 1.0f : 0.0f);
++                e->gyv[i] -= (dy >= 0.0f ? 1.0f : -1.0f) * TWE_GAZE_ANTIC * 0.6f * (fabsf(dy) >= TWE_GAZE_MOVE_MIN ? 1.0f : 0.0f);
++            }
++            e->tgx[lead] = Tx; e->tgy[lead] = Ty;
++            e->lagt[1 - lead] = fabsf(dx) >= TWE_GAZE_MOVE_MIN ? TWE_GAZE_LEAD_S : 0.0f;
++            e->ptx = Tx; e->pty = Ty;
++            if (e->lagt[1 - lead] <= 0.0f) { e->tgx[1 - lead] = Tx; e->tgy[1 - lead] = Ty; }
++            e->movx = Tx; e->movy = Ty;
++        }
++        for (int i = 0; i < 2; i++) {
++            if (e->lagt[i] > 0.0f) { e->lagt[i] -= dt; if (e->lagt[i] <= 0.0f) { e->tgx[i] = e->ptx; e->tgy[i] = e->pty; } }
++            else { e->tgx[i] = Tx; e->tgy[i] = Ty; }
++        }
++        const float gc = 2.0f * sqrtf(TWE_GAZE_K) * TWE_GAZE_ZETA;
++        for (int n = 0; n < 2; n++) {
++            const float h = dt * 0.5f;
++            for (int i = 0; i < 2; i++) {
++                e->gxv[i] += (TWE_GAZE_K * (e->tgx[i] - e->gxp[i]) - gc * e->gxv[i]) * h;
++                e->gxp[i] += e->gxv[i] * h;
++                e->gyv[i] += (TWE_GAZE_K * (e->tgy[i] - e->gyp[i]) - gc * e->gyv[i]) * h;
++                e->gyp[i] += e->gyv[i] * h;
++            }
++        }
++        e->gx = 0.5f * (e->gxp[0] + e->gxp[1]);
++        e->gy = 0.5f * (e->gyp[0] + e->gyp[1]);
+     }
+     if (sp->jit > 0.0f) {   /* the tremble of a scared or crying face */
+         const float a = dt / (0.03f + dt);
+@@ -544,8 +592,9 @@ static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int
+     mbe_round_shapes(out, n);
+     /* the offset: the pose's lift, the bob, the right eye's lift and the gaze */
+     const float gain = side < 0 ? TWE_GAZE_ASYM : 1.0f;
+-    float oyf = twe_pair_dy(e, bob) + e->gy + (side > 0 ? P[TWE_K_RLIFT] : 0.0f);
+-    *ox = (int)lroundf(e->gx * gain + e->jx);
++    const int gi = side < 0 ? 0 : 1;
++    float oyf = twe_pair_dy(e, bob) + e->gyp[gi] + (side > 0 ? P[TWE_K_RLIFT] : 0.0f);
++    *ox = (int)lroundf(e->gxp[gi] * gain + e->jx);
+     int y = (int)lroundf(oyf);
+     float bb[4];
+     if (mbe_lit_bbox(out, n, bb)) {   /* keep the lit shapes inside the face area */
+@@ -558,6 +607,9 @@ static inline int twe_eye_shapes(const twe_t* e, int side, mbe_shape_t* out, int
+         const float cxs = (float)twe_eye_cx(side), lo = (float)TWE_EDGE - cxs - bb[0], hi = (float)(320 - TWE_EDGE) - cxs - bb[2];
+         if ((float)*ox > hi) *ox = (int)floorf(hi);
+         if ((float)*ox < lo) *ox = (int)ceilf(lo);
++        const float olo = -(float)TWE_OBJ_W * 0.5f + 6.0f - bb[0], ohi = (float)TWE_OBJ_W * 0.5f - 6.0f - bb[2];   /* and inside the eye's object box, or LVGL cuts the eye */
++        if ((float)*ox > ohi) *ox = (int)floorf(ohi);
++        if ((float)*ox < olo) *ox = (int)ceilf(olo);
+     }
+     return n;
+ }

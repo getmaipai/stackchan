@@ -1,0 +1,378 @@
+# Intent: Flying (spec docs/design/flying.md, rank 10 of docs/plan/more-games.md; input docs/design/accelerometer-games.md): a small plane steered by the lean of the unit (the analog reading of SF107, maipai_games_tilt_analog, permille; roll sideways, a forward lean up the glass) flies toward amber rings that grow from a vanishing point; the plane in a ring's hole when the ring reaches full size scores a ring, a miss costs one of three chances, the third ends the game on Game over with the rings (score-only, owner decision 33). Two new header-only files: the pure core (it takes the two lean values as arguments, so a host test drives it) with the event flags (ring, miss, hit), an autopilot and the dirty rectangles, and the screen (sky, ring rims, plane, rings chip and chances in ONE draw callback, only what a tick changed invalidated). Registering the game, reading the lean, the 33 ms tick, the sounds (a tone for each event flag; the ring pulses, a chance goes out and the plane turns red-orange for each as well, so nothing depends on sound), the best score and the game-over call are the firmware track's.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_flying_core.h, maipai_flying.h (new, ours); reads maipai_games_tilt_analog (SF107)
+# Check after a flash: Games, Flying: a dark blue sky over a lighter ground with a small pale plane; leaning the unit moves the plane (roll sideways, forward up); amber square rings grow from the middle of the glass; flying through a ring when it is full size pulses it white and counts it, a missed ring dims and one of three chances goes out; the third miss turns the plane red-orange and ends on Game over with the rings; flat on the desk the plane stays in the middle and the game ends within about a minute; the head does not move.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_flying_core.h b/firmware/main/hal/maipai_flying_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_flying_core.h
+@@ -0,0 +1,238 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Flying (patch UX31; spec docs/design/flying.md; input design docs/design/accelerometer-games.md): a small plane steered by the lean of the unit (roll moves it right and left, a forward lean moves it up
++ * the glass, as in Balance and Maze) flies toward rings that grow from a vanishing point. When a ring reaches full size and the plane is inside its hole, it scores a ring; a ring that is missed costs a
++ * chance, and the third miss ends the game. A score-only game: it ends on Game over with the rings (owner decision 33). The lean comes in as two permille values (roll right and pitch forward positive,
++ * 1000 is a full lean) from maipai_games_tilt_analog (patch SF107); this core only takes them as arguments, so a host test and the renderer drive it with made-up values. Seeded, deterministic, 30 ticks a
++ * second, no clock of its own, no heap, no float. Silent-capable: a step sets event flags (ring, miss, hit) that the firmware track may map to tones, and every event also leaves a visible cue (the ring
++ * pulses white, a missed ring dims and a chance goes out, the plane turns red-orange). The game never moves the head. Pure C99, no ESP and no LVGL call.
++ */
++#ifndef MAIPAI_FLYING_CORE_H
++#define MAIPAI_FLYING_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define FY_VPX 160           /* the vanishing point: where a ring starts */
++#define FY_VPY 112
++#define FY_HW0 6             /* a ring's half width at the start and at full size, px */
++#define FY_HWMAX 46
++#define FY_RINGS 3           /* rings on the glass at once */
++#define FY_SLIDE 6           /* the plane's speed limit, px a tick on each axis */
++#define FY_HOLE 28           /* the plane's center must be this near the ring's center when the ring is full size */
++#define FY_CHANCES 3
++#define FY_TICK_MS 33
++#define FY_CUE_TICKS 6
++#define FY_PX0 160           /* the plane's center at rest, and how far a full lean moves it */
++#define FY_PY0 125
++#define FY_RX 120
++#define FY_RY 65
++enum { FY_PLAY = 0, FY_OVER };
++enum { FY_E_RING = 1, FY_E_MISS = 2, FY_E_HIT = 4 };      /* bit flags of fy_t.events */
++enum { FY_CUE_RING = 0, FY_CUE_MISS, FY_CUE_HIT };         /* indexes of fy_t.cue_t */
++enum { FY_R_FREE = 0, FY_R_FLY, FY_R_SCORED, FY_R_MISSED };
++
++typedef struct {
++    int32_t px, py;               /* the plane's center, 1/256 px */
++    int16_t age[FY_RINGS];        /* ticks since each ring began */
++    int16_t life[FY_RINGS];       /* ticks it needs to reach full size */
++    int16_t ox[FY_RINGS], oy[FY_RINGS];   /* where its center ends up, relative to the vanishing point, px */
++    uint8_t state[FY_RINGS];
++    int16_t since, last_ox;
++    uint16_t rings;               /* the score */
++    uint8_t misses, phase, events;
++    uint8_t cue_t[3];             /* ticks a cue still shows, one per event kind */
++    uint32_t ticks, rng;
++} fy_t;
++
++static inline uint32_t fy_rand(fy_t* g)
++{
++    g->rng = g->rng * 1664525u + 1013904223u;
++    return g->rng >> 8;
++}
++
++static inline int fy_plane_x(const fy_t* g) { return (int)(g->px >> 8); }
++static inline int fy_plane_y(const fy_t* g) { return (int)(g->py >> 8); }
++static inline int fy_seconds(const fy_t* g) { return (int)(g->ticks * FY_TICK_MS / 1000u); }
++static inline int fy_interval(const fy_t* g) { const int v = 36 - (int)g->rings / 2; return v < 30 ? 30 : v; }   /* ticks between two rings: 1.2 s, then 1 s */
++
++static inline void fy_init(fy_t* g, uint32_t seed)
++{
++    memset(g, 0, sizeof(*g));
++    g->rng = seed != 0 ? seed : 1u;
++    g->px = (int32_t)FY_PX0 * 256;
++    g->py = (int32_t)FY_PY0 * 256;
++    g->since = (int16_t)(fy_interval(g) - 4);   /* the first ring starts after four ticks */
++    g->phase = FY_PLAY;
++}
++
++/* A ring's half width at an age: it grows slowly at first and quickly at the end (a thing coming toward you), then a ring that was decided keeps growing a little for its cue. */
++static inline int fy_hw(const fy_t* g, int i)
++{
++    const int a = g->age[i], l = g->life[i];
++    if (a <= l) return FY_HW0 + (FY_HWMAX - FY_HW0) * a * a / (l * l);
++    return FY_HWMAX + 2 * (a - l);
++}
++static inline int fy_ring_cx(const fy_t* g, int i)
++{
++    int h = fy_hw(g, i);
++    if (h > FY_HWMAX) h = FY_HWMAX;
++    return FY_VPX + g->ox[i] * (h - FY_HW0) / (FY_HWMAX - FY_HW0);   /* the center travels from the vanishing point to its place */
++}
++static inline int fy_ring_cy(const fy_t* g, int i)
++{
++    int h = fy_hw(g, i);
++    if (h > FY_HWMAX) h = FY_HWMAX;
++    return FY_VPY + g->oy[i] * (h - FY_HW0) / (FY_HWMAX - FY_HW0);
++}
++static inline int fy_ring_th(int hw) { return 2 + hw / 10; }   /* the rim gets thicker as the ring comes near */
++
++/* The rings in drawing order, the youngest (farthest) first. Returns how many. */
++static inline int fy_order(const fy_t* g, int* idx)
++{
++    int n = 0;
++    for (int i = 0; i < FY_RINGS; i++) if (g->state[i] != FY_R_FREE) idx[n++] = i;
++    for (int a = 1; a < n; a++) for (int b = a; b > 0 && g->age[idx[b]] < g->age[idx[b - 1]]; b--) { const int t = idx[b]; idx[b] = idx[b - 1]; idx[b - 1] = t; }
++    return n;
++}
++
++static inline void fy_cue(fy_t* g, int kind) { g->cue_t[kind] = FY_CUE_TICKS; }
++
++/* One tick. roll_pm and pitch_pm are permille of a full lean, right and forward positive: a full roll moves the plane's center 120 px, a full forward lean 65 px up. */
++static inline void fy_step(fy_t* g, int roll_pm, int pitch_pm)
++{
++    if (g->phase != FY_PLAY) return;
++    g->events = 0;
++    g->ticks++;
++    for (int i = 0; i < 3; i++) if (g->cue_t[i]) g->cue_t[i]--;
++    if (roll_pm > 1000) roll_pm = 1000;
++    if (roll_pm < -1000) roll_pm = -1000;
++    if (pitch_pm > 1000) pitch_pm = 1000;
++    if (pitch_pm < -1000) pitch_pm = -1000;
++    const int32_t tx = (int32_t)FY_PX0 * 256 + roll_pm * (FY_RX * 256) / 1000;
++    const int32_t ty = (int32_t)FY_PY0 * 256 - pitch_pm * (FY_RY * 256) / 1000;   /* a forward lean flies up the glass */
++    int32_t dx = tx - g->px, dy = ty - g->py;
++    int32_t mx = dx / 3, my = dy / 3;
++    if (mx == 0) mx = dx;
++    if (my == 0) my = dy;
++    if (mx > FY_SLIDE * 256) mx = FY_SLIDE * 256;
++    if (mx < -FY_SLIDE * 256) mx = -FY_SLIDE * 256;
++    if (my > FY_SLIDE * 256) my = FY_SLIDE * 256;
++    if (my < -FY_SLIDE * 256) my = -FY_SLIDE * 256;
++    g->px += mx;
++    g->py += my;
++    for (int i = 0; i < FY_RINGS; i++) {   /* the rings come on */
++        if (g->state[i] == FY_R_FREE) continue;
++        g->age[i]++;
++        if (g->state[i] == FY_R_FLY && g->age[i] >= g->life[i]) {   /* full size: the plane is in the hole or it is not */
++            const int ddx = fy_plane_x(g) - (FY_VPX + g->ox[i]), ddy = fy_plane_y(g) - (FY_VPY + g->oy[i]);
++            if (ddx >= -FY_HOLE && ddx <= FY_HOLE && ddy >= -FY_HOLE && ddy <= FY_HOLE) {
++                g->state[i] = FY_R_SCORED;
++                g->rings++;
++                g->events |= FY_E_RING;
++            } else {
++                g->state[i] = FY_R_MISSED;
++                g->misses++;
++                g->events |= FY_E_MISS;
++                if (g->misses >= FY_CHANCES) { g->phase = FY_OVER; g->events |= FY_E_HIT; }
++            }
++        } else if (g->age[i] > g->life[i] + FY_CUE_TICKS) {
++            g->state[i] = FY_R_FREE;
++        }
++    }
++    g->since++;
++    if (g->since >= fy_interval(g)) {   /* a new ring, in a free slot (there is always one at the usual pace; if not, it waits a tick) */
++        for (int i = 0; i < FY_RINGS; i++) {
++            if (g->state[i] != FY_R_FREE) continue;
++            int ox = (int)(fy_rand(g) % 161u) - 80;
++            const int oy = (int)(fy_rand(g) % 71u) - 35;
++            if (ox - g->last_ox > 130) ox = g->last_ox + 130;   /* the next ring is never more than 130 px sideways from the last: the plane can get there */
++            if (ox - g->last_ox < -130) ox = g->last_ox - 130;
++            g->ox[i] = (int16_t)ox;
++            g->oy[i] = (int16_t)oy;
++            g->last_ox = (int16_t)ox;
++            g->age[i] = 0;
++            g->life[i] = (int16_t)(3 * fy_interval(g) - 10);   /* three at the most on the glass: a ring lives life + the cue ticks, less than three intervals */
++            g->state[i] = FY_R_FLY;
++            g->since = 0;
++            break;
++        }
++    }
++    if (g->events & FY_E_RING) fy_cue(g, FY_CUE_RING);
++    if (g->events & FY_E_MISS) fy_cue(g, FY_CUE_MISS);
++    if (g->events & FY_E_HIT) fy_cue(g, FY_CUE_HIT);
++}
++
++/* A plain autopilot (for the tests, the renderer and the playground's fake lean): fly to the center of the ring that will be full size first; with none on the way, hold still. */
++static inline void fy_autopilot(const fy_t* g, int* roll_pm, int* pitch_pm)
++{
++    int tx = fy_plane_x(g), ty = fy_plane_y(g), best = -1;
++    for (int i = 0; i < FY_RINGS; i++) if (g->state[i] == FY_R_FLY && (best < 0 || g->age[i] > g->age[best])) best = i;
++    if (best >= 0) { tx = FY_VPX + g->ox[best]; ty = FY_VPY + g->oy[best]; }
++    int r = (tx - FY_PX0) * 1000 / FY_RX, p = (FY_PY0 - ty) * 1000 / FY_RY;
++    if (r > 1000) r = 1000;
++    if (r < -1000) r = -1000;
++    if (p > 1000) p = 1000;
++    if (p < -1000) p = -1000;
++    *roll_pm = r;
++    *pitch_pm = p;
++}
++
++/* ---- dirty rectangles (SF78 pattern): what a tick changed on the glass. A ring is four thin strips (its rim), so a growing ring changes only the band round each strip, never a box; the plane's box
++ * round its old and new place; the number of rings and the three chances when they change. ---- */
++#define FY_MAXRECT 40
++typedef struct { int16_t x, y, w, h; } fy_rect_t;
++static inline int fy_add(fy_rect_t* out, int n, int x, int y, int w, int h)
++{
++    if (x < 0) { w += x; x = 0; }
++    if (y < 0) { h += y; y = 0; }
++    if (x + w > 320) w = 320 - x;
++    if (y + h > 240) h = 240 - y;
++    if (w <= 0 || h <= 0 || n >= FY_MAXRECT) return n;
++    out[n].x = (int16_t)x; out[n].y = (int16_t)y; out[n].w = (int16_t)w; out[n].h = (int16_t)h;
++    return n + 1;
++}
++/* the four strips of a ring's rim: 0 top, 1 bottom, 2 left, 3 right (the left and right ones sit between the top and bottom) */
++static inline void fy_strip(int cx, int cy, int hw, int which, int* x, int* y, int* w, int* h)
++{
++    const int th = fy_ring_th(hw);
++    switch (which) {
++    case 0: *x = cx - hw; *y = cy - hw; *w = 2 * hw; *h = th; break;
++    case 1: *x = cx - hw; *y = cy + hw - th; *w = 2 * hw; *h = th; break;
++    case 2: *x = cx - hw; *y = cy - hw + th; *w = th; *h = 2 * hw - 2 * th; break;
++    default: *x = cx + hw - th; *y = cy - hw + th; *w = th; *h = 2 * hw - 2 * th; break;
++    }
++}
++
++static inline int fy_dirty(const fy_t* a, const fy_t* b, fy_rect_t* out)
++{
++    int n = 0;
++    for (int i = 0; i < FY_RINGS; i++) {
++        const int in_a = a->state[i] != FY_R_FREE, in_b = b->state[i] != FY_R_FREE;
++        const int same = in_a && in_b && b->age[i] == a->age[i] + 1 && a->ox[i] == b->ox[i] && a->oy[i] == b->oy[i];
++        for (int s = 0; s < 4; s++) {
++            int xa = 0, ya = 0, wa = 0, ha = 0, xb = 0, yb = 0, wb = 0, hb = 0;
++            if (in_a) fy_strip(fy_ring_cx(a, i), fy_ring_cy(a, i), fy_hw(a, i), s, &xa, &ya, &wa, &ha);
++            if (in_b) fy_strip(fy_ring_cx(b, i), fy_ring_cy(b, i), fy_hw(b, i), s, &xb, &yb, &wb, &hb);
++            if (same) {
++                const int x0 = (xa < xb ? xa : xb) - 1, y0 = (ya < yb ? ya : yb) - 1;
++                const int x1 = (xa + wa > xb + wb ? xa + wa : xb + wb) + 1, y1 = (ya + ha > yb + hb ? ya + ha : yb + hb) + 1;
++                n = fy_add(out, n, x0, y0, x1 - x0, y1 - y0);
++            } else {
++                if (in_a) n = fy_add(out, n, xa - 1, ya - 1, wa + 2, ha + 2);
++                if (in_b) n = fy_add(out, n, xb - 1, yb - 1, wb + 2, hb + 2);
++            }
++        }
++    }
++    if (a->px != b->px || a->py != b->py || a->phase != b->phase) {   /* the plane: wings 36 wide, a fin 12 up and a tail 9 down */
++        const int xa = fy_plane_x(a), xb = fy_plane_x(b), ya = fy_plane_y(a), yb = fy_plane_y(b);
++        const int x0 = (xa < xb ? xa : xb) - 20, x1 = (xa > xb ? xa : xb) + 20, y0 = (ya < yb ? ya : yb) - 14, y1 = (ya > yb ? ya : yb) + 12;
++        n = fy_add(out, n, x0, y0, x1 - x0, y1 - y0);
++    }
++    if (a->rings != b->rings) n = fy_add(out, n, 80, 208, 64, 28);
++    if (a->misses != b->misses || (a->cue_t[FY_CUE_MISS] != 0) != (b->cue_t[FY_CUE_MISS] != 0)) n = fy_add(out, n, 244, 208, 70, 24);
++    return n;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_flying.h b/firmware/main/hal/maipai_flying.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_flying.h
+@@ -0,0 +1,124 @@
++// SPDX-License-Identifier: MIT
++// The Flying screen (patch UX31; spec docs/design/flying.md). Header only, so the host renderer compiles the very same drawing code. The sky, the rings (each four thin rim strips), the plane and the
++// chips are drawn by ONE object and one draw callback (3 objects with the root and the grabber the firmware adds); only what a tick changed is invalidated (fy_dirty). Everything is flat rectangles: no
++// bitmap, no gradient, no shadow on anything that moves. The firmware track wires the lean (maipai_games_tilt_analog, SF107), the 33 ms tick, the sounds and the game-over call (Game over with the
++// rings). No ESP call here.
++#ifndef MAIPAI_FLYING_H
++#define MAIPAI_FLYING_H
++
++#include <lvgl.h>
++#include <stdio.h>
++#include "maipai_flying_core.h"
++
++namespace fys {
++
++// The Tilt family: deep blue backdrop, pale blue surface, pale white is yours (the plane), amber is the goal (the rings), red-orange only for the hit.
++constexpr uint32_t kSky = 0x0A1F3C, kGround = 0x16396A, kYours = 0xEAF2FF, kAmber = 0xF2B24A, kHit = 0xE8512F, kDim = 0x7A8FA8, kLabel = 0xA9C4E8, kPip = 0x2B4F7C;
++
++inline void rect(lv_layer_t* layer, int x, int y, int w, int h, uint32_t color, int radius = 0)
++{
++    lv_draw_rect_dsc_t d;
++    lv_draw_rect_dsc_init(&d);
++    d.bg_color = lv_color_hex(color);
++    d.bg_opa = LV_OPA_COVER;
++    d.radius = radius;
++    lv_area_t a = {static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y), static_cast<lv_coord_t>(x + w - 1), static_cast<lv_coord_t>(y + h - 1)};
++    lv_draw_rect(layer, &d, &a);
++}
++
++inline void text(lv_layer_t* layer, const char* t, const lv_font_t* font, uint32_t rgb, int x, int y, int w)
++{
++    lv_draw_label_dsc_t d;
++    lv_draw_label_dsc_init(&d);
++    d.color = lv_color_hex(rgb);
++    d.font = font;
++    d.text = t;   // the string outlives the draw: it lives in the view or is static
++    d.align = LV_TEXT_ALIGN_LEFT;
++    lv_area_t a = {static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y), static_cast<lv_coord_t>(x + w - 1), static_cast<lv_coord_t>(y + lv_font_get_line_height(font) + 2)};
++    lv_draw_label(layer, &d, &a);
++}
++
++struct View {
++    const fy_t* g;
++    bool es;
++};
++
++inline void draw_sky(lv_event_t* e)
++{
++    const View* v = static_cast<const View*>(lv_event_get_user_data(e));
++    if (v == nullptr || v->g == nullptr) return;
++    const fy_t* g = v->g;
++    lv_layer_t* layer = lv_event_get_layer(e);
++    rect(layer, 0, FY_VPY + 6, 320, 240 - FY_VPY - 6, kGround);                         // the ground, a flat band under the vanishing point
++    int idx[FY_RINGS];
++    const int n = fy_order(g, idx);                                                    // far rings first, so a near ring is drawn over a far one
++    for (int k = 0; k < n; k++) {
++        const int i = idx[k];
++        const int hw = fy_hw(g, i), cx = fy_ring_cx(g, i), cy = fy_ring_cy(g, i);
++        const uint32_t color = g->state[i] == FY_R_FLY ? kAmber : (g->state[i] == FY_R_SCORED ? kYours : kDim);   // amber coming, pale white pulse when scored, dim when missed
++        for (int s = 0; s < 4; s++) {
++            int x, y, w, h;
++            fy_strip(cx, cy, hw, s, &x, &y, &w, &h);
++            rect(layer, x, y, w, h, color);
++        }
++    }
++    const int px = fy_plane_x(g), py = fy_plane_y(g);                                  // the plane: pale white, red-orange after the third miss
++    const uint32_t body = g->phase == FY_PLAY ? kYours : kHit;
++    rect(layer, px - 18, py - 2, 36, 5, body, 2);                                      // wings
++    rect(layer, px - 4, py - 6, 8, 14, body, 3);                                       // fuselage
++    rect(layer, px - 9, py + 6, 18, 3, body, 1);                                       // tail plane
++    rect(layer, px - 2, py - 12, 4, 8, body, 1);                                       // fin
++    char t[16];
++    snprintf(t, sizeof(t), "%d", g->rings);
++    text(layer, v->es ? "Anillos" : "Rings", &lv_font_montserrat_16, kLabel, 8, 212, 72);   // the rings chip, drawn here so the screen has no label object
++    text(layer, t, &lv_font_montserrat_20, kYours, 84, 210, 56);
++    for (int i = 0; i < FY_CHANCES; i++) {                                             // the chances: a pip goes out for each miss, and shows amber while its cue plays
++        const bool lost = i >= FY_CHANCES - g->misses;
++        const bool fresh = lost && i == FY_CHANCES - g->misses && g->cue_t[FY_CUE_MISS] > 0;
++        rect(layer, 250 + i * 22, 214, 14, 14, fresh ? kAmber : (lost ? kPip : kYours), LV_RADIUS_CIRCLE);
++    }
++}
++
++inline void free_view(lv_event_t* e)
++{
++    lv_free(lv_event_get_user_data(e));
++}
++
++// `g` must outlive the screen. The rings chip is at the bottom left, the chances at the bottom right.
++inline lv_obj_t* screen(lv_obj_t* parent, const fy_t* g, bool es)
++{
++    lv_obj_t* r = lv_obj_create(parent);
++    lv_obj_remove_style_all(r);
++    lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(r, 320, 240);
++    lv_obj_set_style_bg_color(r, lv_color_hex(kSky), 0);
++    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
++    lv_obj_t* sky = lv_obj_create(r);
++    lv_obj_remove_style_all(sky);
++    lv_obj_remove_flag(sky, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_remove_flag(sky, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_size(sky, 320, 240);
++    lv_obj_set_pos(sky, 0, 0);
++    View* v = static_cast<View*>(lv_malloc(sizeof(View)));
++    v->g = g;
++    v->es = es;
++    lv_obj_add_event_cb(sky, draw_sky, LV_EVENT_DRAW_MAIN, v);
++    lv_obj_add_event_cb(sky, free_view, LV_EVENT_DELETE, v);
++    return r;
++}
++
++// Invalidate only what a tick changed (fy_dirty): the sky object is the first child of the screen root.
++inline void invalidate_dirty(lv_obj_t* root, const fy_t& before, const fy_t& after)
++{
++    lv_obj_t* sky = lv_obj_get_child(root, 0);
++    fy_rect_t r[FY_MAXRECT];
++    const int n = fy_dirty(&before, &after, r);
++    for (int i = 0; i < n; i++) {
++        lv_area_t a = {static_cast<lv_coord_t>(r[i].x), static_cast<lv_coord_t>(r[i].y), static_cast<lv_coord_t>(r[i].x + r[i].w - 1), static_cast<lv_coord_t>(r[i].y + r[i].h - 1)};
++        lv_obj_invalidate_area(sky, &a);
++    }
++}
++
++}  // namespace fys
++
++#endif

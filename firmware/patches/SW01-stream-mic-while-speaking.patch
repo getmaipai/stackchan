@@ -1,0 +1,62 @@
+# Intent: While the host's per-unit Stop words setting is on, keep the AFE voice-processing and echo-cancel path running during speaking and send its existing 60 ms Opus frames as normal audio. A separate host flag controls it; speaking uplink does not change unit state or open a listen turn. Off by default, with no added buffers or tasks.
+# Placement: unit (speaking-time AFE output and normal Opus uplink)
+# Upstream: firmware/xiaozhi-esp32/main/application.cc
+# Check after a flash: turn Stop words on, speak to the robot, and confirm the host receives echo-cancelled 60 ms audio frames during speech while the unit stays Speaking and sends no listen start/detect; turn Stop words off and confirm speaking uplink stops. Record int_free, int_big and psram_min against the same build with stop_uplink off.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/application.cc b/firmware/xiaozhi-esp32/main/application.cc
+--- a/firmware/xiaozhi-esp32/main/application.cc
++++ b/firmware/xiaozhi-esp32/main/application.cc
+@@ -781,7 +781,21 @@
+                 return;
+             }
+             MAIPAI_LAT("tts_%s", state->valuestring);
+-            if (strcmp(state->valuestring, "start") == 0) {
++            if (strcmp(state->valuestring, "stop_uplink") == 0) {
++                auto enabled = cJSON_GetObjectItem(root, "enabled");
++                if (cJSON_IsBool(enabled)) {
++                    const bool allow_uplink = cJSON_IsTrue(enabled);
++                    Schedule([this, allow_uplink]() {
++                        stop_uplink_enabled_ = allow_uplink;
++                        if (GetDeviceState() == kDeviceStateSpeaking &&
++                            listening_mode_ != kListeningModeRealtime) {
++                            audio_service_.EnableVoiceProcessing(allow_uplink);
++                            audio_service_.EnableWakeWordDetection(
++                                allow_uplink ? false : audio_service_.IsAfeWakeWord());
++                        }
++                    });
++                }
++            } else if (strcmp(state->valuestring, "start") == 0) {
+                 maipai_barge_tts_start();  // patch SF29 (a stub when talking over is not built)
+                 MAIPAI_LAT_SET(g_lat_first_dl);
+                 MAIPAI_LAT_SET(g_lat_first_play);
+@@ -1319,9 +1333,15 @@
+             Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+ 
+             if (listening_mode_ != kListeningModeRealtime) {
+-                audio_service_.EnableVoiceProcessing(false);
+-                // Only AFE wake word can be detected in speaking mode
+-                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++                if (stop_uplink_enabled_) {
++                    // SW01: keep the normal AFE/Opus path alive, but do not arm wake or start a listen turn.
++                    audio_service_.EnableVoiceProcessing(true);
++                    audio_service_.EnableWakeWordDetection(false);
++                } else {
++                    audio_service_.EnableVoiceProcessing(false);
++                    // Only AFE wake word can be detected in speaking mode
++                    audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
++                }
+             }
+             audio_service_.ResetDecoder();
+             break;
+diff --git a/firmware/xiaozhi-esp32/main/application.h b/firmware/xiaozhi-esp32/main/application.h
+--- a/firmware/xiaozhi-esp32/main/application.h
++++ b/firmware/xiaozhi-esp32/main/application.h
+@@ -142,6 +142,7 @@
+     esp_timer_handle_t clock_timer_handle_ = nullptr;
+     DeviceStateMachine state_machine_;
+     ListeningMode listening_mode_ = kListeningModeAutoStop;
++    bool stop_uplink_enabled_ = false;  // SW01: host-gated speaking-time audio uplink
+     AecMode aec_mode_ = kAecOff;
+     std::string last_error_message_;
+     AudioService audio_service_;

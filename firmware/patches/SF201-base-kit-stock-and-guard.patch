@@ -1,0 +1,119 @@
+# Intent: The embedded base kit defaults to the recipe stock (its own 17 colors), and the one unsigned store call (the base kit into the signed kit slot) accepts only the embedded blob (SHA-256 against the compiled-in hash), never replaces a kit with another name, and never replaces a newer base kit.
+# Placement: unit (assets, kit).
+# Upstream: firmware/main/hal/maipai_assets.cc and maipai_basekit_core.h of this tree (MIT); the rule is maipai_basekit_core.h mbk_put_decision.
+# Check after a flash: a robot with an empty kit slot logs "installing the base kit" then "showing the base recipe stock" and shows the Stock face; with a host-installed kit it logs nothing and keeps it; asset.list shows one kit item named base-kit.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -11,6 +11,8 @@
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE
+ #include "maipai_assets_core.h"
++#include "maipai_basekit_core.h"   // patch SF201: the rule for the unsigned store call
++#include "maipai_basekit_data.h"   // patch SF201: the compiled-in hash of the embedded kit
+ #include "maipai_look_core.h"
+ #include "maipai_games.h"
+ #include "maipai_lock.h"
+@@ -294,11 +296,43 @@
+     return true;   // the generation stays: a unit kind is not something a consumer keeps a copy of
+ }
+ 
+-// Patch SF198: an item that is part of the app image (the base face kit) goes into the store like a unit item, but its kind may be a signed one: the signed image vouches for it.
++// Patch SF198, guarded by SF201: the one unsigned store call. It puts the base face kit that is embedded in the app image into the store, and nothing else: the kit kind is
++// release-signed and the signed app image vouches for the embedded blob. Conditions: (a) the bytes it is given hash (streaming SHA-256, 1 KB steps, no big buffer) to the
++// compiled-in MBK_KIT_SHA256_BYTES; (b) it never replaces a kit with another name, and never a "base-kit" whose kit version byte is higher than the blob's (the rule is
++// mbk_put_decision in maipai_basekit_core.h). Only maipai_basekit.cc calls it, from the boot path (host/tests/test_basekit_put_lint.py).
+ bool maipai_assets_put_image(int kind, const char* name, const uint8_t* body, size_t len)
+ {
++    constexpr int kKit = 9;   // schema/asset-kinds.json: kit
++    if (kind != kKit || name == nullptr || strcmp(name, "base-kit") != 0 || body == nullptr || len < 7 || len != MBK_KIT_SIZE) {
++        ESP_LOGW(TAG, "refused: this call only puts the base kit into the kit slot. Use the host install for any other asset.");
++        return false;
++    }
++    uint8_t got[32];
++    muh_sha_t sha;   // the store's own streaming SHA-256 (no big buffer): 1 KB at a time over the bytes in flash
++    muh_sha_begin(&sha);
++    for (size_t off = 0; off < len; off += 1024) muh_sha_update(&sha, body + off, len - off < 1024 ? len - off : 1024);
++    muh_sha_end(&sha, got);
++    const int sha_ok = memcmp(got, MBK_KIT_SHA256_BYTES, sizeof(got)) == 0;
+     std::lock_guard<std::mutex> lock(s_mu);
+     if (ensure_locked()[0] != '\0' || s_installing) return false;
++    int has_other_kit = 0, installed_base_version = -1;
++    for (int s = 0; s < MAS_MAX_SLOTS; s++) {   // any listed kit item with another name counts, a damaged one too: it is not ours to replace
++        const int i = mas_find(&s_mem->dir, kKit, s);
++        if (i < 0) continue;
++        const mas_entry_t& e = s_mem->dir.e[i];
++        if (strcmp(e.name, "base-kit") != 0) { has_other_kit = 1; continue; }
++        if (s_mem->rep.damaged[i]) continue;   // our own damaged copy has no version to protect: the verified blob may replace it
++        uint8_t ver = 255;   // a healthy copy that cannot be read: refuse
++        uint8_t b = 0;
++        if (e.size >= 7 && f_read(nullptr, (MAS_RING + e.first) * MAS_SECTOR + 6, &b, 1) == 0) ver = b;
++        if (installed_base_version < ver) installed_base_version = ver;
++    }
++    const mbk_put_t verdict = mbk_put_decision(has_other_kit, installed_base_version, body[6], sha_ok);
++    if (verdict != MBK_PUT_ALLOW) {
++        ESP_LOGW(TAG, "refused the base kit: %s",
++                 verdict == MBK_PUT_REFUSE_SHA ? "the bytes are not the kit built into this app." : verdict == MBK_PUT_REFUSE_OTHER_KIT ? "a kit from the host is installed and stays." : "a newer base kit is installed and stays.");
++        return false;
++    }
+     int r = MAS_E_FLASH;   // like put_unit: the store's flash functions have 4 KB frames, so this runs on the 8 KB task
+     if (!maipai_assets_big_stack([&]() { r = mas_store_image(&OPS, nullptr, s_mem->scratch, &s_mem->dir, kind, name, body, static_cast<uint32_t>(len)); s_scanned = false; })) s_scanned = false;
+     if (r != MAS_OK) {
+diff --git a/firmware/main/hal/maipai_basekit_core.h b/firmware/main/hal/maipai_basekit_core.h
+--- a/firmware/main/hal/maipai_basekit_core.h
++++ b/firmware/main/hal/maipai_basekit_core.h
+@@ -34,4 +34,23 @@
+     return has_saved_recipe ? MBK_INSTALL_KIT_ONLY : MBK_INSTALL_KIT_AND_DEFAULT;
+ }
+ 
++/* Patch SF201: the rule for the unsigned store call that puts the embedded kit into the store (the kit kind is release-signed; the signed app image vouches for
++ * the blob). The call hashes the bytes it is given and passes sha_ok. It never replaces a kit the host installed (a kit with any other name) and never a base kit
++ * with a higher kit version byte (pack byte 6) than the blob it was given. installed_base_version is that byte of the installed "base-kit" item, or -1 when
++ * there is none (an unreadable one is passed as 255, which refuses). */
++typedef enum {
++    MBK_PUT_ALLOW = 0,
++    MBK_PUT_REFUSE_OTHER_KIT,   /* a kit with another name is installed */
++    MBK_PUT_REFUSE_OLDER,       /* the installed base kit is newer than this blob */
++    MBK_PUT_REFUSE_SHA          /* the bytes are not the embedded blob */
++} mbk_put_t;
++
++static inline mbk_put_t mbk_put_decision(int has_other_kit, int installed_base_version, int blob_version, int sha_ok)
++{
++    if (!sha_ok) return MBK_PUT_REFUSE_SHA;
++    if (has_other_kit) return MBK_PUT_REFUSE_OTHER_KIT;
++    if (installed_base_version >= 0 && installed_base_version > blob_version) return MBK_PUT_REFUSE_OLDER;
++    return MBK_PUT_ALLOW;
++}
++
+ #endif
+diff --git a/firmware/main/hal/maipai_basekit_data.h b/firmware/main/hal/maipai_basekit_data.h
+--- a/firmware/main/hal/maipai_basekit_data.h
++++ b/firmware/main/hal/maipai_basekit_data.h
+@@ -1,15 +1,21 @@
+-/* Generated by scripts/embed-base-kit.py from docs/design/base-kit.mpk2 and host/tests/golden/face-kit/recipes.json (patch SF198). Do not edit. */
++/* Generated by scripts/embed-base-kit.py from docs/design/base-kit.mpk2 and docs/design/base-kit-recipes.json (patches SF198, SF201). Do not edit. */
+ #pragma once
+ #include <stdint.h>
+ 
+-#define MBK_DEFAULT_RECIPE_NAME "atlas"   /* the one constant to change: which recipe a fresh robot shows */
++#define MBK_DEFAULT_RECIPE_NAME "stock"   /* the one constant to change: which recipe a fresh robot shows */
+ #define MBK_KIT_SIZE 40700u
+ #define MBK_KIT_SHA256 "fdaa7740304c2451ee7df6293764f10dab23a411c6bf1783f95417eebdb00747"
+ 
++/* the same hash as 32 bytes: the unsigned store call hashes what it is given and accepts only a match (patch SF201) */
++static const uint8_t MBK_KIT_SHA256_BYTES[32] = {
++    0xfd, 0xaa, 0x77, 0x40, 0x30, 0x4c, 0x24, 0x51, 0xee, 0x7d, 0xf6, 0x29, 0x37, 0x64, 0xf1, 0x0d,
++    0xab, 0x23, 0xa4, 0x11, 0xc6, 0xbf, 0x17, 0x83, 0xf9, 0x54, 0x17, 0xee, 0xbd, 0xb0, 0x07, 0x47,
++};
++
+ /* the default recipe: 13 part ids (eyes, brows, mouth, nose, top, glasses, cheeks, hat, facial, ears, neck, phones, head) and 17 RGB565 colors */
+ static const struct { uint8_t ids[13]; uint16_t pal[17]; } MBK_DEFAULT_RECIPE = {
+-    {2, 1, 1, 0, 3, 2, 0, 0, 0, 0, 0, 0, 1},
+-    {9330, 2341, 7022, 65502, 10865, 4228, 65535, 2405, 2341, 64628, 65502, 30135, 48891, 65236, 4714, 63356, 40537},
++    {11, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},
++    {2113, 32, 4259, 63390, 2113, 2113, 65535, 63390, 63390, 64628, 65502, 23308, 46518, 8485, 32, 63356, 38034},
+ };
+ 
+ static const uint8_t MBK_KIT_DATA[MBK_KIT_SIZE] = {

@@ -1,0 +1,40 @@
+# Intent: REBUILD (route step 2, docs/design/foundation/95-face-parts-vs-stock.md): liveness becomes a per-shelf property of a part (mkf_live_part_id, mkf_shelf_live, mkf_live_shelves) instead of a test for one recipe; the live recipe is still eyes and mouth together, so the picture on the glass does not change. Groundwork for FP03, where one live shelf stands beside sprites.
+# Placement: unit (firmware/main/hal/maipai_kitface_core.h; applied after HS02). Host tests: host/tests/firmware/kitface_core_test.c and host/tests/test_face_live_part_ids.py.
+# Upstream: none (MaiPai own code).
+# Check after a flash: nothing changes: the Big eyes recipe still reports layers_live true and layers_bytes 0 in self.character.status. Inline code only, so the image size does not move.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -170,9 +170,29 @@
+  * bigeye 17th, the mouth shelf lists cute 13th (scripts/face-kit-art.py SHELVES; the default recipe holds ids 17 and 13). */
+ #define MKF_LIVE_EYES_ID 17
+ #define MKF_LIVE_MOUTH_ID 13
++/* Patch FP02: liveness is a property of a part on a shelf, not of one recipe. mkf_live_part_id is the one live part a shelf has (0: none), mkf_shelf_live asks it of a
++ * recipe, mkf_live_shelves is the answer for every shelf as a bit set (bit n is shelf n; status reports it). The live path still draws eyes and mouth together, so a
++ * recipe is a live recipe only when both shelves are live: the next patch lets one live shelf stand beside sprites. The two ids are checked against the pack's part
++ * names by host/tests/test_face_live_part_ids.py. */
++static inline int mkf_live_part_id(int shelf)
++{
++    return shelf == MPP_SH_EYES ? MKF_LIVE_EYES_ID : shelf == MPP_SH_MOUTH ? MKF_LIVE_MOUTH_ID : 0;
++}
++static inline int mkf_shelf_live(const uint8_t ids[MPP_SHELVES], int shelf)
++{
++    const int live = mkf_live_part_id(shelf);
++    return ids != 0 && shelf >= 0 && shelf < MPP_SHELVES && live != 0 && ids[shelf] == live;
++}
++static inline unsigned mkf_live_shelves(const uint8_t ids[MPP_SHELVES])
++{
++    unsigned bits = 0;
++    for (int sh = 0; sh < MPP_SHELVES; ++sh)
++        if (mkf_shelf_live(ids, sh)) bits |= 1u << sh;
++    return bits;
++}
+ static inline int mkf_live_recipe(const uint8_t ids[MPP_SHELVES])
+ {
+-    return ids != 0 && ids[MPP_SH_EYES] == MKF_LIVE_EYES_ID && ids[MPP_SH_MOUTH] == MKF_LIVE_MOUTH_ID;
++    return mkf_shelf_live(ids, MPP_SH_EYES) && mkf_shelf_live(ids, MPP_SH_MOUTH);
+ }
+ 
+ typedef struct {

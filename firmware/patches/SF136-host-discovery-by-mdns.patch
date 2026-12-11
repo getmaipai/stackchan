@@ -1,0 +1,546 @@
+# Intent: The unit finds the computer that runs the host by itself. After Wi-Fi is up and while no host address was typed on the setup page, it asks the home network once for up to 10 seconds for a computer offering _maipai-stackchan._tcp (record shape: docs/design/host-discovery.md), saves one answer as the host address (mark websocket/url_found=1) and says "Found your computer: <name>" on the banner row. With several computers it saves none and says to type one. A typed address has no mark and always wins. The setup page host field says it may be left empty. No component is added: one small C core (maipai_hostfind_core.h, tested with canned records) and one short task over one UDP socket, alive only during the search.
+# Placement: unit (a basic the robot does alone: it finds its host on the home network; nothing leaves the home)
+# Upstream: new files; hal_network.cpp and the setup page strings of this tree (MIT); the query rule is RFC 6762 section 6.7
+# Check after a flash: erase the saved host address (or fresh start), join Wi-Fi with the host field empty: within 10 s the banner says Found your computer and websocket/url holds ws://<ip>:8765 with url_found 1; type an address on the setup page and reboot: nothing is searched and the typed address stays; free internal memory during the search is at most 8 KB lower and returns to the same value afterwards (log "search ended, stack left").
+# Kconfig: none (always built; the task exists only while searching).
+
+diff --git a/firmware/main/hal/maipai_hostfind_core.h b/firmware/main/hal/maipai_hostfind_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hostfind_core.h
+@@ -0,0 +1,299 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Host discovery (patch SF136), logic only, plain C99 so a PC compiler tests it. The record shape is docs/design/host-discovery.md:
++ * service _maipai-stackchan._tcp.local., SRV port, A records (private IPv4 only), TXT v=1 and path=/.
++ * The query is one PTR question sent to the link-local multicast group from an ordinary source port; a responder answers such a
++ * query by unicast (RFC 6762 section 6.7), so the unit never binds port 5353 and never joins a group.
++ */
++#ifndef MAIPAI_HOSTFIND_CORE_H
++#define MAIPAI_HOSTFIND_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++#define MHF_MAX_HOSTS 4
++#define MHF_NAME_MAX 24 /* what the screen shows: the first label of the computer's name, cut */
++#define MHF_URL_MAX 40  /* "ws://255.255.255.255:65535" and the end */
++
++typedef struct {
++    char name[MHF_NAME_MAX + 1]; /* first label of the instance name */
++    uint32_t ip;                 /* host order, 0 = no usable address yet */
++    uint16_t port;               /* 0 = no SRV yet */
++    int txt_ok;                  /* TXT v=1 seen */
++    char target[64];             /* SRV target name, lower case, no trailing dot */
++    uint32_t addrs[4];           /* private addresses seen for target */
++    int naddrs;
++    char inst[96];               /* full instance name, lower case */
++} mhf_host_t;
++
++typedef struct {
++    mhf_host_t host[MHF_MAX_HOSTS];
++    int n;
++} mhf_set_t;
++
++static const char MHF_SERVICE[] = "_maipai-stackchan._tcp.local";
++
++static inline int mhf_private_ip(uint32_t ip) /* 10/8, 172.16/12, 192.168/16 */
++{
++    uint32_t a = ip >> 24, b = (ip >> 16) & 255;
++    return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
++}
++
++/* The query: header (1 question) then PTR IN, the unicast-response bit clear. Returns the length, 0 when cap is too small. */
++static inline size_t mhf_build_query(uint8_t* buf, size_t cap)
++{
++    size_t need = 12 + sizeof(MHF_SERVICE) + 1 + 4;
++    if (cap < need) {
++        return 0;
++    }
++    memset(buf, 0, 12);
++    buf[5] = 1; /* QDCOUNT */
++    size_t o = 12;
++    const char* p = MHF_SERVICE;
++    while (*p) {
++        const char* dot = strchr(p, '.');
++        size_t l = dot ? (size_t)(dot - p) : strlen(p);
++        buf[o++] = (uint8_t)l;
++        memcpy(buf + o, p, l);
++        o += l;
++        p += l;
++        if (*p == '.') {
++            p++;
++        }
++    }
++    buf[o++] = 0;
++    buf[o++] = 0; buf[o++] = 12; /* PTR */
++    buf[o++] = 0; buf[o++] = 1;  /* IN */
++    return o;
++}
++
++/* Reads a (possibly compressed) name at *pos into out (lower case, dots, no trailing dot). Returns the offset after the name in the
++ * message (where the next field begins), or -1 for any malformed or looping name. */
++static inline int mhf_name(const uint8_t* m, size_t len, size_t pos, char* out, size_t cap)
++{
++    size_t o = 0;
++    int next = -1, hops = 0;
++    for (;;) {
++        if (pos >= len) {
++            return -1;
++        }
++        uint8_t l = m[pos];
++        if ((l & 0xC0) == 0xC0) {
++            if (pos + 1 >= len || ++hops > 8) {
++                return -1;
++            }
++            if (next < 0) {
++                next = (int)pos + 2;
++            }
++            pos = (size_t)(((l & 0x3F) << 8) | m[pos + 1]);
++            continue;
++        }
++        if (l & 0xC0) {
++            return -1;
++        }
++        pos++;
++        if (l == 0) {
++            break;
++        }
++        if (pos + l > len || o + l + 2 > cap) {
++            return -1;
++        }
++        if (o) {
++            out[o++] = '.';
++        }
++        for (uint8_t i = 0; i < l; i++) {
++            char c = (char)m[pos + i];
++            out[o++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
++        }
++        pos += l;
++    }
++    out[o] = 0;
++    return next >= 0 ? next : (int)pos;
++}
++
++static inline mhf_host_t* mhf_find(mhf_set_t* s, const char* inst)
++{
++    size_t il = strlen(inst), sl = sizeof(MHF_SERVICE) - 1;
++    if (il < sl + 2 || strcmp(inst + il - sl, MHF_SERVICE) != 0 || inst[il - sl - 1] != '.') {
++        return NULL; /* some other service's record */
++    }
++    for (int i = 0; i < s->n; i++) {
++        if (strcmp(s->host[i].inst, inst) == 0) {
++            return &s->host[i];
++        }
++    }
++    if (s->n >= MHF_MAX_HOSTS) {
++        return NULL;
++    }
++    mhf_host_t* h = &s->host[s->n++];
++    memset(h, 0, sizeof(*h));
++    strncpy(h->inst, inst, sizeof(h->inst) - 1);
++    size_t k = 0;
++    while (inst[k] && inst[k] != '.' && k < MHF_NAME_MAX) {
++        h->name[k] = inst[k];
++        k++;
++    }
++    h->name[k] = 0;
++    return h;
++}
++
++/* Feeds one received packet (a response; a query packet is ignored). Safe against any bytes. */
++static inline void mhf_feed(mhf_set_t* s, const uint8_t* m, size_t len)
++{
++    if (len < 12 || !(m[2] & 0x80)) {
++        return;
++    }
++    int qd = (m[4] << 8) | m[5];
++    int rr = ((m[6] << 8) | m[7]) + ((m[8] << 8) | m[9]) + ((m[10] << 8) | m[11]);
++    size_t pos = 12;
++    char nm[128], tg[128];
++    for (int i = 0; i < qd; i++) {
++        int n = mhf_name(m, len, pos, nm, sizeof(nm));
++        if (n < 0 || (size_t)n + 4 > len) {
++            return;
++        }
++        pos = (size_t)n + 4;
++    }
++    /* two passes: records may arrive in any order, so keep every A and match it afterwards */
++    uint32_t ips[8]; char ipn[8][64]; int nip = 0;
++    for (int i = 0; i < rr && i < 64; i++) {
++        int n = mhf_name(m, len, pos, nm, sizeof(nm));
++        if (n < 0 || (size_t)n + 10 > len) {
++            break;
++        }
++        pos = (size_t)n;
++        int type = (m[pos] << 8) | m[pos + 1];
++        int rdl = (m[pos + 8] << 8) | m[pos + 9];
++        size_t rd = pos + 10;
++        if (rd + (size_t)rdl > len) {
++            break;
++        }
++        if (type == 12 && strcmp(nm, MHF_SERVICE) == 0) { /* PTR -> instance */
++            if (mhf_name(m, len, rd, tg, sizeof(tg)) >= 0) {
++                (void)mhf_find(s, tg);
++            }
++        } else if (type == 33 && rdl >= 7) { /* SRV */
++            mhf_host_t* h = mhf_find(s, nm);
++            if (h && mhf_name(m, len, rd + 6, tg, sizeof(tg)) >= 0) {
++                h->port = (uint16_t)((m[rd + 4] << 8) | m[rd + 5]);
++                strncpy(h->target, tg, sizeof(h->target) - 1);
++                h->target[sizeof(h->target) - 1] = 0;
++            }
++        } else if (type == 16) { /* TXT */
++            mhf_host_t* h = mhf_find(s, nm);
++            size_t t = rd;
++            while (h && t < rd + (size_t)rdl) {
++                size_t l = m[t++];
++                if (t + l > rd + (size_t)rdl) {
++                    break;
++                }
++                if (l == 3 && memcmp(m + t, "v=1", 3) == 0) {
++                    h->txt_ok = 1;
++                }
++                t += l;
++            }
++        } else if (type == 1 && rdl == 4 && nip < 8) { /* A */
++            uint32_t ip = ((uint32_t)m[rd] << 24) | ((uint32_t)m[rd + 1] << 16) | ((uint32_t)m[rd + 2] << 8) | m[rd + 3];
++            if (mhf_private_ip(ip)) {
++                ips[nip] = ip;
++                strncpy(ipn[nip], nm, 63);
++                ipn[nip][63] = 0;
++                nip++;
++            }
++        }
++        pos = rd + (size_t)rdl;
++    }
++    for (int j = 0; j < nip; j++) {
++        for (int i = 0; i < s->n; i++) {
++            mhf_host_t* h = &s->host[i];
++            if (h->target[0] && strcmp(h->target, ipn[j]) == 0 && h->naddrs < 4) {
++                int dup = 0;
++                for (int k = 0; k < h->naddrs; k++) {
++                    dup |= h->addrs[k] == ips[j];
++                }
++                if (!dup) {
++                    h->addrs[h->naddrs++] = ips[j];
++                }
++            }
++        }
++    }
++}
++
++/* Settles each host's address: the one in the robot's own /24 (my_ip, host order) when there is one, else the first. */
++static inline int mhf_complete(mhf_set_t* s, uint32_t my_ip)
++{
++    int ready = 0;
++    for (int i = 0; i < s->n; i++) {
++        mhf_host_t* h = &s->host[i];
++        h->ip = 0;
++        for (int k = 0; k < h->naddrs; k++) {
++            if ((h->addrs[k] >> 8) == (my_ip >> 8)) {
++                h->ip = h->addrs[k];
++            }
++        }
++        if (!h->ip && h->naddrs) {
++            h->ip = h->addrs[0];
++        }
++        if (h->ip && h->port && h->txt_ok) {
++            ready++;
++        }
++    }
++    return ready;
++}
++
++/* The usable hosts, compacted to the front. Returns how many. */
++static inline int mhf_usable(mhf_set_t* s)
++{
++    int w = 0;
++    for (int i = 0; i < s->n; i++) {
++        mhf_host_t* h = &s->host[i];
++        if (h->ip && h->port && h->txt_ok) {
++            if (w != i) {
++                s->host[w] = *h;
++            }
++            w++;
++        }
++    }
++    s->n = w;
++    return w;
++}
++
++/* "ws://a.b.c.d:port" */
++static inline int mhf_url(const mhf_host_t* h, char* out, size_t cap)
++{
++    unsigned a = h->ip >> 24, b = (h->ip >> 16) & 255, c = (h->ip >> 8) & 255, d = h->ip & 255;
++    char t[MHF_URL_MAX];
++    int n = 0;
++    const char* pre = "ws://";
++    for (const char* p = pre; *p; p++) t[n++] = *p;
++    unsigned parts[4] = {a, b, c, d};
++    for (int i = 0; i < 4; i++) {
++        char dg[4]; int k = 0; unsigned v = parts[i];
++        do { dg[k++] = (char)('0' + v % 10); v /= 10; } while (v);
++        while (k) t[n++] = dg[--k];
++        if (i < 3) t[n++] = '.';
++    }
++    t[n++] = ':';
++    { char dg[6]; int k = 0; unsigned v = h->port; do { dg[k++] = (char)('0' + v % 10); v /= 10; } while (v); while (k) t[n++] = dg[--k]; }
++    t[n] = 0;
++    if ((size_t)n + 1 > cap) {
++        if (cap) out[0] = 0;
++        return 0;
++    }
++    memcpy(out, t, (size_t)n + 1);
++    return 1;
++}
++
++/* The decision when a browse ends. saved_typed: the NVS url is set and was not found by discovery (a typed address always wins). */
++enum { MHF_NONE = 0, MHF_USE_ONE = 1, MHF_MANY = 2, MHF_KEEP_TYPED = 3 };
++static inline int mhf_decide(int saved_typed, int usable)
++{
++    if (saved_typed) {
++        return MHF_KEEP_TYPED;
++    }
++    return usable == 0 ? MHF_NONE : (usable == 1 ? MHF_USE_ONE : MHF_MANY);
++}
++
++#endif /* MAIPAI_HOSTFIND_CORE_H */
+diff --git a/firmware/main/hal/maipai_hostfind.h b/firmware/main/hal/maipai_hostfind.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hostfind.h
+@@ -0,0 +1,11 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Host discovery (patch SF136): when the unit is on Wi-Fi and has no host address, it asks the home network once, for at most 10 seconds,
++ * whether a computer offers _maipai-stackchan._tcp, and saves what it finds. Logic: maipai_hostfind_core.h.
++ */
++#pragma once
++
++// Called when the network is up. Does nothing when an address was typed on the setup page, or when a search already runs.
++// The search runs in its own short task and frees everything when it ends.
++void maipai_hostfind_start();
+diff --git a/firmware/main/hal/maipai_hostfind.cc b/firmware/main/hal/maipai_hostfind.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_hostfind.cc
+@@ -0,0 +1,175 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Host discovery (patch SF136), device side. One UDP socket and one short task, alive for at most 10 seconds and only while the unit has
++ * no typed host address. Four PTR queries to 224.0.0.251:5353 (at 0, 2, 5 and 8 s) from an ordinary source port; the answers come back by
++ * unicast. Nothing leaves the home network: the group is link-local and the packets carry TTL 255 only to satisfy responders.
++ * A found address is saved as the host address with the mark websocket/url_found=1; a typed address (the setup page) has no mark and always wins.
++ */
++#include "maipai_hostfind.h"
++#include "maipai_hostfind_core.h"
++#include "maipai_banner.h"
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <esp_netif.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <lwip/sockets.h>
++#include <nvs.h>
++#include <atomic>
++#include <cstdio>
++#include <cstring>
++
++static const char* TAG = "MAIPAI-HOSTFIND";
++
++namespace {
++constexpr int kWindowMs      = 10000;
++constexpr int kSettleMs      = 3000;  // after the first usable answer, wait this long for a second computer
++constexpr int kTaskStack     = 5120;
++std::atomic<bool> s_running{false};
++
++bool saved_is_typed()
++{
++    nvs_handle_t h;
++    if (nvs_open("websocket", NVS_READONLY, &h) != ESP_OK) {
++        return false;  // nothing saved yet
++    }
++    size_t n      = 0;
++    const bool has = nvs_get_str(h, "url", nullptr, &n) == ESP_OK && n > 1;  // n counts the end mark
++    uint8_t found = 0;
++    nvs_get_u8(h, "url_found", &found);
++    nvs_close(h);
++    return has && found != 1;
++}
++
++bool spanish()
++{
++    nvs_handle_t h;
++    int32_t lang = 0;
++    if (nvs_open("mp_firstrun", NVS_READONLY, &h) == ESP_OK) {
++        nvs_get_i32(h, "lang", &lang);
++        nvs_close(h);
++    }
++    return lang == 1;
++}
++
++void save(const char* url)
++{
++    nvs_handle_t h;
++    if (nvs_open("websocket", NVS_READWRITE, &h) != ESP_OK) {
++        ESP_LOGW(TAG, "could not save the host address");
++        return;
++    }
++    nvs_set_str(h, "url", url);
++    nvs_set_u8(h, "url_found", 1);
++    nvs_commit(h);
++    nvs_close(h);
++}
++
++uint32_t my_ip()
++{
++    esp_netif_t* nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
++    esp_netif_ip_info_t ip;
++    if (!nif || esp_netif_get_ip_info(nif, &ip) != ESP_OK) {
++        return 0;
++    }
++    return lwip_ntohl(ip.ip.addr);
++}
++
++void say(const char* text)
++{
++    maipai_banner_post(text, MB_ICON_CHECK, MB_PRIO_NOTICE, MB_TAG_NONE, 4000);
++}
++
++void hostfind_task(void*)
++{
++    uint8_t* rx = static_cast<uint8_t*>(heap_caps_malloc(1500, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (!rx) {
++        rx = static_cast<uint8_t*>(malloc(1500));
++    }
++    mhf_set_t* set = static_cast<mhf_set_t*>(heap_caps_calloc(1, sizeof(mhf_set_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    int sock       = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++    if (rx && set && sock >= 0) {
++        struct timeval tv = {0, 250000};
++        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++        uint8_t ttl = 255;
++        setsockopt(sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
++        struct sockaddr_in any = {};
++        any.sin_family         = AF_INET;
++        any.sin_addr.s_addr    = htonl(INADDR_ANY);
++        bind(sock, reinterpret_cast<sockaddr*>(&any), sizeof(any));  // an ordinary source port, not 5353
++        struct sockaddr_in grp = {};
++        grp.sin_family         = AF_INET;
++        grp.sin_port           = htons(5353);
++        grp.sin_addr.s_addr    = inet_addr("224.0.0.251");
++        uint8_t q[64];
++        const size_t qn      = mhf_build_query(q, sizeof(q));
++        const int sends[]    = {0, 2000, 5000, 8000};
++        size_t next_send     = 0;
++        const int64_t t0     = esp_timer_get_time();
++        int64_t first_ok_ms  = -1;
++        const uint32_t me    = my_ip();
++        for (;;) {
++            const int64_t now = (esp_timer_get_time() - t0) / 1000;
++            if (now >= kWindowMs) {
++                break;
++            }
++            if (next_send < sizeof(sends) / sizeof(sends[0]) && now >= sends[next_send]) {
++                sendto(sock, q, qn, 0, reinterpret_cast<sockaddr*>(&grp), sizeof(grp));
++                next_send++;
++            }
++            int n = recvfrom(sock, rx, 1500, 0, nullptr, nullptr);  // times out after 250 ms
++            if (n > 0) {
++                mhf_feed(set, rx, static_cast<size_t>(n));
++                if (mhf_complete(set, me) > 0 && first_ok_ms < 0) {
++                    first_ok_ms = now;
++                }
++            }
++            if (first_ok_ms >= 0 && now - first_ok_ms >= kSettleMs) {
++                break;
++            }
++        }
++        mhf_complete(set, me);
++        const int usable = mhf_usable(set);
++        const int what   = mhf_decide(saved_is_typed() ? 1 : 0, usable);  // read again: a person may have typed one meanwhile
++        const bool es    = spanish();
++        char url[MHF_URL_MAX], text[80];
++        if (what == MHF_USE_ONE && mhf_url(&set->host[0], url, sizeof(url))) {
++            save(url);
++            std::snprintf(text, sizeof(text), es ? "Encontré tu computadora: %s" : "Found your computer: %s", set->host[0].name);
++            say(text);
++            ESP_LOGI(TAG, "found one host and saved it");
++        } else if (what == MHF_MANY) {
++            std::snprintf(text, sizeof(text), es ? "Hay %d computadoras. Escribe una en la página de ajustes." : "Found %d computers. Type one on the setup page.", usable);
++            say(text);
++            ESP_LOGI(TAG, "found %d hosts, saved none", usable);
++        } else {
++            ESP_LOGI(TAG, "no host answered (or an address was typed)");
++        }
++    }
++    if (sock >= 0) {
++        close(sock);
++    }
++    free(rx);
++    free(set);
++    ESP_LOGI(TAG, "search ended, stack left %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)) * 4u);
++    s_running = false;
++    vTaskDelete(nullptr);
++}
++}  // namespace
++
++void maipai_hostfind_start()
++{
++    if (saved_is_typed()) {
++        return;
++    }
++    bool expected = false;
++    if (!s_running.compare_exchange_strong(expected, true)) {
++        return;
++    }
++    if (xTaskCreate(hostfind_task, "hostfind", kTaskStack, nullptr, 3, nullptr) != pdPASS) {
++        s_running = false;
++        ESP_LOGW(TAG, "could not start the search");
++    }
++}
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -3,6 +3,7 @@
+  *
+  * SPDX-License-Identifier: MIT
+  */
++#include "maipai_hostfind.h"
+ #include "hal.h"
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+@@ -206,6 +207,7 @@ static void _stackchan_update_task(void* param)
+         if (!is_setup_done) {
+             // Setup when xiaozhi ready
+             GetHAL().startSntp();
++            maipai_hostfind_start();  // patch SF136: no typed host address: look for the computer on the home network
+ #if CONFIG_MAIPAI_STOCK_STATUS_BAR
+             view::create_status_bar(0x81DBBD, 0x134233);
+ #endif
+diff --git a/firmware/portal/maipai_portal_core.h b/firmware/portal/maipai_portal_core.h
+--- a/firmware/portal/maipai_portal_core.h
++++ b/firmware/portal/maipai_portal_core.h
+@@ -59,7 +59,7 @@ static const char* const mp_strings[2][MP_S_COUNT] = {
+         "Lost the link to StackChan. Join its Wi-Fi again and retry.",
+         "Network name",
+         "Password",
+-        "Home address (optional)",
++        "Home address (optional; leave empty to find it automatically)",
+         "Save",
+         "Joining the network. This can take 30 seconds.",
+         "Saved. Add another network above, or tap Finish when you are done.",
+@@ -82,7 +82,7 @@ static const char* const mp_strings[2][MP_S_COUNT] = {
+         "Se perdió el enlace con StackChan. Vuelva a unirse a su Wi-Fi y reintente.",
+         "Nombre de la red",
+         "Contraseña",
+-        "Dirección de casa (opcional)",
++        "Dirección de casa (opcional; déjela vacía para buscarla sola)",
+         "Guardar",
+         "Uniendo a la red. Puede tardar 30 segundos.",
+         "Guardado. Agregue otra red arriba, o toque Terminar cuando termine.",

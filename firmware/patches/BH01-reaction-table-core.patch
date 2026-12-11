@@ -1,0 +1,67 @@
+# Intent: The reaction table of Behavior (component character.behavior): one row per event with an emotion, a light, a motion and a sound cue, changed one row at a time and refused when an id is out of range. The core only; the unit does not read it yet, so nothing changes on the unit.
+# Placement: unit (the robot's character layer; pure code, tested on the host)
+# Upstream: none (new file)
+# Check after a flash: none yet (not wired); host test reaction_core_test.c
+diff --git a/firmware/main/hal/maipai_reaction_core.h b/firmware/main/hal/maipai_reaction_core.h
+new file mode 100644
+index 0000000..36290f3
+--- /dev/null
++++ b/firmware/main/hal/maipai_reaction_core.h
+@@ -0,0 +1,57 @@
++/*
++ * The reaction table of Behavior (component character.behavior): what the unit does for each event it listens to.
++ * One row per event: an emotion, a light, a motion and a sound cue, each a small id. The table starts from the defaults,
++ * can be changed one row at a time (self.reaction.set_table), and goes back to the defaults (self.reaction.reset).
++ * A change is refused when an id is out of range, so a bad table can never reach the face, the lights or the servos.
++ * No allocation; pure code so the host can test it.
++ */
++#pragma once
++#include <stdint.h>
++#include <string.h>
++
++typedef enum { MRT_EV_TURN_LISTEN = 0, MRT_EV_TURN_THINK, MRT_EV_TURN_SPEAK, MRT_EV_HEAD_TOUCH, MRT_EV_LOW_BATTERY, MRT_EV_COUNT } mrt_event_t;
++
++#define MRT_EMOTION_MAX 16 /* emotion ids 0..15, 0 is neutral */
++#define MRT_LIGHT_MAX 8
++#define MRT_MOTION_MAX 6   /* 0 is no motion; larger ids are small, bounded gestures only */
++#define MRT_CUE_MAX 12     /* 0 is silence */
++
++#define MRT_OK 0
++#define MRT_ERR_EVENT (-1)
++#define MRT_ERR_RANGE (-2)
++
++typedef struct {
++    uint8_t emotion, light, motion, cue;
++} mrt_row_t;
++
++typedef struct {
++    mrt_row_t row[MRT_EV_COUNT];
++} mrt_table_t;
++
++static inline void mrt_reset(mrt_table_t *t)
++{
++    static const mrt_row_t defaults[MRT_EV_COUNT] = {
++        {1, 1, 0, 0}, /* listening: attentive, soft light, still, quiet */
++        {2, 2, 0, 0}, /* thinking */
++        {3, 3, 0, 0}, /* speaking */
++        {4, 4, 1, 1}, /* head touch: pleased, a small nod, a chirp */
++        {5, 5, 0, 2}, /* low battery: tired, amber, a soft tone */
++    };
++    memcpy(t->row, defaults, sizeof defaults);
++}
++
++static inline int mrt_set(mrt_table_t *t, int event, mrt_row_t r)
++{
++    if (!t || event < 0 || event >= MRT_EV_COUNT) return MRT_ERR_EVENT;
++    if (r.emotion >= MRT_EMOTION_MAX || r.light >= MRT_LIGHT_MAX || r.motion >= MRT_MOTION_MAX || r.cue >= MRT_CUE_MAX) return MRT_ERR_RANGE;
++    t->row[event] = r;
++    return MRT_OK;
++}
++
++/* The reaction for an event. An unknown event gets the neutral row: nothing moves, nothing sounds. */
++static inline mrt_row_t mrt_get(const mrt_table_t *t, int event)
++{
++    mrt_row_t none = {0, 0, 0, 0};
++    if (!t || event < 0 || event >= MRT_EV_COUNT) return none;
++    return t->row[event];
++}

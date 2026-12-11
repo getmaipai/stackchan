@@ -1,0 +1,75 @@
+# Intent: two boot lines name the reset reason and the time to the first websocket hello or failure, so a hang window can be told from a lab link outage
+# Placement: unit (diagnostics)
+# Upstream: main/hal/hal.cpp and xiaozhi-esp32 websocket_protocol.cc of the boot patches in this tree (MIT)
+# Check after a flash: the boot log shows "MAIPAI-BOOT reset reason NAME (N) at T ms" within the first seconds and, once, "first websocket hello after T ms" (or "first websocket failure after T ms").
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -4,6 +4,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "maipai_hostfind.h"
++#include <esp_system.h>   // patch SF182: esp_reset_reason
++#include <esp_log.h>
++#include <esp_timer.h>
+ extern "C" void maipai_provision_apply(void);
+ extern "C" void maipai_adopting_start(void);
+ extern "C" void maipai_setup_early(void);  // patch SF150
+@@ -41,6 +44,28 @@
+         ret = nvs_flash_init();
+     }
+     ESP_ERROR_CHECK(ret);
++
++    {   // patch SF182: why the unit started, on the console at warning level, so a hang window can be told from a lab outage
++        const esp_reset_reason_t rr = esp_reset_reason();
++        const char* name = "UNKNOWN";
++        switch (rr) {
++        case ESP_RST_POWERON: name = "POWERON"; break;
++        case ESP_RST_EXT: name = "EXT"; break;
++        case ESP_RST_SW: name = "SW"; break;
++        case ESP_RST_PANIC: name = "PANIC"; break;
++        case ESP_RST_INT_WDT: name = "INT_WDT"; break;
++        case ESP_RST_TASK_WDT: name = "TASK_WDT"; break;
++        case ESP_RST_WDT: name = "WDT"; break;
++        case ESP_RST_DEEPSLEEP: name = "DEEPSLEEP"; break;
++        case ESP_RST_BROWNOUT: name = "BROWNOUT"; break;
++        case ESP_RST_SDIO: name = "SDIO"; break;
++        case ESP_RST_USB: name = "USB"; break;
++        case ESP_RST_JTAG: name = "JTAG"; break;
++        case ESP_RST_EFUSE: name = "EFUSE"; break;
++        default: break;
++        }
++        ESP_LOGW("MAIPAI-BOOT", "reset reason %s (%d) at %u ms", name, static_cast<int>(rr), static_cast<unsigned>(esp_timer_get_time() / 1000));
++    }
+ 
+ #if CONFIG_MAIPAI_RESET_ON_DEVICE
+     maipai_reset_resume();  // patch R01: finish a reset that was interrupted, before anything reads a setting
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -290,6 +290,11 @@
+                 if (strcmp(type->valuestring, "hello") == 0) {
+                     // Only the answer to our own hello is taken; a later one is ignored.
+                     if (hello_expected_.exchange(false)) {
++                        static bool s_first_hello_logged = false;   // patch SF182
++                        if (!s_first_hello_logged) {
++                            s_first_hello_logged = true;
++                            ESP_LOGW("MAIPAI-BOOT", "first websocket hello after %u ms", static_cast<unsigned>(esp_timer_get_time() / 1000));
++                        }
+                         ParseServerHello(root);
+                     } else {
+                         ESP_LOGW(TAG, "Ignored a server hello that nobody was waiting for");
+@@ -330,6 +335,11 @@
+         last_connect_error_ = static_cast<int>(connected.error().code);
+         ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
+                  connected.error().ToString().c_str());
++        static bool s_first_failure_logged = false;   // patch SF182
++        if (!s_first_failure_logged) {
++            s_first_failure_logged = true;
++            ESP_LOGW("MAIPAI-BOOT", "first websocket failure after %u ms", static_cast<unsigned>(esp_timer_get_time() / 1000));
++        }
+         SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+         return false;
+     }

@@ -1,0 +1,77 @@
+# SF129: the games and apps walls can be opened by name; self.tailnet.status says whether the link is encrypted
+#
+# Intent: (1) the bench could not show the Games WALL (the control sheet's Games tile, drawn by maipai_apps.cc with the UX32 card table) without tapping the sheet, and looked at the Games PAGE (name and Best
+#   cards by design) instead, reporting the cards as missing. self.page.show now takes games_wall and apps_wall, which open the same walls as the sheet's tiles (a locked unit refuses). (2) The app's Safety page
+#   needs the unit's real setting of the encrypted link: self.tailnet.status adds link_encrypted (the read side of self.link.set_encrypted), next to sealed_key and paired.
+# Placement: unit (body half).
+# Upstream: none (MaiPai code only).
+# Check after a flash: self.page.show {"name":"games_wall"} draws every game with its own picture and colour (scroll the wall); self.tailnet.status answers link_encrypted false on a paired unit that has not asked for the encrypted link.
+# Kconfig: none.
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -798,9 +798,16 @@ void maipai_pages_unit_register_tools()
+                 });
+     mcp.AddTool("self.page.show",
+                 "Show a page on the screen now: name is clock, timers, games, actions, frame or tiles; face goes back to the face; sheet opens the control "
+-                "sheet; settings, wifi and more open those screens (only one screen is up at a time). It returns to the face by itself after the page idle time. Answers {ok} or {ok:false,error}.",
++                "sheet; games_wall and apps_wall open the walls of games and apps (the pictures and colours of every game); settings, wifi and more open those screens (only one screen is up at a time). It returns to the face by itself after the page idle time. Answers {ok} or {ok:false,error}.",
+                 PropertyList({Property("name", kPropertyTypeString, std::string("face"))}), [](const PropertyList& properties) -> ReturnValue {
+                     const std::string name = properties["name"].value<std::string>();
++                    if (name == "games_wall" || name == "apps_wall") {   // patch SF129: the walls of games and apps (what the control sheet's Games and Apps tiles open), so a bench or a host can show them without tapping the sheet
++                        if (!maipai_display_ready()) return error_json("The unit is still starting up. Try again in a few seconds.");
++                        if (maipai_lock_locked()) return error_json("The unit is locked. Unlock it with the code on its screen first.");
++                        LvglLockGuard lock;
++                        maipai_apps_show(name == "games_wall" ? MAV_GAMES : MAV_APPS);
++                        return std::string("{\"ok\":true}");
++                    }
+                     const bool screen      = name == "settings" || name == "wifi" || name == "more";  // patch UI09: the overlay screens, one at a time
+                     const int type         = name == "face" ? -1 : (name == "sheet" ? -2 : (name == "settings" ? -3 : mpg_page_by_name(name.c_str())));
+                     if (screen) {
+diff --git a/firmware/main/hal/maipai_tailnet.cc b/firmware/main/hal/maipai_tailnet.cc
+--- a/firmware/main/hal/maipai_tailnet.cc
++++ b/firmware/main/hal/maipai_tailnet.cc
+@@ -580,27 +580,28 @@ void maipai_tailnet_register_tools()
+                 "Travel with the private network: whether it is built in, switched on, whether a pairing key or the hub's "
+                 "private address is saved (never the key itself), whether the unit joined before, its state (idle, "
+                 "waiting_wifi, connecting, registering, connected, reconnecting, error, off), its private address, the "
+-                "route the hub link uses (home or private), sealed_key (true: the unit takes the key sealed with the pairing key: self.tailnet.seal_challenge and set_sealed), paired (the pairing key is held) "
++                "route the hub link uses (home or private), sealed_key (true: the unit takes the key sealed with the pairing key: self.tailnet.seal_challenge and set_sealed), paired (the pairing key is held), link_encrypted (the unit connects to the host over the encrypted listener: set by self.link.set_encrypted) "
+                 "and the internal RAM free now. Answers JSON.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     char ip[16] = "";
+                     if (s_vpn_ip != 0) {
+                         mt_ip_to_str(s_vpn_ip, ip);
+                     }
+-                    bool sealed_key = false, paired = false;   // patch SF128: the feature word the host gates its key field on, and whether the pairing key is there
++                    bool sealed_key = false, paired = false, link_encrypted = false;   // patch SF128: the feature word the host gates its key field on, and whether the pairing key is there
+ #if CONFIG_MAIPAI_LINK_PSK
+                     sealed_key = maipai_tailnet_compiled();
+                     {
+                         uint8_t k[32];
+                         paired = maipai_link_key_load(k);
+                         memset(k, 0, sizeof(k));
++                        link_encrypted = paired && maipai_link_encrypted();   // patch SF129: the unit's real setting of the encrypted link (read side of self.link.set_encrypted)
+                     }
+ #endif
+-                    char buf[560];
++                    char buf[620];
+                     snprintf(buf, sizeof(buf),
+                              "{\"compiled\":%s,\"enabled\":%s,\"guard_off\":%s,\"key_saved\":%s,\"peer_saved\":%s,\"joined\":%s,"
+                              "\"state\":\"%s\",\"ip\":\"%s\",\"ready\":%s,\"route\":\"%s\",\"fails\":%d,\"refusal\":%d,"
+-                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,\"sealed_key\":%s,\"paired\":%s,"
++                             "\"relay\":%d,\"hub_relay\":%d,\"prefer\":%s,\"sealed_key\":%s,\"paired\":%s,\"link_encrypted\":%s,"
+                              "\"internal_free\":%u,\"largest_block\":%u}",
+                              maipai_tailnet_compiled() ? "true" : "false", s_enabled ? "true" : "false",
+                              s_guard_off ? "true" : "false", s_key_saved ? "true" : "false", s_peer[0] ? "true" : "false",
+@@ -612,7 +613,7 @@ void maipai_tailnet_register_tools()
+ #endif
+                              ip, maipai_tailnet_ready() ? "true" : "false", s_route.route ? "private" : "home", (int)s_fails,
+                              (int)s_refusal, (int)s_relay_home, (int)s_relay_hub, maipai_tailnet_prefer_active() ? "true" : "false",
+-                             sealed_key ? "true" : "false", paired ? "true" : "false",
++                             sealed_key ? "true" : "false", paired ? "true" : "false", link_encrypted ? "true" : "false",
+                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+                     return std::string(buf);

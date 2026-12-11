@@ -1,0 +1,76 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 960 220' width='960' height='220'><rect width='960' height='220' fill='#444'/>
+<rect x='30.2' y='93.0' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='49.2' cy='110.8' r='11.6' fill='#444'/>
+<circle cx='45.2' cy='106.4' r='3.2' fill='#ffe'/>
+<circle cx='53.6' cy='114.8' r='1.6' fill='#ffe'/>
+<rect x='98.2' y='93.0' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='117.2' cy='110.8' r='11.6' fill='#444'/>
+<circle cx='113.2' cy='106.4' r='3.2' fill='#ffe'/>
+<circle cx='121.6' cy='114.8' r='1.6' fill='#ffe'/>
+<rect x='190.2' y='92.2' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='209.2' cy='110.0' r='11.6' fill='#444'/>
+<circle cx='205.2' cy='105.6' r='3.2' fill='#ffe'/>
+<circle cx='213.6' cy='114.0' r='1.6' fill='#ffe'/>
+<polygon points='188.8,115.2 192.4,113.6 192.4,127.6 188.8,127.6' fill='#444'/>
+<polygon points='192.4,113.6 196.0,112.4 196.0,127.6 192.4,127.6' fill='#444'/>
+<polygon points='195.6,112.4 199.2,111.6 199.2,127.6 195.6,127.6' fill='#444'/>
+<polygon points='199.2,111.6 202.8,111.2 202.8,127.6 199.2,127.6' fill='#444'/>
+<polygon points='202.4,111.2 206.4,110.8 206.4,127.6 202.4,127.6' fill='#444'/>
+<polygon points='206.0,110.8 209.6,111.2 209.6,127.6 206.0,127.6' fill='#444'/>
+<polygon points='209.6,111.2 213.2,111.6 213.2,127.6 209.6,127.6' fill='#444'/>
+<polygon points='212.8,111.6 216.4,112.4 216.4,127.6 212.8,127.6' fill='#444'/>
+<polygon points='216.4,112.4 220.0,113.6 220.0,127.6 216.4,127.6' fill='#444'/>
+<polygon points='219.6,113.6 223.2,115.2 223.2,127.6 219.6,127.6' fill='#444'/>
+<rect x='258.2' y='92.2' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='277.2' cy='110.0' r='11.6' fill='#444'/>
+<circle cx='273.2' cy='105.6' r='3.2' fill='#ffe'/>
+<circle cx='281.6' cy='114.0' r='1.6' fill='#ffe'/>
+<polygon points='256.8,115.2 260.4,113.6 260.4,127.6 256.8,127.6' fill='#444'/>
+<polygon points='260.4,113.6 264.0,112.4 264.0,127.6 260.4,127.6' fill='#444'/>
+<polygon points='263.6,112.4 267.2,111.6 267.2,127.6 263.6,127.6' fill='#444'/>
+<polygon points='267.2,111.6 270.8,111.2 270.8,127.6 267.2,127.6' fill='#444'/>
+<polygon points='270.4,111.2 274.4,110.8 274.4,127.6 270.4,127.6' fill='#444'/>
+<polygon points='274.0,110.8 277.6,111.2 277.6,127.6 274.0,127.6' fill='#444'/>
+<polygon points='277.6,111.2 281.2,111.6 281.2,127.6 277.6,127.6' fill='#444'/>
+<polygon points='280.8,111.6 284.4,112.4 284.4,127.6 280.8,127.6' fill='#444'/>
+<polygon points='284.4,112.4 288.0,113.6 288.0,127.6 284.4,127.6' fill='#444'/>
+<polygon points='287.6,113.6 291.2,115.2 291.2,127.6 287.6,127.6' fill='#444'/>
+<rect x='350.2' y='95.8' width='31.6' height='32.4' rx='16.0' fill='#fff'/>
+<circle cx='369.2' cy='115.2' r='11.6' fill='#444'/>
+<circle cx='365.2' cy='110.8' r='3.2' fill='#ffe'/>
+<circle cx='373.6' cy='119.2' r='1.6' fill='#ffe'/>
+<polygon points='348.8,93.6 370.8,93.6 370.8,93.6 348.8,104.4' fill='#444'/>
+<rect x='418.2' y='95.8' width='31.6' height='32.4' rx='16.0' fill='#fff'/>
+<circle cx='437.2' cy='115.2' r='11.6' fill='#444'/>
+<circle cx='433.2' cy='110.8' r='3.2' fill='#ffe'/>
+<circle cx='441.6' cy='119.2' r='1.6' fill='#ffe'/>
+<polygon points='429.2,93.6 451.2,93.6 451.2,104.4 429.2,93.6' fill='#444'/>
+<rect x='510.2' y='93.0' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='529.2' cy='110.8' r='11.6' fill='#444'/>
+<circle cx='525.2' cy='106.4' r='3.2' fill='#ffe'/>
+<circle cx='533.6' cy='114.8' r='1.6' fill='#ffe'/>
+<polygon points='523.2,90.4 543.2,90.4 543.2,106.8 523.2,90.4' fill='#444'/>
+<rect x='578.2' y='93.0' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='597.2' cy='110.8' r='11.6' fill='#444'/>
+<circle cx='593.2' cy='106.4' r='3.2' fill='#ffe'/>
+<circle cx='601.6' cy='114.8' r='1.6' fill='#ffe'/>
+<polygon points='576.8,90.4 596.8,90.4 596.8,90.4 576.8,106.8' fill='#444'/>
+<rect x='668.6' y='88.2' width='34.8' height='43.6' rx='17.2' fill='#fff'/>
+<circle cx='689.2' cy='110.8' r='12.8' fill='#444'/>
+<circle cx='684.8' cy='106.0' r='3.2' fill='#ffe'/>
+<circle cx='694.0' cy='115.2' r='1.6' fill='#ffe'/>
+<rect x='736.6' y='88.2' width='34.8' height='43.6' rx='17.2' fill='#fff'/>
+<circle cx='757.2' cy='110.8' r='12.8' fill='#444'/>
+<circle cx='752.8' cy='106.0' r='3.2' fill='#ffe'/>
+<circle cx='762.0' cy='115.2' r='1.6' fill='#ffe'/>
+<rect x='830.2' y='94.2' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='849.2' cy='113.2' r='11.6' fill='#444'/>
+<circle cx='845.2' cy='108.8' r='3.2' fill='#ffe'/>
+<circle cx='853.6' cy='117.2' r='1.6' fill='#ffe'/>
+<polygon points='828.8,91.6 862.4,91.6 862.4,91.6 828.8,96.8' fill='#444'/>
+<rect x='898.2' y='94.2' width='31.6' height='34.0' rx='16.0' fill='#fff'/>
+<circle cx='917.2' cy='113.2' r='11.6' fill='#444'/>
+<circle cx='913.2' cy='108.8' r='3.2' fill='#ffe'/>
+<circle cx='921.6' cy='117.2' r='1.6' fill='#ffe'/>
+<polygon points='897.6,91.6 931.2,91.6 931.2,96.8 897.6,91.6' fill='#444'/>
+</svg>

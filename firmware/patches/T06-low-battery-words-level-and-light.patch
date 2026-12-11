@@ -1,0 +1,101 @@
+# Intent: Low-battery notice and light that say more (owner feedback 2026-11-25). The words on the screen at 10 and 5 percent now carry the level and what to do ("Battery 9%. Plug in the USB cable."); the LEDs show amber at 20 percent or less, pulsing amber at 10 or less (never red: red is for security alerts), and green while a cable charges a battery still at 20 or less. They clear when none applies.
+# Placement: unit (battery is read on the robot; the host half is the spoken line, sounds.py low_battery_line)
+# Upstream: none (builds on patch T01)
+# Check after a flash: self.battery.simulate level=9 shows the level and the USB words and pulses the LEDs amber; level=19 turns them amber; the unit on a cable at 15 percent shows green; a full battery shows no battery light.
+diff --git a/firmware/main/hal/maipai_battery_core.h b/firmware/main/hal/maipai_battery_core.h
+--- a/firmware/main/hal/maipai_battery_core.h
++++ b/firmware/main/hal/maipai_battery_core.h
+@@ -10,6 +10,8 @@
+  */
+ #pragma once
+ #include <stdint.h>
++#include <stdio.h>
++#include <stddef.h>
+ #include <string.h>
+ 
+ #define MB_LEVEL_CHIRP 20
+@@ -97,6 +99,35 @@
+     return "";
+ }
+ 
++/* Patch T06: the same words with the level, whether to plug in, and what is off (plain ASCII, at most 47 characters
++ * with the NUL). Writes to the buffer and returns it; the fixed words of mb_text are used when the buffer is too small. */
++static inline const char* mb_text_level(mb_lang_t lang, mb_event_t ev, int level, char* out, size_t n)
++{
++    const int es = lang == MB_LANG_ES;
++    const char* fmt = "";
++    if (ev == MB_ASK) {
++        fmt = es ? "Bateria %d%%. Conecta el cable USB." : "Battery %d%%. Plug in the USB cable.";
++    } else if (ev == MB_SLEEP) {
++        fmt = es ? "Bateria %d%%. Me duermo. Conecta USB." : "Battery %d%%. Sleeping. Plug in USB.";
++    }
++    if (fmt[0] == '\0' || out == NULL || n < 48 || level < 1 || level > 100) return mb_text(lang, ev);
++    snprintf(out, n, fmt, level);
++    return out;
++}
++
++/* Patch T06: the LED color for a low battery. Returns 1 and sets r, g, b, or 0 for "no battery light".
++ * Amber at 20 percent or less; at 10 or less the same amber pulses (bright and dim on every other one-second poll, `phase`
++ * counts the polls); green while a cable is charging a battery that is still at 20 or less. Never red: red is for security alerts. */
++static inline int mb_led_color(int level, int charging, int on_cable, int phase, uint8_t* r, uint8_t* g, uint8_t* b)
++{
++    if (level < 1 || level > MB_LEVEL_CHIRP) return 0;
++    if (charging && on_cable) { *r = 0; *g = 160; *b = 0; return 1; }
++    if (on_cable) return 0;
++    const int dim = level <= MB_LEVEL_ASK && (phase & 1);
++    *r = dim ? 40 : 220; *g = dim ? 20 : 110; *b = 0;
++    return 1;
++}
++
+ static inline const char* mb_event_word(mb_event_t ev)
+ {
+     switch (ev) {
+diff --git a/firmware/main/hal/maipai_daily.cc b/firmware/main/hal/maipai_daily.cc
+--- a/firmware/main/hal/maipai_daily.cc
++++ b/firmware/main/hal/maipai_daily.cc
+@@ -18,6 +18,7 @@
+ #include "maipai_serial_tools.h"
+ #include "device_events.h"
+ #include "board/hal_bridge.h"
++#include "hal.h"
+ #include <application.h>
+ #include <esp_log.h>
+ #include <nvs.h>
+@@ -51,6 +52,8 @@
+ #if CONFIG_MAIPAI_LOW_BATTERY
+ mb_ladder_t s_ladder;
+ bool s_ladder_ready          = false;
++int s_led_phase              = 0;  // polls since boot, for the pulse (patch T06)
++int s_led_key                = 0;  // the battery light now shown (patch T06): 0 none, else the color
+ int64_t s_sleep_due_ms       = 0;  // when the power goes, 0 for not planned
+ std::atomic<int> s_sim_level{-1};  // the test tool's battery level, -1 for the real gauge
+ 
+@@ -75,6 +78,18 @@
+     }
+     // The low-battery look (patch X01): tired, not sad. It follows the level every poll and clears with a cable.
+     maipai_face_set_tired((on_cable || level < 1 || level > 100) ? 0 : mb_step_for(level));  // a failed read (0) changes nothing wrong
++    // The low-battery light (patch T06): amber, red, or green while charging; it clears when none applies.
++    {
++        uint8_t r = 0, g = 0, b = 0;
++        const int lit = mb_led_color(level, charging ? 1 : 0, on_cable ? 1 : 0, s_led_phase++, &r, &g, &b);
++        const int key = lit ? (1 + r * 1000 + g) : 0;  // the color shown; it changes every poll while pulsing
++        if (key != s_led_key) {
++            if (lit || s_led_key != 0) {
++                GetHAL().showRgbColor(r, g, b);
++            }
++            s_led_key = key;
++        }
++    }
+     const mb_event_t ev = mb_update(&s_ladder, level, on_cable ? 1 : 0);
+     if (ev != MB_NONE) {
+         char extra[48];
+@@ -86,7 +101,8 @@
+         // is not listening still sees them.
+         maipai_sounds_play("low_battery");
+         (void)maipai_lines_say("battery_low");
+-        const char* text = mb_text(language_is_spanish() ? MB_LANG_ES : MB_LANG_EN, ev);
++        char words[64];
++        const char* text = mb_text_level(language_is_spanish() ? MB_LANG_ES : MB_LANG_EN, ev, level, words, sizeof(words));
+         if (text[0] != '\0') {
+             hal_bridge::notice(text, 6000);
+         }

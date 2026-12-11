@@ -1,0 +1,362 @@
+# Intent: REBUILD: (a) the host gaze reaches the live Big eyes face: self.face.gaze x, y (-100 to 100, 100 is 10 px) held for ms is fed to the motion core's gaze spring, so the pupils, brows and the mouth follow it, and it lets go after ms; other faces answer applied false. (b) A development-only frame recorder: self.screen.record_begin keeps the screen rows drawn at each changed refresh (every Nth) in PSRAM through a tap on the display flush callback, record_status packs them (frame 0 whole, the rest as changes) and record_piece hands the bytes to the host, record_end frees everything. Nothing is allocated until record_begin and nothing stays after record_end. (c) self.face.mouth_test acts as speaking for a moment with a syllable-like level, to check the mouth without a real voice. (d) A moving live face steps every 20 ms (the tick runs at 20 ms while anything moves, 50 ms at rest, because the core counts at most 50 ms a step and a 100 ms tick ran its clock slow); a gaze that starts or ends takes a short first step so the eyes ease.
+# Placement: unit (firmware/main/hal/maipai_kitface.cc, maipai_kitface.h, maipai_kit.cc, maipai_capture.cc; applied after SF246). The recorder is inside CONFIG_MAIPAI_DEV_CAPTURE, so a release image has none of it. Host: host/maipai_body/screen_record.py, scripts/dev-record.py, host/tests/test_screen_record.py.
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.face.gaze x 100 y 0 ms 2000 answers applied true and the pupils sit about 10 px right for 2 s; record_begin then record_status shows state recording, then done with count, and scripts/dev-record.py saves PNG frames.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -138,6 +138,9 @@
+ int s_prev_emotion = 0;
+ std::atomic<int> s_speech_level{-1};          // a level fed from outside (the host render, the bench), 0 to 100; -1 none
+ std::atomic<uint32_t> s_speech_stamp{0};
++std::atomic<int> s_gaze_x{0}, s_gaze_y{0};     // patch SF247: the host's gaze, -100 to 100 (10 px at the edge), held until s_gaze_until (ms) and then let go
++std::atomic<uint32_t> s_gaze_until{0};
++std::atomic<bool> s_gaze_fresh{false};          // patch SF247: a new gaze arrived: its first step is a short one, so the eyes ease instead of jumping
+ std::atomic<int> s_dbg_mouth_pm{0}, s_dbg_lid_pm{1000}, s_dbg_mouth_on{0};
+ uint32_t s_mot_last = 0;
+ mkm_part_out_t s_mot_applied[MKM_PARTS] = {{0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}, {0, 0, 1000, 1000}};
+@@ -554,6 +557,14 @@
+     uint32_t dt = s_mot_last == 0 ? kMotionTickMs : now - s_mot_last;
+     if (dt == 0) return;
+     s_mot_last = now;
++    {   // patch SF247: a gaze that starts, changes or ends gets a short first step, so the eyes ease there instead of jumping
++        const uint32_t until = s_gaze_until.load();
++        const bool gz = until != 0 && static_cast<int32_t>(until - now) > 0;
++        static bool s_gaze_was = false;
++        const bool changed = s_gaze_fresh.exchange(false) || gz != s_gaze_was;
++        s_gaze_was = gz;
++        if (changed && dt > kMotionTickMs) dt = kMotionTickMs;
++    }
+     mkm_set_level(s_mot, s_motion_level.load());
+     const mkf_look_t& lk = s_look;
+     mkm_targets_t& tg = lf->tg;
+@@ -585,6 +596,7 @@
+     L.lid_cap_pct = lk.thinking ? 82.0f : 0.0f;
+     L.idle = !tg.speaking && !s_listening.load() && !lk.thinking && lk.lid_mode == MKM_LID_AWAKE;
+     L.blink_auto = 1;
++    if (s_gaze_until.load() != 0 && static_cast<int32_t>(s_gaze_until.load() - now) > 0) { L.gaze_x = static_cast<float>(s_gaze_x.load()); L.gaze_y = static_cast<float>(s_gaze_y.load()); }   // patch SF247: the host gaze (else 0)
+     L.wink_start = lk.wink && !s_look_wink_seen;
+     s_look_wink_seen = lk.wink != 0;
+     L.snore = lk.snore;
+@@ -811,6 +823,7 @@
+         s_prev_emotion = emotion_live;
+         if (live_show()) {
+             live_step(now);
++            lv_timer_set_period(s_timer, (s_mot != nullptr && mkm_busy(s_mot) != 0) ? kMotionTickMs : 50);   // patch SF247: a moving face steps every 20 ms (an idle one has no refresh to step on); at rest every 50 ms (the core counts at most 50 ms a step, so a slower tick ran its clock slow)
+             const int shown = mkf_pick_available(force_active ? forced : want, ready);
+             if (shown >= 0 && shown != s_shown) { s_shown = shown; s_shown_frame.store(shown); }
+             return;
+@@ -1296,6 +1309,14 @@
+ {
+     s_speech_level.store(level < 0 ? -1 : (level > 100 ? 100 : level));
+     s_speech_stamp.store(now_ms());
++}
++bool maipai_kitface_set_gaze(int x, int y, uint32_t hold_ms)   // patch SF247: any task; true when the live face shows (the only face with a gaze)
++{
++    s_gaze_x.store(x < -100 ? -100 : (x > 100 ? 100 : x));
++    s_gaze_y.store(y < -100 ? -100 : (y > 100 ? 100 : y));
++    s_gaze_until.store(hold_ms == 0 ? 0 : (now_ms() + hold_ms) | 1u);
++    s_gaze_fresh.store(true);
++    return s_live_on;
+ }
+ void maipai_kitface_motion_debug(int* mouth_open_permille, int* lid_tenths, int* mouth_on)
+ {
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -24,6 +24,8 @@
+ // Patch SF238: the loudness of the voice being played, 0 to 100 (the same scale as the speech tap); fed while speaking, it drives the mouth. Any task.
+ void maipai_kitface_set_speech_level(int level);
+ // Patch SF238: the speaking mouth and the lid now, for the host render and the bench: the mouth open amount in permille, the lid in tenths of a percent, 1 while the open mouth sprite shows.
++// Patch SF247: the host gaze, x and y -100 to 100 (100 is 10 px), held for hold_ms (0 lets it go); true while the live Big eyes face shows.
++bool maipai_kitface_set_gaze(int x, int y, uint32_t hold_ms);
+ void maipai_kitface_motion_debug(int* mouth_open_permille, int* lid_tenths, int* mouth_on);
+ uint32_t maipai_kitface_frames_bytes();
+ int maipai_kitface_shown_frame();
+@@ -58,6 +60,7 @@
+ inline size_t maipai_kitface_layers_json(char*, size_t) { return 0; }
+ inline void maipai_kitface_set_motion(int) {}
+ inline void maipai_kitface_set_speech_level(int) {}
++inline bool maipai_kitface_set_gaze(int, int, uint32_t) { return false; }
+ inline void maipai_kitface_motion_debug(int*, int*, int*) {}
+ inline uint32_t maipai_kitface_frames_bytes() { return 0; }
+ inline int maipai_kitface_shown_frame() { return -1; }
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -483,11 +483,12 @@
+                 [](const PropertyList&) -> ReturnValue {
+                     return std::string("{\"ok\":true,\"ignored\":true,\"reason\":\"The kit face has no mouth cues yet.\"}");
+                 });
+-    mcp.AddTool("self.face.gaze", "The kit face has no gaze yet. Answers {ok:true,ignored:true,reason}.",
++    mcp.AddTool("self.face.gaze", "Look somewhere for a while: x and y from -100 to 100 (100 is 10 pixels), held for ms. Only the live Big eyes face has a gaze. Answers {ok,applied}.",
+                 PropertyList({Property("x", kPropertyTypeInteger, 0, -100, 100), Property("y", kPropertyTypeInteger, 0, -100, 100),
+                               Property("ms", kPropertyTypeInteger, 1500, 100, 10000)}),
+-                [](const PropertyList&) -> ReturnValue {
+-                    return std::string("{\"ok\":true,\"ignored\":true,\"reason\":\"The kit face has no gaze yet.\"}");
++                [](const PropertyList& p) -> ReturnValue {
++                    const bool live = maipai_kitface_set_gaze(p["x"].value<int>(), p["y"].value<int>(), static_cast<uint32_t>(p["ms"].value<int>()));
++                    return std::string(live ? "{\"ok\":true,\"applied\":true}" : "{\"ok\":true,\"applied\":false,\"reason\":\"This face has no gaze. Only the live Big eyes face moves its pupils.\"}");
+                 });
+     {   // a saved recipe is composed again after a restart, unless the boot-loop safety says no (read here, on the registering task's own stack)
+         const SavedRecipe saved_recipe = read_saved_recipe();
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -1,6 +1,7 @@
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_DEV_CAPTURE  // SF207 park tool is absent from release images.
+ #include "maipai_capture.h"
++#include <src/display/lv_display_private.h>
+ #include "maipai_capture_core.h"
+ #include "maipai_privacy.h"
+ #include "maipai_remote.h"
+@@ -24,6 +25,7 @@
+ #include <src/draw/snapshot/lv_snapshot.h>
+ #include <mutex>
+ #include <cstdio>
++#include <cmath>
+ #include <cstring>
+ #include <atomic>
+ #include <new>
+@@ -127,6 +129,140 @@
+ std::string error_text(int code)   // {"ok":false,"error":...} like the other tools: the host shows the sentence
+ {
+     return std::string("{\"ok\":false,\"error\":\"") + MCAP_ERR_EN[code] + "\",\"error_es\":\"" + MCAP_ERR_ES[code] + "\"}";
++}
++
++// ---- Patch SF247: the development frame recorder (this file is only built with CONFIG_MAIPAI_DEV_CAPTURE, so a release image has none of it). ----------
++// record_begin taps the display's flush callback, keeps a shadow of the screen, and at every Nth changed refresh copies the chosen rows into PSRAM. All of it is allocated by
++// record_begin and freed by record_end: nothing is held while it is off. record_status packs the frames (frame 0 whole, each next one as the change from the one before:
++// 16 bit tokens, the top two bits say 0 literal run, 1 same-as-before run, 2 repeat of the next pixel) and the host reads the packed bytes in pieces.
++constexpr int kRecW = 320, kRecH = 240, kRecPiece = 1152, kRecMaxFrames = 48;
++constexpr size_t kRecPackCap = 1024 * 1024;
++struct RecState {
++    uint16_t* shadow = nullptr;       // the whole screen, PSRAM
++    uint16_t* frames = nullptr;       // frames * rows * 320 pixels, PSRAM
++    uint8_t* packed = nullptr;        // the packed stream, PSRAM
++    uint32_t ts[kRecMaxFrames] = {};
++    uint32_t words[kRecMaxFrames] = {};
++    size_t packed_bytes = 0;
++    int frames_want = 0, count = 0, every = 1, y0 = 0, rows = 0, seen = 0;
++    bool dirty = false;
++    uint8_t covered[kRecH] = {};
++    int covered_n = 0;
++    lv_display_t* disp = nullptr;
++    lv_display_flush_cb_t prev_flush = nullptr;
++};
++RecState* s_rec = nullptr;
++std::atomic<int> s_rec_state{0};      // 0 none, 1 recording, 2 stopped (frames kept), 3 packed
++void rec_ready_cb(lv_event_t*);
++
++void rec_flush(lv_display_t* d, const lv_area_t* a, uint8_t* px)
++{
++    RecState* r = s_rec;
++    if (r != nullptr && r->shadow != nullptr && s_rec_state.load() == 1) {
++        const int x1 = a->x1 < 0 ? 0 : a->x1, x2 = a->x2 >= kRecW ? kRecW - 1 : a->x2;
++        const int w = a->x2 - a->x1 + 1;
++        for (int y = a->y1; y <= a->y2; ++y) {
++            if (y < 0 || y >= kRecH || x2 < x1) continue;
++            const uint16_t* src = reinterpret_cast<const uint16_t*>(px) + static_cast<size_t>(y - a->y1) * w + (x1 - a->x1);
++            std::memcpy(r->shadow + static_cast<size_t>(y) * kRecW + x1, src, static_cast<size_t>(x2 - x1 + 1) * 2);
++            if (x1 == 0 && x2 == kRecW - 1 && !r->covered[y]) { r->covered[y] = 1; r->covered_n++; }
++        }
++        r->dirty = true;
++    }
++    if (r != nullptr && r->prev_flush != nullptr) r->prev_flush(d, a, px);
++}
++
++void rec_unhook()   // LVGL task or under the LVGL lock
++{
++    RecState* r = s_rec;
++    if (r == nullptr || r->disp == nullptr) return;
++    lv_display_remove_event_cb_with_user_data(r->disp, rec_ready_cb, nullptr);
++    if (r->disp->flush_cb == rec_flush) lv_display_set_flush_cb(r->disp, r->prev_flush);
++    r->disp = nullptr;
++    heap_caps_free(r->shadow);
++    r->shadow = nullptr;
++}
++
++void rec_ready_cb(lv_event_t*)   // after every refresh, on the LVGL task
++{
++    RecState* r = s_rec;
++    if (r == nullptr || s_rec_state.load() != 1) return;
++    if (r->covered_n < kRecH || !r->dirty) return;   // wait for the first whole picture, and for a change
++    r->dirty = false;
++    if ((r->seen++ % r->every) != 0) return;
++    for (int y = 0; y < r->rows; ++y)
++        std::memcpy(r->frames + (static_cast<size_t>(r->count) * r->rows + y) * kRecW, r->shadow + static_cast<size_t>(r->y0 + y) * kRecW, kRecW * 2);
++    r->ts[r->count] = static_cast<uint32_t>(esp_timer_get_time() / 1000);
++    if (++r->count >= r->frames_want) { s_rec_state.store(2); rec_unhook(); }
++}
++
++void rec_free()
++{
++    RecState* r = s_rec;
++    if (r == nullptr) return;
++    heap_caps_free(r->shadow); heap_caps_free(r->frames); heap_caps_free(r->packed);
++    delete r;
++    s_rec = nullptr;
++    s_rec_state.store(0);
++}
++
++// One frame to tokens; returns the words written, or SIZE_MAX when the buffer is full.
++size_t rec_encode(const uint16_t* cur, const uint16_t* prev, size_t n, uint16_t* out, size_t cap)
++{
++    size_t i = 0, w = 0;
++    auto same = [&](size_t j) { return prev != nullptr && cur[j] == prev[j]; };
++    while (i < n) {
++        if (same(i)) {
++            size_t j = i + 1;
++            while (j < n && j - i < 0x3fff && same(j)) ++j;
++            if (w + 1 > cap) return SIZE_MAX;
++            out[w++] = static_cast<uint16_t>((1u << 14) | (j - i));
++            i = j;
++        } else if (i + 3 < n && cur[i] == cur[i + 1] && cur[i] == cur[i + 2] && cur[i] == cur[i + 3]) {
++            size_t j = i + 4;
++            while (j < n && j - i < 0x3fff && cur[j] == cur[i]) ++j;
++            if (w + 2 > cap) return SIZE_MAX;
++            out[w++] = static_cast<uint16_t>((2u << 14) | (j - i));
++            out[w++] = cur[i];
++            i = j;
++        } else {
++            size_t j = i + 1;
++            while (j < n && j - i < 0x3fff && !(same(j) && j + 1 < n && same(j + 1)) && !(j + 3 < n && cur[j] == cur[j + 1] && cur[j] == cur[j + 2] && cur[j] == cur[j + 3])) ++j;
++            if (w + 1 + (j - i) > cap) return SIZE_MAX;
++            out[w++] = static_cast<uint16_t>(j - i);
++            std::memcpy(out + w, cur + i, (j - i) * 2);
++            w += j - i;
++            i = j;
++        }
++    }
++    return w;
++}
++
++std::string rec_err(const char* en)
++{
++    return std::string("{\"ok\":false,\"error\":\"") + en + "\"}";
++}
++
++// Packs the kept frames once (a tool task; the tap is already removed). Returns "" or an error sentence.
++std::string rec_pack()
++{
++    RecState* r = s_rec;
++    r->packed = static_cast<uint8_t*>(heap_caps_malloc(kRecPackCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (r->packed == nullptr) return rec_err("The robot has no memory left to pack the recording. Record fewer frames and try again.");
++    uint16_t* out = reinterpret_cast<uint16_t*>(r->packed);
++    const size_t fpx = static_cast<size_t>(r->rows) * kRecW;
++    size_t used = 0;
++    for (int f = 0; f < r->count; ++f) {
++        const size_t w = rec_encode(r->frames + f * fpx, f == 0 ? nullptr : r->frames + (f - 1) * fpx, fpx, out + used, kRecPackCap / 2 - used);
++        if (w == SIZE_MAX) return rec_err("The picture changed too much to pack. Record fewer frames or fewer rows and try again.");
++        r->words[f] = static_cast<uint32_t>(w);
++        used += w;
++    }
++    r->packed_bytes = used * 2;
++    heap_caps_free(r->frames);
++    r->frames = nullptr;
++    s_rec_state.store(3);
++    return "";
+ }
+ }
+ 
+@@ -282,5 +418,97 @@
+             heap_caps_free(s_capture); s_capture = nullptr;
+             return std::string(R"({"ok":true})");
+         });
++
++    mcp.AddTool("self.face.mouth_test",
++        "Development check of the speaking mouth: act as speaking for ms (100 to 6000), feeding a syllable-like loudness up to level (1 to 100) every 40 ms, then stop. Same path as real speech: the speaking state and the speech level.",
++        PropertyList({Property("ms", kPropertyTypeInteger, 3000, 100, 6000), Property("level", kPropertyTypeInteger, 60, 1, 100)}),
++        [](const PropertyList& p) -> ReturnValue {
++            const int ms = p["ms"].value<int>(), peak = p["level"].value<int>();
++            maipai_kitface_set_speaking(true);
++            const int64_t start = esp_timer_get_time();
++            while (esp_timer_get_time() - start < static_cast<int64_t>(ms) * 1000) {
++                const float t = static_cast<float>(esp_timer_get_time() - start) / 1e6f;
++                const float syl = 0.5f + 0.5f * sinf(t * 2.0f * 3.14159f * 4.0f);   // about four syllables a second
++                maipai_kitface_set_speech_level(static_cast<int>(static_cast<float>(peak) * syl));
++                vTaskDelay(pdMS_TO_TICKS(40));
++            }
++            maipai_kitface_set_speech_level(0);
++            maipai_kitface_set_speaking(false);
++            return std::string(R"({"ok":true})");
++        });
++    mcp.AddTool("self.screen.record_begin",
++        "Record the screen as it is drawn, for development checks: frames (1 to 48) changed refreshes, every Nth one, only rows y0 to y0+rows. Returns at once; poll record_status.",
++        PropertyList({Property("frames", kPropertyTypeInteger, 24, 1, kRecMaxFrames), Property("every", kPropertyTypeInteger, 1, 1, 100),
++                      Property("y0", kPropertyTypeInteger, 40, 0, kRecH - 8), Property("rows", kPropertyTypeInteger, 160, 8, kRecH),
++                      Property("source", kPropertyTypeString, std::string("")), Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            if (maipai_privacy_bits() != 0) return error_text(MCAP_E_PRIVACY);
++            LvglLockGuard lock;
++            if (s_rec != nullptr) { if (s_rec_state.load() == 1) rec_unhook(); rec_free(); }
++            lv_display_t* disp = lv_display_get_default();
++            if (disp == nullptr || disp->flush_cb == nullptr) return rec_err("The screen is not ready. Try again in a moment.");
++            RecState* r = new (std::nothrow) RecState();
++            if (r == nullptr) return error_text(MCAP_E_MEMORY);
++            r->frames_want = p["frames"].value<int>(); r->every = p["every"].value<int>(); r->y0 = p["y0"].value<int>(); r->rows = p["rows"].value<int>();
++            if (r->y0 + r->rows > kRecH) r->rows = kRecH - r->y0;
++            r->shadow = static_cast<uint16_t*>(heap_caps_malloc(kRecW * kRecH * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            r->frames = static_cast<uint16_t*>(heap_caps_malloc(static_cast<size_t>(r->frames_want) * r->rows * kRecW * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            if (r->shadow == nullptr || r->frames == nullptr) { heap_caps_free(r->shadow); heap_caps_free(r->frames); delete r; return rec_err("The robot has no memory left for that recording. Record fewer frames or rows and try again."); }
++            s_rec = r;
++            r->disp = disp;
++            r->prev_flush = disp->flush_cb;
++            s_rec_state.store(1);
++            lv_display_set_flush_cb(disp, rec_flush);
++            lv_display_add_event_cb(disp, rec_ready_cb, LV_EVENT_REFR_READY, nullptr);
++            lv_obj_invalidate(lv_screen_active());   // the first whole picture
++            return std::string("{\"ok\":true,\"state\":\"recording\"}");
++        });
++    mcp.AddTool("self.screen.record_status",
++        "State of the development recording: recording, done (packed) or none. With stop set it ends a running recording and keeps the frames.",
++        PropertyList({Property("stop", kPropertyTypeBoolean, false)}),
++        [](const PropertyList& p) -> ReturnValue {
++            LvglLockGuard lock;
++            RecState* r = s_rec;
++            if (r == nullptr) return std::string("{\"ok\":true,\"state\":\"none\"}");
++            if (s_rec_state.load() == 1) {
++                if (!p["stop"].value<bool>()) return std::string("{\"ok\":true,\"state\":\"recording\",\"count\":") + std::to_string(r->count) + "}";
++                s_rec_state.store(2); rec_unhook();
++            }
++            if (s_rec_state.load() == 2) {
++                if (r->count == 0) return std::string("{\"ok\":true,\"state\":\"empty\",\"count\":0}");
++                const std::string failure = rec_pack();
++                if (!failure.empty()) return failure;
++            }
++            std::string out = "{\"ok\":true,\"state\":\"done\",\"count\":" + std::to_string(r->count) + ",\"w\":320,\"y0\":" + std::to_string(r->y0) + ",\"rows\":" + std::to_string(r->rows) +
++                              ",\"bytes\":" + std::to_string(r->packed_bytes) + ",\"piece\":" + std::to_string(kRecPiece) + ",\"pieces\":" + std::to_string((r->packed_bytes + kRecPiece - 1) / kRecPiece) + ",\"ts\":[";
++            for (int i = 0; i < r->count; ++i) out += (i ? "," : "") + std::to_string(r->ts[i]);
++            out += "],\"words\":[";
++            for (int i = 0; i < r->count; ++i) out += (i ? "," : "") + std::to_string(r->words[i]);
++            return out + "]}";
++        });
++    mcp.AddTool("self.screen.record_piece", "Read one base64 piece of the packed development recording.",
++        PropertyList({Property("index", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            RecState* r = s_rec;
++            if (r == nullptr || s_rec_state.load() != 3) return rec_err("There is no packed recording. Start one with record_begin and wait for done.");
++            const size_t index = static_cast<size_t>(p["index"].value<int>());
++            if (index * kRecPiece >= r->packed_bytes) return rec_err("That piece is past the end of the recording.");
++            const size_t len = r->packed_bytes - index * kRecPiece < static_cast<size_t>(kRecPiece) ? r->packed_bytes - index * kRecPiece : kRecPiece;
++            char out[kRecPiece * 4 / 3 + 48];
++            const int prefix = std::snprintf(out, sizeof(out), "{\"ok\":true,\"index\":%d,\"b64\":\"", static_cast<int>(index));
++            size_t olen = 0;
++            if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(out + prefix), sizeof(out) - prefix - 4, &olen, r->packed + index * kRecPiece, len) != 0) return rec_err("The piece did not fit. Try again.");
++            out[prefix + olen] = '"'; out[prefix + olen + 1] = '}'; out[prefix + olen + 2] = '\0';
++            return std::string(out);
++        });
++    mcp.AddTool("self.screen.record_end", "End the development recording and free its memory.", PropertyList(),
++        [](const PropertyList&) -> ReturnValue {
++            LvglLockGuard lock;
++            if (s_rec != nullptr && s_rec_state.load() == 1) rec_unhook();
++            rec_free();
++            return std::string(R"({"ok":true})");
++        });
+ }
+ #endif

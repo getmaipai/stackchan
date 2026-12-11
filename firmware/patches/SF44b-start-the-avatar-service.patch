@@ -1,0 +1,94 @@
+# Intent: start the avatar service. Field report 2026-11-25 (build 12530, SF44 flashed): self.avatar.status answered why "no_address" with every counter 0 and the host never saw the unit on port 8766. The cause is not the address: nothing ever created the service. The stock way is the avatar app calling Hal::startWebSocketAvatarService, ticked by a Mooncake loop, and neither is in this build (the stock apps are stripped; no Mooncake loop runs). Now Hal::startXiaozhi calls maipai_avatar_start(), which creates the service once (nothing unless CONFIG_MAIPAI_AVATAR_TO_HOST), and the service's own avatar_remote task calls update() every 20 ms, so the host's 0x05 ask is read and frames go out. The initial why is "not_started" (before this call). The task already existed for the connect loop (8,192 bytes of internal RAM); this patch is the first thing that creates it on a shipped unit, so measure the largest free block after boot.
+# Placement: unit (the avatar worker of the robot firmware)
+# Verdict: REBUILD (a small start-up hook; the stock start path cannot run here)
+# Kconfig: MAIPAI_AVATAR_TO_HOST (patch SF44).
+# Upstream: m5stack/StackChan firmware/main/hal/hal_ws_avatar.cpp and hal.cpp (MIT).
+# Check after a flash: self.avatar.status answers why "connected" (or "connect_failed" with failures counting, or "encrypted_link") within a minute of boot, never "not_started"; the host log shows "StackChan avatar: connection from" and "connected (device ...)".
+
+diff --git a/firmware/main/hal/hal_ws_avatar.cpp b/firmware/main/hal/hal_ws_avatar.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal_ws_avatar.cpp
++++ b/firmware/main/hal/hal_ws_avatar.cpp
+@@ -48,7 +48,7 @@
+ std::atomic<bool> s_configured{false};
+ std::atomic<bool> s_connected{false};
+ std::atomic<bool> s_streaming{false};
+-std::atomic<const char*> s_why{"no_address"};
++std::atomic<const char*> s_why{"not_started"};
+ std::atomic<uint32_t> s_failures{0};
+ }  // namespace
+ #endif
+@@ -621,13 +621,22 @@
+                     bool first_attempt    = true;
+                     uint32_t last_attempt = 0;
+                     while (!service->_stopping) {
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                        // Patch SF44: nothing else ticks this service (the stock avatar app and its Mooncake loop are not in this build), so this task does:
++                        // the messages from the host (the 0x05 ask) and the frames, every 20 ms.
++                        service->update();
++#endif
+                         if (!service->_remote_connected &&
+                             (first_attempt || GetHAL().millis() - last_attempt >= service->retryWaitMs())) {
+                             first_attempt = false;
+                             service->connect();
+                             last_attempt = GetHAL().millis();
+                         }
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++                        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
++#else
+                         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
++#endif
+                     }
+                     xSemaphoreGive(service->_remote_stopped);
+                     vTaskDelete(nullptr);
+@@ -774,3 +783,15 @@
+         });
+ }
+ #endif
++
++#if CONFIG_MAIPAI_AVATAR_TO_HOST
++// Patch SF44: starts the avatar service once, from Hal::startXiaozhi. The stock way (the avatar app calling startWebSocketAvatarService, ticked by a Mooncake
++// loop) is not in this build: field report 2026-11-25, build 12530: self.avatar.status said why "no_address" with every counter 0, because nothing had created the service.
++void maipai_avatar_start()
++{
++    static WebSocketAvatar* service = nullptr;
++    if (service != nullptr) return;
++    service = new WebSocketAvatar();
++    service->init();
++}
++#endif
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -176,6 +176,7 @@
+ #include "maipai_facebench.h"
+ #include "maipai_packs.h"
+ #include "maipai_firstrun_wire.h"
++#include "maipai_avatar.h"
+ 
+ void Hal::xiaozhi_board_init()
+ {
+@@ -297,6 +298,8 @@
+ 
+     // A unit that was muted or in full quiet when it went off comes back that way (patch 106).
+     maipai_privacy_boot();
++
++    maipai_avatar_start();  // patch SF44: the camera frames to the paired host (nothing unless MAIPAI_AVATAR_TO_HOST)
+ }
+ 
+ XiaozhiConfig_t Hal::getXiaozhiConfig()
+diff --git a/firmware/main/hal/maipai_avatar.h b/firmware/main/hal/maipai_avatar.h
+index 1111111..2222222 100644
+--- a/firmware/main/hal/maipai_avatar.h
++++ b/firmware/main/hal/maipai_avatar.h
+@@ -9,6 +9,9 @@
+ #if CONFIG_MAIPAI_AVATAR_TO_HOST
+ // self.avatar.status {configured, connected, streaming, why, frames_sent, skipped{...}, last_frame_age_ms, failures}. Called once from the tool registration.
+ void maipai_avatar_register_tools();
++// Starts the avatar service (the paired host's avatar socket and the frame loop). Called once from Hal::startXiaozhi.
++void maipai_avatar_start();
+ #else
+ inline void maipai_avatar_register_tools() {}
++inline void maipai_avatar_start() {}
+ #endif

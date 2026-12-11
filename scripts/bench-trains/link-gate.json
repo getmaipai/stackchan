@@ -1,0 +1,50 @@
+{
+ "name": "link-gate",
+ "soak_s": 60,
+ "settle_s": 2,
+ "heap_interval_s": 10,
+ "tolerance_file": "host/tests/golden/tolerance.json",
+ "gate": {
+  "internal_free_median_min": 40000,
+  "internal_min_min": 24000,
+  "internal_big_median_min": 24000,
+  "internal_big_min_min": 16000
+ },
+ "checks": [
+  {
+   "name": "privacy-silent",
+   "tool": "self.privacy.get",
+   "expect": {
+    "muted": {
+     "min": 1
+    }
+   }
+  },
+  {
+   "name": "version",
+   "tool": "self.version.get",
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "name": "crash-info",
+   "tool": "self.system.crash_info",
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "name": "sound-info-volume0",
+   "tool": "self.audio.sound_info",
+   "expect": {
+    "volume_now": {
+     "max": 10
+    }
+   }
+  }
+ ],
+ "person": [
+  "Link run: the screen goldens (the capture is refused while the robot is muted, and this train keeps it muted), the face snapshot rows, stack margins and the bench-only tools need the cable or an unmuted robot and are not measured here. Use stackchan look for a picture."
+ ]
+}

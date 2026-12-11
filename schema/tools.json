@@ -1,0 +1,888 @@
+{
+ "source": "firmware/patches (AddTool lines)",
+ "count": 210,
+ "tools": {
+  "self.adoption.finish": "SF147-three-setup-screens.patch",
+  "self.assets.abort": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.commit": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.data": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.install": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.list": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.remove": "SF90-asset-store-on-the-unit.patch",
+  "self.assets.swap": "SF90-asset-store-on-the-unit.patch",
+  "self.audio.hourly_chime": "T02-hourly-chime-quiet-hours.patch",
+  "self.audio.notify": "117-audio-notify-tool.patch",
+  "self.audio.offline_phrase": "V02-offline-phrases.patch",
+  "self.audio.play_sound": "116-sound-policy-tools.patch",
+  "self.audio.quiet_now": "SF52-quiet-schedule-days-and-quiet-now.patch",
+  "self.audio.set_sound_policy": "116-sound-policy-tools.patch",
+  "self.audio.sound_info": "116-sound-policy-tools.patch",
+  "self.audio_speaker.set_volume": "base firmware (schema/base-tools.json)",
+  "self.avatar.status": "SF44-camera-frames-to-the-host-over-the-avatar-socket.patch",
+  "self.banner.face_seen": "NX05-face-seen-glyph-and-tool-in-the-banner-strip.patch",
+  "self.banner.set": "SF97-banner-note-from-the-host.patch",
+  "self.battery.get_status": "C01-battery-status.patch",
+  "self.battery.simulate": "T01-low-battery-ladder.patch",
+  "self.bench.asset_use": "SF79-bench-asset-use-probe.patch",
+  "self.bench.barge_test": "SF42-bench-barge-test-silent.patch",
+  "self.bench.door_test": "MA03-door-test-tool.patch",
+  "self.bench.firstrun": "SF26-bench-slot-firstrun-tool.patch",
+  "self.bench.firstrun_loop": "SF27-bench-servo-rate-firstrun-loop.patch",
+  "self.bench.head_read": "SF65-bench-head-read-probe.patch",
+  "self.bench.heap_info": "SF34-head-limiter-barge-bench.patch",
+  "self.bench.heap_trace": "SF39-limiter-failclosed-peak-heap.patch",
+  "self.bench.i2c_scan": "SF50-bench-ir-nfc-probes.patch",
+  "self.bench.inject": "L06-bench-latency-trace.patch",
+  "self.bench.ir_rx": "SF50-bench-ir-nfc-probes.patch",
+  "self.bench.ir_tx": "SF50-bench-ir-nfc-probes.patch",
+  "self.bench.link_selftest": "SF21-link-key-curve-and-storage.patch",
+  "self.bench.mic3_check": "SF15-talk-over-mic3-step0.patch",
+  "self.bench.nfc_probe": "SF50-bench-ir-nfc-probes.patch",
+  "self.bench.noise": "L06-bench-latency-trace.patch",
+  "self.bench.power_log": "SF61-bench-power-log.patch",
+  "self.bench.power_probe": "SF48-bench-power-probe.patch",
+  "self.bench.say_test": "SF34-head-limiter-barge-bench.patch",
+  "self.bench.servo_rate": "SF27-bench-servo-rate-firstrun-loop.patch",
+  "self.bench.set_head": "SF23-bench-head-and-tone-medians.patch",
+  "self.bench.setup_state": "SF155-computer-on-the-port.patch",
+  "self.bench.show_away_notice": "SF73-away-notice-takes-the-banner-row.patch",
+  "self.brain.set_route": "SF98-leave-hosted-and-brain-route.patch",
+  "self.brain.state": "HS05-brain-icon-green-listening-amber-battery.patch",
+  "self.brain.status": "SF98-leave-hosted-and-brain-route.patch",
+  "self.camera.cue_test": "T05-camera-on-cue.patch",
+  "self.camera.snap_begin": "FM08-dev-camera-snapshot.patch",
+  "self.camera.snap_end": "FM08-dev-camera-snapshot.patch",
+  "self.camera.snap_piece": "FM08-dev-camera-snapshot.patch",
+  "self.character.clear": "SF171-face-kit-character-tools.patch",
+  "self.character.pose": "SF183-kit-pose-status-and-pose-tool.patch",
+  "self.character.set": "SF171-face-kit-character-tools.patch",
+  "self.character.status": "SF171-face-kit-character-tools.patch",
+  "self.clock.get": "U03-time-zone-picker.patch",
+  "self.clock.set": "U03-time-zone-picker.patch",
+  "self.clock.set_zone": "U03-time-zone-picker.patch",
+  "self.clock.zones": "U03-time-zone-picker.patch",
+  "self.dance.session": "SF51-dance-session-on-a-synthetic-beat.patch",
+  "self.diag.run": "DG03-diag-run-tool.patch",
+  "self.face.bench_caption": "FI03-bench-snapshot-includes-top-layer.patch",
+  "self.face.bench_emotion": "X02-face-styles-colours-and-battery.patch",
+  "self.face.bench_fps": "H01-face-bench-tools.patch",
+  "self.face.bench_mode": "V20-face-bench-counters-and-ab-switch.patch",
+  "self.face.bench_run": "H01-face-bench-tools.patch",
+  "self.face.bench_speak": "H01-face-bench-tools.patch",
+  "self.face.gaze": "MD03-music-notes-and-eye-gaze-tools.patch",
+  "self.face.mouth_cues": "SF10-mouth-cues-tool.patch",
+  "self.face.mouth_test": "SF247-bigeye-gaze-and-frame-recorder.patch",
+  "self.face.set": "SF250-tall-eyes-every-state.patch",
+  "self.face.show_clock": "F04-face-clock.patch",
+  "self.face.snapshot": "H01-face-bench-tools.patch",
+  "self.face.thinking": "F05-face-thinking-cue.patch",
+  "self.filler.play": "TB03-while-it-thinks-filler.patch",
+  "self.filler.status": "TB03-while-it-thinks-filler.patch",
+  "self.firmware.update": "159-wireless-update-from-paired-host.patch",
+  "self.game.bench_box": "UX26-four-in-a-row-richer-look-bench.patch",
+  "self.game.bench_event": "UI13-games-v2-draw-inputs-and-page.patch",
+  "self.game.bench_frames": "SF75-bench-grid-frame-recorder.patch",
+  "self.game.bench_gaps": "UI15-ask-the-orb-dice-and-gentle-shake.patch",
+  "self.game.bench_install": "G02-game-player-and-tools.patch",
+  "self.game.bench_look": "UX26-four-in-a-row-richer-look-bench.patch",
+  "self.game.bench_over": "UX15d-game-over-look.patch",
+  "self.game.bench_record": "SF75-bench-grid-frame-recorder.patch",
+  "self.game.bench_request_stop": "G02-game-player-and-tools.patch",
+  "self.game.bench_swipe": "UI13-games-v2-draw-inputs-and-page.patch",
+  "self.game.bench_tap": "G02-game-player-and-tools.patch",
+  "self.game.bench_tilt": "SF107-analog-tilt-for-games.patch",
+  "self.game.list": "G02-game-player-and-tools.patch",
+  "self.game.scores": "G02-game-player-and-tools.patch",
+  "self.game.start": "G02-game-player-and-tools.patch",
+  "self.game.status": "G02-game-player-and-tools.patch",
+  "self.game.stop": "G02-game-player-and-tools.patch",
+  "self.lines.say": "SF114-offline-lines-reader.patch",
+  "self.link.forget": "SF131-pairing-message-and-event.patch",
+  "self.link.set_encrypted": "SF128-sealed-tailnet-key-and-link-key-alone-keeps-plain-link.patch",
+  "self.listen.test": "TB01-listening-cues.patch",
+  "self.lock.bench_key": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.bench_touch": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.clear": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.config": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.now": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.set": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.lock.status": "LK02-lock-state-tools-and-lock-screen.patch",
+  "self.logs.read": "FM07-dev-log-ring.patch",
+  "self.look.bench_address": "S14-seek-task-tools-and-setting.patch",
+  "self.look.calibrate": "S14-seek-task-tools-and-setting.patch",
+  "self.look.claim": "S14-seek-task-tools-and-setting.patch",
+  "self.look.detect_status": "FD03-face-detect-bench-tools.patch",
+  "self.look.detect_test": "FD03-face-detect-bench-tools.patch",
+  "self.look.detect_track": "FD04-face-track-control-loop-and-seek-hook.patch",
+  "self.look.release": "S14-seek-task-tools-and-setting.patch",
+  "self.look.status": "S14-seek-task-tools-and-setting.patch",
+  "self.mood.get": "M01-mood-from-care.patch",
+  "self.mood.test": "M01-mood-from-care.patch",
+  "self.motion.calibrate_level": "ML01-movement-limiter-at-the-servo-layer.patch",
+  "self.motion.force": "ML01-movement-limiter-at-the-servo-layer.patch",
+  "self.motion.set": "ML01-movement-limiter-at-the-servo-layer.patch",
+  "self.motion.status": "ML01-movement-limiter-at-the-servo-layer.patch",
+  "self.music.get_status": "V03-music-dance.patch",
+  "self.music.set": "V03-music-dance.patch",
+  "self.music.stage": "MD01-music-dance-ladder-and-beat-dance.patch",
+  "self.network.prefer_tailnet": "RM05-travel-prefer-private-route-hook.patch",
+  "self.network.test": "U04-network-test.patch",
+  "self.overlay.clear": "TA03-overlay-engine.patch",
+  "self.overlay.set": "TA03-overlay-engine.patch",
+  "self.overlay.status": "TA03-overlay-engine.patch",
+  "self.pack.begin": "TB02-pack-loader-and-flash-cache.patch",
+  "self.pack.commit": "TB02-pack-loader-and-flash-cache.patch",
+  "self.pack.data": "TB02-pack-loader-and-flash-cache.patch",
+  "self.pack.remove": "TB02-pack-loader-and-flash-cache.patch",
+  "self.pack.status": "TB02-pack-loader-and-flash-cache.patch",
+  "self.page.bench_swipe": "P13-pages-wiring-tools-and-switch.patch",
+  "self.page.bench_tap": "P13-pages-wiring-tools-and-switch.patch",
+  "self.page.clock_style": "SF306-clock-centered-in-the-band-and-style-tool.patch",
+  "self.page.show": "P13-pages-wiring-tools-and-switch.patch",
+  "self.page.tiles": "P13-pages-wiring-tools-and-switch.patch",
+  "self.pages.get": "P13-pages-wiring-tools-and-switch.patch",
+  "self.pages.set": "P13-pages-wiring-tools-and-switch.patch",
+  "self.pages.status": "P13-pages-wiring-tools-and-switch.patch",
+  "self.pantry.deny": "SF93-pantry-on-the-unit.patch",
+  "self.pantry.heard": "SF93-pantry-on-the-unit.patch",
+  "self.pantry.status": "SF93-pantry-on-the-unit.patch",
+  "self.pantry.tell": "SF94-pantry-tellings-on-the-question-screens.patch",
+  "self.power.keep_awake": "074-keep-awake-tool.patch",
+  "self.prefs.get": "TA01-prefs-store-and-tools.patch",
+  "self.prefs.set": "TA01-prefs-store-and-tools.patch",
+  "self.privacy.get": "106-privacy-core.patch",
+  "self.privacy.set": "106-privacy-core.patch",
+  "self.privacy.set_policy": "106-privacy-core.patch",
+  "self.qa.end": "SF88-question-games-on-the-unit.patch",
+  "self.qa.question": "SF88-question-games-on-the-unit.patch",
+  "self.qa.start": "SF88-question-games-on-the-unit.patch",
+  "self.qa.stop": "SF88-question-games-on-the-unit.patch",
+  "self.qa.verdict": "SF88-question-games-on-the-unit.patch",
+  "self.reaction.get_table": "U02-word-reactions.patch",
+  "self.reaction.reset": "U02-word-reactions.patch",
+  "self.reaction.set_table": "U02-word-reactions.patch",
+  "self.reaction.test": "U02-word-reactions.patch",
+  "self.remote.action": "TB05-visible-remote-control.patch",
+  "self.remote.history": "TB05-visible-remote-control.patch",
+  "self.remote.say": "TB05-visible-remote-control.patch",
+  "self.remote.say_status": "TB05-visible-remote-control.patch",
+  "self.remote.session": "TB05-visible-remote-control.patch",
+  "self.robot.create_reminder": "base firmware (schema/base-tools.json)",
+  "self.robot.dance": "020-dance-mcp-tools.patch",
+  "self.robot.dance_list": "V04-dance-extras.patch",
+  "self.robot.get_events": "021-device-events-tool.patch",
+  "self.robot.get_head_angles": "base firmware (schema/base-tools.json)",
+  "self.robot.get_reminders": "base firmware (schema/base-tools.json)",
+  "self.robot.set_head_angles": "base firmware (schema/base-tools.json)",
+  "self.robot.set_idle_motion": "037-idle-motion-tool.patch",
+  "self.robot.set_led_colors": "A01-per-pixel-led-tool.patch",
+  "self.robot.stop_dance": "020-dance-mcp-tools.patch",
+  "self.robot.stop_reminder": "base firmware (schema/base-tools.json)",
+  "self.screen.bench_touch": "W01-screen-wake-and-saved-level.patch",
+  "self.screen.capture_begin": "SF177-dev-screen-capture.patch",
+  "self.screen.capture_end": "SF177-dev-screen-capture.patch",
+  "self.screen.capture_piece": "SF177-dev-screen-capture.patch",
+  "self.screen.get_level": "W01-screen-wake-and-saved-level.patch",
+  "self.screen.record_begin": "SF247-bigeye-gaze-and-frame-recorder.patch",
+  "self.screen.record_end": "SF247-bigeye-gaze-and-frame-recorder.patch",
+  "self.screen.record_piece": "SF247-bigeye-gaze-and-frame-recorder.patch",
+  "self.screen.record_status": "SF247-bigeye-gaze-and-frame-recorder.patch",
+  "self.shortcuts.set": "SF316-shortcuts-page-replaces-the-games-list-one-tap-rule-no-list-fling.patch",
+  "self.speech.health": "HS01-hearing-and-speaking-icons-in-the-status-row.patch",
+  "self.system.crash_ack": "Z04-core-dump-kept-until-the-host-acks.patch",
+  "self.system.crash_info": "SF200-remote-crash-info.patch",
+  "self.system.park_camera": "SF207-park-camera-tool.patch",
+  "self.system.restart": "SF226-restart-tool-and-null-safe-parse.patch",
+  "self.system.show_cover": "SF235-adoption-cover.patch",
+  "self.tailnet.seal_challenge": "SF128-sealed-tailnet-key-and-link-key-alone-keeps-plain-link.patch",
+  "self.tailnet.set": "TN01-travel-private-network.patch",
+  "self.tailnet.set_sealed": "SF128-sealed-tailnet-key-and-link-key-alone-keeps-plain-link.patch",
+  "self.tailnet.status": "TN01-travel-private-network.patch",
+  "self.time.get_source": "SF135-time-source.patch",
+  "self.time.set_source": "SF135-time-source.patch",
+  "self.time.status": "SF135-time-source.patch",
+  "self.timer.alarm": "092-timer-tools.patch",
+  "self.timer.cancel": "092-timer-tools.patch",
+  "self.timer.list": "092-timer-tools.patch",
+  "self.timer.set": "092-timer-tools.patch",
+  "self.timer.snooze": "092-timer-tools.patch",
+  "self.timer.stop": "092-timer-tools.patch",
+  "self.version.get": "U05-version-screen.patch",
+  "self.wifi.add": "023-wifi-saved-networks-tools.patch",
+  "self.wifi.forget": "023-wifi-saved-networks-tools.patch",
+  "self.wifi.list_saved": "023-wifi-saved-networks-tools.patch",
+  "self.wifi.switch": "023-wifi-saved-networks-tools.patch"
+ },
+ "user_only": [
+  "self.link.forget",
+  "self.link.set_encrypted",
+  "self.lock.clear",
+  "self.lock.config",
+  "self.lock.set",
+  "self.tailnet.seal_challenge",
+  "self.tailnet.set",
+  "self.tailnet.set_sealed",
+  "self.wifi.add",
+  "self.wifi.forget",
+  "self.wifi.switch"
+ ],
+ "arguments": {
+  "self.adoption.finish": {},
+  "self.assets.abort": {},
+  "self.assets.commit": {},
+  "self.assets.data": {
+   "at": "integer",
+   "b64": "string"
+  },
+  "self.assets.install": {
+   "slot": "integer",
+   "header_b64": "string",
+   "sig_b64": "string"
+  },
+  "self.assets.list": {},
+  "self.assets.remove": {
+   "kind": "string",
+   "slot": "integer"
+  },
+  "self.assets.swap": {
+   "kind": "string",
+   "slot": "integer"
+  },
+  "self.audio.hourly_chime": {
+   "enabled": "integer",
+   "test": "boolean"
+  },
+  "self.audio.notify": {
+   "text": "string",
+   "urgent": "boolean"
+  },
+  "self.audio.offline_phrase": {
+   "group": "string",
+   "dry": "boolean"
+  },
+  "self.audio.play_sound": {
+   "name": "string",
+   "urgent": "boolean",
+   "test": "boolean",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.audio.quiet_now": {
+   "on": "boolean"
+  },
+  "self.audio.set_sound_policy": {
+   "enabled": "boolean",
+   "night_ok": "boolean",
+   "muted": "boolean",
+   "dark": "boolean",
+   "quiet_from": "integer",
+   "quiet_to": "integer"
+  },
+  "self.audio.sound_info": {},
+  "self.audio_speaker.set_volume": {
+   "volume": "integer"
+  },
+  "self.avatar.status": {},
+  "self.banner.face_seen": {
+   "seconds": "integer"
+  },
+  "self.banner.set": {
+   "text": "string",
+   "kind": "string"
+  },
+  "self.battery.get_status": {},
+  "self.battery.simulate": {
+   "level": "integer"
+  },
+  "self.bench.asset_use": {},
+  "self.bench.barge_test": {
+   "count": "integer",
+   "gap_ms": "integer",
+   "no_barge": "integer",
+   "silent": "integer"
+  },
+  "self.bench.door_test": {
+   "source": "integer",
+   "gates": "integer",
+   "move": "integer"
+  },
+  "self.bench.firstrun": {
+   "action": "string"
+  },
+  "self.bench.firstrun_loop": {
+   "n": "integer"
+  },
+  "self.bench.head_read": {
+   "seconds": "integer",
+   "hz": "integer"
+  },
+  "self.bench.heap_info": {
+   "min_used": "integer"
+  },
+  "self.bench.heap_trace": {},
+  "self.bench.i2c_scan": {},
+  "self.bench.inject": {
+   "q": "integer",
+   "wake": "integer",
+   "gap_ms": "integer",
+   "tail_ms": "integer",
+   "gain_pct": "integer"
+  },
+  "self.bench.ir_rx": {
+   "seconds": "integer"
+  },
+  "self.bench.ir_tx": {
+   "address": "integer",
+   "command": "integer",
+   "repeats": "integer",
+   "raw": "string"
+  },
+  "self.bench.link_selftest": {},
+  "self.bench.mic3_check": {
+   "volume": "integer",
+   "gain_db": "integer"
+  },
+  "self.bench.nfc_probe": {},
+  "self.bench.noise": {
+   "seconds": "integer",
+   "gain_pct": "integer"
+  },
+  "self.bench.power_log": {
+   "seconds": "integer",
+   "interval_s": "integer"
+  },
+  "self.bench.power_probe": {
+   "move": "integer"
+  },
+  "self.bench.say_test": {
+   "seconds": "integer",
+   "no_barge": "integer"
+  },
+  "self.bench.servo_rate": {
+   "yaw": "integer",
+   "pitch": "integer",
+   "speed": "integer",
+   "window_ms": "integer"
+  },
+  "self.bench.set_head": {
+   "yaw": "integer",
+   "pitch": "integer",
+   "speed": "integer",
+   "hold_ms": "integer"
+  },
+  "self.bench.setup_state": {
+   "state": "string",
+   "step": "integer"
+  },
+  "self.bench.show_away_notice": {},
+  "self.brain.set_route": {
+   "route": "string"
+  },
+  "self.brain.state": {
+   "state": "string",
+   "check": "boolean"
+  },
+  "self.brain.status": {},
+  "self.camera.cue_test": {},
+  "self.camera.snap_begin": {
+   "source": "string",
+   "token": "integer"
+  },
+  "self.camera.snap_end": {},
+  "self.camera.snap_piece": {
+   "index": "integer"
+  },
+  "self.character.clear": {},
+  "self.character.pose": {
+   "name": "string",
+   "hold_ms": "integer",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.character.set": {
+   "ids": "string",
+   "palette": "string",
+   "save": "boolean"
+  },
+  "self.character.status": {},
+  "self.clock.get": {},
+  "self.clock.set": {
+   "epoch": "integer"
+  },
+  "self.clock.set_zone": {
+   "zone": "string"
+  },
+  "self.clock.zones": {},
+  "self.dance.session": {
+   "name": "string",
+   "bpm": "integer",
+   "seconds": "integer",
+   "max_stage": "integer"
+  },
+  "self.diag.run": {},
+  "self.face.bench_caption": {
+   "text": "string"
+  },
+  "self.face.bench_emotion": {
+   "emotion": "string",
+   "tired_level": "integer",
+   "style": "string"
+  },
+  "self.face.bench_fps": {},
+  "self.face.bench_mode": {
+   "dirty": "integer"
+  },
+  "self.face.bench_run": {
+   "what": "string",
+   "seconds": "integer",
+   "level": "integer"
+  },
+  "self.face.bench_speak": {
+   "level": "integer",
+   "seconds": "integer"
+  },
+  "self.face.gaze": {
+   "x": "integer",
+   "y": "integer",
+   "ms": "integer"
+  },
+  "self.face.mouth_cues": {
+   "cues": "string"
+  },
+  "self.face.mouth_test": {
+   "ms": "integer",
+   "level": "integer"
+  },
+  "self.face.set": {
+   "variant": "integer",
+   "mouth": "integer",
+   "brows": "integer",
+   "night": "integer"
+  },
+  "self.face.show_clock": {
+   "seconds": "integer"
+  },
+  "self.face.snapshot": {},
+  "self.face.thinking": {
+   "on": "boolean"
+  },
+  "self.filler.play": {
+   "mode": "string"
+  },
+  "self.filler.status": {},
+  "self.firmware.update": {
+   "url": "string",
+   "sha256": "string",
+   "size": "integer",
+   "version": "string"
+  },
+  "self.game.bench_box": {
+   "technique": "string",
+   "n": "integer"
+  },
+  "self.game.bench_event": {
+   "event": "integer"
+  },
+  "self.game.bench_frames": {},
+  "self.game.bench_gaps": {},
+  "self.game.bench_install": {
+   "pack": "string",
+   "done": "boolean"
+  },
+  "self.game.bench_look": {
+   "level": "integer"
+  },
+  "self.game.bench_over": {
+   "look": "integer",
+   "result": "integer",
+   "new_best": "integer",
+   "lang": "integer"
+  },
+  "self.game.bench_record": {
+   "on": "integer"
+  },
+  "self.game.bench_request_stop": {},
+  "self.game.bench_swipe": {
+   "x0": "integer",
+   "y0": "integer",
+   "x1": "integer",
+   "y1": "integer",
+   "ms": "integer"
+  },
+  "self.game.bench_tap": {
+   "x": "integer",
+   "y": "integer"
+  },
+  "self.game.bench_tilt": {
+   "roll_pm": "integer",
+   "pitch_pm": "integer",
+   "clear": "boolean"
+  },
+  "self.game.list": {},
+  "self.game.scores": {
+   "name": "string"
+  },
+  "self.game.start": {
+   "name": "string",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.game.status": {},
+  "self.game.stop": {},
+  "self.lines.say": {
+   "situation": "string"
+  },
+  "self.link.forget": {},
+  "self.link.set_encrypted": {
+   "enabled": "boolean"
+  },
+  "self.listen.test": {
+   "source": "string",
+   "token": "integer"
+  },
+  "self.lock.bench_key": {
+   "key": "string"
+  },
+  "self.lock.bench_touch": {},
+  "self.lock.clear": {
+   "current": "string"
+  },
+  "self.lock.config": {
+   "auto_minutes": "integer"
+  },
+  "self.lock.now": {},
+  "self.lock.set": {
+   "code": "string",
+   "current": "string"
+  },
+  "self.lock.status": {},
+  "self.logs.read": {
+   "from": "integer",
+   "lines": "integer",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.look.bench_address": {},
+  "self.look.calibrate": {
+   "apply": "boolean",
+   "center": "boolean",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.look.claim": {
+   "owner": "string",
+   "ttl_s": "integer"
+  },
+  "self.look.detect_status": {
+   "detail": "boolean"
+  },
+  "self.look.detect_test": {
+   "model": "string",
+   "frames": "integer",
+   "crop": "string",
+   "order": "string",
+   "hz": "integer",
+   "force": "boolean",
+   "wait_s": "integer"
+  },
+  "self.look.detect_track": {
+   "on": "boolean"
+  },
+  "self.look.release": {
+   "owner": "string"
+  },
+  "self.look.status": {},
+  "self.mood.get": {},
+  "self.mood.test": {
+   "care": "integer"
+  },
+  "self.motion.calibrate_level": {
+   "clear": "boolean"
+  },
+  "self.motion.force": {
+   "carried": "integer",
+   "usb": "integer",
+   "level": "integer",
+   "orient": "integer"
+  },
+  "self.motion.set": {
+   "usb_limit": "string"
+  },
+  "self.motion.status": {},
+  "self.music.get_status": {},
+  "self.music.set": {
+   "enabled": "boolean"
+  },
+  "self.music.stage": {
+   "stage": "integer",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.network.prefer_tailnet": {
+   "minutes": "integer"
+  },
+  "self.network.test": {},
+  "self.overlay.clear": {},
+  "self.overlay.set": {
+   "name": "string",
+   "intensity": "string",
+   "seconds": "integer"
+  },
+  "self.overlay.status": {},
+  "self.pack.begin": {
+   "type": "string",
+   "name": "string",
+   "version": "integer",
+   "size": "integer",
+   "sha256": "string"
+  },
+  "self.pack.commit": {},
+  "self.pack.data": {
+   "at": "integer",
+   "b64": "string"
+  },
+  "self.pack.remove": {
+   "type": "string"
+  },
+  "self.pack.status": {
+   "type": "string"
+  },
+  "self.page.bench_swipe": {
+   "x0": "integer",
+   "y0": "integer",
+   "x1": "integer",
+   "y1": "integer",
+   "ms": "integer"
+  },
+  "self.page.bench_tap": {
+   "x": "integer",
+   "y": "integer",
+   "hold_ms": "integer"
+  },
+  "self.page.clock_style": {
+   "style": "integer"
+  },
+  "self.page.show": {
+   "name": "string"
+  },
+  "self.page.tiles": {
+   "json": "string"
+  },
+  "self.pages.get": {},
+  "self.pages.set": {
+   "json": "string"
+  },
+  "self.pages.status": {},
+  "self.pantry.deny": {
+   "ids": "string"
+  },
+  "self.pantry.heard": {
+   "since": "integer"
+  },
+  "self.pantry.status": {},
+  "self.pantry.tell": {
+   "kind": "string",
+   "lang": "string"
+  },
+  "self.power.keep_awake": {},
+  "self.prefs.get": {},
+  "self.prefs.set": {
+   "json": "string"
+  },
+  "self.privacy.get": {
+   "local_unmute": "boolean"
+  },
+  "self.privacy.set": {
+   "mute": "integer",
+   "vision_off": "integer",
+   "quiet": "integer"
+  },
+  "self.privacy.set_policy": {
+   "local_unmute": "boolean"
+  },
+  "self.qa.end": {
+   "result": "string",
+   "score_text": "string",
+   "score": "integer"
+  },
+  "self.qa.question": {
+   "id": "integer",
+   "text": "string",
+   "choices": "string",
+   "hint": "string",
+   "guess": "boolean"
+  },
+  "self.qa.start": {
+   "game": "string",
+   "lang": "string",
+   "rounds": "integer"
+  },
+  "self.qa.stop": {},
+  "self.qa.verdict": {
+   "id": "integer",
+   "correct": "boolean",
+   "right": "integer",
+   "text": "string",
+   "score": "integer"
+  },
+  "self.reaction.get_table": {},
+  "self.reaction.reset": {},
+  "self.reaction.set_table": {
+   "table": "string"
+  },
+  "self.reaction.test": {
+   "text": "string",
+   "play": "boolean"
+  },
+  "self.remote.action": {
+   "kind": "string",
+   "text": "string",
+   "seconds": "integer"
+  },
+  "self.remote.history": {},
+  "self.remote.say": {
+   "text": "string",
+   "token": "integer"
+  },
+  "self.remote.say_status": {},
+  "self.remote.session": {
+   "active": "boolean",
+   "label": "string"
+  },
+  "self.robot.create_reminder": {
+   "duration_seconds": "integer",
+   "message": "string",
+   "repeat": "boolean"
+  },
+  "self.robot.dance": {
+   "name": "string",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.robot.dance_list": {},
+  "self.robot.get_events": {},
+  "self.robot.get_head_angles": {},
+  "self.robot.get_reminders": {},
+  "self.robot.set_head_angles": {
+   "yaw": "integer",
+   "pitch": "integer",
+   "speed": "integer",
+   "source": "string",
+   "token": "integer",
+   "cue_kind": "string"
+  },
+  "self.robot.set_idle_motion": {
+   "enabled": "boolean"
+  },
+  "self.robot.set_led_colors": {},
+  "self.robot.stop_dance": {},
+  "self.robot.stop_reminder": {
+   "id": "integer"
+  },
+  "self.screen.bench_touch": {},
+  "self.screen.capture_begin": {
+   "source": "string",
+   "token": "integer"
+  },
+  "self.screen.capture_end": {},
+  "self.screen.capture_piece": {
+   "index": "integer"
+  },
+  "self.screen.get_level": {},
+  "self.screen.record_begin": {
+   "frames": "integer",
+   "every": "integer",
+   "y0": "integer",
+   "rows": "integer",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.screen.record_end": {},
+  "self.screen.record_piece": {
+   "index": "integer"
+  },
+  "self.screen.record_status": {
+   "stop": "boolean"
+  },
+  "self.shortcuts.set": {
+   "json": "string"
+  },
+  "self.speech.health": {
+   "stt": "boolean",
+   "tts": "boolean",
+   "check": "boolean"
+  },
+  "self.system.crash_ack": {},
+  "self.system.crash_info": {},
+  "self.system.park_camera": {
+   "source": "string",
+   "token": "integer"
+  },
+  "self.system.restart": {
+   "source": "string",
+   "token": "integer"
+  },
+  "self.system.show_cover": {
+   "state": "string",
+   "source": "string",
+   "token": "integer"
+  },
+  "self.tailnet.seal_challenge": {},
+  "self.tailnet.set": {
+   "enabled": "boolean",
+   "key": "string",
+   "peer": "string",
+   "now": "boolean",
+   "forget": "boolean"
+  },
+  "self.tailnet.set_sealed": {
+   "sealed": "string",
+   "peer": "string",
+   "enabled": "boolean",
+   "now": "boolean"
+  },
+  "self.tailnet.status": {},
+  "self.time.get_source": {
+   "source": "string"
+  },
+  "self.time.set_source": {
+   "source": "string"
+  },
+  "self.time.status": {
+   "source": "string"
+  },
+  "self.timer.alarm": {
+   "hour": "integer",
+   "minute": "integer",
+   "label": "string",
+   "silent": "boolean"
+  },
+  "self.timer.cancel": {
+   "id": "integer"
+  },
+  "self.timer.list": {},
+  "self.timer.set": {
+   "seconds": "integer",
+   "label": "string",
+   "silent": "boolean",
+   "hour": "integer",
+   "minute": "integer"
+  },
+  "self.timer.snooze": {
+   "seconds": "integer"
+  },
+  "self.timer.stop": {},
+  "self.version.get": {},
+  "self.wifi.add": {
+   "ssid": "string",
+   "password": "string"
+  },
+  "self.wifi.forget": {
+   "index": "integer"
+  },
+  "self.wifi.list_saved": {},
+  "self.wifi.switch": {
+   "index": "integer"
+  }
+ }
+}

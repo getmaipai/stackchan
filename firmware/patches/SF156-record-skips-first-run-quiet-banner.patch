@@ -1,0 +1,171 @@
+# Intent: Two unit bugs seen on the owner's adopted robot. (1) A robot with an applied provisioning record (mp_prov/done) or an adoption in progress (mp_prov/adopting) never opens the legacy first-run screens (language, name, brain, privacy): its language, name and brain route come from the record, so the first-run gate now also checks the record, whatever the record's finish flag says; the robot shows the Adopting screen and then the regular face. One tested function decides (msq_first_run_allowed). (2) The hub-link banner (key icon, "Waiting for approval") no longer draws over the Adopting screen: while adopting the only status is the Adopting caption; an adopted robot that lost approval gets the plain line "Ask your computer to approve me". New setup state adopting_waiting_approval (13): set when the host closes before its hello twice and cleared when the host's hello arrives; the Adopting screen maps it to the kit's steps 5 (Waiting for your computer to approve) and 6 (Check the dashboard after 30 s) once the playground's UX36d is in the tree (kKitHasApproveSteps in maipai_setupqr.cc stays false until then, so the ring never draws a check by mistake).
+# Placement: unit (first-run; adoption states)
+# Upstream: first-run wiring (maipai_firstrun_wire.cc), the link strip in stackchan_display.cc and websocket_protocol.cc of this tree (MIT)
+# Check after a flash: an image with an applied record (finish absent) and no host approval boots to the Adopting screen, never the language screen, and shows no key banner over it; after approval and self.adoption.finish the regular face; an adopted robot that loses approval shows "Ask your computer to approve me".
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+--- a/firmware/main/hal/maipai_setupqr_core.h
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -106,4 +106,20 @@ static inline const char* msq_wait_text(int lang, int slot)
+     return t[lang][slot];
+ }
+ 
++/* The legacy first-run screens (language, name, brain, privacy) run only for a robot nobody has set up (patch SF156). A robot with an applied provisioning record, or
++ * with an adoption in progress, gets its language, name and brain route from the record and shows the Adopting screen, then the regular face: never first run, whatever
++ * the record's finish flag says. fr_done: mp_firstrun/done. rec_done: mp_prov/done. adopting: mp_prov/adopting. */
++static inline int msq_first_run_allowed(int fr_done, int rec_done, int adopting)
++{
++    return (fr_done || rec_done || adopting) ? 0 : 1;
++}
++
++/* The hub-link banner (key icon): 0 none, 1 the plain legacy line, 2 "Ask your computer to approve me". While an adoption is in progress the only status is the Adopting
++ * caption, so no banner at all; a robot that was adopted and lost approval gets the plain line. look: 1 connecting, 2 offline, 3 waiting for approval. */
++static inline int msq_link_banner(int adopting, int look)
++{
++    if (adopting) return 0;
++    return look == 3 ? 2 : 1;
++}
++
+ #endif
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -89,11 +89,23 @@ void adopt_hide()  // LVGL lock held
+ }
+ 
+ // The adoption step from the setup state: 0 getting started, 1 joining Wi-Fi, 2 finding the computer, 3 getting my face.
++// The kit's steps 5 (STEP_APPROVE "Waiting for your computer to approve") and 6 (STEP_CHECK "Check the dashboard", after 30 s) arrive with the playground's UX36d; until
++// the kit has them, the robot keeps showing step 2 ("finding your computer") so the ring never draws a check by mistake. Flip this when UX36d is in the tree.
++constexpr bool kKitHasApproveSteps = false;
++uint32_t s_approve_t0 = 0;
++
+ int adopt_step()
+ {
+     int code = 0;
+     unsigned rev = 0;
+-    switch (maipai_setup_state_get(&code, nullptr, 0, &rev)) {
++    const int state = maipai_setup_state_get(&code, nullptr, 0, &rev);
++    if (state == 13) {  // MSS_ADOPT_APPROVE: on Wi-Fi, the host closed before its hello
++        if (!kKitHasApproveSteps) return 2;
++        if (s_approve_t0 == 0) s_approve_t0 = lv_tick_get();
++        return lv_tick_elaps(s_approve_t0) >= 30000 ? 6 : 5;
++    }
++    s_approve_t0 = 0;
++    switch (state) {
+     case 3: return 1;   // adopted_joining
+     case 5: return 2;   // looking_for_host
+     case 6: return 3;   // host_found
+@@ -321,6 +333,9 @@ static std::string bench_setup_state(const std::string& state, int step)
+ }
+ #endif
+ 
++// Patch SF156: whether an adoption is in progress now (the hub-link banner stays quiet while it is).
++extern "C" int maipai_adopting_now(void) { return s_adopting.load() ? 1 : 0; }
++
+ extern "C" void maipai_adoption_register_tools(void)
+ {
+ #if CONFIG_MAIPAI_SERIAL_TOOLS
+diff --git a/firmware/main/hal/maipai_firstrun_wire.cc b/firmware/main/hal/maipai_firstrun_wire.cc
+--- a/firmware/main/hal/maipai_firstrun_wire.cc
++++ b/firmware/main/hal/maipai_firstrun_wire.cc
+@@ -22,6 +22,9 @@
+ #include <atomic>
+ #include <cstdio>
+ 
++#include "maipai_setupqr_core.h"
++extern "C" void maipai_adoption_get(int* ver, int* done, int* adopting);  // patch SF156 (portal/maipai_provision.cc)
++
+ namespace {
+ 
+ const char* const kTag = "MaipaiFirstRun";
+@@ -30,7 +33,9 @@ std::atomic<bool> s_checked{false};
+ bool record_exists()
+ {
+     Settings st("mp_firstrun", false);
+-    return st.GetInt("done", 0) != 0;
++    int ver = 0, rec_done = 0, adopting = 0;
++    maipai_adoption_get(&ver, &rec_done, &adopting);  // patch SF156: an applied record or an adoption in progress is never first run
++    return !msq_first_run_allowed(st.GetInt("done", 0) != 0, rec_done, adopting);
+ }
+ 
+ bool wifi_set() { return !SsidManager::GetInstance().GetSsidList().empty(); }
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -3,6 +3,8 @@
+  *
+  * SPDX-License-Identifier: MIT
+  */
++#include <hal/maipai_setupqr_core.h>
++extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <hal/maipai_time_core.h>
+ #include "stackchan_display.h"
+ #include <atomic>
+@@ -666,7 +668,12 @@ void StackChanAvatarDisplay::ShowStrip(int look)
+     // Patch N01: the link looks live in the banner row at the top, never over the mouth: the slashed bars with "Offline", the
+     // bars with "Connecting...", or the key with "Waiting for approval". Steady until the link changes.
+     s_banner_link = look;
+-    const char* text = look == 1 ? "Connecting..." : (look == 2 ? "Offline" : "Waiting for approval");
++    const int banner = msq_link_banner(maipai_adopting_now(), look);  // patch SF156: none while the Adopting screen is up
++    if (banner == 0) {
++        UpdateLinkTimer();
++        return;
++    }
++    const char* text = look == 1 ? "Connecting..." : (look == 2 ? "Offline" : "Ask your computer to approve me");
+     const int icon   = look == 1 ? MB_ICON_BARS : (look == 2 ? MB_ICON_WIFI_OFF : MB_ICON_KEY);
+     maipai_banner_post(text, icon, MB_PRIO_NOTICE, MB_TAG_LINK, 0);
+ #else
+diff --git a/firmware/portal/maipai_setupstate_core.h b/firmware/portal/maipai_setupstate_core.h
+--- a/firmware/portal/maipai_setupstate_core.h
++++ b/firmware/portal/maipai_setupstate_core.h
+@@ -29,6 +29,7 @@ enum {
+     MSS_UNADOPTED_NO_USB,   /* our firmware, never provisioned or paired, no USB host seen: the screen says to plug it in */
+     MSS_UNADOPTED_USB,      /* the same robot with a computer on its USB port */
+     MSS_ADOPTED_ONLINE,     /* an adopted robot joined Wi-Fi: normal operation follows */
++    MSS_ADOPT_APPROVE,      /* on Wi-Fi, but the host closed the connection before its hello: waiting for the computer to approve (patch SF156) */
+     MSS_COUNT
+ };
+ 
+@@ -39,7 +40,7 @@ static inline const char* mss_name(int st)
+ {
+     static const char* const n[MSS_COUNT] = {"none", "adopted_needs_wifi", "phone_joined", "adopted_joining", "adopted_wifi_failed",
+                                             "looking_for_host", "host_found", "host_missing", "pairing_digits", "paired",
+-                                            "unadopted_no_usb", "unadopted_usb_connected", "adopted_online"};
++                                            "unadopted_no_usb", "unadopted_usb_connected", "adopted_online", "adopting_waiting_approval"};
+     return (st >= 0 && st < MSS_COUNT) ? n[st] : "none";
+ }
+ 
+@@ -84,6 +85,7 @@ static inline size_t mss_line(int st, int detail_code, const char* detail, int l
+     case MSS_PAIRED: n = snprintf(out, cap, "%s", es ? "Emparejado" : "Paired"); break;
+     case MSS_UNADOPTED_NO_USB: n = snprintf(out, cap, "%s", es ? "Conectame a tu computadora" : "Plug me into your computer"); break;
+     case MSS_UNADOPTED_USB: n = snprintf(out, cap, "%s", es ? "Conectado a tu computadora" : "Connected to your computer"); break;
++    case MSS_ADOPT_APPROVE: n = snprintf(out, cap, "%s", es ? "Esperando que tu computadora apruebe" : "Waiting for your computer to approve"); break;
+     case MSS_ADOPTED_ONLINE: n = snprintf(out, cap, "%s", es ? "En linea" : "Online"); break;
+     default: out[0] = 0; return 0;
+     }
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -1,3 +1,5 @@
++extern "C" void maipai_setup_state_set(int state, int code, const char* detail);   // patch SF156 (portal/maipai_setupstate.cc)
++extern "C" int maipai_setup_state_get(int* code, char* detail, decltype(sizeof(0)) cap, unsigned* rev);
+ #include <hal/maipai_cloudtest.h>
+ #include <hal/maipai_hosted.h>
+ #include "websocket_protocol.h"
+@@ -355,6 +357,7 @@ bool WebsocketProtocol::ConnectAudioChannel() {
+     }
+ 
+     MAIPAI_LAT("ws_hello");
++    if (maipai_setup_state_get(nullptr, nullptr, 0, nullptr) == 13) maipai_setup_state_set(12, 0, nullptr);  // patch SF156: the host answered: no longer waiting for approval
+ #if CONFIG_STACKCHAN_PERSISTENT_WEBSOCKET
+     xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_CONNECTED_EVENT);
+ #else
+@@ -498,6 +501,7 @@ void WebsocketProtocol::ReconnectTask(void* arg) {
+                     ESP_LOGW(TAG, "Home closed the connection before its hello twice: this unit is waiting for approval");
+                     device_events_push("ws_refused", "\"streak\":2");
+                     hal_bridge::link_look(3);
++                    maipai_setup_state_set(13, 0, nullptr);  // patch SF156: MSS_ADOPT_APPROVE, for the Adopting caption
+                 }
+             } else {
+                 refused_streak = 0;

@@ -1,0 +1,158 @@
+# Intent: Two ways the screen goes dead or the unit reboots for nothing are closed (bench 2026-12-02). (1) After any crash the unit showed no face until the next clean restart: patch SF172 keeps the saved face out of a crashed boot so a face that crashes the unit cannot loop it. Composing the face late on a crashed boot was tried and crashed the unit again (the heavy compose starved the idle tasks for 10 s and the watchdog rebooted it), so the guard now restarts the unit ONCE, cleanly, after it has run 60 s without another reset; the ordinary boot then brings the face back. The restart is recorded (after_crash in RTC memory) so a second crash does not restart again: nothing can loop. (2) The screen task could sit in the library's wait for the display to confirm a frame: the guard's 1 second timer now tells the display the frame is done when the screen task has not run its 250 ms timer for 3 s; if that was not the cause the 10 s watchdog still reboots the unit. (3) The task watchdog interrupt hook (esp_task_wdt_isr_user_handler) stores which task had not reported, how long the screen task had been silent and the internal RAM free in RTC memory; the next boot logs it (MAIPAI-GUARD), so every reboot names its cause. No safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_guard.cc (ours)
+# Check after a flash: after a reset by panic or watchdog the face is off for about 60 s, then the unit restarts once and the face comes back; the log shows "stable for 60 s after a crash: restarting once"; a second crash right after that restart does not restart again; the boot after any watchdog reset logs "last task watchdog timeout: ...".
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_guard.cc b/firmware/main/hal/maipai_guard.cc
+--- a/firmware/main/hal/maipai_guard.cc
++++ b/firmware/main/hal/maipai_guard.cc
+@@ -10,9 +10,12 @@
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
++#include <esp_lvgl_port.h>
+ #include <lvgl.h>
+ #include <string.h>
+ 
++#include <atomic>
++
+ #include "maipai_guard_core.h"
+ #include "maipai_pages.h"
+ 
+@@ -25,7 +28,7 @@
+ 
+ namespace {
+ const char* const TAG = "MAIPAI-GUARD";
+-constexpr uint32_t kMagic = 0x4d475244;  // "MGRD"
++constexpr uint32_t kMagic = 0x4d475233;  // "MGR2": the layout changed in patch SF294
+ 
+ // Survives a software restart and a panic (not a power cycle). Only fixed-size plain data, written by tasks that must not allocate.
+ struct Record {
+@@ -39,6 +42,10 @@
+     uint32_t nomem_caps;
+     char nomem_fn[24];
+     uint32_t emergency;    // 1 when the last restart was ours
++    char wdt[160];         // the last task watchdog timeout: who had not reported, and how long the screen task had been silent
++    uint32_t wdt_beat_ms;  // how long before the timeout the screen task last ran its 250 ms timer
++    uint32_t wdt_free;     // internal RAM free at the timeout
++    uint32_t after_crash;  // 1 once this crash episode already used its one clean restart
+ };
+ RTC_NOINIT_ATTR Record s_rec;
+ 
+@@ -46,6 +53,8 @@
+ uint32_t s_base_s = 0;  // total run seconds before this boot
+ bool s_refusing = false;
+ uint32_t s_tick = 0;
++std::atomic<int64_t> s_beat_us{0};  // when the screen task last ran its 250 ms timer
++uint32_t s_unsticks = 0;
+ esp_timer_handle_t s_timer = nullptr;
+ 
+ uint32_t now_s() { return s_base_s + static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
+@@ -64,8 +73,29 @@
+     copy(s_rec.nomem_fn, sizeof(s_rec.nomem_fn), function_name);
+ }
+ 
++// Runs inside the task watchdog interrupt, right before the unit panics (patch SF294): no log calls, no allocation, only plain stores to RTC memory.
++void wdt_line(void*, const char* msg)
++{
++    size_t at = strlen(s_rec.wdt);
++    for (size_t i = 0; msg != nullptr && msg[i] != '\0' && at + 1 < sizeof(s_rec.wdt); i++) {
++        s_rec.wdt[at++] = msg[i] == '\n' ? ' ' : msg[i];
++    }
++    s_rec.wdt[at] = '\0';
++}
++
+ void tick(void*)
+ {
++    // Patch SF294: the screen task waits for the display to say a frame was sent. When that message is lost (bench 2026-12-02: the task sat in wait_for_flushing until the
++    // watchdog rebooted the unit) the screen stops while everything else runs. If the screen task has not run its timer for 3 s, tell the library the frame is done: if that was
++    // the cause the screen goes on with one torn frame; if not, nothing changes and the watchdog still reboots the unit after 10 s.
++    const int64_t beat = s_beat_us.load();
++    if (beat != 0 && esp_timer_get_time() - beat > 3000000) {
++        lv_display_t* disp = lv_display_get_default();
++        if (disp != nullptr) {
++            lvgl_port_flush_ready(disp);
++            if (s_unsticks++ < 5) ESP_LOGE(TAG, "the screen task has not run for %u ms: telling the display a frame was sent (%u so far)", static_cast<unsigned>((esp_timer_get_time() - beat) / 1000), static_cast<unsigned>(s_unsticks));
++        }
++    }
+     s_rec.last_s = now_s();
+     const uint32_t free_internal = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+     const bool screen = maipai_pages_open();  // true while a page or the sheet is on screen
+@@ -99,6 +129,7 @@
+         added = esp_task_wdt_add(nullptr) == ESP_OK;
+     }
+     if (added) esp_task_wdt_reset();
++    s_beat_us.store(esp_timer_get_time());
+ }
+ 
+ void report_last_boot()
+@@ -111,11 +142,42 @@
+         ESP_LOGW(TAG, "last allocation that failed: %u bytes, caps 0x%x, in %s", static_cast<unsigned>(s_rec.nomem_size), static_cast<unsigned>(s_rec.nomem_caps), s_rec.nomem_fn);
+         s_rec.nomem_size = 0;
+     }
++    if (s_rec.wdt[0] != '\0') {
++        ESP_LOGW(TAG, "last task watchdog timeout: %s; the screen task had been silent for %d ms; internal free %u", s_rec.wdt, static_cast<int>(s_rec.wdt_beat_ms), static_cast<unsigned>(s_rec.wdt_free));
++        s_rec.wdt[0] = '\0';
++    }
+     if (s_rec.emergency != 0) {
+         ESP_LOGW(TAG, "last restart was the memory emergency rule (%u in the last 30 min)", static_cast<unsigned>(mgd_recent(&s_rec.hist, now_s())));
+         s_rec.emergency = 0;
+     }
+ }
++// A crashed boot keeps the face off (patch SF172: a face that crashes the unit must not loop it). After 60 s without another reset the unit restarts once, cleanly, and the
++// ordinary boot brings the face back. Only once per crash episode: a crash after that restart does not restart again (record after_crash), so nothing can loop.
++constexpr uint32_t kAfterCrashMs = 60000;
++esp_timer_handle_t s_after_crash = nullptr;
++
++void after_crash_restart(void*)
++{
++    s_rec.after_crash = 1;
++    ESP_LOGW(TAG, "stable for %u s after a crash: restarting once so the face comes back", static_cast<unsigned>(kAfterCrashMs / 1000));
++    esp_restart();
++}
++
++void plan_after_crash()
++{
++    const esp_reset_reason_t rr = esp_reset_reason();
++    const bool crash = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT;
++    if (!crash) {
++        if (rr == ESP_RST_SW || rr == ESP_RST_POWERON) s_rec.after_crash = 0;  // a clean boot: the next crash may use the restart again
++        return;
++    }
++    if (s_rec.after_crash != 0) {
++        ESP_LOGW(TAG, "crashed again after the clean restart: staying up with no face; restart the robot by hand");
++        return;
++    }
++    const esp_timer_create_args_t args = {.callback = after_crash_restart, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "mai_aftercr", .skip_unhandled_events = true};
++    if (esp_timer_create(&args, &s_after_crash) == ESP_OK) esp_timer_start_once(s_after_crash, static_cast<uint64_t>(kAfterCrashMs) * 1000);
++}
+ }  // namespace
+ 
+ extern "C" void maipai_lv_assert_fail(const char* file, int line)
+@@ -128,6 +190,17 @@
+     abort();
+ }
+ 
++extern "C" void esp_task_wdt_isr_user_handler(void)
++{
++    s_rec.wdt[0] = '\0';
++    int cpus = 0;
++    esp_task_wdt_print_triggered_tasks(wdt_line, nullptr, &cpus);
++    const int64_t beat = s_beat_us.load();
++    s_rec.wdt_beat_ms = beat == 0 ? 0xffffffffu : static_cast<uint32_t>((esp_timer_get_time() - beat) / 1000);
++    s_rec.wdt_free = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
++    s_rec.magic = kMagic;
++}
++
+ void maipai_guard_start()
+ {
+     if (s_timer != nullptr) return;
+@@ -138,6 +211,7 @@
+     s_base_s = s_rec.last_s;  // the run time of the earlier boots, so the 30 minute window survives a restart
+     s_watch = mgd_watch_t{};
+     report_last_boot();
++    plan_after_crash();
+     heap_caps_register_failed_alloc_callback(on_no_memory);
+     const esp_timer_create_args_t args = {.callback = tick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "mai_guard", .skip_unhandled_events = true};
+     if (esp_timer_create(&args, &s_timer) == ESP_OK) esp_timer_start_periodic(s_timer, 1000000);

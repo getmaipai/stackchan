@@ -1,0 +1,204 @@
+# Intent: a tap or a shake ends a dance even when the strip reads weak or the sampler is starved (owner test 2026-11-25, build 12526 with DS03: the owner tapped the head and said stop mid-dance, the dance ran its full 48 s and the unit logged no "a touch ends the dance" line, while the same taps at rest reached the host as head_touch events). Measured on the unit: the touch chip reads timed out through the whole dance (FT6336 read failed, 10 warnings in 40 s, three in the 5 minutes before) and the face governor logged load up to 101 percent, worst frame 193 ms, so the strip sampler (task priority 2) and the glass poll were starved or failing; DS03 only reacted to a firm sample (reading 2 or more), and weak taps (reading 1) never counted. Now: (1) the strip task runs at priority 10; (2) three touched samples in a row (150 ms), weak or firm, end a dance, while a lone phantom sample still does not; (3) a shake ends a dance on the unit after a 1.5 s start grace, a hardware-independent backup; (4) while a dance runs, any touched strip sample, or a gap over 200 ms between samples, is logged at warning level once a second (MaipaiDance "strip during a dance: reading N, M ms since the last sample") so the next test shows what the sampler saw. Echo cancellation is untouched.
+# Placement: unit (touch sensing and the dance are the unit's; a dance must always end on a touch or a shake with no host)
+# Upstream: firmware/main/hal/hal_head_touch.cpp, hal_mcp.cpp, maipai_dance_session.h (MIT); new hal/maipai_dance_touch_rules.h
+# Check after a flash: start a dance, tap the head or shake the unit: it stops within a second and the unit log shows "a touch (strip) ends the dance" or "(shake)"; if it does not stop, the log lines "strip during a dance: reading N, M ms since the last sample" say whether the sampler saw the tap (reading above 0) or was stalled (M above 200).
+diff --git a/firmware/main/hal/hal_head_touch.cpp b/firmware/main/hal/hal_head_touch.cpp
+index 5156795..df3a356 100644
+--- a/firmware/main/hal/hal_head_touch.cpp
++++ b/firmware/main/hal/hal_head_touch.cpp
+@@ -10,6 +10,9 @@
+ #include "maipai_games.h"
+ #include "maipai_seek.h"
+ #include "maipai_dance_touch_core.h"
++#include "maipai_dance_touch_rules.h"
++#include <esp_log.h>
++#include <esp_timer.h>
+ #include "maipai_dance_session.h"
+ #include <mooncake_log.h>
+ #include <freertos/FreeRTOS.h>
+@@ -155,6 +158,10 @@ static void _head_touch_update_task(void* param)
+ 
+     vTaskDelay(pdMS_TO_TICKS(200));
+ 
++    mdr_strip_t dance_strip = {0};  // patch DS04
++    int64_t last_sample_ms  = esp_timer_get_time() / 1000;
++    int64_t last_note_ms    = -1000000;
++
+     while (1) {
+         // Read data
+         si12t_read_touch_result(si12t, &touch_result);
+@@ -162,8 +169,22 @@ static void _head_touch_update_task(void* param)
+         data.timestamp = xTaskGetTickCount();
+ 
+         // Update and fire event
+-        if (mdt_strip_ends_dance(data.get_max_intensity())) {
+-            maipai_dance_touch_stop("strip");  // patch DS03: one firm sample on the strip ends a dance (the press rule waits for two)
++        {
++            // Patch DS04: a firm sample, or three touched samples in a row, end a dance. The gap between samples and any touched sample while a
++            // dance runs are logged (one line a second at most), so the next test shows what the sampler saw.
++            const int reading    = data.get_max_intensity();
++            const int64_t now_ms = esp_timer_get_time() / 1000;
++            const bool ends      = mdr_strip_update(&dance_strip, reading) != 0;
++            if (maipai_dance_running_now() && now_ms - last_note_ms >= 1000 &&
++                (reading >= 1 || mdr_stalled(now_ms - last_sample_ms))) {
++                last_note_ms = now_ms;
++                ESP_LOGW("MaipaiDance", "strip during a dance: reading %d, %d ms since the last sample", reading,
++                         static_cast<int>(now_ms - last_sample_ms));
++            }
++            last_sample_ms = now_ms;
++            if (ends || mdt_strip_ends_dance(reading)) {
++                maipai_dance_touch_stop("strip");  // patches DS03 and DS04
++            }
+         }
+         gesture = recognizer.update(data);
+         if (gesture != HeadPetGesture::None) {
+@@ -196,6 +217,6 @@ void Hal::head_touch_init()
+     si12t_setup(si12t, kSensitivityType, kSensitivityLevel);
+ 
+     // xTaskCreateWithCaps(_head_touch_update_task, "headtouch", 1024 * 6, si12t, 2, NULL, MALLOC_CAP_SPIRAM);
+-    xTaskCreatePinnedToCoreWithCaps(_head_touch_update_task, "headtouch", 1024 * 6, si12t, 2, NULL, 1,
++    xTaskCreatePinnedToCoreWithCaps(_head_touch_update_task, "headtouch", 1024 * 6, si12t, 10 /* patch DS04: was 2, a busy face render starved the sampler */, NULL, 1,
+                                     MALLOC_CAP_SPIRAM);
+ }
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index f8ee54f..a0e4e0b 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -29,6 +29,7 @@ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_se
+ #include "maipai_music.h"
+ #include "maipai_dance_session.h"
+ #include "maipai_dance_touch_core.h"
++#include "maipai_dance_touch_rules.h"
+ #include "maipai_motion_limit.h"
+ #include "maipai_games.h"
+ #include "maipai_assets.h"
+@@ -122,6 +123,7 @@ constexpr int kMaxHeadMovesPerMinute = 40;
+ uint32_t s_head_move_times_ms[kMaxHeadMovesPerMinute] = {};
+ int s_head_move_next = 0;
+ int s_dance_modifier_id = -1;
++std::atomic<int64_t> s_dance_started_ms{-1};  // patch DS04: when the running dance began (-1 none), for the shake grace
+ #if CONFIG_MAIPAI_MUSIC_DANCE
+ std::atomic<int> s_music_stage{0};  // the music dance ladder's step (patch MD01); 0 stands still
+ bool s_music_modifier = false;      // the dance modifier slot holds the beat dance
+@@ -205,6 +207,7 @@ bool maipai_dance_play(const char* name)
+     s_music_stage.store(0);  // a keyframe dance replaces the beat dance (patch MD01)
+     s_music_modifier = false;
+ #endif
++    s_dance_started_ms.store(esp_timer_get_time() / 1000);  // patch DS04
+     s_dance_modifier_id = GetStackChan().addModifier(std::make_unique<DanceModifier>(*sequence));
+     return true;
+ }
+@@ -228,6 +231,9 @@ bool maipai_dance_ring_allowed()
+ static void music_stage_locked(int stage)
+ {
+     const int was = s_music_stage.exchange(stage);
++    if (was == 0 && stage > 0) {
++        s_dance_started_ms.store(esp_timer_get_time() / 1000);  // patch DS04
++    }
+     if (stage == 0) {
+         if (s_music_modifier && s_dance_modifier_id >= 0) {
+             GetStackChan().removeModifier(s_dance_modifier_id);
+@@ -291,6 +297,19 @@ static void touch_stop_run(void*)
+     s_touch_stop_busy.store(false);
+ }
+ 
++bool maipai_dance_running_now()
++{
++    return mdt_dance_running(maipai_dance_session_active() ? 1 : 0, s_music_stage.load(), s_dance_modifier_id >= 0 ? 1 : 0) != 0;
++}
++
++// Patch DS04: a shake ends a dance on the unit itself, once the start grace has passed (the dance's own first move shakes the head).
++void maipai_dance_shake_stop()
++{
++    if (mdr_shake_ends_dance(esp_timer_get_time() / 1000, s_dance_started_ms.load())) {
++        maipai_dance_touch_stop("shake");
++    }
++}
++
+ void maipai_dance_touch_stop(const char* why)
+ {
+     if (!mdt_dance_running(maipai_dance_session_active() ? 1 : 0, s_music_stage.load(), s_dance_modifier_id >= 0 ? 1 : 0)) {
+@@ -356,6 +375,7 @@ void Hal::xiaozhi_mcp_init()
+         GetHAL().onImuMotionEvent.connect([](ImuMotionEvent event) {
+             if (event == ImuMotionEvent::Shake) {
+                 maipai_screen_wake("shake");  // patch W01
++                maipai_dance_shake_stop();    // patch DS04
+                 PushDeviceEvent("shake");
+             }
+         });
+diff --git a/firmware/main/hal/maipai_dance_session.h b/firmware/main/hal/maipai_dance_session.h
+index 36e752a..7badad7 100644
+--- a/firmware/main/hal/maipai_dance_session.h
++++ b/firmware/main/hal/maipai_dance_session.h
+@@ -15,6 +15,10 @@ bool maipai_dance_ring_local();
+ void maipai_dance_session_register_tools();
+ // Patch DS03: a touch on the glass or the head strip ends any dance (session, beat dance or keyframe dance) at once. Takes no lock and no memory: call it from any task.
+ void maipai_dance_touch_stop(const char* why);
++bool maipai_dance_running_now();  // patch DS04: any dance runs (session, beat dance or keyframe dance)
++void maipai_dance_shake_stop();   // patch DS04: a shake ends a dance after the start grace
+ #else
+ inline void maipai_dance_touch_stop(const char*) {}
++inline bool maipai_dance_running_now() { return false; }
++inline void maipai_dance_shake_stop() {}
+ #endif
+diff --git a/b/firmware/main/hal/maipai_dance_touch_rules.h b/firmware/main/hal/maipai_dance_touch_rules.h
+new file mode 100644
+index 0000000..7a22779
+--- /dev/null
++++ b/firmware/main/hal/maipai_dance_touch_rules.h
+@@ -0,0 +1,55 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch DS04: stop rules that need no strong strip reading. Plain C99. Owner test 2026-11-25 on build 12526: a tap during a dance did not stop it and
++ * nothing was logged, while the same tap at rest reached the host. During a dance the face renders at full load (the governor logged load 101
++ * percent, worst frame 193 ms) and the touch chip's reads time out, so the strip task and the glass poll see little. These rules make a stop need
++ * less: a short run of weak strip readings counts, a shake counts after the start grace, and a stalled sampler is measured.
++ * Host test: host/tests/firmware/dance_touch_rules_test.c.
++ */
++#ifndef MAIPAI_DANCE_TOUCH_RULES_H
++#define MAIPAI_DANCE_TOUCH_RULES_H
++
++#include <stdint.h>
++
++#define MDR_WEAK_RUN 3          /* touched samples in a row (150 ms at the 50 ms sample rate) end a dance; a lone phantom is one sample */
++#define MDR_SHAKE_GRACE_MS 1500 /* a shake this soon after a dance starts is the dance's own motion */
++#define MDR_STALL_MS 200        /* a gap between strip samples longer than this while a dance runs is logged */
++
++typedef struct {
++    int run; /* consecutive touched samples so far */
++} mdr_strip_t;
++
++/* Feed one strip sample (the strongest of the three pads, 0 to 3). Returns 1 when it ends a running dance:
++ * a firm reading (2 or more) at once, or MDR_WEAK_RUN touched samples in a row. */
++static inline int mdr_strip_update(mdr_strip_t* s, int reading)
++{
++    if (reading >= 2) {
++        s->run = 0;
++        return 1;
++    }
++    if (reading >= 1) {
++        s->run++;
++        if (s->run >= MDR_WEAK_RUN) {
++            s->run = 0;
++            return 1;
++        }
++        return 0;
++    }
++    s->run = 0;
++    return 0;
++}
++
++/* A shake ends a dance once the start grace has passed (now and started in ms; started below 0 means no start was seen). */
++static inline int mdr_shake_ends_dance(int64_t now, int64_t started)
++{
++    return started >= 0 && now - started >= MDR_SHAKE_GRACE_MS;
++}
++
++/* Whether a gap between two strip samples is a stall worth one log line. */
++static inline int mdr_stalled(int64_t gap_ms)
++{
++    return gap_ms > MDR_STALL_MS;
++}
++
++#endif

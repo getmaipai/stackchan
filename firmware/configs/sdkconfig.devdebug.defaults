@@ -1,0 +1,2 @@
+# Build kind "devdebug" (devcapture plus comprehensive heap poisoning, for soaks that hunt heap corruption). Slower and uses more RAM: never a release.
+CONFIG_HEAP_POISONING_COMPREHENSIVE=y

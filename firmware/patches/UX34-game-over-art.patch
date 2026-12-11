@@ -1,0 +1,414 @@
+# Intent: The shared game-over screen draws one generic emblem per outcome (a trophy, a rain face, a clasp, a flag, a clock). Owner feedback: the picture must fit the game, not be generic: a driving game ends with a flat tire, not a trophy. A new pure core, maipai_game_over_art_core.h, holds one picture per (game, outcome) for every game that can end: at most 12 plain shapes (rectangle with a radius, disc, ring, line, arc) in the emblem band (208 by 72) and at most 6 colors each, plus the mask of outcomes each game can reach; host/tests/test_game_over_art.py fails when a registered game has an outcome and no picture. maipai_game_over.h gets mgo::set_art(screen, game_id): the one draw callback then draws the picture in the emblem band (inside the callback, no new object) in place of the generic emblem; a new best keeps the shared crown, look 0 and every game or outcome without a picture keep the generic emblem as today. The picture stands still; at look 2 the confetti of a win and the count-up still move, the rain, clasp and clock hand of the generic emblems are skipped (their dirty rectangles too). One line at each place that opens the screen (maipai_grid.cc, maipai_games.cc, maipai_qa_game.cc) passes the game id. Which games reach which outcome, and the places where the callers still pass an older outcome, are in docs/design/game-over-art.md.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_game_over.h, maipai_grid.cc, maipai_games.cc, maipai_qa_game.cc (ours, patches UX15, UX15c, UX15d, SF86, SF109); maipai_game_over_art_core.h (new, ours)
+# Check after a flash: end a game of each kind (Racing, the flyer, Mole Pop, Four in a Row, Fleet Hunt, Hangman, a tired mole after the clock runs out): the emblem band shows that game's own picture for the outcome, on the same backdrop, with the result word, score, best chip and both buttons unchanged; a new best still shows the crown; a pack the build does not know shows the generic emblem; the screen appears in under 100 ms.
+# Kconfig: none
+# Memory cost: flash 5,259 bytes on the unit's compiler (4,712 of pictures for 38 game and outcome pairs, about 400 for the game list, 144 of lookup code) plus about 0.3 KB for the drawing function (estimate); internal RAM 4 bytes more in the screen's state while it shows (a pointer), no heap, no new LVGL object (the pictures are draw calls inside the existing draw callback). The entry frame is the full-screen frame the screen already draws. Not on ORDER until the combined resource proof (docs/dev/resource-budget.md) says there is headroom.
+
+diff --git a/firmware/main/hal/maipai_game_over_art_core.h b/firmware/main/hal/maipai_game_over_art_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_game_over_art_core.h
+@@ -0,0 +1,284 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Themed game-over art (patch UX34, docs/design/game-over-art.md). The shared game-over screen draws one generic emblem per outcome (a trophy, a rain face, a clasp, a flag, a clock). This table
++ * gives every game that can end its own picture for each way it can end: a flat tire for the driving game, a dizzy bird for the flyer, a tired mole for Mole Pop, the winning line for Four in a Row.
++ * One entry per (game, outcome): at most MGOA_MAX_SHAPES plain shapes (rectangle with a radius, disc, ring, line, arc) in the emblem band (MGOA_BAND_W by MGOA_BAND_H, origin at the band's top left)
++ * and a palette of at most MGOA_MAX_COLORS colors (0xRRGGBB), so the picture has its own colors on the backdrop of its outcome (won warm, lost dusk blue, draw slate, over and time up sand). No text,
++ * no motion: the picture stands still, one draw call inside the screen's own draw callback. A new best keeps the shared crown for every game, so no entry is needed for it.
++ * Each game also declares the outcomes it can reach (a mask); host/tests/test_game_over_art.py fails when a registered game reaches an outcome that has no entry. A game that is not in the table
++ * (an installed pack this build does not know) draws the generic emblem. Const data in flash, no RAM, no heap. Pure C99: no LVGL.
++ */
++#ifndef MAIPAI_GAME_OVER_ART_CORE_H
++#define MAIPAI_GAME_OVER_ART_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define MGOA_BAND_W 208   /* the emblem band of the look (MGO2_BAND_W and MGO2_BAND_H in maipai_game_over_core.h; maipai_game_over.h asserts they match) */
++#define MGOA_BAND_H 72
++#define MGOA_MAX_SHAPES 12
++#define MGOA_MAX_COLORS 6
++
++/* The outcomes, the same numbers as MGO_WON to MGO_TIMEUP. */
++enum { MGOA_WON = 1, MGOA_LOST = 2, MGOA_DRAW = 3, MGOA_OVER = 4, MGOA_TIMEUP = 5 };
++#define MGOA_BIT(o) (1u << (o))
++/* A shape: RECT (x y w h radius), DISC (cx cy radius), RING (cx cy radius border), LINE (x1 y1 x2 y2 width, round ends), ARC (cx cy radius start/2 end/2 width; the angles in degrees divided by two,
++ * 0 at three o'clock and clockwise as LVGL does, so 135 degrees is stored as 67). Kind 0 marks an unused slot. */
++enum { MGOA_NONE = 0, MGOA_RECT, MGOA_DISC, MGOA_RING, MGOA_LINE, MGOA_ARC };
++
++typedef struct {
++    uint8_t kind;
++    uint8_t color;   /* an index into the entry's palette */
++    uint8_t p[6];
++} mgoa_shape_t;
++
++typedef struct {
++    uint8_t game;      /* an index into MGOA_GAMES */
++    uint8_t outcome;   /* MGOA_WON .. MGOA_TIMEUP */
++    uint8_t n;         /* shapes used */
++    uint8_t colors;    /* palette entries used */
++    uint32_t pal[MGOA_MAX_COLORS];
++    mgoa_shape_t s[MGOA_MAX_SHAPES];
++} mgoa_art_t;
++
++enum { MGOA_BOARDS = 0, MGOA_TABLE, MGOA_REFLEX, MGOA_TILT, MGOA_ORACLE };   /* the families of docs/design/games-look.md section 2 */
++
++typedef struct {
++    const char* id;    /* the game id the screen's caller knows (the pack id, the grid kind id, the question game) */
++    uint8_t family;
++    uint8_t mask;      /* the outcomes the game can reach, MGOA_BIT(MGOA_WON) | ...; 0 for a game that never shows the game-over screen */
++} mgoa_game_t;
++
++/* The order here is the enum below. */
++enum {
++    MGOA_G_MEMORY, MGOA_G_MOLEPOP, MGOA_G_TICTACTOE, MGOA_G_DOIT, MGOA_G_RPS, MGOA_G_ASKORB, MGOA_G_DICE,
++    MGOA_G_FOURROW, MGOA_G_MATCH, MGOA_G_HANGMAN, MGOA_G_MINES, MGOA_G_SLIDE, MGOA_G_SNAKE, MGOA_G_HILO, MGOA_G_REVERSI, MGOA_G_DICEPOKER, MGOA_G_FLEETHUNT, MGOA_G_PADDLEBALL, MGOA_G_FLYER, MGOA_G_BALANCE, MGOA_G_MAZE,
++    MGOA_G_RIDDLE, MGOA_G_JOKE, MGOA_G_TRIVIA, MGOA_G_TWENTY,
++    MGOA_G_RACING, MGOA_G_FLYING,
++    MGOA_GAMES_N
++};
++
++#define MGOA_W MGOA_BIT(MGOA_WON)
++#define MGOA_L MGOA_BIT(MGOA_LOST)
++#define MGOA_D MGOA_BIT(MGOA_DRAW)
++#define MGOA_O MGOA_BIT(MGOA_OVER)
++#define MGOA_T MGOA_BIT(MGOA_TIMEUP)
++
++static const mgoa_game_t MGOA_GAMES[MGOA_GAMES_N] = {
++    /* the seven data packs (one json each in firmware/games); Ask the Orb and Dice never end */
++    {"memory", MGOA_REFLEX, MGOA_O},          /* Color Memory: a round is missed */
++    {"molepop", MGOA_REFLEX, MGOA_T},           /* Mole Pop: the clock runs out */
++    {"tictactoe", MGOA_BOARDS, MGOA_W | MGOA_L | MGOA_D},
++    {"doit", MGOA_REFLEX, MGOA_O},           /* Do It: the first miss */
++    {"rps", MGOA_TABLE, MGOA_W | MGOA_L | MGOA_D},
++    {"askorb", MGOA_ORACLE, 0},
++    {"dice", MGOA_TABLE, 0},
++    /* the fourteen grid games (maipai_grid.cc, the kInfo table) */
++    {"fourrow", MGOA_BOARDS, MGOA_W | MGOA_L | MGOA_D},
++    {"match", MGOA_BOARDS, MGOA_W},
++    {"hangman", MGOA_BOARDS, MGOA_W | MGOA_L},
++    {"mines", MGOA_BOARDS, MGOA_W | MGOA_L},
++    {"slide", MGOA_BOARDS, MGOA_W | MGOA_O},   /* 2048: the 2048 tile is made, or no move is left */
++    {"snake", MGOA_REFLEX, MGOA_O},
++    {"hilo", MGOA_TABLE, MGOA_O},
++    {"reversi", MGOA_BOARDS, MGOA_W | MGOA_L | MGOA_D},
++    {"dicepoker", MGOA_TABLE, MGOA_O},
++    {"fleethunt", MGOA_BOARDS, MGOA_W | MGOA_L},
++    {"paddleball", MGOA_REFLEX, MGOA_W | MGOA_L},
++    {"flyer", MGOA_REFLEX, MGOA_O},
++    {"balance", MGOA_TILT, MGOA_O},
++    {"maze", MGOA_TILT, MGOA_W},
++    /* the question games (maipai_qa_game.cc): riddles and jokes have no end */
++    {"riddle", MGOA_ORACLE, 0},
++    {"joke", MGOA_ORACLE, 0},
++    {"trivia", MGOA_ORACLE, MGOA_W | MGOA_L},
++    {"twenty", MGOA_ORACLE, MGOA_W | MGOA_L},
++    /* the tilt games of patches UX30 and UX31 */
++    {"racing", MGOA_TILT, MGOA_O},
++    {"flying", MGOA_TILT, MGOA_O},
++};
++
++#define MGOA_R(c, x, y, w, h, r) {MGOA_RECT, (c), {(x), (y), (w), (h), (r), 0}}
++#define MGOA_C(c, x, y, r) {MGOA_DISC, (c), {(x), (y), (r), 0, 0, 0}}
++#define MGOA_O_(c, x, y, r, b) {MGOA_RING, (c), {(x), (y), (r), (b), 0, 0}}
++#define MGOA_L_(c, x1, y1, x2, y2, w) {MGOA_LINE, (c), {(x1), (y1), (x2), (y2), (w), 0}}
++#define MGOA_A(c, x, y, r, a0, a1, w) {MGOA_ARC, (c), {(x), (y), (r), (uint8_t)((a0) / 2), (uint8_t)((a1) / 2), (w)}}
++
++/* Four in a Row: a board of two rows. Five columns 30 px apart, discs of radius 11. w is the palette index of the winning color, o the other one. The glow (palette 1) sits under the bottom row. */
++#define MGOA_C4_ROWS(w, o)                                                                                                                                                     \
++    MGOA_R(0, 24, 6, 160, 60, 8), MGOA_R(1, 30, 37, 118, 26, 13), MGOA_C(w, 44, 50, 11), MGOA_C(w, 74, 50, 11), MGOA_C(w, 104, 50, 11), MGOA_C(w, 134, 50, 11), MGOA_C(o, 164, 50, 11), MGOA_C(o, 44, 22, 11), \
++        MGOA_C(w, 74, 22, 11), MGOA_C(o, 104, 22, 11), MGOA_C(w, 134, 22, 11), MGOA_C(o, 164, 22, 11)
++/* Reversi: a 3 by 3 board in the middle and a disc on each side, big for the one with more discs. */
++#define MGOA_RV_BOARD MGOA_R(0, 72, 4, 64, 64, 6)
++
++static const mgoa_art_t MGOA_ART[] = {
++    /* ---- the data packs ---- */
++    /* Color Memory, Game over: four pads, the wrong one crossed out and ringed */
++    {MGOA_G_MEMORY, MGOA_OVER, 7, 6, {0xE0504A, 0x3FB56A, 0x4F8FE8, 0xF2B24A, 0xFFFFFF, 0xF0E2B8},
++     {MGOA_R(0, 50, 4, 50, 30, 8), MGOA_R(1, 108, 4, 50, 30, 8), MGOA_R(2, 50, 38, 50, 30, 8), MGOA_R(3, 108, 38, 50, 30, 8), MGOA_O_(5, 133, 53, 17, 3), MGOA_L_(4, 123, 45, 143, 61, 5), MGOA_L_(4, 143, 45, 123, 61, 5)}},
++    /* Mole Pop, Time's up: a tired mole peeks out of its hole, a drop of sweat, a small clock */
++    {MGOA_G_MOLEPOP, MGOA_TIMEUP, 11, 6, {0x7A5230, 0x20140A, 0xB98350, 0xF08AA0, 0xBEE3FF, 0xF0E2B8},
++     {MGOA_R(0, 0, 46, 208, 20, 0), MGOA_R(1, 58, 40, 92, 22, 11), MGOA_C(2, 104, 36, 20), MGOA_R(0, 52, 50, 104, 12, 6), MGOA_A(1, 94, 30, 6, 10, 170, 3), MGOA_A(1, 114, 30, 6, 10, 170, 3), MGOA_C(3, 104, 40, 5), MGOA_C(4, 130, 24, 3),
++      MGOA_O_(5, 176, 22, 14, 3), MGOA_L_(5, 176, 22, 176, 13, 2), MGOA_L_(5, 176, 22, 183, 26, 2)}},
++    /* Tic-Tac-Toe: the person plays amber rings, the unit blue crosses */
++    {MGOA_G_TICTACTOE, MGOA_WON, 12, 4, {0xD9D2C0, 0xFFE9A8, 0xF2B24A, 0x7FA0FF, 0, 0},
++     {MGOA_L_(0, 94, 6, 94, 66, 3), MGOA_L_(0, 115, 6, 115, 66, 3), MGOA_L_(0, 74, 27, 136, 27, 3), MGOA_L_(0, 74, 47, 136, 47, 3), MGOA_L_(1, 83, 16, 125, 58, 9), MGOA_O_(2, 83, 16, 7, 3), MGOA_O_(2, 104, 37, 7, 3),
++      MGOA_O_(2, 125, 58, 7, 3), MGOA_L_(3, 99, 11, 109, 21, 3), MGOA_L_(3, 109, 11, 99, 21, 3), MGOA_L_(3, 78, 53, 88, 63, 3), MGOA_L_(3, 88, 53, 78, 63, 3)}},
++    {MGOA_G_TICTACTOE, MGOA_LOST, 12, 4, {0xB9D0F2, 0xFFB0A0, 0xF2B24A, 0x7FA0FF, 0, 0},
++     {MGOA_L_(0, 94, 6, 94, 66, 3), MGOA_L_(0, 115, 6, 115, 66, 3), MGOA_L_(0, 74, 27, 136, 27, 3), MGOA_L_(0, 74, 47, 136, 47, 3), MGOA_L_(1, 83, 58, 125, 16, 9), MGOA_L_(3, 78, 53, 88, 63, 3), MGOA_L_(3, 88, 53, 78, 63, 3),
++      MGOA_L_(3, 99, 32, 109, 42, 3), MGOA_L_(3, 109, 32, 99, 42, 3), MGOA_L_(3, 120, 11, 130, 21, 3), MGOA_L_(3, 130, 11, 120, 21, 3), MGOA_O_(2, 83, 16, 7, 3)}},
++    {MGOA_G_TICTACTOE, MGOA_DRAW, 12, 3, {0xD9D2C0, 0xF2B24A, 0x7FA0FF, 0, 0, 0},
++     {MGOA_L_(0, 94, 6, 94, 66, 3), MGOA_L_(0, 115, 6, 115, 66, 3), MGOA_L_(0, 74, 27, 136, 27, 3), MGOA_L_(0, 74, 47, 136, 47, 3), MGOA_O_(1, 83, 16, 7, 3), MGOA_L_(2, 120, 11, 130, 21, 3), MGOA_L_(2, 130, 11, 120, 21, 3),
++      MGOA_O_(1, 104, 37, 7, 3), MGOA_L_(2, 78, 53, 88, 63, 3), MGOA_L_(2, 88, 53, 78, 63, 3), MGOA_O_(1, 125, 58, 7, 3), MGOA_L_(2, 99, 11, 109, 21, 3)}},
++    /* Do It, Game over: a big button that was not hit in time, a red cross over it */
++    {MGOA_G_DOIT, MGOA_OVER, 4, 3, {0x8E2A24, 0xE0504A, 0xF0E2B8, 0, 0, 0},
++     {MGOA_C(0, 104, 38, 27), MGOA_C(1, 104, 35, 24), MGOA_L_(2, 92, 24, 116, 48, 6), MGOA_L_(2, 116, 24, 92, 48, 6)}},
++    /* Rock Paper Scissors: a rock breaks the scissors */
++    {MGOA_G_RPS, MGOA_WON, 10, 4, {0xF2B24A, 0xFFE9A8, 0x9FB4D8, 0xFFFFFF, 0, 0},
++     {MGOA_C(0, 66, 38, 22), MGOA_C(1, 58, 28, 6), MGOA_C(1, 70, 24, 5), MGOA_L_(3, 96, 38, 108, 38, 3), MGOA_L_(3, 98, 28, 108, 22, 3), MGOA_L_(2, 120, 16, 140, 30, 5), MGOA_L_(2, 144, 46, 166, 58, 5), MGOA_O_(2, 152, 18, 8, 3),
++      MGOA_O_(2, 174, 36, 8, 3), MGOA_L_(3, 98, 48, 108, 54, 3)}},
++    /* paper wraps the rock */
++    {MGOA_G_RPS, MGOA_LOST, 7, 4, {0xF2B24A, 0xFFE9A8, 0xB9D0F2, 0x5D7FB8, 0, 0},
++     {MGOA_C(0, 62, 44, 22), MGOA_C(1, 54, 34, 6), MGOA_R(2, 84, 8, 76, 58, 6), MGOA_L_(3, 96, 22, 148, 22, 3), MGOA_L_(3, 96, 34, 148, 34, 3), MGOA_L_(3, 96, 46, 148, 46, 3), MGOA_L_(3, 96, 58, 128, 58, 3)}},
++    /* two rocks and an equals sign */
++    {MGOA_G_RPS, MGOA_DRAW, 6, 4, {0xF2B24A, 0x7FA0FF, 0xFFE9A8, 0xE8E8E8, 0, 0},
++     {MGOA_C(0, 52, 38, 24), MGOA_C(2, 43, 27, 6), MGOA_C(1, 156, 38, 24), MGOA_C(2, 147, 27, 6), MGOA_L_(3, 88, 30, 120, 30, 5), MGOA_L_(3, 88, 46, 120, 46, 5)}},
++
++    /* ---- the grid games ---- */
++    /* Four in a Row: the person's amber four glow, the unit's red four, a full board */
++    {MGOA_G_FOURROW, MGOA_WON, 12, 4, {0x4A7EE8, 0xFFE9A8, 0xF2B24A, 0xE0504A, 0, 0}, {MGOA_C4_ROWS(2, 3)}},
++    {MGOA_G_FOURROW, MGOA_LOST, 12, 4, {0x4A7EE8, 0xFFC0B8, 0xE0504A, 0xF2B24A, 0, 0}, {MGOA_C4_ROWS(2, 3)}},
++    {MGOA_G_FOURROW, MGOA_DRAW, 11, 3, {0x4A7EE8, 0xF2B24A, 0xE0504A, 0, 0, 0},
++     {MGOA_R(0, 24, 6, 160, 60, 8), MGOA_C(1, 44, 22, 11), MGOA_C(2, 74, 22, 11), MGOA_C(1, 104, 22, 11), MGOA_C(2, 134, 22, 11), MGOA_C(1, 164, 22, 11), MGOA_C(2, 44, 50, 11), MGOA_C(1, 74, 50, 11), MGOA_C(2, 104, 50, 11),
++      MGOA_C(1, 134, 50, 11), MGOA_C(2, 164, 50, 11)}},
++    /* Memory Match: all pairs found, two pairs of cards and a check */
++    {MGOA_G_MATCH, MGOA_WON, 10, 4, {0xF4F1E8, 0xF2B24A, 0xE87AAA, 0x5AD28C, 0, 0},
++     {MGOA_R(0, 18, 4, 34, 46, 6), MGOA_C(1, 35, 27, 10), MGOA_R(0, 64, 4, 34, 46, 6), MGOA_C(1, 81, 27, 10), MGOA_R(0, 110, 4, 34, 46, 6), MGOA_C(2, 127, 27, 10), MGOA_R(0, 156, 4, 34, 46, 6), MGOA_C(2, 173, 27, 10),
++      MGOA_L_(3, 88, 62, 98, 68, 4), MGOA_L_(3, 98, 68, 120, 56, 4)}},
++    /* Hangman: the person rescued the figure (the rope is cut, the figure stands free) or the figure is complete */
++    {MGOA_G_HANGMAN, MGOA_WON, 12, 4, {0xE8DFC8, 0xB59A6A, 0xF2B24A, 0x5AD28C, 0, 0},
++     {MGOA_L_(0, 24, 66, 110, 66, 4), MGOA_L_(0, 40, 66, 40, 6, 4), MGOA_L_(0, 40, 6, 100, 6, 4), MGOA_L_(0, 40, 22, 54, 6, 3), MGOA_L_(1, 92, 6, 92, 14, 2), MGOA_O_(2, 148, 26, 8, 2), MGOA_L_(2, 148, 34, 148, 52, 3),
++      MGOA_L_(2, 148, 40, 136, 26, 3), MGOA_L_(2, 148, 40, 160, 26, 3), MGOA_L_(2, 148, 52, 140, 66, 3), MGOA_L_(2, 148, 52, 156, 66, 3), MGOA_L_(3, 120, 66, 176, 66, 3)}},
++    {MGOA_G_HANGMAN, MGOA_LOST, 10, 3, {0xE8DFC8, 0xB59A6A, 0xB9D0F2, 0, 0, 0},
++     {MGOA_L_(0, 64, 66, 150, 66, 4), MGOA_L_(0, 80, 66, 80, 6, 4), MGOA_L_(0, 80, 6, 140, 6, 4), MGOA_L_(0, 80, 22, 94, 6, 3), MGOA_L_(1, 132, 6, 132, 16, 2), MGOA_O_(2, 132, 24, 8, 2), MGOA_L_(2, 132, 32, 132, 50, 3),
++      MGOA_L_(2, 132, 40, 120, 54, 3), MGOA_L_(2, 132, 40, 144, 54, 3), MGOA_L_(2, 132, 50, 124, 64, 3)}},
++    /* Mine Finder: the field is cleared and a flag stands on the last tile; a mine goes off */
++    {MGOA_G_MINES, MGOA_WON, 8, 4, {0xE8E4D4, 0x5B6577, 0xE0504A, 0x5AD28C, 0, 0},
++     {MGOA_R(0, 18, 8, 40, 40, 6), MGOA_R(0, 64, 8, 40, 40, 6), MGOA_R(0, 110, 8, 40, 40, 6), MGOA_R(1, 156, 8, 40, 40, 6), MGOA_L_(0, 176, 16, 176, 40, 3), MGOA_R(2, 177, 16, 14, 10, 2), MGOA_L_(3, 88, 62, 98, 68, 4),
++      MGOA_L_(3, 98, 68, 120, 56, 4)}},
++    {MGOA_G_MINES, MGOA_LOST, 12, 4, {0x6A7288, 0xD0D6E4, 0xFF6A3A, 0xFFD76A, 0, 0},
++     {MGOA_C(0, 104, 40, 15), MGOA_L_(0, 104, 11, 104, 24, 5), MGOA_L_(0, 104, 56, 104, 69, 5), MGOA_L_(0, 75, 40, 88, 40, 5), MGOA_L_(0, 120, 40, 133, 40, 5), MGOA_L_(0, 83, 19, 93, 29, 5), MGOA_L_(0, 125, 19, 115, 29, 5),
++      MGOA_L_(0, 83, 61, 93, 51, 5), MGOA_L_(0, 125, 61, 115, 51, 5), MGOA_C(1, 98, 34, 4), MGOA_L_(2, 114, 28, 128, 14, 3), MGOA_C(3, 132, 10, 5)}},
++    /* 2048: the big tile is made; no move is left on a packed board */
++    {MGOA_G_SLIDE, MGOA_WON, 10, 5, {0xF2B24A, 0xE8803A, 0xE0504A, 0xFFD76A, 0xFFFFFF, 0},
++     {MGOA_R(0, 12, 16, 40, 40, 6), MGOA_C(4, 32, 36, 4), MGOA_R(1, 60, 16, 40, 40, 6), MGOA_C(4, 80, 36, 6), MGOA_R(2, 108, 16, 40, 40, 6), MGOA_C(4, 128, 36, 8), MGOA_R(3, 156, 16, 40, 40, 6), MGOA_C(4, 176, 36, 10),
++      MGOA_L_(4, 196, 4, 196, 12, 3), MGOA_L_(4, 192, 8, 200, 8, 3)}},
++    {MGOA_G_SLIDE, MGOA_OVER, 12, 5, {0xF2B24A, 0xE8803A, 0xE0504A, 0x7FA0FF, 0x5AD28C, 0},
++     {MGOA_R(0, 18, 2, 38, 20, 5), MGOA_R(1, 62, 2, 38, 20, 5), MGOA_R(2, 106, 2, 38, 20, 5), MGOA_R(3, 150, 2, 38, 20, 5), MGOA_R(1, 18, 26, 38, 20, 5), MGOA_R(2, 62, 26, 38, 20, 5), MGOA_R(3, 106, 26, 38, 20, 5),
++      MGOA_R(4, 150, 26, 38, 20, 5), MGOA_R(2, 18, 50, 38, 20, 5), MGOA_R(3, 62, 50, 38, 20, 5), MGOA_R(4, 106, 50, 38, 20, 5), MGOA_R(0, 150, 50, 38, 20, 5)}},
++    /* Snake, Game over: the snake met the wall */
++    {MGOA_G_SNAKE, MGOA_OVER, 11, 5, {0x8A6A4A, 0xC9A27A, 0x2FB86A, 0xFFFFFF, 0xFFD76A, 0},
++     {MGOA_R(0, 160, 4, 36, 64, 3), MGOA_L_(1, 160, 26, 196, 26, 2), MGOA_L_(1, 160, 48, 196, 48, 2), MGOA_R(2, 14, 50, 72, 14, 7), MGOA_R(2, 72, 24, 14, 40, 7), MGOA_R(2, 72, 24, 62, 14, 7), MGOA_C(2, 140, 31, 11),
++      MGOA_C(3, 144, 27, 3), MGOA_L_(4, 154, 22, 160, 16, 3), MGOA_L_(4, 154, 31, 162, 31, 3), MGOA_L_(4, 154, 40, 160, 46, 3)}},
++    /* Higher or Lower, Game over: the streak ends on a wrong guess */
++    {MGOA_G_HILO, MGOA_OVER, 8, 4, {0xF4F1E8, 0x2E9E5A, 0xE0504A, 0xF0E2B8, 0, 0},
++     {MGOA_R(0, 24, 6, 62, 60, 7), MGOA_L_(1, 55, 54, 55, 20, 5), MGOA_L_(1, 42, 32, 55, 19, 5), MGOA_L_(1, 68, 32, 55, 19, 5), MGOA_R(0, 122, 6, 62, 60, 7), MGOA_L_(2, 140, 22, 166, 50, 6), MGOA_L_(2, 166, 22, 140, 50, 6),
++      MGOA_L_(3, 94, 36, 114, 36, 4)}},
++    /* Reversi: more discs, fewer discs, the same number */
++    {MGOA_G_REVERSI, MGOA_WON, 12, 3, {0x2E9E5A, 0xF4F1E8, 0x59606E, 0, 0, 0},
++     {MGOA_RV_BOARD, MGOA_C(1, 84, 16, 8), MGOA_C(1, 104, 16, 8), MGOA_C(1, 124, 16, 8), MGOA_C(1, 84, 36, 8), MGOA_C(2, 104, 36, 8), MGOA_C(1, 124, 36, 8), MGOA_C(1, 84, 56, 8), MGOA_C(2, 104, 56, 8), MGOA_C(1, 124, 56, 8),
++      MGOA_C(1, 36, 36, 24), MGOA_C(2, 172, 36, 12)}},
++    {MGOA_G_REVERSI, MGOA_LOST, 12, 3, {0x2E9E5A, 0xF4F1E8, 0x59606E, 0, 0, 0},
++     {MGOA_RV_BOARD, MGOA_C(2, 84, 16, 8), MGOA_C(2, 104, 16, 8), MGOA_C(2, 124, 16, 8), MGOA_C(2, 84, 36, 8), MGOA_C(1, 104, 36, 8), MGOA_C(2, 124, 36, 8), MGOA_C(2, 84, 56, 8), MGOA_C(1, 104, 56, 8), MGOA_C(2, 124, 56, 8),
++      MGOA_C(1, 36, 36, 12), MGOA_C(2, 172, 36, 24)}},
++    {MGOA_G_REVERSI, MGOA_DRAW, 11, 3, {0x2E9E5A, 0xF4F1E8, 0x59606E, 0, 0, 0},
++     {MGOA_RV_BOARD, MGOA_C(1, 84, 16, 8), MGOA_C(2, 104, 16, 8), MGOA_C(1, 124, 16, 8), MGOA_C(2, 84, 36, 8), MGOA_C(1, 124, 36, 8), MGOA_C(2, 84, 56, 8), MGOA_C(1, 104, 56, 8), MGOA_C(2, 124, 56, 8),
++      MGOA_C(1, 36, 36, 18), MGOA_C(2, 172, 36, 18)}},
++    /* Dice Poker, Game over: the last hand, three of a kind lit under a bar */
++    {MGOA_G_DICEPOKER, MGOA_OVER, 12, 3, {0xF4F1E8, 0x23262C, 0xF2B24A, 0, 0, 0},
++     {MGOA_R(0, 16, 8, 36, 36, 7), MGOA_R(0, 60, 8, 36, 36, 7), MGOA_R(0, 104, 8, 36, 36, 7), MGOA_R(0, 148, 8, 36, 36, 7), MGOA_C(1, 34, 26, 4), MGOA_C(1, 70, 18, 4), MGOA_C(1, 86, 34, 4), MGOA_C(1, 114, 18, 4),
++      MGOA_C(1, 130, 34, 4), MGOA_C(1, 158, 18, 4), MGOA_C(1, 174, 34, 4), MGOA_L_(2, 60, 58, 140, 58, 5)}},
++    /* Fleet Hunt: the last ship goes down; the shots ran out and the fleet sails away */
++    {MGOA_G_FLEETHUNT, MGOA_WON, 11, 5, {0x2F7FB8, 0xBCC6D4, 0xE0504A, 0xFFD76A, 0xEAF4FF, 0},
++     {MGOA_L_(1, 50, 22, 120, 48, 18), MGOA_L_(1, 78, 19, 97, 26, 10), MGOA_L_(1, 91, 20, 95, 10, 5), MGOA_C(2, 56, 22, 7), MGOA_L_(3, 44, 12, 38, 6, 3), MGOA_L_(3, 62, 10, 64, 2, 3), MGOA_R(0, 12, 46, 184, 22, 8),
++      MGOA_L_(4, 20, 56, 54, 56, 2), MGOA_C(4, 146, 38, 4), MGOA_C(4, 158, 28, 3), MGOA_C(4, 140, 24, 2)}},
++    {MGOA_G_FLEETHUNT, MGOA_LOST, 12, 5, {0x2F7FB8, 0xBCC6D4, 0x59606E, 0xEAF4FF, 0xFFD76A, 0},
++     {MGOA_R(1, 28, 34, 100, 16, 6), MGOA_R(1, 52, 22, 40, 14, 3), MGOA_R(2, 66, 10, 10, 14, 2), MGOA_C(3, 84, 8, 4), MGOA_C(3, 94, 3, 3), MGOA_R(0, 8, 48, 130, 20, 8), MGOA_L_(3, 14, 58, 40, 58, 2), MGOA_L_(3, 60, 62, 100, 62, 2),
++      MGOA_O_(4, 166, 36, 22, 3), MGOA_L_(4, 166, 10, 166, 62, 2), MGOA_L_(4, 140, 36, 192, 36, 2), MGOA_C(0, 166, 36, 4)}},
++    /* Paddle Ball: the ball goes past the unit's paddle, or past the person's */
++    {MGOA_G_PADDLEBALL, MGOA_WON, 12, 4, {0xF2B24A, 0xE8E8E8, 0x7A8294, 0x5AD28C, 0, 0},
++     {MGOA_R(0, 14, 16, 8, 40, 3), MGOA_R(1, 180, 16, 8, 40, 3), MGOA_R(2, 102, 4, 3, 10, 1), MGOA_R(2, 102, 22, 3, 10, 1), MGOA_R(2, 102, 40, 3, 10, 1), MGOA_R(2, 102, 58, 3, 10, 1), MGOA_C(0, 198, 36, 6),
++      MGOA_L_(0, 122, 36, 186, 36, 2), MGOA_C(3, 40, 10, 3), MGOA_C(3, 50, 10, 3), MGOA_C(3, 60, 10, 3), MGOA_C(2, 168, 10, 3)}},
++    {MGOA_G_PADDLEBALL, MGOA_LOST, 12, 4, {0xF2B24A, 0xE8E8E8, 0x7A8294, 0xE0504A, 0, 0},
++     {MGOA_R(0, 20, 16, 8, 40, 3), MGOA_R(1, 186, 16, 8, 40, 3), MGOA_R(2, 102, 4, 3, 10, 1), MGOA_R(2, 102, 22, 3, 10, 1), MGOA_R(2, 102, 40, 3, 10, 1), MGOA_R(2, 102, 58, 3, 10, 1), MGOA_C(1, 10, 36, 6),
++      MGOA_L_(1, 22, 36, 86, 36, 2), MGOA_C(3, 148, 10, 3), MGOA_C(3, 158, 10, 3), MGOA_C(3, 168, 10, 3), MGOA_C(2, 40, 10, 3)}},
++    /* Flyer, Game over: a dizzy bird, feathers flying, stars over its head, a pipe */
++    {MGOA_G_FLYER, MGOA_OVER, 12, 6, {0xF2B24A, 0xFFE9A8, 0xE0504A, 0x23262C, 0xFFD76A, 0x3FB56A},
++     {MGOA_C(0, 100, 40, 20), MGOA_C(1, 92, 46, 9), MGOA_R(2, 116, 38, 20, 10, 4), MGOA_L_(3, 103, 26, 113, 36, 2), MGOA_L_(3, 113, 26, 103, 36, 2), MGOA_L_(1, 76, 30, 60, 24, 3), MGOA_L_(1, 76, 54, 60, 62, 3),
++      MGOA_C(4, 88, 10, 3), MGOA_C(4, 102, 6, 3), MGOA_C(4, 116, 10, 3), MGOA_R(5, 166, 42, 20, 30, 0), MGOA_R(5, 161, 36, 30, 9, 3)}},
++    /* Balance, Game over: the ball rolled into the hole */
++    {MGOA_G_BALANCE, MGOA_OVER, 7, 5, {0x2A5FC0, 0xB9D0F2, 0x0D1424, 0xE0504A, 0xF2B24A, 0},
++     {MGOA_C(0, 104, 36, 32), MGOA_O_(1, 104, 36, 32, 2), MGOA_O_(1, 104, 36, 22, 1), MGOA_C(2, 126, 48, 12), MGOA_O_(3, 126, 48, 12, 2), MGOA_C(4, 114, 40, 9), MGOA_C(1, 111, 36, 2)}},
++    /* Maze: the marble reaches the door */
++    {MGOA_G_MAZE, MGOA_WON, 11, 5, {0xE8DFC8, 0xF2B24A, 0xFFD76A, 0x3A2A10, 0xFFF3C0, 0},
++     {MGOA_L_(0, 16, 20, 90, 20, 4), MGOA_L_(0, 16, 54, 112, 54, 4), MGOA_L_(0, 90, 20, 90, 40, 4), MGOA_R(1, 136, 8, 48, 60, 24), MGOA_R(3, 146, 20, 28, 48, 14), MGOA_C(2, 166, 46, 2), MGOA_C(2, 28, 37, 3), MGOA_C(2, 52, 37, 3),
++      MGOA_C(2, 76, 37, 3), MGOA_C(1, 118, 42, 8), MGOA_C(4, 115, 39, 3)}},
++
++    /* ---- the question games ---- */
++    /* Trivia: a bulb that lights, or one that stays dark */
++    {MGOA_G_TRIVIA, MGOA_WON, 10, 5, {0xFFE066, 0xA8B0BE, 0x6B5A1E, 0xFFF3C0, 0xFFC040, 0},
++     {MGOA_C(0, 104, 34, 20), MGOA_C(3, 97, 27, 5), MGOA_R(1, 92, 52, 24, 10, 3), MGOA_R(1, 96, 62, 16, 7, 3), MGOA_L_(2, 96, 38, 100, 30, 2), MGOA_L_(2, 100, 30, 108, 38, 2), MGOA_L_(4, 135, 34, 143, 34, 3),
++      MGOA_L_(4, 73, 34, 65, 34, 3), MGOA_L_(4, 104, 10, 104, 4, 3), MGOA_L_(4, 124, 14, 130, 8, 3)}},
++    {MGOA_G_TRIVIA, MGOA_LOST, 9, 4, {0x59606E, 0x8A93A6, 0x2A2F3A, 0xB9D0F2, 0, 0},
++     {MGOA_C(0, 104, 32, 20), MGOA_O_(1, 104, 32, 20, 2), MGOA_R(1, 92, 54, 24, 10, 3), MGOA_R(1, 96, 64, 16, 6, 3), MGOA_L_(2, 96, 40, 100, 32, 2), MGOA_L_(2, 100, 32, 108, 40, 2), MGOA_C(3, 138, 46, 3), MGOA_C(3, 146, 38, 4),
++      MGOA_C(3, 156, 28, 5)}},
++    /* Twenty Questions: the robot is stumped (a question mark over a dizzy head), or it guessed it */
++    {MGOA_G_TWENTY, MGOA_WON, 11, 4, {0xB4BCC8, 0xF0E2B8, 0xF2B24A, 0x2A3550, 0, 0},
++     {MGOA_R(0, 52, 22, 64, 46, 10), MGOA_R(0, 44, 34, 8, 20, 3), MGOA_R(0, 116, 34, 8, 20, 3), MGOA_L_(0, 84, 22, 84, 10, 3), MGOA_C(2, 84, 7, 4), MGOA_O_(1, 68, 42, 7, 2), MGOA_O_(1, 100, 42, 7, 2), MGOA_L_(3, 70, 58, 98, 58, 3),
++      MGOA_A(2, 152, 22, 12, 180, 90, 5), MGOA_L_(2, 152, 34, 152, 42, 4), MGOA_C(2, 152, 54, 4)}},
++    {MGOA_G_TWENTY, MGOA_LOST, 11, 5, {0xB4BCC8, 0xF0E2B8, 0xF2B24A, 0x2A3550, 0x5AD28C, 0},
++     {MGOA_R(0, 52, 22, 64, 46, 10), MGOA_R(0, 44, 34, 8, 20, 3), MGOA_R(0, 116, 34, 8, 20, 3), MGOA_L_(0, 84, 22, 84, 10, 3), MGOA_C(2, 84, 7, 4), MGOA_C(1, 68, 40, 6), MGOA_C(1, 100, 40, 6), MGOA_A(3, 84, 48, 12, 20, 160, 3),
++      MGOA_L_(4, 142, 38, 152, 50, 5), MGOA_L_(4, 152, 50, 172, 22, 5), MGOA_C(3, 68, 40, 2)}},
++
++    /* ---- the tilt games ---- */
++    /* Racing, Game over: a flat front tire, smoke over a crumpled bumper */
++    {MGOA_G_RACING, MGOA_OVER, 12, 6, {0xE0504A, 0xB9D0F2, 0x4A505E, 0xE8E8E8, 0xA8AEB8, 0x59606E},
++     {MGOA_L_(5, 8, 67, 200, 67, 2), MGOA_R(0, 38, 36, 124, 20, 8), MGOA_R(0, 66, 20, 64, 22, 9), MGOA_R(1, 74, 24, 52, 13, 3), MGOA_C(2, 70, 56, 11), MGOA_C(3, 70, 56, 5), MGOA_R(2, 118, 58, 36, 9, 4), MGOA_R(3, 128, 61, 16, 3, 1),
++      MGOA_L_(0, 162, 38, 170, 46, 3), MGOA_C(4, 172, 28, 7), MGOA_C(4, 186, 17, 6), MGOA_C(4, 198, 8, 5)}},
++    /* Flying, Game over: the plane tumbles past a missed ring, smoke behind it */
++    {MGOA_G_FLYING, MGOA_OVER, 11, 5, {0xDDE6F4, 0x4F8FE8, 0xF2B24A, 0x8A93A6, 0xE0504A, 0},
++     {MGOA_R(0, 74, 34, 64, 14, 7), MGOA_R(0, 100, 20, 12, 44, 4), MGOA_R(0, 66, 26, 10, 16, 3), MGOA_C(1, 122, 38, 4), MGOA_C(3, 54, 30, 7), MGOA_C(3, 40, 22, 6), MGOA_C(3, 28, 14, 5), MGOA_O_(2, 180, 36, 27, 3),
++      MGOA_O_(2, 180, 36, 15, 2), MGOA_L_(4, 142, 26, 148, 20, 3), MGOA_L_(4, 142, 46, 148, 52, 3)}},
++};
++#define MGOA_ART_N (sizeof(MGOA_ART) / sizeof(MGOA_ART[0]))
++
++/* The game's index in MGOA_GAMES, or -1 for an id the table does not know. */
++static inline int mgoa_game(const char* id)
++{
++    if (id == NULL) return -1;
++    for (int i = 0; i < MGOA_GAMES_N; i++) {
++        if (strcmp(MGOA_GAMES[i].id, id) == 0) return i;
++    }
++    return -1;
++}
++
++/* The outcomes the game can reach (MGOA_BIT mask), or -1 for an id the table does not know. */
++static inline int mgoa_mask(const char* id)
++{
++    const int g = mgoa_game(id);
++    return g < 0 ? -1 : (int)MGOA_GAMES[g].mask;
++}
++
++/* The picture of a game for an outcome, or NULL when there is none (an unknown game, an outcome the game has no picture for, a new best: the screen draws its generic emblem then). */
++static inline const mgoa_art_t* mgoa_find(const char* id, int outcome)
++{
++    const int g = mgoa_game(id);
++    if (g < 0) return NULL;
++    for (unsigned i = 0; i < MGOA_ART_N; i++) {
++        if (MGOA_ART[i].game == g && MGOA_ART[i].outcome == outcome) return &MGOA_ART[i];
++    }
++    return NULL;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_game_over.h b/firmware/main/hal/maipai_game_over.h
+--- a/firmware/main/hal/maipai_game_over.h
++++ b/firmware/main/hal/maipai_game_over.h
+@@ -13,7 +13,11 @@
+ #include <string.h>
+ #include <lvgl.h>
+ #include "maipai_game_over_core.h"
++#include "maipai_game_over_art_core.h"   // patch UX34: the themed art of every game
+ 
++static_assert(MGOA_BAND_W == MGO2_BAND_W && MGOA_BAND_H == MGO2_BAND_H, "the art table and the look must agree on the emblem band");
++static_assert(MGOA_WON == MGO_WON && MGOA_LOST == MGO_LOST && MGOA_DRAW == MGO_DRAW && MGOA_OVER == MGO_OVER && MGOA_TIMEUP == MGO_TIMEUP, "the art table and the screen must agree on the outcomes");
++
+ namespace mgo {
+ 
+ inline lv_obj_t* part(lv_obj_t* parent, int x, int y, int w, int h, uint32_t rgb, int radius)
+@@ -55,6 +59,7 @@
+     int score_w;                     // the width of the score line's text with a margin: the rectangle the count-up redraws
+     uint32_t t;                      // ms since the screen appeared (the last set_pop)
+     bool settled;                    // the last frame of the motion has been invalidated
++    const mgoa_art_t* art;            // patch UX34: the themed picture of this game and outcome (flash), or null for the generic emblem
+ };
+ 
+ struct Screen {
+@@ -287,6 +292,24 @@
+         pen_seg(p, cx + sp[i][0], sp[i][1] + dy - len, cx + sp[i][0], sp[i][1] + dy + len, 2, 0xFFFFFF);
+     }
+ }
++// Patch UX34: a themed picture from the table (maipai_game_over_art_core.h), drawn in the emblem band. Every coordinate is in the band; the clip the callback sets keeps a stroke inside it.
++inline void draw_art(const Pen& p, const mgoa_art_t* a)
++{
++    const Pen q = {p.L, p.ox + MGO2_BAND_X, p.oy + MGO2_BAND_Y};
++    for (int i = 0; i < a->n; i++) {
++        const mgoa_shape_t& sh = a->s[i];
++        const uint32_t c = a->pal[sh.color < MGOA_MAX_COLORS ? sh.color : 0];
++        switch (sh.kind) {
++            case MGOA_RECT: pen_fill(q, sh.p[0], sh.p[1], sh.p[2], sh.p[3], sh.p[4], c); break;
++            case MGOA_DISC: pen_disc(q, sh.p[0], sh.p[1], sh.p[2], c); break;
++            case MGOA_RING: pen_ring(q, sh.p[0], sh.p[1], sh.p[2], sh.p[3], c); break;
++            case MGOA_LINE: pen_seg(q, sh.p[0], sh.p[1], sh.p[2], sh.p[3], sh.p[4], c); break;
++            case MGOA_ARC: pen_arc(q, sh.p[0], sh.p[1], sh.p[2], sh.p[3] * 2, sh.p[4] * 2, sh.p[5], c); break;
++            default: break;
++        }
++    }
++}
++
+ inline uint32_t confetti_color(int idx, bool gold)
+ {
+     static const uint32_t multi[6] = {0xFF5A5A, 0xFFD76A, 0x5AD28C, 0x4FA0FF, 0xE070FF, 0xFFFFFF};
+@@ -333,7 +356,8 @@
+         in.x1 = static_cast<lv_coord_t>(x1); in.y1 = static_cast<lv_coord_t>(y1); in.x2 = static_cast<lv_coord_t>(x2); in.y2 = static_cast<lv_coord_t>(y2);
+         layer->_clip_area = in;
+         const int dy = 0;   // the emblem stands still: only the confetti, the rain, the clasp, the hand and the count move
+-        if (s->new_best) emblem_new_best(p, dy, tq, mv);
++        if (s->art != nullptr && !s->new_best) draw_art(p, s->art);   // patch UX34: the themed picture; a new best keeps the shared crown
++        else if (s->new_best) emblem_new_best(p, dy, tq, mv);
+         else if (s->result == MGO_WON) emblem_won(p, dy, tq, mv);
+         else if (s->result == MGO_LOST) emblem_lost(p, dy, tq, mv);
+         else if (s->result == MGO_OVER) emblem_over(p, dy);
+@@ -426,7 +450,9 @@
+     st->t = elapsed;
+     if (elapsed >= MGO2_ANIM_MS) st->settled = true;
+     mgo_rect_t r[MGO2_MAX_RECTS];
+-    const int n = mgo_dirty(st->result, st->new_best, st->num_len, st->score_w, before, elapsed, r);
++    // patch UX34: a themed picture stands still, so the rain, the squeeze and the hand of the generic emblems have nothing to redraw (the confetti and the count-up still move)
++    const int dres = (st->art != nullptr && (st->result == MGO_LOST || st->result == MGO_DRAW || st->result == MGO_TIMEUP)) ? MGO_OVER : st->result;
++    const int n = mgo_dirty(dres, st->new_best, st->num_len, st->score_w, before, elapsed, r);
+     for (int i = 0; i < n; i++) invalidate(s, r[i].x, r[i].y, r[i].w, r[i].h);
+ }
+ 
+@@ -521,6 +547,15 @@
+     else set_pop_flat(s, elapsed);
+ }
+ 
++// Patch UX34: gives the screen the id of the game that ended (the pack id, the grid kind id, trivia, twenty), so the emblem band shows that game's picture for this outcome. Call it right after
++// build or build_lang. A game the table does not know, an outcome it has no picture for, look 0 and a new best (the shared crown) keep the generic emblem.
++inline void set_art(const Screen& s, const char* game_id)
++{
++    if (s.st == nullptr) return;
++    s.st->art = mgoa_find(game_id, s.st->result);
++    if (s.st->art != nullptr) invalidate(s, MGO2_BAND_X, MGO2_BAND_Y, MGO2_BAND_W, MGO2_BAND_H);
++}
++
+ }  // namespace mgo
+ 
+ #endif
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -704,6 +704,7 @@
+     if (best > 0) snprintf(best_text, sizeof(best_text), g->kind == kMines ? (g->es ? "Mejor %d s" : "Best %d s") : (g->es ? "Mejor %d" : "Best %d"), best);
+     if (g->root != nullptr) {
+         g->over = mgo::build_lang(g->root, mgo_result, score_text, best_text, record, maipai_mgo_language());   // patch SF109: the household language
++        mgo::set_art(g->over, kInfo[g->kind].id);   // patch UX34: the themed picture of this game
+         maipai_mgo_play(mgo_result, record);
+         g->over_shown = 1;
+         mgo::set_pop(g->over, 0);
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -773,6 +773,7 @@
+     snprintf(score_text, sizeof(score_text), strcmp(g->id, "tictactoe") == 0 ? (g->es ? "Victorias %d" : "Wins %d") : (g->es ? "Puntos %d" : "Score %d"), score);
+     if (best > 0 && !record) snprintf(best_text, sizeof(best_text), g->es ? "Mejor %d" : "Best %d", best);
+     g->over = mgo::build_lang(g->root, result, score_text, best_text, record, maipai_mgo_language());   // patch SF109: the household language
++    mgo::set_art(g->over, g->id);   // patch UX34: the themed picture of this game
+     maipai_mgo_play(result, record);
+     g->over_shown = 1;
+     g->over_at = now_ms();
+diff --git a/firmware/main/hal/maipai_qa_game.cc b/firmware/main/hal/maipai_qa_game.cc
+--- a/firmware/main/hal/maipai_qa_game.cc
++++ b/firmware/main/hal/maipai_qa_game.cc
+@@ -281,6 +281,7 @@
+         g->scr = nullptr;
+     }
+     g->over = mgo::build_lang(g->root, result, score_text, best_text, record, maipai_mgo_language());   // patch SF109: the household language
++    mgo::set_art(g->over, g->st.kind == QS_TRIVIA ? "trivia" : (g->st.kind == QS_TWENTY ? "twenty" : "riddle"));   // patch UX34: the themed picture of this game
+     maipai_mgo_play(result, record);
+     g->over_shown = true;
+     mgo::set_pop(g->over, 0);

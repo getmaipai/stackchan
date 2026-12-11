@@ -1,0 +1,27 @@
+# Intent: The echo-cancel fetch task audio_afe ran at priority 3, below the screen task (4), so it fell behind while a reply played; the speech library then printed "Ringbuffer of AFE(FEED) is full" about every 30 ms, and each console line busy-waits about 10 ms inside audio_input (core 0), so the microphone task used almost all of core 0 during replies (bench 2026-12-02, GAPWHO: audio_input 109 to 121 ms of a 130 to 145 ms gap). The fetch task now runs at priority 5 and the speech library log is set to errors only. Echo cancellation stays on.
+# Placement: unit
+# Upstream: firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+# Check after a flash: the log has no "Ringbuffer of AFE(FEED) is full" lines during replies; GAPWHO shows audio_input well under 80 ms of any gap; 5 replies with the face on do not stutter.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+index e4014ac..54df8e7 100644
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -234,6 +234,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+     }
+     // patch L01: no AEC stage exists (aec_init is false), so nothing to disable
+     afe_iface_->print_pipeline(afe_data_);
++    esp_log_level_set("AFE", ESP_LOG_ERROR);  // patch SF298: a full-ring warning every 30 ms stalls the mic task on the console
+ 
+     if (processing_task_stack_ == nullptr) {
+         processing_task_stack_ = static_cast<StackType_t*>(
+@@ -257,7 +258,7 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
+             engine->ProcessingTask();
+             vTaskDelete(nullptr);
+         },
+-        "audio_afe", kProcessingTaskStackSize, this, 3, processing_task_stack_,
++        "audio_afe", kProcessingTaskStackSize, this, 5, processing_task_stack_,  // patch SF298: above the screen task (4)
+         processing_task_buffer_);
+     if (processing_task_ == nullptr) {
+         ESP_LOGE(TAG, "Failed to create AFE processing task, internal free=%u largest=%u",

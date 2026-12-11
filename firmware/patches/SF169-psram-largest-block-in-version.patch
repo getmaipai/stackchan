@@ -1,0 +1,45 @@
+# Intent: self.version.get also reports psram_big, the largest free block of PSRAM, next to psram_free and psram_min. A sprite cache for the face parts needs one piece of PSRAM, not the sum of the pieces, so the host can now see whether the memory is whole. Reading it costs no memory and changes nothing else.
+# Placement: unit (diagnostic tool)
+# Upstream: main/hal/maipai_version.cc and maipai_version_core.h of the version patches in this tree (MIT)
+# Check after a flash: self.version.get answers psram_big, a number at or below psram_free (for example about 7,000,000 on a robot that has just booted); the About screen is unchanged.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_version_core.h b/firmware/main/hal/maipai_version_core.h
+--- a/firmware/main/hal/maipai_version_core.h
++++ b/firmware/main/hal/maipai_version_core.h
+@@ -69,6 +69,7 @@
+     uint32_t internal_big;
+     uint32_t psram_free;
+     uint32_t psram_min;
++    uint32_t psram_big;     /* the largest free block of PSRAM (patch SF169): what a sprite cache can still get in one piece */
+     uint32_t uptime_s;
+ } mv_info_t;
+ 
+diff --git a/firmware/main/hal/maipai_version.cc b/firmware/main/hal/maipai_version.cc
+--- a/firmware/main/hal/maipai_version.cc
++++ b/firmware/main/hal/maipai_version.cc
+@@ -53,6 +53,7 @@
+     out->internal_big  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+     out->psram_free    = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+     out->psram_min     = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
++    out->psram_big     = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);   // patch SF169
+     out->uptime_s      = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
+ }
+ 
+@@ -62,7 +63,7 @@
+         "self.version.get",
+         "The firmware version, its release tag, whether the image can be trusted (installed by a signed update, or "
+         "flashed by cable), the slot it runs from and the free memory. Answers {ok,version,tag,image,slot,"
+-        "internal_free,internal_min,internal_big,psram_free,psram_min,uptime_s}.",
++        "internal_free,internal_min,internal_big,psram_free,psram_min,psram_big,uptime_s}.",
+         std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
+             mv_info_t i;
+             maipai_version_read(&i);
+@@ -79,6 +80,7 @@
+             cJSON_AddNumberToObject(root, "internal_big", i.internal_big);
+             cJSON_AddNumberToObject(root, "psram_free", i.psram_free);
+             cJSON_AddNumberToObject(root, "psram_min", i.psram_min);
++            cJSON_AddNumberToObject(root, "psram_big", i.psram_big);   // patch SF169
+             cJSON_AddNumberToObject(root, "uptime_s", i.uptime_s);
+             {   // Patch SF25, SF37: the build floor: the higher of the confirmed number in flash and the one compiled into this image (0 when neither)
+                 Settings update_state("mp_update", false);

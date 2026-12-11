@@ -1,0 +1,125 @@
+# Intent: The face kit part renderer can draw one shelf alone into a small sprite: a window origin and an alpha plane (mpp_win_t, mpp_render_at_w, mpp_render_part_bw, mpp_compose_part). Callers without a window draw exactly as before. First piece of the kit animation layers (docs/design/kit-animation-firmware-v2.md): a part is composed once per pose instead of the whole face once per frame.
+# Placement: unit (pure core, plain C99, no heap).
+# Upstream: none (MaiPai own code).
+# Check after a flash: nothing changes yet; host test parts_core_test.c compares the sprites laid over a background with the whole frame.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+--- a/firmware/main/hal/maipai_parts_core.h
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -226,7 +226,11 @@
+ typedef long long mpp_i64;
+ typedef struct { int32_t x, y; } mpp_pt_t;
+ 
++/* Patch SF228: a canvas may be a window of the face (mpp_win_t: ox, oy, the face pixel at its top left) with a parallel alpha plane (one byte per pixel, 0 to
++ * 255, same stride). mpp_render_at is mpp_render_at_w with no window, so every older caller draws exactly as before. With an alpha plane the pixels are kept
++ * straight (not premultiplied) and a shape blends over what the sprite already holds; a pixel nothing touched keeps alpha 0. */
+ typedef struct { uint16_t* px; int stride, w, h; } mpp_canvas_t;
++typedef struct { int ox, oy; uint8_t* alpha; } mpp_win_t;   /* ox, oy: the face pixel at the canvas top left; alpha: one byte per canvas pixel (same stride), or NULL */
+ typedef struct {
+     int dx, dy, scale_pct, lid, mirror;   /* offset in pixels, scale in percent (100) about the box center, lid 0 to 255 cut from the top, mirror flips x in the box */
+     int group_pct, group_x, group_y;      /* a further scale in percent (100) about a face point: the headed faces draw every layer after the head at 92 percent about 160,120 */
+@@ -364,8 +368,10 @@
+ 
+ /* Draws one pose of a part into the canvas with the center of its box at (cx, cy) in face pixels (the anchor point plus the part's offset is the
+  * caller's job: mpp_render_part does it). Returns the number of shapes drawn, or -1 for a bad argument. */
+-static inline int mpp_render_at(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, int cx, int cy, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
+-{
++static inline int mpp_render_at_w(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, const mpp_win_t* win, int cx, int cy, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    const int wox = win ? win->ox : 0, woy = win ? win->oy : 0;
++    uint8_t* const walpha = win ? win->alpha : NULL;
+     if (part == NULL || cv == NULL || cv->px == NULL || pal == NULL || xf == NULL || xf->scale_pct < 10 || xf->scale_pct > 150 || xf->group_pct < 10 || xf->group_pct > 150) return -1;
+     unsigned run[4] = {0, part->nshapes, 0, 0};
+     if (part->nposes > 0) {
+@@ -448,17 +454,25 @@
+             }
+             const int pad = (int)half8 + 8;
+             int i0 = (xmin - pad) / 8 - 1, i1 = (xmax + pad) / 8 + 1, j0 = (ymin - pad) / 8 - 1, j1 = (ymax + pad) / 8 + 1;
+-            if (i0 < 0) i0 = 0;
+-            if (j0 < 0) j0 = 0;
+-            if (i1 > cv->w - 1) i1 = cv->w - 1;
+-            if (j1 > cv->h - 1) j1 = cv->h - 1;
++            if (i0 < wox) i0 = wox;
++            if (j0 < woy) j0 = woy;
++            if (i1 > wox + cv->w - 1) i1 = wox + cv->w - 1;
++            if (j1 > woy + cv->h - 1) j1 = woy + cv->h - 1;
+             for (int j = j0; j <= j1; j++) {
+                 if (xf->lid > 0 && j < lid_row) continue;
+                 const mpp_i64 Y = (mpp_i64)(8 * j + 4);
+                 for (int i = i0; i <= i1; i++) {
+                     if (mpp_shape_hit(kind, half8, closed, pts, np, flat, nflat, (mpp_i64)(8 * i + 4), Y)) {
+-                        uint16_t* d = cv->px + (size_t)j * (size_t)cv->stride + (size_t)i;
+-                        *d = mpp_blend(*d, color, opacity);
++                        const size_t at = (size_t)(j - woy) * (size_t)cv->stride + (size_t)(i - wox);
++                        uint16_t* d = cv->px + at;
++                        if (walpha == NULL) { *d = mpp_blend(*d, color, opacity); }
++                        else {
++                            const unsigned a0 = walpha[at], a1 = (255u * opacity + 50u) / 100u;   /* source over: a = a1 + a0 (1 - a1) */
++                            const unsigned an = a1 + (a0 * (255u - a1) + 127u) / 255u;
++                            if (a0 == 0 || a1 >= 255u) *d = color;
++                            else *d = mpp_blend(*d, color, (a1 * 100u + an / 2u) / (an ? an : 1u));
++                            walpha[at] = (uint8_t)(an > 255u ? 255u : an);
++                        }
+                     }
+                 }
+             }
+@@ -468,14 +482,20 @@
+     return drawn;
+ }
+ 
++static inline int mpp_render_at(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, int cx, int cy, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    return mpp_render_at_w(part, pose, cv, NULL, cx, cy, xf, pal);
++}
++
+ /* Draws a part where its anchor says: the center of its box is at the anchor plus its offset. A PAIR is also drawn mirrored at the next anchor to the right
+  * (eye_l and eye_r, brow_l and brow_r, ear_l and ear_r), without its SINGLE shapes. `xf` carries the runtime numbers (the same for both of a pair). */
+ /* Patch SF192: the mirrored copy (the right one on the screen) of a PAIR may show another pose (pose_b, -1 = the same as pose) and, alone, be moved down by
+  * dy8 eighths of a pixel and turned by rot10 tenths of a degree about its own anchor. A part that is not a pair ignores all three. */
+-static inline int mpp_render_part_b(const mpp_part_t* part, int pose, int pose_b, int dy8, int rot10, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++static inline int mpp_render_part_bw(const mpp_part_t* part, int pose, int pose_b, int dy8, int rot10, const mpp_canvas_t* cv, const mpp_win_t* win, const mpp_xf_t* xf,
++                                     const uint16_t pal[MPP_COLORS])
+ {
+     if (part == NULL || part->anchor >= MPP_ANCHORS) return -1;
+-    int n = mpp_render_at(part, pose, cv, MPP_ANCHOR_XY[part->anchor][0] + part->ox, MPP_ANCHOR_XY[part->anchor][1] + part->oy, xf, pal);
++    int n = mpp_render_at_w(part, pose, cv, win, MPP_ANCHOR_XY[part->anchor][0] + part->ox, MPP_ANCHOR_XY[part->anchor][1] + part->oy, xf, pal);
+     if (n >= 0 && (part->flags & MPP_PART_PAIR)) {
+         mpp_xf_t m = *xf;
+         m.mirror = !xf->mirror;
+@@ -485,9 +505,13 @@
+         m.rot10 = rot10;
+         m.rot_ax = MPP_ANCHOR_XY[a][0];
+         m.rot_ay = MPP_ANCHOR_XY[a][1];
+-        mpp_render_at(part, pose_b >= 0 ? pose_b : pose, cv, MPP_ANCHOR_XY[a][0] - part->ox, MPP_ANCHOR_XY[a][1] + part->oy, &m, pal);
++        mpp_render_at_w(part, pose_b >= 0 ? pose_b : pose, cv, win, MPP_ANCHOR_XY[a][0] - part->ox, MPP_ANCHOR_XY[a][1] + part->oy, &m, pal);
+     }
+     return n;
++}
++static inline int mpp_render_part_b(const mpp_part_t* part, int pose, int pose_b, int dy8, int rot10, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    return mpp_render_part_bw(part, pose, pose_b, dy8, rot10, cv, NULL, xf, pal);
+ }
+ static inline int mpp_render_part(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
+ {
+@@ -533,4 +557,20 @@
+     return mpp_compose_b(pk, ids, poses, NULL, 0, 0, xfs, group_pct, cv, pal);
+ }
+ 
++/* Patch SF228: one shelf of the recipe drawn alone into a sprite: the canvas is the sprite's pixels, win says where it sits in the face and holds its alpha plane
++ * (cleared by the caller: pixels 0, alpha 0). A pair shelf draws both of its copies; a window that holds one of them keeps that one. The layer is the shelf's
++ * place in the face (the group scale applies to every shelf but the head, as in mpp_compose_b). Returns the shapes drawn, or -(shelf + 1) when the kit lacks the part. */
++static inline int mpp_compose_part(const mpp_pack_t* pk, unsigned shelf, unsigned id, int pose, int pose_b, int group_pct, const mpp_canvas_t* cv, const mpp_win_t* win,
++                                   const uint16_t pal[MPP_COLORS])
++{
++    if (shelf >= MPP_SHELVES || id == 0) return 0;
++    mpp_part_t part;
++    if (!mpp_find(pk, shelf, id, &part)) return -(int)(shelf + 1);
++    mpp_xf_t xf;
++    mpp_xf_default(&xf);
++    if (shelf != MPP_SH_HEAD) xf.group_pct = group_pct;
++    if (mpp_render_part_bw(&part, pose, pose_b, 0, 0, cv, win, &xf, pal) < 0) return -(int)(shelf + 1);
++    return 1;
++}
++
+ #endif /* MAIPAI_PARTS_CORE_H */

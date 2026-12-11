@@ -1,0 +1,348 @@
+# Intent: One place says where a new robot is in its setup, so every first-boot screen says something true. States: hotspot_ready, phone_joined (a device joined the hotspot), joining_wifi(network), wifi_failed(wrong_password | network_not_found | other, from the radio's disconnect reason), looking_for_host, host_found(name), host_missing (none, or several answered), pairing_digits (the digits stay on the unit, never in the state), paired. A tested core holds the names, the reason mapping and the plain English and Spanish status lines (a failure or a miss says what to do); the portal, host-find and pairing set the state; the QR cover shows the line for the current state instead of the old "Connecting to Wi-Fi..." wording.
+# Placement: unit (first-run state; nothing leaves the home)
+# Upstream: new files in portal/; the portal, host-find, pairing and QR cover files of this tree (MIT)
+# Check after a flash: on a fresh robot the cover says "Waiting for setup"; joining the hotspot with a phone changes it to "Phone connected. Open the page"; a wrong password on the page shows "Wrong password. Try again"; a good one shows "Joining <name>..." then the host-search lines; serial log unchanged otherwise.
+# Kconfig: none.
+
+diff --git a/firmware/portal/portal.cmake b/firmware/portal/portal.cmake
+--- a/firmware/portal/portal.cmake
++++ b/firmware/portal/portal.cmake
+@@ -15,7 +15,7 @@ function(maipai_portal_swap)
+     get_target_property(srcs ${wifi_lib} SOURCES)
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration_ap\\.cc$")
+     list(FILTER srcs EXCLUDE REGEX "wifi_configuration(_done)?\\.html")
+-    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc" "${maipai_portal_dir}/maipai_provision.cc" "${maipai_portal_dir}/maipai_improv.cc")
++    list(APPEND srcs "${maipai_portal_dir}/maipai_wifi_configuration_ap.cc" "${maipai_portal_dir}/maipai_provision.cc" "${maipai_portal_dir}/maipai_improv.cc" "${maipai_portal_dir}/maipai_setupstate.cc")
+     set_property(TARGET ${wifi_lib} PROPERTY SOURCES ${srcs})
+     # Patch SF140: the Improv serial reader uses the USB serial driver and the app description.
+     target_link_libraries(${wifi_lib} PRIVATE idf::esp_driver_usb_serial_jtag idf::esp_app_format)
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -36,9 +36,11 @@
+ #include "sdkconfig.h"
+ #include <lwip/sockets.h>
+ #include "maipai_captive_core.h"
++#include "maipai_setupstate_core.h"
+ #include "maipai_portal_core.h"
+ #include "maipai_portal_page.h"
+ 
++extern "C" void maipai_setup_state_set(int state, int code, const char* detail);  // patch SF141
+ extern "C" void maipai_improv_start(void);  // patch SF140
+ extern "C" void maipai_improv_stop(void);
+ 
+@@ -59,6 +61,7 @@ extern "C" int maipai_portal_tailnet_save(const char* key, const char* peer) __a
+ namespace {
+ std::atomic<bool> s_active{false};
+ std::atomic<WifiConfigurationAp*> s_self{nullptr};
++std::atomic<int> s_last_reason{0};  // the last Wi-Fi disconnect reason code (patch SF141)
+ // The two things the Improv reader needs that touch the class's private members; set from inside StartWebServer.
+ int (*s_nets_fn)(mp_net_t*, int) = nullptr;
+ bool (*s_join_fn)(const char*, const char*) = nullptr;
+@@ -246,6 +249,7 @@ void WifiConfigurationAp::Start()
+     StartWebServer();
+     s_active = true;
+     s_self = this;
++    maipai_setup_state_set(MSS_HOTSPOT_READY, 0, nullptr);
+     maipai_improv_start();  // patch SF140: a browser installer on the USB cable can set up Wi-Fi while the hotspot is open
+ 
+     esp_wifi_scan_start(nullptr, false);
+@@ -643,6 +647,7 @@ bool WifiConfigurationAp::ConnectToWifi(const std::string& ssid, const std::stri
+         return false;
+     }
+     is_connecting_ = true;
++    maipai_setup_state_set(MSS_JOINING_WIFI, 0, ssid.c_str());  // patch SF141
+     last_connected_channel_ = 0;
+ 
+     // Two tries, 3 s apart: the first association after the channel switch is often refused for a moment.
+@@ -693,6 +698,7 @@ bool WifiConfigurationAp::ConnectToWifi(const std::string& ssid, const std::stri
+         return true;
+     }
+     ESP_LOGW(TAG, "Could not join the network after %d tries", kMaxAttempts);
++    maipai_setup_state_set(MSS_WIFI_FAILED, mss_reason_from_wifi(s_last_reason.load()), nullptr);
+     return false;
+ }
+ 
+@@ -721,7 +727,10 @@ void WifiConfigurationAp::WifiEventHandler(void* arg, esp_event_base_t event_bas
+     auto* self = static_cast<WifiConfigurationAp*>(arg);
+     if (event_id == WIFI_EVENT_STA_CONNECTED) {
+         xEventGroupSetBits(self->event_group_, WIFI_CONNECTED_BIT);
++    } else if (event_id == WIFI_EVENT_AP_STACONNECTED) {
++        if (!self->is_connecting_) maipai_setup_state_set(MSS_PHONE_JOINED, 0, nullptr);  // patch SF141
+     } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
++        if (event_data) s_last_reason = static_cast<wifi_event_sta_disconnected_t*>(event_data)->reason;
+         xEventGroupSetBits(self->event_group_, WIFI_FAIL_BIT);
+     } else if (event_id == WIFI_EVENT_SCAN_DONE) {
+         std::lock_guard<std::mutex> lock(self->mutex_);
+diff --git a/firmware/portal/maipai_setupstate_core.h b/firmware/portal/maipai_setupstate_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_setupstate_core.h
+@@ -0,0 +1,87 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The first-boot setup states (patch SF141), plain C99, no ESP-IDF. One place says where a new robot is in its setup,
++ * so every screen says something true: the cover while the hotspot is open and the first-boot screens after it.
++ * The states, in the order a normal setup passes through them:
++ *   hotspot_ready, phone_joined, joining_wifi, wifi_failed(reason), looking_for_host, host_found(name), host_missing,
++ *   pairing_digits, paired.
++ * The words are plain ASCII (English and Spanish) and say what to do when something went wrong.
++ */
++#ifndef MAIPAI_SETUPSTATE_CORE_H
++#define MAIPAI_SETUPSTATE_CORE_H
++
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++enum {
++    MSS_NONE = 0,
++    MSS_HOTSPOT_READY,
++    MSS_PHONE_JOINED,
++    MSS_JOINING_WIFI,
++    MSS_WIFI_FAILED,
++    MSS_LOOKING_FOR_HOST,
++    MSS_HOST_FOUND,
++    MSS_HOST_MISSING,
++    MSS_PAIRING_DIGITS,
++    MSS_PAIRED,
++    MSS_COUNT
++};
++
++/* Why joining Wi-Fi failed (the detail of MSS_WIFI_FAILED). */
++enum { MSS_R_OTHER = 0, MSS_R_WRONG_PASSWORD, MSS_R_NETWORK_NOT_FOUND };
++
++static inline const char* mss_name(int st)
++{
++    static const char* const n[MSS_COUNT] = {"none", "hotspot_ready", "phone_joined", "joining_wifi", "wifi_failed",
++                                            "looking_for_host", "host_found", "host_missing", "pairing_digits", "paired"};
++    return (st >= 0 && st < MSS_COUNT) ? n[st] : "none";
++}
++
++static inline const char* mss_reason_name(int r)
++{
++    return r == MSS_R_WRONG_PASSWORD ? "wrong_password" : r == MSS_R_NETWORK_NOT_FOUND ? "network_not_found" : "other";
++}
++
++/* ESP-IDF's Wi-Fi disconnect reason numbers: 2 auth expired, 14 MIC failure, 15 and 204 handshake timeouts, 202
++ * authentication failed (wrong password), 201 no access point found (the name is wrong or out of range). */
++static inline int mss_reason_from_wifi(int code)
++{
++    switch (code) {
++    case 2: case 14: case 15: case 202: case 204: return MSS_R_WRONG_PASSWORD;
++    case 201: case 210: case 211: return MSS_R_NETWORK_NOT_FOUND;
++    default: return MSS_R_OTHER;
++    }
++}
++
++/* The status line for a state. detail: the network name (joining), the reason code (failed) or the computer name
++ * (found); may be NULL. lang 0 English, 1 Spanish. Returns the length written (always NUL ended). */
++static inline size_t mss_line(int st, int detail_code, const char* detail, int lang, char* out, size_t cap)
++{
++    const int es = lang == 1;
++    const char* d = detail ? detail : "";
++    int n = 0;
++    if (!out || cap == 0) return 0;
++    switch (st) {
++    case MSS_HOTSPOT_READY: n = snprintf(out, cap, "%s", es ? "Esperando la configuracion" : "Waiting for setup"); break;
++    case MSS_PHONE_JOINED: n = snprintf(out, cap, "%s", es ? "Telefono conectado. Abre la pagina" : "Phone connected. Open the page"); break;
++    case MSS_JOINING_WIFI: n = snprintf(out, cap, es ? "Conectando a %.24s..." : "Joining %.24s...", d); break;
++    case MSS_WIFI_FAILED:
++        n = snprintf(out, cap, "%s",
++                     detail_code == MSS_R_WRONG_PASSWORD ? (es ? "Clave incorrecta. Intenta de nuevo" : "Wrong password. Try again")
++                     : detail_code == MSS_R_NETWORK_NOT_FOUND ? (es ? "Red no encontrada. Revisa el nombre" : "Network not found. Check the name")
++                                                              : (es ? "No se pudo conectar. Intenta de nuevo" : "Could not join. Try again"));
++        break;
++    case MSS_LOOKING_FOR_HOST: n = snprintf(out, cap, "%s", es ? "Buscando tu computadora..." : "Looking for your computer..."); break;
++    case MSS_HOST_FOUND: n = snprintf(out, cap, es ? "Encontre %.24s" : "Found %.24s", d); break;
++    case MSS_HOST_MISSING: n = snprintf(out, cap, "%s", es ? "No encontre tu computadora. Escribe su direccion en la pagina" : "No computer found. Type its address on the setup page"); break;
++    case MSS_PAIRING_DIGITS: n = snprintf(out, cap, "%s", es ? "Escribe estos digitos en tu computadora" : "Type these digits on your computer"); break;
++    case MSS_PAIRED: n = snprintf(out, cap, "%s", es ? "Emparejado" : "Paired"); break;
++    default: out[0] = 0; return 0;
++    }
++    if (n < 0) { out[0] = 0; return 0; }
++    return (size_t)n >= cap ? cap - 1 : (size_t)n;
++}
++
++#endif
+diff --git a/firmware/portal/maipai_setupstate.cc b/firmware/portal/maipai_setupstate.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_setupstate.cc
+@@ -0,0 +1,53 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The first-boot setup state holder (patch SF141). The rules and words are maipai_setupstate_core.h. Any task may set
++ * or read it; it holds a state, a reason or code, and a short detail (a network or computer name, never a password).
++ */
++#include <atomic>
++#include <cstring>
++#include <freertos/FreeRTOS.h>
++#include <freertos/portmacro.h>
++#include "maipai_setupstate_core.h"
++
++namespace {
++portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
++int s_state = MSS_NONE;
++int s_code = 0;
++char s_detail[33] = {};
++unsigned s_rev = 0;
++}  // namespace
++
++extern "C" void maipai_setup_state_set(int state, int code, const char* detail)
++{
++    portENTER_CRITICAL(&s_mux);
++    if (state != s_state || code != s_code || (detail && strncmp(detail, s_detail, sizeof(s_detail) - 1) != 0)) {
++        s_state = state;
++        s_code = code;
++        s_detail[0] = 0;
++        if (detail) strlcpy(s_detail, detail, sizeof(s_detail));
++        s_rev++;
++    }
++    portEXIT_CRITICAL(&s_mux);
++}
++
++// Returns the state; fills code, detail (cap bytes) and the revision (changes with every change).
++extern "C" int maipai_setup_state_get(int* code, char* detail, size_t cap, unsigned* rev)
++{
++    portENTER_CRITICAL(&s_mux);
++    int st = s_state;
++    if (code) *code = s_code;
++    if (detail && cap) strlcpy(detail, s_detail, cap);
++    if (rev) *rev = s_rev;
++    portEXIT_CRITICAL(&s_mux);
++    return st;
++}
++
++// The status line for the current state in the unit's language (0 English, 1 Spanish), and the revision it belongs to.
++extern "C" size_t maipai_setup_state_line(int lang, char* out, size_t cap, unsigned* rev)
++{
++    int code = 0;
++    char detail[33];
++    int st = maipai_setup_state_get(&code, detail, sizeof(detail), rev);
++    return mss_line(st, code, detail, lang, out, cap);
++}
+diff --git a/firmware/main/hal/maipai_hostfind.cc b/firmware/main/hal/maipai_hostfind.cc
+--- a/firmware/main/hal/maipai_hostfind.cc
++++ b/firmware/main/hal/maipai_hostfind.cc
+@@ -7,6 +7,7 @@
+  * A found address is saved as the host address with the mark websocket/url_found=1; a typed address (the setup page) has no mark and always wins.
+  */
+ #include "maipai_hostfind.h"
++extern "C" void maipai_setup_state_set(int state, int code, const char* detail);  // patch SF141: the first-boot state (portal/maipai_setupstate_core.h)
+ #include "maipai_hostfind_core.h"
+ #include "maipai_banner.h"
+ #include <esp_heap_caps.h>
+@@ -89,6 +90,7 @@ void hostfind_task(void*)
+         rx = static_cast<uint8_t*>(malloc(1500));
+     }
+     mhf_set_t* set = static_cast<mhf_set_t*>(heap_caps_calloc(1, sizeof(mhf_set_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    maipai_setup_state_set(5, 0, nullptr);  // MSS_LOOKING_FOR_HOST
+     int sock       = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+     if (rx && set && sock >= 0) {
+         struct timeval tv = {0, 250000};
+@@ -137,14 +139,17 @@ void hostfind_task(void*)
+         char url[MHF_URL_MAX], text[80];
+         if (what == MHF_USE_ONE && mhf_url(&set->host[0], url, sizeof(url))) {
+             save(url);
++            maipai_setup_state_set(6, 0, set->host[0].name);  // MSS_HOST_FOUND
+             std::snprintf(text, sizeof(text), es ? "Encontré tu computadora: %s" : "Found your computer: %s", set->host[0].name);
+             say(text);
+             ESP_LOGI(TAG, "found one host and saved it");
+         } else if (what == MHF_MANY) {
+             std::snprintf(text, sizeof(text), es ? "Hay %d computadoras. Escribe una en la página de ajustes." : "Found %d computers. Type one on the setup page.", usable);
+             say(text);
++            maipai_setup_state_set(7, 1, nullptr);  // MSS_HOST_MISSING, several answered
+             ESP_LOGI(TAG, "found %d hosts, saved none", usable);
+         } else {
++            if (what == MHF_NONE) maipai_setup_state_set(7, 0, nullptr);  // MSS_HOST_MISSING
+             ESP_LOGI(TAG, "no host answered (or an address was typed)");
+         }
+     }
+diff --git a/firmware/main/hal/maipai_linkpair.cc b/firmware/main/hal/maipai_linkpair.cc
+--- a/firmware/main/hal/maipai_linkpair.cc
++++ b/firmware/main/hal/maipai_linkpair.cc
+@@ -9,6 +9,7 @@
+  * A unit that already holds a link key, or is locked, refuses to start: the key is changed only after the owner erased it on the unit.
+  */
+ #include "maipai_linkpsk.h"
++extern "C" void maipai_setup_state_set(int state, int code, const char* detail);  // patch SF141: first-boot state (portal/maipai_setupstate_core.h: 8 pairing_digits, 9 paired)
+ 
+ #if CONFIG_MAIPAI_LINK_PSK
+ #include "maipai_pairx_core.h"
+@@ -117,6 +118,7 @@ void confirm_result(bool keep)
+             uint8_t k[MLY_KEY];
+             if (mpx_confirm(&s_px, k) == MPX_OK && maipai_link_key_save(k)) {
+                 finish_locked("Paired. The link stays plain until the encrypted link is switched on.");   // patch SF131: pairing gives the key; the encrypted link is its own setting
++                maipai_setup_state_set(9, 0, nullptr);  // MSS_PAIRED
+                 device_events_push("link_paired", "\"paired\":true,\"link_encrypted\":false");   // patch SF131: the host learns the result without polling
+                 ESP_LOGI(kTag, "paired: link key stored after the owner confirmed");
+             } else {
+@@ -226,6 +228,7 @@ void on_text(const char* data, size_t len)
+             char msg[64];
+             snprintf(msg, sizeof(msg), "Type %06u on the host to pair", static_cast<unsigned>(s_px.code));
+             say(msg, 6000);
++            maipai_setup_state_set(8, 0, nullptr);  // MSS_PAIRING_DIGITS (the digits stay on the unit, never in the state)
+             device_events_push("link_pair_waiting", "\"waiting\":true,\"expires_s\":330");   // patch SF132: the digits are on the unit screen now (the digits themselves never leave it)
+         }
+     } else if (t == "paired") {
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -14,6 +14,7 @@
+ #include <wifi_manager.h>
+ 
+ extern "C" const char* maipai_portal_language(void) __attribute__((weak));
++extern "C" size_t maipai_setup_state_line(int lang, char* out, size_t cap, unsigned* rev);  // patch SF141
+ 
+ namespace {
+ const char* kTag = "MAIPAI-SETUPQR";
+@@ -21,6 +22,8 @@ lv_obj_t* s_root = nullptr;
+ lv_obj_t* s_join = nullptr;
+ lv_obj_t* s_page = nullptr;
+ lv_obj_t* s_hint = nullptr;
++lv_obj_t* s_status = nullptr;
++unsigned s_rev = 0xFFFFFFFFu;
+ lv_timer_t* s_timer = nullptr;
+ int s_lang = 0;
+ bool s_page_on = false;
+@@ -30,7 +33,8 @@ void teardown()  // LVGL lock held
+     if (s_timer) lv_timer_delete(s_timer);
+     if (s_root) lv_obj_delete(s_root);  // deletes the children with it
+     s_timer = nullptr;
+-    s_root = s_join = s_page = s_hint = nullptr;
++    s_root = s_join = s_page = s_hint = s_status = nullptr;
++    s_rev = 0xFFFFFFFFu;
+     s_page_on = false;
+ }
+ 
+@@ -74,7 +78,16 @@ void on_tap(lv_event_t*)  // LVGL lock held (an event callback)
+ 
+ void on_timer(lv_timer_t*)  // LVGL lock held
+ {
+-    if (!WifiManager::GetInstance().IsConfigMode()) teardown();
++    if (!WifiManager::GetInstance().IsConfigMode()) {
++        teardown();
++        return;
++    }
++    char line[80];
++    unsigned rev = 0;
++    if (s_status && maipai_setup_state_line(s_lang, line, sizeof(line), &rev) > 0 && rev != s_rev) {  // the true state, in words (patch SF141)
++        s_rev = rev;
++        lv_label_set_text(s_status, line);
++    }
+ }
+ }  // namespace
+ 
+@@ -112,7 +125,8 @@ void maipai_setupqr_show(const char* ssid, const char* code)
+     label(s_root, msq_text(s_lang, 2), 170, 104, 146, &lv_font_montserrat_14, dim);
+     label(s_root, code, 170, 124, 146, &lv_font_montserrat_24, white);
+     label(s_root, "192.168.4.1", 170, 168, 146, &lv_font_montserrat_14, dim);
+-    s_hint = label(s_root, msq_text(s_lang, 3), 10, 208, 300, &lv_font_montserrat_14, dim);
++    s_status = label(s_root, "", 10, 186, 300, &lv_font_montserrat_14, white);
++    s_hint = label(s_root, msq_text(s_lang, 3), 10, 214, 300, &lv_font_montserrat_14, dim);
+     s_timer = lv_timer_create(on_timer, 500, nullptr);
+     lvgl_port_unlock();
+     ESP_LOGI(kTag, "Setup cover shown for %s", ssid);

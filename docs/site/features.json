@@ -1,0 +1,17 @@
+{
+  "note": "The one source for the landing page. Edit a line here, not in the page code. Each bullet must be true today; cut one that stops being true.",
+  "hero": {
+    "eyebrow": "Firmware and host for the StackChan desk robot",
+    "title": { "before": "A desk robot that keeps what you say ", "hl": "at home", "after": "." },
+    "lead": "MaiPai for StackChan replaces the factory firmware with something quicker, steadier and yours. Use your own language model, or pair it with MaiPai Home.",
+    "small": "Open source, AGPL-3.0. The host runs on a Mac, a Linux machine or a Raspberry Pi 5. Pre-1.0."
+  },
+  "cta": { "label": "Get started", "href": "/docs" },
+  "areas": [
+    { "slug": "private", "name": "Private by design", "card": "No cloud service, no vendor account and no telemetry. The host calls only the addresses you list.", "icon": "<path d=\"M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z\"/>" },
+    { "slug": "voice", "name": "Fast, steady voice", "card": "A wake cue in under 150 ms, and replies that start on the first finished sentence.", "icon": "<path d=\"M12 4v10M8 8v2M16 8v2M5 10v0M19 10v0M9 19h6\"/>" },
+    { "slug": "face", "name": "Faces and games", "card": "Five faces, your own pictures as a face, screen effects, timers, alarms and games.", "icon": "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M9 10v1M15 10v1M9 15c2 1.5 4 1.5 6 0\"/>" },
+    { "slug": "portable", "name": "Take it with you", "card": "Away from home the robot joins your private network and reaches your host from any Wi-Fi.", "icon": "<path d=\"M4 9c5-5 11-5 16 0M7 12c3-3 7-3 10 0M10 15c1.3-1.3 2.7-1.3 4 0\"/><circle cx=\"12\" cy=\"18\" r=\"1\"/>" },
+    { "slug": "home", "name": "More with MaiPai Home", "card": "Connect to Home for memories, companions, recognized people and household rules.", "icon": "<path d=\"M4 11l8-7 8 7v9H4z\"/>" }
+  ]
+}

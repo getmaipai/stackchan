@@ -1,0 +1,29 @@
+# Intent: REBUILD: the default face is the original Big eyes again (two round balls with pupils and highlights, the original spacing; owner, 2026-11-26: "it is just two balls for eyes"). The live face variant now starts as 1 (the Big eyes, restored exactly by SF253); the tall eyes stay selectable with maipai_kitface_set_variant(0) or self.face.set variant 0 and keep their own rules (clean eyes, the mouth, brows, night and colour options). A fresh boot, a saved older recipe and the host's default settings all give the Big eyes; nothing is saved on the unit, the host pushes its choice when it connects.
+# Placement: unit (firmware/main/hal/maipai_kitface.cc, the initial value and two comments). No new RAM.
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.character.status says face_variant 1 and twe_active false on a fresh boot, and the screen shows two round eyes with pupils and highlights as on the 12527 build; self.face.set variant=0 shows the tall eyes.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -443,8 +443,8 @@ bool s_live_on = false;                         // the live objects are set up a
+ mkf_look_t s_look = {};                         // what the face shows, decided on the 100 ms tick
+ bool s_look_wink_seen = false;
+ std::atomic<int> s_named_row{-1};               // the MBE_NAMES row of the held word (show_named)
+-// Patch SF249: which live face draws. 0 the tall eyes (default), 1 the Big eyes. The mouth switch: off by default in both; the tall eyes never draw one unless a recipe asks.
+-std::atomic<int> s_face_variant{0};
++// Patch SF249 and SF254: which live face draws. 1 the Big eyes (the default), 0 the tall eyes; the mouth switch (off by default, tall eyes only).
++std::atomic<int> s_face_variant{1};   // patch SF254: the Big eyes are the default face again (owner, 2026-11-26: "it is just two balls for eyes"); the tall eyes stay selectable (0)
+ std::atomic<bool> s_mouth_on{false};
+ std::atomic<int> s_tw_word{-1};                 // patch SF250: the tall eyes' held word (a twe_state_t) and when it ends
+ std::atomic<uint32_t> s_tw_word_until{0};
+@@ -1533,7 +1533,7 @@ void maipai_kitface_show_named(const char* name, uint32_t hold_ms)
+     s_motion_request.fetch_add(1);
+ }
+ void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); s_motion_request.fetch_add(1); }
+-// Patch SF249: 0 the tall eyes (default), 1 the old Big eyes; the mouth switch (off by default).
++// Patches SF249 and SF254: 1 the Big eyes (default), 0 the tall eyes; the mouth switch (off by default, tall eyes only).
+ void maipai_kitface_set_variant(int variant) { s_face_variant.store(variant == 1 ? 1 : 0); }
+ int maipai_kitface_variant() { return s_face_variant.load(); }
+ void maipai_kitface_set_mouth(bool on) { s_mouth_on.store(on); }

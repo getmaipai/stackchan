@@ -1,0 +1,212 @@
+# SF119: the face config chooses installed recipes by name
+#
+# Intent: self.face.get_config and set_config announce the feature word recipes (when the asset store is compiled in). set_config accepts the name of an installed face recipe (hose, neon, cartoon,
+#   or any recipe name such as round, cat, robot, sleepy, retro_pixel, heart_eyes, classic, eyes_only) as the style: that recipe is chosen and the choice is saved under its own key (namespace
+#   mp_recipe, key want), so the next boot picks the same recipe; choosing big_eyes, stock or minimal selects the base style again. The saved base style is never overwritten by a recipe. A recipe name
+#   that is not installed keeps the old behavior (the older names mean big_eyes). self.face.bench_emotion shows an installed recipe for a snapshot without saving anything. If the chosen recipe is
+#   removed the first installed recipe is used, and with none the base style returns.
+# Placement: unit (body half); the host face page already knows the names.
+# Upstream: none (MaiPai code only).
+# Check after a flash (nofontbench): install firmware/styles/hose.rcp, self.face.set_config {"style":"hose"} draws it and get_config lists recipes; {"style":"minimal"} returns the base style; restart keeps the choice; bench_emotion with style cartoon draws the installed cartoon.
+# Kconfig: none (under the asset store switch).
+# Memory cost: none while no recipe is installed; 44 bytes of stack while a name is looked up; one short saved string.
+
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -176,7 +176,9 @@ int update_from_json(mf_config_t* c, const cJSON* root, const char** bad)
+     if ((it = cJSON_GetObjectItemCaseSensitive(root, "style")) != nullptr) {
+         *bad = "style";
+         if (!cJSON_IsString(it)) return MF_ERR_STYLE;
+-        if (int e = mf_set_style_name(c, it->valuestring)) return e;
++        if (int e = mf_set_style_name(c, it->valuestring)) {
++            if (!maipai_style_assets_has(it->valuestring)) return e;   // patch SF119: an installed recipe name is not an error; the base style stays and the recipe is chosen after the save
++        }
+     }
+     if ((it = cJSON_GetObjectItemCaseSensitive(root, "colour")) != nullptr) {
+         *bad = "colour";
+@@ -281,6 +283,9 @@ std::string config_json(const mf_config_t& c)
+              ",\"decor\""
+ #endif
+              ",\"langs6\""
++#if CONFIG_MAIPAI_ASSET_STORE
++             ",\"recipes\""
++#endif
+              "]}",
+              MF_STYLE_NAMES[c.style], colour, c.captions ? "true" : "false", c.tod ? "true" : "false", c.tod_from[0],
+              c.tod_from[1], c.tod_from[2], c.tod_from[3], c.thinking_tone ? "true" : "false",
+@@ -304,6 +309,13 @@ static std::atomic<int> s_tired{0};
+ 
+ bool maipai_face_preview_style(const char* name)
+ {
++    if (maipai_style_assets_preview(name)) {   // patch SF119: an installed recipe of that name, shown for a snapshot, not saved
++        LvglLockGuard lock;
++        auto* face = current_face();
++        if (face == nullptr) return false;
++        face->setLook(ML_STYLE_RECIPE);
++        return true;
++    }
+     mf_config_t probe = maipai_face_config();
+     if (mf_set_style_name(&probe, name) != MF_OK) {
+         return false;
+@@ -833,7 +845,7 @@ void maipai_face_register_tools()
+     auto& mcp = McpServer::GetInstance();
+     mcp.AddTool("self.face.set_config",
+                 "Change the face settings the unit keeps in its own flash. config is a JSON object with any of: "
+-                "style (big_eyes, stock or minimal; the older names round, cat, robot, sleepy, retro_pixel, heart_eyes, classic and eyes_only mean big_eyes), "
++                "style (big_eyes, stock or minimal; the older names round, cat, robot, sleepy, retro_pixel, heart_eyes, classic and eyes_only mean big_eyes unless a face recipe of that name is installed; an installed recipe of any name, such as hose, neon or cartoon, is chosen by its name), "
+                 "colour (the eye colour: none is white, or mint, sky, amber, rose, lilac, lime, coral or #rrggbb), background (the screen colour: none, "
+                 "a name or a dark #rrggbb), emotion_tint (true: the eyes lean a little toward a colour per emotion), captions (true shows the words on the face), tod (time-of-day looks), tod_hours "
+                 "([morning, day, evening, night] start hours), thinking_tone, lang (en, es, fr, de, pt or it), caption_size (small, medium or large), clock24, "
+@@ -850,6 +862,10 @@ void maipai_face_register_tools()
+                     mf_config_t next = maipai_face_config();
+                     const char* bad  = "";
+                     const int err    = update_from_json(&next, root, &bad);
++                    std::string style_name;   // patch SF119: the style name asked for, to pick an installed recipe of that name
++                    if (const cJSON* sn = cJSON_GetObjectItemCaseSensitive(root, "style")) {
++                        if (cJSON_IsString(sn) && sn->valuestring != nullptr) style_name = sn->valuestring;
++                    }
+                     cJSON_Delete(root);
+                     if (err != MF_OK) {
+                         std::string word = std::string(bad) + ": " + mf_err_word(err);
+@@ -860,6 +876,7 @@ void maipai_face_register_tools()
+                         s_cfg = next;
+                     }
+                     save(next);
++                    if (!style_name.empty()) maipai_style_assets_choose(style_name.c_str());
+                     {
+                         LvglLockGuard lock;
+                         apply(current_face(), next);
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -13,14 +13,70 @@
+ #include <application.h>
+ #include <esp_log.h>
+ #include <cstring>
++#include <mutex>
++#include <string>
++#include <settings.h>
+ 
+ namespace {
+ constexpr int kStyleKind = 2;  // schema/asset-kinds.json: style
+ constexpr size_t kRecipeBytes = ML_RECIPE_BYTES;
+ const char* TAG = "MAIPAI-STYLES";
+ 
++std::mutex s_want_mu;
++std::string s_want;          // patch SF119: "" first installed recipe, "none" the base style, else the recipe name chosen
++bool s_want_loaded = false;
++bool s_want_dirty  = false;
++
++// The slot holding the installed recipe called `name` (-1: none), its bytes in `recipe`.
++int find_recipe(const char* name, uint8_t* recipe)
++{
++    uint8_t slots[8] = {};
++    const int count = maipai_assets_slots(kStyleKind, slots);
++    for (int i = 0; i < count; ++i) {
++        uint32_t size = 0;
++        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr) || size != kRecipeBytes) continue;
++        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, kRecipeBytes)) continue;
++        ml_style_t parsed;
++        char rname[13];
++        const char* why = nullptr;
++        if (ml_recipe_parse(recipe, kRecipeBytes, &parsed, rname, &why) != 0) continue;
++        if (strcmp(rname, name) == 0) return slots[i];
++    }
++    return -1;
++}
++
+ void refresh_on_main()
+ {
++    {
++        std::lock_guard<std::mutex> lock(s_want_mu);
++        Settings st("mp_recipe", s_want_dirty);
++        if (s_want_dirty) {
++            st.SetString("want", s_want);
++            s_want_dirty = false;
++            s_want_loaded = true;
++        } else if (!s_want_loaded) {
++            s_want = st.GetString("want", "");
++            s_want_loaded = true;
++        }
++    }
++    std::string want;
++    {
++        std::lock_guard<std::mutex> lock(s_want_mu);
++        want = s_want;
++    }
++    if (want == "none") {
++        maipai_face_set_recipe_active(false);
++        return;
++    }
++    if (!want.empty()) {
++        uint8_t recipe[kRecipeBytes];
++        const char* why = nullptr;
++        if (find_recipe(want.c_str(), recipe) >= 0 && ml_recipe_apply(recipe, sizeof(recipe), &why) == 0) {
++            maipai_face_set_recipe_active(true);
++            return;
++        }
++        // the chosen recipe is gone (removed): fall back to the first installed one, as before
++    }
+     uint8_t slots[8] = {};
+     const int count = maipai_assets_slots(kStyleKind, slots);
+     for (int i = 0; i < count; ++i) {
+@@ -54,6 +110,41 @@ void maipai_style_assets_refresh()
+ {
+     Application::GetInstance().Schedule([]() { refresh_on_main(); });
+ }
++
++void maipai_style_assets_choose(const char* name)
++{
++    std::string want = "none";
++    if (name != nullptr && strcmp(name, "big_eyes") != 0 && strcmp(name, "stock") != 0 && strcmp(name, "minimal") != 0) {
++        uint8_t recipe[kRecipeBytes];
++        if (find_recipe(name, recipe) >= 0) want = name;
++    }
++    {
++        std::lock_guard<std::mutex> lock(s_want_mu);
++        s_want = want;
++        s_want_dirty = true;
++    }
++    maipai_style_assets_refresh();
++}
++
++bool maipai_style_assets_has(const char* name)
++{
++    if (name == nullptr) return false;
++    uint8_t recipe[kRecipeBytes];
++    return find_recipe(name, recipe) >= 0;
++}
++
++bool maipai_style_assets_preview(const char* name)
++{
++    if (name == nullptr) return false;
++    uint8_t recipe[kRecipeBytes];
++    if (find_recipe(name, recipe) < 0) return false;
++    const char* why = nullptr;
++    if (ml_recipe_apply(recipe, sizeof(recipe), &why) != 0) return false;
++    return true;   // the caller selects ML_STYLE_RECIPE on the face under the LVGL lock
++}
+ #else
+ void maipai_style_assets_refresh() {}
++void maipai_style_assets_choose(const char*) {}
++bool maipai_style_assets_preview(const char*) { return false; }
++bool maipai_style_assets_has(const char*) { return false; }
+ #endif
+diff --git a/firmware/main/hal/maipai_style_assets.h b/firmware/main/hal/maipai_style_assets.h
+--- a/firmware/main/hal/maipai_style_assets.h
++++ b/firmware/main/hal/maipai_style_assets.h
+@@ -7,3 +7,13 @@
+ 
+ // Queue a refresh on the main task. The refresh reads the store and updates the face under its LVGL lock.
+ void maipai_style_assets_refresh();
++
++// Patch SF119: the face config chose a style by name. A recipe name that matches an installed recipe selects that recipe (saved, so the next boot picks it);
++// any other name (the base styles big_eyes, stock, minimal, or a recipe name that is not installed) selects the base style. Runs the refresh.
++void maipai_style_assets_choose(const char* name);
++
++// Patch SF119: shows the installed recipe called `name` on the face now, for a bench snapshot. Nothing is saved. False when no installed recipe has that name.
++bool maipai_style_assets_preview(const char* name);
++
++// Patch SF119: true when an installed recipe has this name.
++bool maipai_style_assets_has(const char* name);

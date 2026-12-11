@@ -1,0 +1,46 @@
+# Intent: An ignored face touch (a tap on a switch that is already on, a hold on a switch that is off) now shows a one-line hint for 3 seconds on the existing banner strip, in English or Spanish; the rule is unchanged.
+# Placement: unit (touch feedback)
+# Upstream: main/hal/maipai_touch_core.h and board/stackchan_display.cc of patches 105, SF02 in this tree (MIT)
+# Check after a flash: with mute on, tapping the mouth shows "Hold the mouth to turn mute off" for 3 seconds and nothing else changes; holding the mouth 0.5 s turns mute off as before; with mute off, a hold on the mouth shows "Tap the mouth to turn mute on".
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_touch_core.h b/firmware/main/hal/maipai_touch_core.h
+--- a/firmware/main/hal/maipai_touch_core.h
++++ b/firmware/main/hal/maipai_touch_core.h
+@@ -169,6 +169,21 @@
+     return (kind == MTC_KIND_TAP && !switch_is_on) || (kind == MTC_KIND_HOLD && switch_is_on);
+ }
+ 
++/* A short hint for a touch that did not match the privacy switch state. */
++static inline const char* mtc_hint(mtc_action_t action, mtc_kind_t kind, int spanish)
++{
++    if (kind == MTC_KIND_TAP) {
++        if (action == MTC_ACTION_MUTE) return spanish ? "Manten pulsada la boca para quitar el silencio" : "Hold the mouth to turn mute off";
++        if (action == MTC_ACTION_VISION) return spanish ? "Manten pulsados los ojos para activar la camara" : "Hold the eyes to turn the camera back on";
++        if (action == MTC_ACTION_QUIET) return spanish ? "Manten pulsada la frente para salir de quieto" : "Hold the forehead to leave quiet";
++    } else if (kind == MTC_KIND_HOLD) {
++        if (action == MTC_ACTION_MUTE) return spanish ? "Toca la boca para silenciar" : "Tap the mouth to turn mute on";
++        if (action == MTC_ACTION_VISION) return spanish ? "Toca los ojos para apagar la camara" : "Tap the eyes to turn the camera off";
++        if (action == MTC_ACTION_QUIET) return spanish ? "Toca la frente para el modo quieto" : "Tap the forehead for quiet";
++    }
++    return "";
++}
++
+ /* While the finger is still down: has it been held still, in place, long enough to count as a hold in a
+  * hold region? The caller acts once and then ignores the rest of the touch. */
+ static inline mtc_action_t mtc_action_while_down(const mtc_trace_t* trace, uint32_t now_ms)
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -1970,6 +1970,11 @@ void StackChanAvatarDisplay::OnFaceRelease(lv_event_t* event)
+         if (!mtc_toggle_ok(kind, (maipai_privacy_bits() & bit) != 0)) {
+             ESP_LOGI(TAG, "face touch ignored: %s needs %s", kind == MTC_KIND_TAP ? "a tap on a switch that is on" : "a hold on a switch that is off",
+                      kind == MTC_KIND_TAP ? "a hold to turn it off" : "a tap to turn it on");
++#if CONFIG_MAIPAI_BANNER_ROW
++            const bool spanish = strncmp(Lang::CODE, "es", 2) == 0;
++            const char* hint = mtc_hint(action, kind, spanish);
++            if (hint[0] != '\0') maipai_banner_post(hint, MB_ICON_NONE, MB_PRIO_PRIVACY, MB_TAG_NONE, 3000);
++#endif
+             return;
+         }
+         ESP_LOGW(TAG, "face touch toggle: action %d at (%d,%d) held %u ms", static_cast<int>(action), s_trace.x0, s_trace.y0,

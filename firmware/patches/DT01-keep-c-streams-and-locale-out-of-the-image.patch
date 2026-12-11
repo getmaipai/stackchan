@@ -1,0 +1,83 @@
+# Intent: image diet. The two places that read words with std::stringstream (wake word list, avatar keyword match) split by hand, and fmt gets a fixed thousands separator and ArduinoJson loses its std::ostream support, so the C++ stream and locale classes (about 190 KB of flash on build 12529) stay out of the image. Behavior is the same: the wake words split on ';' with empty parts skipped, the avatar words split on white space and match in lower case; nothing formats a number with a locale or writes JSON to a stream.
+# Placement: unit (shared by every build kind).
+# Upstream: none (MaiPai own code).
+# Check after a flash: the wake word list shows on the diag page as before; the SIZE line of the build drops by about 190 KB.
+# Kconfig: none
+
+diff --git a/firmware/CMakeLists.txt b/firmware/CMakeLists.txt
+--- a/firmware/CMakeLists.txt
++++ b/firmware/CMakeLists.txt
+@@ -12,6 +12,10 @@
+ 
+ # Add this line to disable the specific warning
+ add_compile_options(-Wno-missing-field-initializers)
++
++# Image diet (patch DT01): a fixed thousands separator in fmt and no std::ostream in ArduinoJson keep the C++ locale and
++# stream classes out of the image (about 100 KB of flash); nothing here formats a number with a locale or writes JSON to a stream.
++add_compile_definitions("FMT_STATIC_THOUSANDS_SEPARATOR=','" "ARDUINOJSON_ENABLE_STD_STREAM=0")
+ 
+ # MaiPai Wi-Fi portal (patch P02): see portal/portal.cmake.
+ include("${CMAKE_CURRENT_LIST_DIR}/portal/portal.cmake")
+diff --git a/firmware/main/apps/app_avatar/app_avatar.cpp b/firmware/main/apps/app_avatar/app_avatar.cpp
+--- a/firmware/main/apps/app_avatar/app_avatar.cpp
++++ b/firmware/main/apps/app_avatar/app_avatar.cpp
+@@ -21,7 +21,7 @@
+ using namespace stackchan;
+ 
+ #include <string>
+-#include <sstream>
++#include <cctype>
+ #include <unordered_set>
+ 
+ static bool contains_word(const std::string& text, const std::unordered_set<std::string>& words)
+@@ -31,11 +31,13 @@
+         return s;
+     };
+ 
+-    std::istringstream iss(text);
+-    std::string token;
+-    while (iss >> token) {
+-        token = to_lower(token);
+-        if (words.find(token) != words.end()) {
++    // Patch DT01: split on white space by hand so the C++ stream and locale code stays out of the image.
++    size_t i = 0;
++    while (i < text.size()) {
++        while (i < text.size() && isspace(static_cast<unsigned char>(text[i]))) ++i;
++        size_t start = i;
++        while (i < text.size() && !isspace(static_cast<unsigned char>(text[i]))) ++i;
++        if (i > start && words.find(to_lower(text.substr(start, i - start))) != words.end()) {
+             return true;
+         }
+     }
+diff --git a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+--- a/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -5,7 +5,6 @@
+ 
+ #include <cassert>
+ #include <cstring>
+-#include <sstream>
+ #include <vector>
+ 
+ #include <esp_heap_caps.h>
+@@ -127,12 +126,15 @@
+             if (words == nullptr) {
+                 continue;
+             }
+-            std::stringstream stream(words);
+-            std::string word;
+-            while (std::getline(stream, word, ';')) {
+-                if (!word.empty()) {
+-                    wake_words_.push_back(word);
++            // Patch DT01: split on ';' by hand so the C++ stream and locale code stays out of the image.
++            const char* begin = words;
++            while (*begin != '\0') {
++                const char* end = strchr(begin, ';');
++                if (end == nullptr) end = begin + strlen(begin);
++                if (end > begin) {
++                    wake_words_.emplace_back(begin, static_cast<size_t>(end - begin));
+                 }
++                begin = (*end == ';') ? end + 1 : end;
+             }
+         }
+ #if CONFIG_SEND_WAKE_WORD_DATA

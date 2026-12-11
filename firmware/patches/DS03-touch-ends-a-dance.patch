@@ -1,0 +1,162 @@
+# Intent: a touch ends a dance (owner test 2026-11-25 on build 12524: the owner tapped the head and said stop during a dance and neither stopped it; the lab host log showed no touch event at all). Root cause: the unit's dance never looked at touch. A head touch reached anything only as a strip press (two samples at reading 2 or more) pushed to the host's queue, then the host's poll and phantom filter; the glass pushed an event only when it woke a dimmed screen. Now the unit ends its own dance: one firm strip sample (reading 2 or more) or a finger down on the glass calls maipai_dance_touch_stop, which clears the session ladder, the beat dance and a keyframe dance from a one-shot esp_timer (no LVGL lock held in the touch path), and queues one head_touch event (strong, tap, dance_stop) so the host ends its own dance at once, grace period or not. A weak strip reading never ends a dance (phantom noise). Echo cancellation is untouched.
+# Placement: unit (touch sensing and the dance are the unit's; a dance must always end on a touch with no host)
+# Upstream: firmware/main/hal/hal_mcp.cpp, hal_head_touch.cpp (MIT); new hal/maipai_dance_touch_core.h
+# Check after a flash: start a dance (say Dance, or self.robot.dance happy), tap the head or touch the screen: the dance stops within a second, the eyes look ahead, the host log shows "unit touch: head_touch strong=1 tap=1 dance_stop=1" and "dance ended (touch)", and the unit log shows "a touch (strip) ends the dance" or "(glass)".
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -28,6 +28,7 @@
+ #include "maipai_tailnet.h"
+ #include "maipai_music.h"
+ #include "maipai_dance_session.h"
++#include "maipai_dance_touch_core.h"
+ #include "maipai_motion_limit.h"
+ #include "maipai_games.h"
+ #include "maipai_assets.h"
+@@ -266,6 +267,53 @@
+     LvglLockGuard lock;
+     music_stage_locked(refuse ? 0 : stage);
+     return !refuse;
++}
++
++// Patch DS03: a touch ends a dance. The stop runs from a one-shot esp_timer (its own task, no LVGL lock held, so the glass hook that runs inside LVGL's input read
++// cannot deadlock), then tells the host with a head_touch event (strong, tap, dance_stop) so its own dance ends too.
++static std::atomic<bool> s_touch_stop_busy{false};
++static std::atomic<int64_t> s_touch_stop_last_ms{-1000000};
++static esp_timer_handle_t s_touch_stop_timer = nullptr;
++
++static void touch_stop_run(void*)
++{
++    maipai_dance_session_stop();
++    {
++        LvglLockGuard lock;
++        music_stage_locked(0);
++        if (s_dance_modifier_id >= 0) {
++            GetStackChan().removeModifier(s_dance_modifier_id);
++            s_dance_modifier_id = -1;
++            s_music_modifier    = false;
++        }
++    }
++    PushDeviceEvent("head_touch", "\"strong\":1,\"tap\":1,\"dance_stop\":1");
++    s_touch_stop_busy.store(false);
++}
++
++void maipai_dance_touch_stop(const char* why)
++{
++    if (!mdt_dance_running(maipai_dance_session_active() ? 1 : 0, s_music_stage.load(), s_dance_modifier_id >= 0 ? 1 : 0)) {
++        return;
++    }
++    const int64_t now = esp_timer_get_time() / 1000;
++    if (!mdt_due(now, s_touch_stop_last_ms.load()) || s_touch_stop_busy.exchange(true)) {
++        return;
++    }
++    s_touch_stop_last_ms.store(now);
++    ESP_LOGW("MaipaiDance", "a touch (%s) ends the dance", why != nullptr ? why : "?");
++    if (s_touch_stop_timer == nullptr) {
++        esp_timer_create_args_t args = {};
++        args.callback                = touch_stop_run;
++        args.name                    = "dance_touch_stop";
++        if (esp_timer_create(&args, &s_touch_stop_timer) != ESP_OK) {
++            s_touch_stop_busy.store(false);
++            return;
++        }
++    }
++    if (esp_timer_start_once(s_touch_stop_timer, 1000) != ESP_OK) {
++        s_touch_stop_busy.store(false);
++    }
+ }
+ #endif
+ 
+diff --git a/firmware/main/hal/maipai_screen.cc b/firmware/main/hal/maipai_screen.cc
+--- a/firmware/main/hal/maipai_screen.cc
++++ b/firmware/main/hal/maipai_screen.cc
+@@ -7,6 +7,7 @@
+ #include "maipai_screen_core.h"
+ #include "maipai_remote.h"
+ #include "board/hal_bridge.h"
++#include "maipai_dance_session.h"
+ #include "device_events.h"
+ 
+ #include <backlight.h>
+@@ -98,6 +99,7 @@
+     if (down.exchange(true)) {
+         return;  // a finger already on the glass: the wake ran at the touch down
+     }
++    maipai_dance_touch_stop("glass");  // patch DS03: a finger on the glass ends a dance
+     maipai_lock_activity();  // patch LK02
+     (void)maipai_remote_tap();  // patch TB05: a tap allows or cancels a remote message that waits
+     if (maipai_screen_wake("touch")) {
+diff --git a/firmware/main/hal/hal_head_touch.cpp b/firmware/main/hal/hal_head_touch.cpp
+--- a/firmware/main/hal/hal_head_touch.cpp
++++ b/firmware/main/hal/hal_head_touch.cpp
+@@ -9,6 +9,8 @@
+ #include "maipai_pages.h"
+ #include "maipai_games.h"
+ #include "maipai_seek.h"
++#include "maipai_dance_touch_core.h"
++#include "maipai_dance_session.h"
+ #include <mooncake_log.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+@@ -160,6 +162,9 @@
+         data.timestamp = xTaskGetTickCount();
+ 
+         // Update and fire event
++        if (mdt_strip_ends_dance(data.get_max_intensity())) {
++            maipai_dance_touch_stop("strip");  // patch DS03: one firm sample on the strip ends a dance (the press rule waits for two)
++        }
+         gesture = recognizer.update(data);
+         if (gesture != HeadPetGesture::None) {
+             GetHAL().onHeadPetGesture.emit(gesture);
+diff --git a/firmware/main/hal/maipai_dance_session.h b/firmware/main/hal/maipai_dance_session.h
+--- a/firmware/main/hal/maipai_dance_session.h
++++ b/firmware/main/hal/maipai_dance_session.h
+@@ -13,4 +13,8 @@
+ bool maipai_dance_session_active();
+ bool maipai_dance_ring_local();
+ void maipai_dance_session_register_tools();
++// Patch DS03: a touch on the glass or the head strip ends any dance (session, beat dance or keyframe dance) at once. Takes no lock and no memory: call it from any task.
++void maipai_dance_touch_stop(const char* why);
++#else
++inline void maipai_dance_touch_stop(const char*) {}
+ #endif
+diff --git a/firmware/main/hal/maipai_dance_touch_core.h b/firmware/main/hal/maipai_dance_touch_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_dance_touch_core.h
+@@ -0,0 +1,35 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * When a touch ends a dance (patch DS03). Plain C99. Owner test 2026-11-25: a tap on the head did not end a dance, because the only way a head
++ * touch reached anything was the strip's press rule (two samples at reading 2 or more) and then the host's poll and phantom filter, and the
++ * dance on the unit did not look at touch at all. A dance now stops on the unit itself: one firm strip sample, or a finger down on the glass.
++ * Host test: host/tests/firmware/dance_touch_core_test.c.
++ */
++#ifndef MAIPAI_DANCE_TOUCH_CORE_H
++#define MAIPAI_DANCE_TOUCH_CORE_H
++
++#include <stdint.h>
++
++#define MDT_FIRM_READING 2 /* the strip's own "strong" reading (kPetPeak) */
++#define MDT_MIN_GAP_MS 500 /* one stop at a time: the next touch inside this gap is the same touch */
++
++/* Any of the three ways a dance runs: the session ladder, the beat dance step (1 to 4) or a keyframe dance modifier. */
++static inline int mdt_dance_running(int session_active, int music_stage, int modifier_active)
++{
++    return session_active != 0 || music_stage > 0 || modifier_active != 0;
++}
++
++/* One strip sample that ends a running dance: a firm reading. A weak reading (1) is the strip's phantom noise and never ends it. */
++static inline int mdt_strip_ends_dance(int reading)
++{
++    return reading >= MDT_FIRM_READING;
++}
++
++/* Whether a stop may run now (now and last in ms; last far in the past at boot). */
++static inline int mdt_due(int64_t now, int64_t last)
++{
++    return now - last >= MDT_MIN_GAP_MS;
++}
++
++#endif

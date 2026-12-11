@@ -1,0 +1,43 @@
+# Intent: The flash core dump stays until the host acknowledges it. The unit no longer erases it after the first boot_core report (patch SF11); the host calls the new tool self.system.crash_ack after it logged the summary, and only that erases the dump. A crash can then still be decoded in full (registers, stacks, the owner of a block that heap poisoning flagged) after the unit restarted once. The shipped kind also gets a watchpoint at the end of each task stack (configs/sdkconfig.nofont.defaults); heap poisoning is only in the devdebug kind (it costs 5 to 7 KB of the largest free block).
+# Placement: unit (crash evidence stays on the robot until the host has it)
+# Upstream: firmware/main/hal/maipai_heal.cc (ours, SF11, FM02, Z03), maipai_crash.cc (ours, SF200)
+# Check after a flash: after a forced panic the host log shows "unit crash: boot_core" and then the dump is erased (scripts/fw-coredump.py says no core dump); with the host stopped, the dump is still there after a restart. A devdebug image's boot log shows "heap corruption" naming the block's owner when a block was overrun.
+
+diff --git a/firmware/main/hal/maipai_crash.cc b/firmware/main/hal/maipai_crash.cc
+index 0482cd20..26c7ef09 100644
+--- a/firmware/main/hal/maipai_crash.cc
++++ b/firmware/main/hal/maipai_crash.cc
+@@ -93,4 +93,17 @@ void maipai_crash_register_tools()
+             out += "}";
+             return out;
+         });
++    // Patch Z04: the host calls this after it logged the crash summary; only then is the flash core dump (task stacks) erased.
++    McpServer::GetInstance().AddTool(
++        "self.system.crash_ack",
++        "The host has logged the last crash summary: erases the core dump kept in flash (it holds task stacks). Answers {ok,erased}.",
++        std::vector<Property>{}, [](const PropertyList&) -> ReturnValue {
++            bool erased = false;
++#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
++            if (esp_core_dump_image_check() == ESP_OK) {
++                erased = esp_core_dump_image_erase() == ESP_OK;
++            }
++#endif
++            return std::string(erased ? "{\"ok\":true,\"erased\":true}" : "{\"ok\":true,\"erased\":false}");
++        });
+ }
+diff --git a/firmware/main/hal/maipai_heal.cc b/firmware/main/hal/maipai_heal.cc
+index 5b1b1ca9..a6f3b75e 100644
+--- a/firmware/main/hal/maipai_heal.cc
++++ b/firmware/main/hal/maipai_heal.cc
+@@ -437,9 +437,8 @@ void maipai_heal_boot_report()
+ #if !CONFIG_MAIPAI_SERIAL_TOOLS
+     // Patch SF11: a release image keeps no core dump in flash after its summary was reported (it holds task stacks). Bench images
+     // keep it for scripts/fw-coredump.py.
+-    if (esp_core_dump_image_check() == ESP_OK) {
+-        esp_core_dump_image_erase();
+-    }
++    // Patch Z04: the dump now stays until the host has logged the summary and calls self.system.crash_ack (maipai_crash.cc), so a
++    // dump is never lost between the first report and the host reading it. The next crash overwrites it.
+ #endif
+ #endif
+ }

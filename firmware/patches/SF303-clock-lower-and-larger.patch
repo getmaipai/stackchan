@@ -1,0 +1,117 @@
+# Intent: The clock sat too high and its digits were small (owner report 2026-12-03). The clock page now owns the whole glass under the banner row (zone 212 px high, it was 156, the rest of the glass was black), so the classic digits are 62 by 128 (were 56 by 108) with the top at y 26 (was 10) and the date at y 164; date and time digits are 50 by 98 (were 40 by 76); the ring is 176 px (was 134) with digits 32 by 64 (were 22 by 45). The page dots of the clock sit in the last row (y 204 of the zone). Other pages keep their 156 px zone. A subtitle on the bottom strip draws over the date while the unit speaks, as it does over every page.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, firmware/main/hal/maipai_pages.cc (ours)
+# Check after a flash: open the clock page: the digits fill the width and sit lower, the page dots are at the bottom of the glass; tap to cycle the three styles, none touches the banner row or the dots.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -909,38 +909,36 @@ static inline mpg_clock_layout_t mpg_clock_layout(int style)
+     mpg_clock_layout_t l;
+     memset(&l, 0, sizeof(l));
+     style = mpg_clock_style_clamp(style);
+-    if (style == 1) {
+-        l.digit_w = 22; l.digit_h = 45; l.bar = 5; l.gap = 4; l.colon_w = 10;  /* h = 3 bar + 2 L: 15 + 30 */
+-        l.ring = 134;
++    if (style == 1) {   /* patch SF303: a 176 px ring (it was 134) centered low in the 212 px zone, digits 32 by 64 (they were 22 by 45) */
++        l.digit_w = 32; l.digit_h = 64; l.bar = 7; l.gap = 6; l.colon_w = 14;  /* h = 3 bar + 2 L: 21 + 43 */
++        l.ring = 176;
+         l.ring_cx = MPG_ZONE_W / 2;
+-        l.ring_cy = 78;
++        l.ring_cy = 108;
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 78 - l.digit_h / 2 - 6;
+-        l.date_y = l.y0 + l.digit_h + 8;
++        l.y0 = 108 - l.digit_h / 2 - 8;
++        l.date_y = l.y0 + l.digit_h + 12;
+         l.ampm_x = l.x0 + w - 36;
+-        l.ampm_y = l.y0 - 20;
++        l.ampm_y = l.y0 - 26;
+         l.icon_x = 10;
+         l.icon_y = 12;
+-    } else if (style == 2) {
+-        l.digit_w = 40; l.digit_h = 76; l.bar = 8; l.gap = 8; l.colon_w = 18;  /* h = 3 bar + 2 L: 24 + 52 */
++    } else if (style == 2) {   /* patch SF303: digits 50 by 98 (they were 40 by 76), the block starts at y 30 (it was 14) */
++        l.digit_w = 50; l.digit_h = 98; l.bar = 10; l.gap = 8; l.colon_w = 22;  /* h = 3 bar + 2 L: 30 + 68 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 14;
+-        l.date_y = l.y0 + l.digit_h + 14;
++        l.y0 = 34;
++        l.date_y = l.y0 + l.digit_h + 20;
+         l.date_big = 1;
+         l.ampm_x = l.x0 + w + 6;
+         l.ampm_y = l.y0 + l.digit_h - 20;
+         l.icon_x = 10;
+         l.icon_y = 14;
+-    } else {
+-        /* patch UI01: the three page dots sit in the bottom row (MPG_PAGER_Y), so the digits take the room above the date line:
+-         * h = 3 bar + 2 L = 36 + 72 = 108 (it was 87), a bar of 12 (it was 9), under the grabber handle. */
+-        l.digit_w = 56; l.digit_h = 108; l.bar = 12; l.gap = 10; l.colon_w = 26;
++    } else {   /* patch SF303: digits 62 by 128 (they were 56 by 108), top at y 26 (it was 10), date at y 164 */
++        l.digit_w = 62; l.digit_h = 128; l.bar = 14; l.gap = 10; l.colon_w = 28;  /* h = 3 bar + 2 L: 42 + 86 */
+         const int w = 4 * l.digit_w + 2 * l.gap + l.colon_w;
+         l.x0 = (MPG_ZONE_W - w) / 2;
+-        l.y0 = 10;
+-        l.date_y = l.y0 + l.digit_h + 3;
++        l.y0 = 26;
++        l.date_y = l.y0 + l.digit_h + 10;
+         l.ampm_x = l.x0 + w - 34;
+         l.ampm_y = l.date_y + 3;
+         l.icon_x = 10;
+@@ -979,6 +977,9 @@ static inline void mpg_cell(int i, int n, int area_x, int area_y, int area_w, in
+ /* The pager dots: where each of n dots sits for the strip (left pages, the face, right pages), in zone coordinates. */
+ static inline int mpg_pager_x(int n, int index) { return MPG_ZONE_W / 2 + (index * 2 - (n - 1)) * 7; }
+ #define MPG_PAGER_Y 150  /* the bottom row of the zone (zone height 156): dots 146 to 154 */
++/* Patch SF303: the clock page owns the whole glass under the banner row (y 28 to 239, 212 high), so the digits sit lower and larger; its page dots sit in the last row. */
++#define MPG_CLOCK_ZONE_H 212
++#define MPG_CLOCK_PAGER_Y 204
+ #define MPG_CONTENT_Y 24  /* below the page title */
+ #define MPG_CONTENT_BOTTOM 140
+ 
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -272,7 +272,7 @@ void toast(const char* msg)
+     s_ui->toast_until = now_ms() + hold;
+ }
+ 
+-void pager(lv_obj_t* parent)
++void pager(lv_obj_t* parent, int y = MPG_PAGER_Y)
+ {
+     const int n = s_cfg.n_left + 1 + s_cfg.n_right;
+     if (n < 2 || (s_page_pos == 0 && s_extra_type >= 0)) {
+@@ -281,13 +281,13 @@ void pager(lv_obj_t* parent)
+     const int cur = s_page_pos + s_cfg.n_left;
+     for (int i = 0; i < n; i++) {
+         const bool on = i == cur;
+-        box(parent, mpg_pager_x(n, i) - (on ? 4 : 3), MPG_PAGER_Y - (on ? 4 : 3), on ? 8 : 6, on ? 8 : 6, fg(on ? 100 : 32), LV_RADIUS_CIRCLE);
++        box(parent, mpg_pager_x(n, i) - (on ? 4 : 3), y - (on ? 4 : 3), on ? 8 : 6, on ? 8 : 6, fg(on ? 100 : 32), LV_RADIUS_CIRCLE);
+     }
+ }
+ 
+-lv_obj_t* make_root()
++lv_obj_t* make_root(int h = MPG_ZONE_H)
+ {
+-    lv_obj_t* r = box(lv_layer_top(), MPG_ZONE_X, MPG_ZONE_Y, MPG_ZONE_W, MPG_ZONE_H, maipai_ui_style::bg(), 0, true);
++    lv_obj_t* r = box(lv_layer_top(), MPG_ZONE_X, MPG_ZONE_Y, MPG_ZONE_W, h, maipai_ui_style::bg(), 0, true);
+     lv_obj_move_to_index(r, 0);  // under the banner row and the subtitles, which stay where they are
+     return r;
+ }
+@@ -939,12 +939,12 @@ void show_type(int type, int pos)
+         return;
+     }
+     memset(s_ui, 0, sizeof(*s_ui));
+-    s_page      = make_root();
++    s_page      = make_root(type == MPG_P_CLOCK ? MPG_CLOCK_ZONE_H : MPG_ZONE_H);  // patch SF303
+     s_page_type = type;
+     s_page_pos  = pos;
+     switch (type) {
+         case MPG_P_CLOCK:
+-            pager(s_page);
++            pager(s_page, MPG_CLOCK_PAGER_Y);
+             build_clock(s_page);
+             break;
+         case MPG_P_TIMERS: build_timers(s_page); break;

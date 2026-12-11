@@ -1,0 +1,118 @@
+# SF120: the first asset store scan no longer runs on the caller's stack (reset loop of the nofont image)
+#
+# Intent: on the nofont images (asset store on) the unit reset about 2.7 s after boot: "A stack overflow in task main" in a scheduled function. The first caller of the store is the face's boot refresh
+#   (SF117) on the main task, and the first directory scan carried a 4 KB candidate directory and a 4 KB sector decode on that 6 to 8 KB stack. The scan now runs once on its own task with an 8 KB
+#   internal stack (mas_scan_with takes the candidate directory, kept in the store's PSRAM memory block); the old mas_scan stays for host tests. The store read log line now says the caller's stack headroom.
+# Placement: unit.
+# Upstream: none (MaiPai code only).
+# Check after a flash: a nofont image boots without a reset loop (630 s plain proof), the log line "store read: ... caller stack left N bytes" appears once with N above 1,500.
+# Kconfig: none.
+# Memory cost: 8 KB of internal RAM for a moment during the first store access (the task ends); 4 KB more PSRAM in the store block; nothing on a plain image (no store).
+
+diff --git a/firmware/main/hal/maipai_assets_core.h b/firmware/main/hal/maipai_assets_core.h
+--- a/firmware/main/hal/maipai_assets_core.h
++++ b/firmware/main/hal/maipai_assets_core.h
+@@ -239,21 +239,21 @@ static inline int mas_verify(const tpc_ops_t* ops, void* ctx, uint8_t* sector, c
+ }
+ 
+ /* Reads the ring and takes the newest valid directory. An entry whose bytes do not match is reported damaged (the consumer uses its fallback). */
+-static inline void mas_scan(const tpc_ops_t* ops, void* ctx, uint8_t* sector, uint16_t data_sectors, mas_dir_t* out, mas_report_t* rep)
++/* Patch SF120: the same scan with the candidate directory (about 4 KB) passed in, so a task with a small stack does not carry it. */
++static inline void mas_scan_with(const tpc_ops_t* ops, void* ctx, uint8_t* sector, uint16_t data_sectors, mas_dir_t* out, mas_report_t* rep, mas_dir_t* cand_p)
+ {
+     memset(out, 0, sizeof(*out));
+     memset(rep, 0, sizeof(*rep));
+     out->data_sectors = data_sectors;
+     out->pos = (uint8_t)MAS_RING;
+-    mas_dir_t cand;
+     for (unsigned s = 0; s < MAS_RING; s++) {
+-        memset(&cand, 0, sizeof(cand));
+-        cand.data_sectors = data_sectors;
++        memset(cand_p, 0, sizeof(*cand_p));
++        cand_p->data_sectors = data_sectors;
+         if (ops->read(ctx, s * MAS_SECTOR, sector, MAS_SECTOR) != 0) continue;
+-        if (tpz_u32(sector) == MAS_MAGIC && !mas_decode(sector, &cand)) rep->dir_corrupt = 1;
++        if (tpz_u32(sector) == MAS_MAGIC && !mas_decode(sector, cand_p)) rep->dir_corrupt = 1;
+         else if (tpz_u32(sector) == MAS_MAGIC) {
+-            if (!rep->dir_found || cand.seq > out->seq) {
+-                *out = cand;
++            if (!rep->dir_found || cand_p->seq > out->seq) {
++                *out = *cand_p;
+                 out->pos = (uint8_t)s;
+                 rep->dir_found = 1;
+             }
+@@ -266,6 +266,12 @@ static inline void mas_scan(const tpc_ops_t* ops, void* ctx, uint8_t* sector, ui
+     }
+ }
+ 
++static inline void mas_scan(const tpc_ops_t* ops, void* ctx, uint8_t* sector, uint16_t data_sectors, mas_dir_t* out, mas_report_t* rep)
++{
++    mas_dir_t cand;   /* a caller with a big stack (a host test); the firmware passes its own through mas_scan_with */
++    mas_scan_with(ops, ctx, sector, data_sectors, out, rep, &cand);
++}
++
+ /* The next free run of nsect data sectors that overlaps nothing listed (and not `replacing`'s run, so the old item stays intact until the directory flips),
+  * searching from the rotating start and wrapping. Returns the first sector or -1. */
+ static inline int mas_find_run(const mas_dir_t* d, uint32_t nsect)
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -23,6 +23,7 @@
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
++#include <freertos/semphr.h>
+ #include <mbedtls/base64.h>
+ #include <mcp_server.h>
+ #include <atomic>
+@@ -53,6 +54,7 @@ struct Mem {
+     mas_dir_t dir;
+     mas_report_t rep;
+     mas_plan_t plan;
++    mas_dir_t cand;               // patch SF120: the candidate directory of the scan (kept here, not on a small stack)
+     uint8_t sector[MAS_SECTOR];   // the sector being filled (and a scratch for remove and swap)
+     uint8_t scratch[MAS_SECTOR];  // the scratch of the data and commit flash calls
+     uint8_t piece[kPiece + 4];    // one decoded piece
+@@ -96,6 +98,30 @@ std::string fail_text(const char* code, const char* en, const char* es)
+     return std::string("{\"ok\":false,\"code\":\"") + code + "\",\"error\":\"" + json_str(en) + "\",\"error_es\":\"" + json_str(es) + "\"}";
+ }
+ 
++// Patch SF120: the first directory scan runs on a task of its own with an 8 KB internal stack. It was found on the main task (the face's boot refresh is the
++// first caller) whose stack the scan (a 4 KB sector decode and the directory) overflowed: a reset loop. The task does not take s_mu.
++namespace {
++struct ScanJob {
++    SemaphoreHandle_t done;
++    Mem* mem;
++};
++void scan_task(void* arg)
++{
++    ScanJob* j = static_cast<ScanJob*>(arg);
++    mas_scan_with(&OPS, nullptr, j->mem->sector, kDataSectors, &j->mem->dir, &j->mem->rep, &j->mem->cand);
++    xSemaphoreGive(j->done);
++    vTaskDelete(nullptr);
++}
++bool scan_on_own_task()
++{
++    ScanJob job = {xSemaphoreCreateBinary(), s_mem};
++    if (job.done == nullptr) return false;
++    bool ok = xTaskCreate(scan_task, "assetscan", 8192, &job, 5, nullptr) == pdPASS && xSemaphoreTake(job.done, pdMS_TO_TICKS(15000)) == pdTRUE;
++    vSemaphoreDelete(job.done);
++    return ok;
++}
++}  // namespace
++
+ // call with s_mu held: finds the partition, allocates the memory and reads the directory the first time. Returns "" or a plain reason.
+ const char* ensure_locked()
+ {
+@@ -109,9 +135,9 @@ const char* ensure_locked()
+         s_scanned = false;
+     }
+     if (!s_scanned) {
+-        mas_scan(&OPS, nullptr, s_mem->sector, kDataSectors, &s_mem->dir, &s_mem->rep);
++        if (!scan_on_own_task()) return "The unit is low on memory. Restart it and try again.";
+         s_scanned = true;
+-        ESP_LOGI(TAG, "store read: dir %s, %u free of %u sectors", s_mem->rep.dir_found ? "found" : "empty", static_cast<unsigned>(mas_free_sectors(&s_mem->dir)), kDataSectors);
++        ESP_LOGI(TAG, "store read: dir %s, %u free of %u sectors, caller stack left %u bytes", s_mem->rep.dir_found ? "found" : "empty", static_cast<unsigned>(mas_free_sectors(&s_mem->dir)), kDataSectors, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));   // patch SF120: the caller's stack headroom, to see a small stack before it overflows
+     }
+     return "";
+ }

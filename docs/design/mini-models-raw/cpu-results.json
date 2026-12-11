@@ -1,0 +1,125 @@
+{
+  "cpu_only": true,
+  "results": [
+    {
+      "model": "qwen25-05",
+      "tier": "Tiny challenger",
+      "path": "/tmp/mini-models/qwen25-05.gguf",
+      "file_bytes": 491400032,
+      "license": "Apache-2.0",
+      "cpu_only": true,
+      "gpu_backend": false,
+      "rss_mb": 727.6,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.988,
+      "40_token_reply_median_s": 77.28,
+      "tokens_per_second_median": 0.5,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        7.477,
+        0.222,
+        0.988,
+        0.761,
+        1.171
+      ],
+      "reply_runs_s": [
+        107.981,
+        23.508,
+        28.054,
+        109.03,
+        77.28
+      ],
+      "transcripts": []
+    },
+    {
+      "model": "qwen3-17",
+      "tier": "Small",
+      "path": "/tmp/mini-models/qwen3-17.gguf",
+      "file_bytes": 1282439584,
+      "license": "Apache-2.0",
+      "cpu_only": true,
+      "gpu_backend": false,
+      "rss_mb": 2607.4,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.166,
+      "40_token_reply_median_s": 17.074,
+      "tokens_per_second_median": 2.3,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        2.514,
+        0.049,
+        0.105,
+        0.617,
+        0.166
+      ],
+      "reply_runs_s": [
+        41.917,
+        17.074,
+        11.88,
+        52.425,
+        14.779
+      ],
+      "transcripts": []
+    },
+    {
+      "model": "qwen3-4b",
+      "tier": "Medium",
+      "path": "/tmp/mini-models/qwen3-4b.gguf",
+      "file_bytes": 2497281120,
+      "license": "Apache-2.0",
+      "cpu_only": true,
+      "gpu_backend": false,
+      "rss_mb": 5458.3,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 1.038,
+      "40_token_reply_median_s": 25.163,
+      "tokens_per_second_median": 1.8,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        3.161,
+        0.265,
+        0.308,
+        1.799,
+        1.038
+      ],
+      "reply_runs_s": [
+        25.163,
+        19.206,
+        50.906,
+        159.38,
+        14.371
+      ],
+      "transcripts": []
+    },
+    {
+      "model": "qwen3-8b",
+      "tier": "Large",
+      "path": "/tmp/mini-models/qwen3-8b.gguf",
+      "file_bytes": 5027783488,
+      "license": "Apache-2.0",
+      "cpu_only": true,
+      "gpu_backend": false,
+      "rss_mb": 9449.2,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 2.179,
+      "40_token_reply_median_s": 52.552,
+      "tokens_per_second_median": 0.8,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        3.566,
+        0.747,
+        3.159,
+        0.061,
+        2.179
+      ],
+      "reply_runs_s": [
+        34.721,
+        135.874,
+        52.552,
+        30.022,
+        71.999
+      ],
+      "transcripts": []
+    }
+  ]
+}

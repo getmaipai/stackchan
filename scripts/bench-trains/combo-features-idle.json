@@ -1,0 +1,185 @@
+{
+ "settle_s": 2,
+ "heap_interval_s": 10,
+ "tolerance_file": "host/tests/golden/tolerance.json",
+ "name": "combo-features-idle",
+ "build_dir": "~/esp/stackchan-rebuild/b117/firmware/build-nofontbench",
+ "soak_s": 60,
+ "checks": [
+  {
+   "name": "status",
+   "tool": "self.pantry.status",
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "name": "lines",
+   "tool": "self.lines.say",
+   "args": {
+    "situation": "greeting_day"
+   },
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "name": "idle-0",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-1",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-2",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-3",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-4",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-5",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-6",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-7",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-8",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-9",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  },
+  {
+   "name": "idle-10",
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 55
+  }
+ ],
+ "person": [
+  "Everything on except a game: Wi-Fi, host link, recipe active, pantry and lines seeded; for run 2 also hold a voice conversation (listening) during the 11 minutes; for run 7 join the private network first. Read the console memory lines for the gate."
+ ],
+ "_notes": "Combined resource proof, games cycle (docs/dev/resource-budget.md). Not for any release."
+}

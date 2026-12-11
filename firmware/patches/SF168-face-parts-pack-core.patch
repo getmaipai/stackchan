@@ -1,0 +1,481 @@
+# Intent: The pure-C core of the face kit (the character recipe's parts library), as the design in docs/design/character-recipe.md asks: one pack "MPK2" holds every part on 13 shelves (eyes, brows, mouth, nose, top, glasses, cheeks, hat, facial, ears, neck, phones, head), each part a box of its own size with an anchor (10 named face points plus the center), up to 5 poses (two shape runs each) and variable-size shapes (ellipse, rounded box, line, polygon, quadratic path) with coordinates in eighths of a pixel, a fill or a centered outline with round ends, any opacity percent, a mirror flag, and 17 palette colors; 14 shelves (the 13 recipe shelves plus the mood props). A bounds-checked parser rejects a bad pack with a plain sentence in English and Spanish, and a renderer draws into a buffer the caller owns, with the runtime numbers (offset, scale, lid cut, mirror) outside the shapes. A pair (eyes, brows, ears, headphone cups) is drawn at the left anchor and mirrored at the right, except shapes flagged SINGLE (the headphone band). The face is composed in 14 layers (the headphone part is two: band behind the top piece, cups in front) with an optional group scale (92 percent for headed faces) about the face center for every layer after the head. Nothing is wired: no asset kind, no flash use, no face code calls it yet. The renderer allocates nothing and uses no float.
+# Placement: unit (face kit), core only
+# Upstream: docs/design/character-recipe.md and scripts/face-kit-art.py of branch ux/face-color-set (the reference drawing); none from upstream firmware (MIT, new file)
+# Check after a flash: none (not wired). Host: host/tests/firmware/parts_core_test.c freezes 10 pictures of the primitives, the mirror and opacity rules, a composed face on a 320 by 240 canvas, the headphone layers, the group scale and the lid cut, the pose runs and fallback, 25 rejection cases and the size of a 70-part kit.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -0,0 +1,470 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The face kit pack, the pure logic (patch SF168; design docs/design/character-recipe.md, reference drawing scripts/face-kit-art.py). One pack is ONE
++ * asset item: every part of the kit, on 13 shelves. A part is a short list of shapes (ellipse, rounded box, line, polygon, quadratic path) in a box of
++ * its own size; a recipe names one part per shelf. The renderer draws a part into a 16 bit pixel buffer the caller owns, in the face's 320 by 240 space.
++ * Plain C99, no heap, no floating point, no ESP-IDF: a host test checks pixels, and drawing never allocates internal RAM (the largest internal block has
++ * a 1,600 byte margin). The pack is read in place from flash; nothing here copies it.
++ *
++ * Pack (little endian):
++ *   header, 12 bytes: "MPK2", version 2, part count (1 to 255), kit version (u8), reserved 0, total length (u32)
++ *   index, 8 bytes per part: shelf (0 to 13), part id (1 to 255, unique on its shelf), offset (u16), length (u16), 2 reserved zero bytes
++ *   part: 12 byte header: shape count, pose count (0 to 5), anchor (0 to 10), flags (bit 0: a PAIR, drawn at the left anchor and mirrored at the right),
++ *                         box width (u16), box height (u16) in pixels, offset x (i16), offset y (i16) in pixels from the anchor to the center of the box
++ *         then the poses, 4 bytes each: first shape, count, second run's first shape, second run's count (a pose draws run A, then run B; a part with no
++ *         poses draws every shape; a pose number past the last uses the last one, so a half-made part never shows a blank)
++ *         then the shapes, variable size: kind, color (0 to 16), flags, stroke, opacity, point count, then the points as i16 x, i16 y
++ *   Lengths and points are in EIGHTHS of a pixel in the part's box (so 12.4 is 99), exact to 1/8 pixel; box sizes, offsets and strokes are whole pixels.
++ *   shape kinds and points:
++ *     1 ellipse  2 points: center, radii (rx, ry)
++ *     2 rbox     3 points: top left, size (w, h), radius (r, 0)
++ *     3 line     2 points: the end points, round ends. stroke is the thickness (at least 1)
++ *     4 polygon  3 to 12 points, closed
++ *     5 qpath    1 + 2k points (k 1 to 5): the start, then k pairs (control, end) of quadratic curves
++ *   stroke 0 fills the shape (a path is closed for the fill, even-odd); stroke n draws its outline n pixels thick CENTERED on the edge, with round ends and
++ *   joins. A shape that has both a fill and an outline is two shapes. opacity is a percent, 1 to 100.
++ *   shape flags: bit 2 also draws the shape mirrored about the box's center line, bit 3 SINGLE: in a PAIR part this shape is drawn only at the left anchor
++ *   (the headphone band beside the cups), bit 4 CLOSED: an outlined qpath is closed back to its start (a polygon always is)
++ * Colors, the face's 17 slots: 0 bg (the head), 1 back, 2 shade, 3 white, 4 iris, 5 pupil, 6 spark, 7 brow, 8 mouth, 9 tongue, 10 teeth, 11 cheek, 12 sig,
++ *   13 sig2, 14 nose, 15 glass, 16 circ. The caller gives their 17 RGB565 values.
++ * Shelves: 0 eyes, 1 brows, 2 mouth, 3 nose, 4 top, 5 glasses, 6 cheeks, 7 hat, 8 facial, 9 ears, 10 neck, 11 phones, 12 head, 13 props (the mood marks: thought
++ *   dots, sweat drop, sleep z: one fixed part per kit, drawn by its pose, which is the state; not part of a recipe).
++ * Anchors, in face space: 0 eye_l (100,112), 1 eye_r (220,112), 2 brow_l (100,58), 3 brow_r (220,58), 4 forehead (160,56), 5 nose (160,150),
++ *   6 mouth (160,180), 7 chin (160,214), 8 ear_l (24,128), 9 ear_r (296,128), 10 center (160,120) (added here for a whole-face part: head, neck, phones).
++ * Runtime numbers are not shapes: mpp_xf_t carries the offset, the scale in percent (eye scale), and the lid cut (0 to 255 of the box height from the top).
++ */
++#ifndef MAIPAI_PARTS_CORE_H
++#define MAIPAI_PARTS_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++
++#define MPP_VERSION 2
++#define MPP_HDR_BYTES 12u
++#define MPP_ENTRY_BYTES 8u
++#define MPP_PART_HDR 12u
++#define MPP_MAX_PARTS 255u
++#define MPP_MAX_PACK 65535u        /* the asset kind's cap: offsets are u16. 70 parts of the first kit are a few KB */
++#define MPP_MAX_SHAPES 200
++#define MPP_MAX_POSES 5
++#define MPP_SHELVES 14
++#define MPP_ANCHORS 11
++#define MPP_COLORS 17
++#define MPP_MAX_POINTS 12
++#define MPP_MAX_COORD 12000        /* in eighths of a pixel: a point further than 1,500 pixels from the box origin is a mistake */
++#define MPP_FACE_W 320
++#define MPP_FACE_H 240
++
++enum { MPP_ELLIPSE = 1, MPP_RBOX = 2, MPP_LINE = 3, MPP_POLYGON = 4, MPP_QPATH = 5 };
++enum { MPP_FLAG_MIRROR = 4, MPP_FLAG_SINGLE = 8, MPP_FLAG_CLOSED = 16 };
++enum { MPP_PART_PAIR = 1 };
++enum { MPP_SH_EYES, MPP_SH_BROWS, MPP_SH_MOUTH, MPP_SH_NOSE, MPP_SH_TOP, MPP_SH_GLASSES, MPP_SH_CHEEKS, MPP_SH_HAT, MPP_SH_FACIAL, MPP_SH_EARS, MPP_SH_NECK,
++       MPP_SH_PHONES, MPP_SH_HEAD, MPP_SH_PROPS };
++
++enum {
++    MPP_OK = 0, MPP_E_SHORT, MPP_E_MAGIC, MPP_E_VERSION, MPP_E_COUNT, MPP_E_LENGTH, MPP_E_INDEX, MPP_E_PART, MPP_E_SHAPE, MPP_E_POSE, MPP_E_DUP, MPP_E_MISSING,
++    MPP_E_COUNT_ERRORS
++};
++
++static const char* const MPP_ERR_EN[MPP_E_COUNT_ERRORS] = {
++    "ok",
++    "The face kit is too short to be a kit. Build it again with the kit tool.",
++    "This is not a face kit (it does not start with MPK2). Pick the kit file, not another file.",
++    "This face kit is a newer version than the unit knows. Update the unit, then install it again.",
++    "The face kit has no parts or more parts than a kit may have. Keep 1 to 255 parts in a kit.",
++    "The face kit length does not match its header, or it is over 64 KB. Build it again and keep it under 64 KB.",
++    "A part in the kit index points outside the kit, has a shelf the unit does not know, or has an id of 0. Build the kit again.",
++    "A part is not the size its counts say, or its box or anchor is not valid. Build the kit again.",
++    "A shape has an unknown kind, color or flag, too few or too many points, or a point far outside its box. Fix the part and build again.",
++    "A pose points past the part's shapes, or the part has more than 5 poses or 200 shapes. Fix the part and build again.",
++    "Two parts on one shelf have the same id. Give every part its own id on its shelf.",
++    "This look uses a part this robot does not have. Update the face kit, then try again."
++};
++static const char* const MPP_ERR_ES[MPP_E_COUNT_ERRORS] = {
++    "listo",
++    "El kit de rostro es demasiado corto. Vuelve a crearlo con la herramienta del kit.",
++    "Esto no es un kit de rostro (no empieza con MPK2). Elige el archivo del kit, no otro archivo.",
++    "Este kit de rostro es de una version mas nueva que la que conoce la unidad. Actualiza la unidad y vuelve a instalarlo.",
++    "El kit de rostro no tiene piezas o tiene mas de las permitidas. Deja de 1 a 255 piezas en un kit.",
++    "La longitud del kit no coincide con su encabezado, o pasa de 64 KB. Vuelve a crearlo y mantenlo bajo 64 KB.",
++    "Una pieza del indice apunta fuera del kit, tiene un estante desconocido o un id 0. Vuelve a crear el kit.",
++    "Una pieza no tiene el tamano que indican sus cuentas, o su caja o ancla no son validas. Vuelve a crear el kit.",
++    "Una forma tiene un tipo, color o marca desconocidos, muy pocos o demasiados puntos, o un punto muy fuera de su caja. Corrige la pieza y crea de nuevo.",
++    "Una pose apunta mas alla de las formas de la pieza, o la pieza tiene mas de 5 poses o 200 formas. Corrige la pieza y crea de nuevo.",
++    "Dos piezas de un mismo estante tienen el mismo id. Dale a cada pieza su propio id en su estante.",
++    "Este aspecto usa una pieza que este robot no tiene. Actualiza el kit de rostro y vuelve a intentarlo."
++};
++
++static const int16_t MPP_ANCHOR_XY[MPP_ANCHORS][2] = {{100, 112}, {220, 112}, {100, 58}, {220, 58}, {160, 56}, {160, 150},
++                                                      {160, 180}, {160, 214}, {24, 128}, {296, 128}, {160, 120}};
++static inline uint16_t mpp_u16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
++static inline int16_t mpp_i16(const uint8_t* p) { return (int16_t)(p[0] | (p[1] << 8)); }
++static inline uint32_t mpp_u32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
++
++typedef struct {
++    uint8_t shelf, id, nshapes, nposes, anchor, flags;
++    uint16_t w, h;
++    int16_t ox, oy;
++    const uint8_t* poses;    /* nposes * 4 bytes, inside the pack */
++    const uint8_t* shapes;   /* the variable size shape records, inside the pack */
++    uint16_t shapes_len;
++} mpp_part_t;
++
++typedef struct {
++    const uint8_t* pack;
++    uint32_t len;
++    uint8_t nparts, kit;
++} mpp_pack_t;
++
++/* The size of one shape record (6 byte header plus 4 bytes per point), or 0 when the record is not valid. `avail` is how many bytes are left. */
++static inline unsigned mpp_shape_size(const uint8_t* s, unsigned avail)
++{
++    if (avail < 6) return 0;
++    const unsigned kind = s[0], color = s[1], flags = s[2], stroke = s[3], opacity = s[4], np = s[5];
++    if (color >= MPP_COLORS || (flags & ~(unsigned)(MPP_FLAG_MIRROR | MPP_FLAG_SINGLE | MPP_FLAG_CLOSED)) || stroke > 60 || opacity < 1 || opacity > 100 ||
++        np > MPP_MAX_POINTS) return 0;
++    if ((flags & MPP_FLAG_CLOSED) && kind != MPP_QPATH) return 0;
++    switch (kind) {
++    case MPP_ELLIPSE: if (np != 2) return 0; break;
++    case MPP_RBOX: if (np != 3) return 0; break;
++    case MPP_LINE: if (np != 2 || stroke < 1) return 0; break;
++    case MPP_POLYGON: if (np < 3) return 0; break;
++    case MPP_QPATH: if (np < 3 || (np & 1) == 0) return 0; break;
++    default: return 0;
++    }
++    const unsigned size = 6u + 4u * np;
++    if (size > avail) return 0;
++    for (unsigned i = 0; i < np; i++) {
++        const int x = mpp_i16(s + 6 + 4 * i), y = mpp_i16(s + 8 + 4 * i);
++        if (x < -MPP_MAX_COORD || x > MPP_MAX_COORD || y < -MPP_MAX_COORD || y > MPP_MAX_COORD) return 0;
++    }
++    if (kind == MPP_ELLIPSE && (mpp_i16(s + 10) < 0 || mpp_i16(s + 12) < 0)) return 0;                      /* radii */
++    if (kind == MPP_RBOX && (mpp_i16(s + 10) < 0 || mpp_i16(s + 12) < 0 || mpp_i16(s + 14) < 0)) return 0;   /* size and radius */
++    return size;
++}
++
++static inline int mpp_part_read(const uint8_t* pack, const uint8_t* e, mpp_part_t* out)
++{
++    const uint8_t* b = pack + mpp_u16(e + 2);
++    out->shelf = e[0];
++    out->id = e[1];
++    out->nshapes = b[0];
++    out->nposes = b[1];
++    out->anchor = b[2];
++    out->flags = b[3];
++    out->w = mpp_u16(b + 4);
++    out->h = mpp_u16(b + 6);
++    out->ox = mpp_i16(b + 8);
++    out->oy = mpp_i16(b + 10);
++    out->poses = b + MPP_PART_HDR;
++    out->shapes = b + MPP_PART_HDR + 4u * b[1];
++    out->shapes_len = (uint16_t)(mpp_u16(e + 4) - MPP_PART_HDR - 4u * b[1]);
++    return 1;
++}
++
++/* Checks the whole pack before anything is drawn: every offset, count, box, shape record, pose and id. Returns MPP_OK or an MPP_E_* code. */
++static inline int mpp_parse(const uint8_t* pack, uint32_t len, mpp_pack_t* pk)
++{
++    if (pack == NULL || len < MPP_HDR_BYTES) return MPP_E_SHORT;
++    if (pack[0] != 'M' || pack[1] != 'P' || pack[2] != 'K' || pack[3] != '2') return MPP_E_MAGIC;
++    if (pack[4] != MPP_VERSION) return MPP_E_VERSION;
++    if (pack[5] == 0) return MPP_E_COUNT;   /* a byte cannot hold more than MPP_MAX_PARTS (255) */
++    if (len > MPP_MAX_PACK || mpp_u32(pack + 8) != len || pack[7] != 0) return MPP_E_LENGTH;
++    const unsigned n = pack[5];
++    const uint32_t data_start = MPP_HDR_BYTES + n * MPP_ENTRY_BYTES;
++    if (len < data_start) return MPP_E_LENGTH;
++    for (unsigned i = 0; i < n; i++) {
++        const uint8_t* e = pack + MPP_HDR_BYTES + i * MPP_ENTRY_BYTES;
++        const uint32_t off = mpp_u16(e + 2), plen = mpp_u16(e + 4);
++        if (e[0] >= MPP_SHELVES || e[1] == 0 || e[6] != 0 || e[7] != 0 || off < data_start || plen < MPP_PART_HDR || off + plen > len) return MPP_E_INDEX;
++        const uint8_t* b = pack + off;
++        const unsigned ns = b[0], np = b[1];
++        if (ns > MPP_MAX_SHAPES) return MPP_E_POSE;
++        if (np > MPP_MAX_POSES) return MPP_E_POSE;
++        if (b[2] >= MPP_ANCHORS || (b[3] & ~MPP_PART_PAIR) || mpp_u16(b + 4) == 0 || mpp_u16(b + 6) == 0 || mpp_u16(b + 4) > 1024 || mpp_u16(b + 6) > 1024) return MPP_E_PART;
++        if ((b[3] & MPP_PART_PAIR) && !(b[2] == 0 || b[2] == 2 || b[2] == 8)) return MPP_E_PART;   /* a pair is placed at a left anchor */
++        if (plen < MPP_PART_HDR + 4u * np) return MPP_E_PART;
++        const uint8_t* po = b + MPP_PART_HDR;
++        for (unsigned k = 0; k < np; k++) {
++            if ((unsigned)po[4 * k] + po[4 * k + 1] > ns || (unsigned)po[4 * k + 2] + po[4 * k + 3] > ns) return MPP_E_POSE;
++        }
++        unsigned used = MPP_PART_HDR + 4u * np;
++        for (unsigned k = 0; k < ns; k++) {
++            const unsigned sz = mpp_shape_size(b + used, plen - used);
++            if (sz == 0) return MPP_E_SHAPE;
++            used += sz;
++        }
++        if (used != plen) return MPP_E_PART;
++        for (unsigned j = 0; j < i; j++) {
++            const uint8_t* f = pack + MPP_HDR_BYTES + j * MPP_ENTRY_BYTES;
++            if (f[0] == e[0] && f[1] == e[1]) return MPP_E_DUP;
++        }
++    }
++    pk->pack = pack;
++    pk->len = len;
++    pk->nparts = (uint8_t)n;
++    pk->kit = pack[6];
++    return MPP_OK;
++}
++
++/* The part on this shelf with this id, or 0. */
++static inline int mpp_find(const mpp_pack_t* pk, unsigned shelf, unsigned id, mpp_part_t* out)
++{
++    for (unsigned i = 0; i < pk->nparts; i++) {
++        const uint8_t* e = pk->pack + MPP_HDR_BYTES + i * MPP_ENTRY_BYTES;
++        if (e[0] == shelf && e[1] == id) return mpp_part_read(pk->pack, e, out);
++    }
++    return 0;
++}
++
++/* ---- drawing ---------------------------------------------------------------------------------------------------------------------------------------
++ * Everything is compared in eighths of a pixel of the face space: pixel i has its center at 8*i + 4. Nothing needs a float; the 64 bit squares below stay far
++ * inside range for the sizes a face has (scale and group scale are limited to 10 to 150 percent). */
++typedef long long mpp_i64;
++typedef struct { int32_t x, y; } mpp_pt_t;
++
++typedef struct { uint16_t* px; int stride, w, h; } mpp_canvas_t;
++typedef struct {
++    int dx, dy, scale_pct, lid, mirror;   /* offset in pixels, scale in percent (100) about the box center, lid 0 to 255 cut from the top, mirror flips x in the box */
++    int group_pct, group_x, group_y;      /* a further scale in percent (100) about a face point: the headed faces draw every layer after the head at 92 percent about 160,120 */
++    int skip_single;                      /* set by the pair drawing for the mirrored copy: shapes flagged SINGLE are left out */
++} mpp_xf_t;
++
++static inline void mpp_xf_default(mpp_xf_t* x) { x->dx = 0; x->dy = 0; x->scale_pct = 100; x->lid = 0; x->mirror = 0; x->group_pct = 100; x->group_x = 160; x->group_y = 120; x->skip_single = 0; }
++
++static inline uint16_t mpp_blend(uint16_t dst, uint16_t src, unsigned pct)   /* src over dst, pct of src, RGB565 */
++{
++    if (pct >= 100) return src;
++    const unsigned dr = dst >> 11, dg = (dst >> 5) & 63, db = dst & 31, sr = src >> 11, sg = (src >> 5) & 63, sb = src & 31;
++    const unsigned r = (sr * pct + dr * (100 - pct) + 50) / 100, g = (sg * pct + dg * (100 - pct) + 50) / 100, b = (sb * pct + db * (100 - pct) + 50) / 100;
++    return (uint16_t)((r << 11) | (g << 5) | b);
++}
++
++static inline int mpp_in_ellipse(mpp_i64 dx, mpp_i64 dy, mpp_i64 rx, mpp_i64 ry)
++{
++    if (rx <= 0 || ry <= 0) return 0;
++    return dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry;
++}
++
++static inline int mpp_in_rbox(mpp_i64 X, mpp_i64 Y, mpp_i64 x0, mpp_i64 y0, mpp_i64 x1, mpp_i64 y1, mpp_i64 cr)
++{
++    if (X < x0 || X >= x1 || Y < y0 || Y >= y1) return 0;
++    if (cr > (x1 - x0) / 2) cr = (x1 - x0) / 2;
++    if (cr > (y1 - y0) / 2) cr = (y1 - y0) / 2;
++    if (cr < 0) cr = 0;
++    mpp_i64 cx = X, cy = Y;
++    if (X < x0 + cr) cx = x0 + cr; else if (X >= x1 - cr) cx = x1 - cr;
++    if (Y < y0 + cr) cy = y0 + cr; else if (Y >= y1 - cr) cy = y1 - cr;
++    if (cx == X && cy == Y) return 1;
++    return (X - cx) * (X - cx) + (Y - cy) * (Y - cy) <= cr * cr;
++}
++
++static inline int mpp_near_segment(mpp_i64 X, mpp_i64 Y, mpp_pt_t a, mpp_pt_t b, mpp_i64 half)   /* within `half` of the segment a-b, round ends */
++{
++    const mpp_i64 vx = b.x - a.x, vy = b.y - a.y, px = X - a.x, py = Y - a.y, len2 = vx * vx + vy * vy, dot = px * vx + py * vy, hh = half * half;
++    if (len2 == 0 || dot <= 0) return px * px + py * py <= hh;
++    if (dot >= len2) return (X - b.x) * (X - b.x) + (Y - b.y) * (Y - b.y) <= hh;
++    const mpp_i64 cross = px * vy - py * vx;
++    return cross * cross <= hh * len2;
++}
++
++static inline int mpp_in_polygon(mpp_i64 X, mpp_i64 Y, const mpp_pt_t* p, unsigned n)   /* even-odd, closed */
++{
++    int inside = 0;
++    for (unsigned i = 0, j = n - 1; i < n; j = i++) {
++        const mpp_i64 x1 = p[j].x, y1 = p[j].y, x2 = p[i].x, y2 = p[i].y;
++        if ((y1 > Y) == (y2 > Y)) continue;
++        const mpp_i64 lhs = (X - x1) * (y2 - y1), rhs = (x2 - x1) * (Y - y1);
++        if (y2 > y1 ? lhs < rhs : lhs > rhs) inside = !inside;
++    }
++    return inside;
++}
++
++static inline int mpp_near_polyline(mpp_i64 X, mpp_i64 Y, const mpp_pt_t* p, unsigned n, int closed, mpp_i64 half)
++{
++    for (unsigned i = 0; i + 1 < n; i++) if (mpp_near_segment(X, Y, p[i], p[i + 1], half)) return 1;
++    return closed && n > 2 && mpp_near_segment(X, Y, p[n - 1], p[0], half);
++}
++
++#define MPP_FLAT_MAX 64
++#define MPP_CURVE_STEPS 8
++static inline int32_t mpp_round_div(mpp_i64 v, mpp_i64 d) { return (int32_t)((v + (v >= 0 ? d / 2 : -d / 2)) / d); }
++
++/* Turns a quadratic path into line segments (8 per curve). Returns the point count. */
++static inline unsigned mpp_flatten(const mpp_pt_t* q, unsigned nq, mpp_pt_t* out)
++{
++    unsigned n = 0;
++    out[n++] = q[0];
++    for (unsigned c = 0; c + 2 < nq && n + MPP_CURVE_STEPS < MPP_FLAT_MAX + 1; c += 2) {
++        const mpp_pt_t p0 = q[c], p1 = q[c + 1], p2 = q[c + 2];
++        for (int k = 1; k <= MPP_CURVE_STEPS; k++) {
++            const mpp_i64 a = (MPP_CURVE_STEPS - k) * (MPP_CURVE_STEPS - k), b = 2 * k * (MPP_CURVE_STEPS - k), d = k * k, den = MPP_CURVE_STEPS * MPP_CURVE_STEPS;
++            out[n].x = mpp_round_div(a * p0.x + b * p1.x + d * p2.x, den);
++            out[n].y = mpp_round_div(a * p0.y + b * p1.y + d * p2.y, den);
++            n++;
++        }
++    }
++    return n;
++}
++
++/* One shape, one pixel. pts are the shape's points in eighths of the face space, half8 is half the stroke in eighths (0 fills). */
++static inline int mpp_shape_hit(unsigned kind, mpp_i64 half8, int closed, const mpp_pt_t* pts, unsigned np, const mpp_pt_t* flat, unsigned nflat, mpp_i64 X, mpp_i64 Y)
++{
++    switch (kind) {
++    case MPP_ELLIPSE: {
++        const mpp_i64 rx = pts[1].x, ry = pts[1].y;
++        if (half8 == 0) return mpp_in_ellipse(X - pts[0].x, Y - pts[0].y, rx, ry);
++        if (!mpp_in_ellipse(X - pts[0].x, Y - pts[0].y, rx + half8, ry + half8)) return 0;
++        return !mpp_in_ellipse(X - pts[0].x, Y - pts[0].y, rx - half8, ry - half8);
++    }
++    case MPP_RBOX: {
++        const mpp_i64 x0 = pts[0].x, y0 = pts[0].y, x1 = pts[0].x + pts[1].x, y1 = pts[0].y + pts[1].y, r = pts[2].x;
++        if (half8 == 0) return mpp_in_rbox(X, Y, x0, y0, x1, y1, r);
++        if (!mpp_in_rbox(X, Y, x0 - half8, y0 - half8, x1 + half8, y1 + half8, r + half8)) return 0;
++        return !mpp_in_rbox(X, Y, x0 + half8, y0 + half8, x1 - half8, y1 - half8, r > half8 ? r - half8 : 0);
++    }
++    case MPP_LINE:
++        return mpp_near_segment(X, Y, pts[0], pts[1], half8);
++    case MPP_POLYGON:
++        return half8 == 0 ? mpp_in_polygon(X, Y, pts, np) : mpp_near_polyline(X, Y, pts, np, 1, half8);
++    case MPP_QPATH:
++        return half8 == 0 ? mpp_in_polygon(X, Y, flat, nflat) : mpp_near_polyline(X, Y, flat, nflat, closed, half8);
++    default:
++        return 0;
++    }
++}
++
++/* Draws one pose of a part into the canvas with the center of its box at (cx, cy) in face pixels (the anchor point plus the part's offset is the
++ * caller's job: mpp_render_part does it). Returns the number of shapes drawn, or -1 for a bad argument. */
++static inline int mpp_render_at(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, int cx, int cy, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    if (part == NULL || cv == NULL || cv->px == NULL || pal == NULL || xf == NULL || xf->scale_pct < 10 || xf->scale_pct > 150 || xf->group_pct < 10 || xf->group_pct > 150) return -1;
++    unsigned run[4] = {0, part->nshapes, 0, 0};
++    if (part->nposes > 0) {
++        if (pose < 0) pose = 0;
++        if (pose >= part->nposes) pose = part->nposes - 1;
++        for (int k = 0; k < 4; k++) run[k] = part->poses[4 * pose + k];
++    }
++    const mpp_i64 sc = xf->scale_pct, gp = xf->group_pct, gx8 = 8 * (mpp_i64)xf->group_x, gy8 = 8 * (mpp_i64)xf->group_y;
++    const mpp_i64 w8 = 8 * (mpp_i64)part->w, h8 = 8 * (mpp_i64)part->h;
++    const mpp_i64 cx8 = 8 * ((mpp_i64)cx + xf->dx), cy8 = 8 * ((mpp_i64)cy + xf->dy);
++    int drawn = 0;
++    unsigned index = 0;
++    const uint8_t* s = part->shapes;
++    unsigned left = part->shapes_len;
++    /* The row where the lid cut ends: the box's top edge moved by the scales, plus the cut share of the box height. */
++    const mpp_i64 top8 = gy8 + ((cy8 - (h8 * sc) / 200 - gy8) * gp) / 100;
++    const mpp_i64 lid8 = (((mpp_i64)xf->lid * h8 / 255) * sc * gp) / 10000;
++    const mpp_i64 lid_row = (top8 + lid8) / 8;
++    for (unsigned k = 0; k < part->nshapes; k++, index++) {
++        const unsigned size = mpp_shape_size(s, left);
++        if (size == 0) break;
++        const uint8_t* cur = s;
++        s += size;
++        left -= size;
++        if (!((index >= run[0] && index < run[0] + run[1]) || (index >= run[2] && index < run[2] + run[3]))) continue;
++        if (xf->skip_single && (cur[2] & MPP_FLAG_SINGLE)) continue;
++        const unsigned kind = cur[0], stroke = cur[3], opacity = cur[4], np = cur[5];
++        const uint16_t color = pal[cur[1]];
++        const int closed = (cur[2] & MPP_FLAG_CLOSED) != 0, self_mirror = (cur[2] & MPP_FLAG_MIRROR) != 0;
++        const mpp_i64 half8 = ((mpp_i64)stroke * 4 * sc * gp) / 10000;   /* half the stroke, in eighths of a pixel, scaled */
++        for (int pass = 0; pass < (self_mirror ? 2 : 1); pass++) {
++            mpp_pt_t pts[MPP_MAX_POINTS], flat[MPP_FLAT_MAX + 1];
++            int xmin = 1 << 30, xmax = -(1 << 30), ymin = 1 << 30, ymax = -(1 << 30);
++            for (unsigned i = 0; i < np; i++) {
++                mpp_i64 px = mpp_i16(cur + 6 + 4 * i), py = mpp_i16(cur + 8 + 4 * i);
++                const int flip = xf->mirror ^ pass;
++                const int is_size = (kind == MPP_ELLIPSE && i == 1) || (kind == MPP_RBOX && i >= 1);   /* radii, size and radius are lengths: they do not move or flip */
++                if (flip && !is_size) px = w8 - px;
++                if (flip && kind == MPP_RBOX && i == 0) px -= mpp_i16(cur + 10);   /* a mirrored box: its left edge is the far side minus its width */
++                if (is_size) {
++                    pts[i].x = (int32_t)((px * sc * gp) / 10000);
++                    pts[i].y = (int32_t)((py * sc * gp) / 10000);
++                } else {
++                    const mpp_i64 X = cx8 + ((px - w8 / 2) * sc) / 100, Y = cy8 + ((py - h8 / 2) * sc) / 100;
++                    pts[i].x = (int32_t)(gx8 + ((X - gx8) * gp) / 100);
++                    pts[i].y = (int32_t)(gy8 + ((Y - gy8) * gp) / 100);
++                }
++            }
++            unsigned nflat = 0;
++            if (kind == MPP_QPATH) nflat = mpp_flatten(pts, np, flat);
++            const mpp_pt_t* ex = kind == MPP_QPATH ? flat : pts;
++            const unsigned nex = kind == MPP_QPATH ? nflat : np;
++            if (kind == MPP_ELLIPSE) { xmin = pts[0].x - pts[1].x; xmax = pts[0].x + pts[1].x; ymin = pts[0].y - pts[1].y; ymax = pts[0].y + pts[1].y; }
++            else if (kind == MPP_RBOX) { xmin = pts[0].x; ymin = pts[0].y; xmax = pts[0].x + pts[1].x; ymax = pts[0].y + pts[1].y; }
++            else for (unsigned i = 0; i < nex; i++) {
++                if (ex[i].x < xmin) xmin = ex[i].x;
++                if (ex[i].x > xmax) xmax = ex[i].x;
++                if (ex[i].y < ymin) ymin = ex[i].y;
++                if (ex[i].y > ymax) ymax = ex[i].y;
++            }
++            const int pad = (int)half8 + 8;
++            int i0 = (xmin - pad) / 8 - 1, i1 = (xmax + pad) / 8 + 1, j0 = (ymin - pad) / 8 - 1, j1 = (ymax + pad) / 8 + 1;
++            if (i0 < 0) i0 = 0;
++            if (j0 < 0) j0 = 0;
++            if (i1 > cv->w - 1) i1 = cv->w - 1;
++            if (j1 > cv->h - 1) j1 = cv->h - 1;
++            for (int j = j0; j <= j1; j++) {
++                if (xf->lid > 0 && j < lid_row) continue;
++                const mpp_i64 Y = (mpp_i64)(8 * j + 4);
++                for (int i = i0; i <= i1; i++) {
++                    if (mpp_shape_hit(kind, half8, closed, pts, np, flat, nflat, (mpp_i64)(8 * i + 4), Y)) {
++                        uint16_t* d = cv->px + (size_t)j * (size_t)cv->stride + (size_t)i;
++                        *d = mpp_blend(*d, color, opacity);
++                    }
++                }
++            }
++        }
++        drawn++;
++    }
++    return drawn;
++}
++
++/* Draws a part where its anchor says: the center of its box is at the anchor plus its offset. A PAIR is also drawn mirrored at the next anchor to the right
++ * (eye_l and eye_r, brow_l and brow_r, ear_l and ear_r), without its SINGLE shapes. `xf` carries the runtime numbers (the same for both of a pair). */
++static inline int mpp_render_part(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    if (part == NULL || part->anchor >= MPP_ANCHORS) return -1;
++    int n = mpp_render_at(part, pose, cv, MPP_ANCHOR_XY[part->anchor][0] + part->ox, MPP_ANCHOR_XY[part->anchor][1] + part->oy, xf, pal);
++    if (n >= 0 && (part->flags & MPP_PART_PAIR)) {
++        mpp_xf_t m = *xf;
++        m.mirror = !xf->mirror;
++        m.skip_single = 1;
++        const int a = part->anchor + 1;
++        mpp_render_at(part, pose, cv, MPP_ANCHOR_XY[a][0] - part->ox, MPP_ANCHOR_XY[a][1] + part->oy, &m, pal);
++    }
++    return n;
++}
++
++/* The layers, back to front (the playground's order): the head, the ears, the headphone band (behind the top piece), the top piece, the mood props, the
++ * cheeks, the eyes, the glasses, the brows, the nose, the facial hair, the mouth, the hat, the neck piece and the headphone cups (in front). The phones shelf
++ * is two layers: the part's pose 0 is the band and its pose 1 is the cups. Glasses and brows sit over the eyes. The backdrop is the caller's: clear the
++ * canvas first. */
++#define MPP_LAYERS 15
++static const uint8_t MPP_LAYER_SHELF[MPP_LAYERS] = {MPP_SH_HEAD,  MPP_SH_EARS,  MPP_SH_PHONES, MPP_SH_TOP,    MPP_SH_PROPS, MPP_SH_CHEEKS, MPP_SH_EYES, MPP_SH_GLASSES,
++                                                    MPP_SH_BROWS, MPP_SH_NOSE,  MPP_SH_FACIAL, MPP_SH_MOUTH, MPP_SH_HAT,   MPP_SH_NECK,   MPP_SH_PHONES};
++
++/* Draws a whole face: ids[14] names one part per shelf (0 is none; shelf 13 is the props), poses[14] (the state for the props) and xfs[14] are per shelf (xfs
++ * may be NULL for the defaults). The layers are drawn in MPP_LAYER_SHELF order. group_pct is the further scale (100 = none; the headed faces use 92) about the
++ * face center for every layer after the head. A part that is not in the pack stops the draw and answers -(shelf + 1); otherwise the number of layers drawn. */
++static inline int mpp_compose(const mpp_pack_t* pk, const uint8_t ids[MPP_SHELVES], const uint8_t poses[MPP_SHELVES], const mpp_xf_t* xfs, int group_pct,
++                              const mpp_canvas_t* cv, const uint16_t pal[MPP_COLORS])
++{
++    int drawn = 0;
++    for (unsigned l = 0; l < MPP_LAYERS; l++) {
++        const unsigned shelf = MPP_LAYER_SHELF[l];
++        if (ids[shelf] == 0) continue;
++        mpp_part_t part;
++        if (!mpp_find(pk, shelf, ids[shelf], &part)) return -(int)(shelf + 1);
++        mpp_xf_t xf;
++        if (xfs) xf = xfs[shelf]; else mpp_xf_default(&xf);
++        if (l > 0) xf.group_pct = group_pct;
++        const int pose = shelf == MPP_SH_PHONES ? (l == 2 ? 0 : 1) : (poses ? poses[shelf] : 0);
++        if (mpp_render_part(&part, pose, cv, &xf, pal) < 0) return -(int)(shelf + 1);
++        drawn++;
++    }
++    return drawn;
++}
++
++#endif /* MAIPAI_PARTS_CORE_H */

@@ -1,0 +1,62 @@
+# Intent: a state change that moves the eye lid (sleepy to awake, awake to tired or sad, and back) moves the emotion's lid through a 120 ms exponential before the lid's own spring, so the change spans 4 or more drawn frames at the 72 ms refresh and its first drawn step is at most 42 percent of the move (it was 57 percent or more in one frame). Blinks, the waking stretch and the sleepy nod loop are unchanged (owner report on build 12646, 2026-12-01).
+# Placement: unit (the lid in the motion core; the number comes from docs/design/kit-animation-spec.json)
+# Upstream: none (MaiPai own code).
+# Check after a flash: scripts/anim-smooth.py wake_sleepy_to_neutral to_sleepy to_tired to_surprised speaking_start; the wake word still answers.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -95,6 +95,8 @@
+     int mouth_due;                      /* the mouth opened wide since the last pick: the next dip may take a new shape */
+     int beating;                        /* the love beat or the yawn runs: always busy */
+     float lid_target;                   /* the percent the lid is easing toward now (the emotion's, or the sequence's) */
++    float lid_base_s;                   /* patch SF275: the emotion's lid, eased (a state change moves it over about 300 ms instead of in one step) */
++    int lid_base_init;                  /* 0: the next lid step puts lid_base_s on the emotion's lid */
+     int no_kick;                        /* 1: the whole-frame pose kick is off for this kit (mkm_set_kick) */
+     /* the live pose numbers (patch SF245); all of it idle while live.on is 0 */
+     int live_init;                      /* 0: the next live step snaps every number to its target */
+@@ -231,7 +233,7 @@
+ }
+ 
+ /* The next live step snaps the pose, the mouth stroke and the tint to their targets (a new face, not a mood change). */
+-static inline void mkm_live_snap(mkm_state_t* s) { s->live_init = 0; }
++static inline void mkm_live_snap(mkm_state_t* s) { s->live_init = 0; s->lid_base_init = 0; }
+ 
+ /* Back to rest now (the layer view left, or the setting went to off). The drift schedule stays armed from the current time. */
+ static inline void mkm_rest(mkm_state_t* s)
+@@ -242,7 +244,7 @@
+     s->lid = 100.0f; s->lid_target = 100.0f; s->lid_phase = MKM_LP_FREE; s->lid_mode = MKM_LID_AWAKE; s->wake_stage = 0;
+     s->mouth_open = 0.0f; s->mouth_on = 0;
+     s->mouth_shape = 0; s->mouth_due = 0; s->mouth_wx = s->mouth_wy = s->mouth_wx_tgt = s->mouth_wy_tgt = 1.0f;   /* patch SF266 */
+-    s->live_init = 0; s->blink_next = 0; s->idle_next = 0; s->wink_until = 0; s->dots_on = 0; s->snore_on = 0; s->drool_at = 0;
++    s->live_init = 0; s->lid_base_init = 0; s->blink_next = 0; s->idle_next = 0; s->wink_until = 0; s->dots_on = 0; s->snore_on = 0; s->drool_at = 0;
+     s->idle_x = s->idle_y = 0.0f;
+     mdr_rest(&s->drift, s->t);
+ }
+@@ -402,8 +404,13 @@
+         else if (mode == MKM_LID_SLEEPY) { s->lid_phase = MKM_LP_NOD; mkm_nod_start(s, 1); s->blink_next = t + (uint32_t)MKA_LIDS_SLEEPY_FIRST_BLINK_MS; }   /* the loop starts at the droop */
+         else s->lid_phase = MKM_LP_FREE;
+     }
++    if (!s->lid_base_init) { s->lid_base_s = base; s->lid_base_init = 1; }   /* patch SF275: the free lid follows the emotion's lid through a 120 ms exponential, so a state change spans 3 or more drawn frames */
++    else {
++        s->lid_base_s += (base - s->lid_base_s) * (1.0f - expf(-(float)dt_ms / (float)MKA_LIDS_BASE_TAU_MS));
++        if (fabsf(base - s->lid_base_s) < MKA_LIDS_SNAP_PCT) s->lid_base_s = base;
++    }
+     const uint32_t el = t - s->lid_t0;
+-    float target = base;
++    float target = s->lid_base_s;
+     switch (s->lid_phase) {
+         case MKM_LP_CLOSE: {
+             const float from = s->lid_from > shut ? s->lid_from : shut;
+diff --git a/firmware/main/hal/maipai_kit_anim_const.h b/firmware/main/hal/maipai_kit_anim_const.h
+--- a/firmware/main/hal/maipai_kit_anim_const.h
++++ b/firmware/main/hal/maipai_kit_anim_const.h
+@@ -248,6 +248,7 @@
+ #define MKA_LIDS_TIRED_BASE_PCT                    55
+ #define MKA_LIDS_TAU_CLOSING_MS                    28
+ #define MKA_LIDS_TAU_OPENING_MS                    85
++#define MKA_LIDS_BASE_TAU_MS                       120
+ #define MKA_LIDS_SNAP_PCT                          0.4f
+ #define MKA_LIDS_ARCS_BELOW_PCT                    26
+ #define MKA_LIDS_ARCS_SPAN_PCT                     12

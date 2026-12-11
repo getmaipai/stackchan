@@ -1,0 +1,561 @@
+# Intent: The kit face layer view gets (1) status fields (layers_built, layers_bytes, layers_on, layers_why, layers_boxes, layers_names) in self.character.status, (2) the glasses as their own static front layer drawn after the eyes (the background leaves the glasses shelf out), (3) a tight window per layer fitted to the recipe's own parts over all their poses instead of fixed boxes, and (4) a build-time check: a frame shows as layers only when the background plus its sprites equal the whole frame exactly (a hat over the mouth or cheeks under a mood mark can overlap a layer); more than 400 KB of sprites, a failed check or low memory leaves the whole-frame image showing and layers_why says why. Eight LVGL objects in the stacking order bg, props, eye_l, eye_r, front, brow_l, brow_r, mouth.
+# Placement: unit (pure core maipai_kitlayer_core.h, plain C99, no heap; device side in maipai_kitface.cc and maipai_kit.cc).
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.character.status shows layers_built true, layers_on true at rest, layers_why ok, and eight layers_boxes; the log shows "layers built: N sprite bytes ... frames equal"; a capture of the face is the same picture as before; internal_big stays at or above 24,000 B.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitlayer_core.h b/firmware/main/hal/maipai_kitlayer_core.h
+--- a/firmware/main/hal/maipai_kitlayer_core.h
++++ b/firmware/main/hal/maipai_kitlayer_core.h
+@@ -1,10 +1,11 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The kit face layers, the pure logic (patch SF228b): the face as a static background plus seven layers (bg, eye_l, eye_r, brow_l, brow_r, mouth, props). Plain C99,
++ * The kit face layers, the pure logic (patch SF228b): the face as a static background plus seven layers (bg, eye_l, eye_r, front, brow_l, brow_r, mouth, props; the enum order is the stacking order, the order of MPP_LAYER_SHELF). Plain C99,
+  * no heap, so a host compiler tests it; the device side is maipai_kitface.cc. A sprite is one shelf of the recipe drawn alone (mpp_compose_part) into a window of the
+  * face: RGB565 pixels followed by an 8-bit alpha plane (the LVGL RGB565A8 layout, pixel stride w * 2, alpha stride w), straight color.
+- * At rest the background with the sprites laid over it in layer order equals mk_render_frame_all.
++ * Patch SF228c: the glasses are their own static front layer (a shifted eye must not poke over the frame), and every window is the tight box of what the
++ * recipe's part draws over all its poses (mkl_fit), not a fixed size. At rest the background with the sprites laid over it in layer order equals mk_render_frame_all.
+  */
+ #ifndef MAIPAI_KITLAYER_CORE_H
+ #define MAIPAI_KITLAYER_CORE_H
+@@ -13,14 +14,17 @@
+ #include <string.h>
+ #include "maipai_kit_core.h"
+ 
+-enum { MKL_BG, MKL_EYE_L, MKL_EYE_R, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH, MKL_PROPS, MKL_LAYERS };
+-
+-typedef struct { int x, y, w, h; } mkl_box_t;   /* a window in face pixels, already clipped to 320 by 240 */
++enum { MKL_BG, MKL_PROPS, MKL_EYE_L, MKL_EYE_R, MKL_FRONT, MKL_BROW_L, MKL_BROW_R, MKL_MOUTH, MKL_LAYERS };
++#define MKL_SPRITE_BUDGET 409600u   /* the most sprite bytes the unit holds for the layers; more than this and the whole-frame image keeps showing */
++
++typedef struct { int x, y, w, h; } mkl_box_t;   /* a window in face pixels, clipped to 320 by 240; w or h 0: the layer has nothing to draw */
++typedef struct { mkl_box_t b[MKL_LAYERS]; } mkl_boxes_t;
+ 
+ static inline int mkl_shelf(int layer)
+ {
+     switch (layer) {
+         case MKL_EYE_L: case MKL_EYE_R: return MPP_SH_EYES;
++        case MKL_FRONT: return MPP_SH_GLASSES;
+         case MKL_BROW_L: case MKL_BROW_R: return MPP_SH_BROWS;
+         case MKL_MOUTH: return MPP_SH_MOUTH;
+         case MKL_PROPS: return MPP_SH_PROPS;
+@@ -28,51 +32,83 @@
+     }
+ }
+ 
+-/* The window of a layer: eye 76 by 88 about its eye anchor (the Stock eye reaches 65 by 82 (left eye x 64 to 128, right eye 192 to 256) pixels over all frames, so the 60 by 60 first guess cut it), brow 80 by 30 about its brow anchor, mouth 100 by 50 about the mouth anchor, props and bg the whole face.
+- * Returns 0 for a bad layer. */
+-static inline int mkl_box(int layer, mkl_box_t* b)
+-{
+-    int ax = 0, ay = 0, w = MPP_FACE_W, h = MPP_FACE_H;
+-    switch (layer) {
+-        case MKL_BG: case MKL_PROPS: b->x = 0; b->y = 0; b->w = w; b->h = h; return 1;
+-        case MKL_EYE_L: ax = MPP_ANCHOR_XY[0][0]; ay = MPP_ANCHOR_XY[0][1]; w = 76; h = 88; break;
+-        case MKL_EYE_R: ax = MPP_ANCHOR_XY[1][0]; ay = MPP_ANCHOR_XY[1][1]; w = 76; h = 88; break;
+-        case MKL_BROW_L: ax = MPP_ANCHOR_XY[2][0]; ay = MPP_ANCHOR_XY[2][1]; w = 80; h = 30; break;
+-        case MKL_BROW_R: ax = MPP_ANCHOR_XY[3][0]; ay = MPP_ANCHOR_XY[3][1]; w = 80; h = 30; break;
+-        case MKL_MOUTH: ax = MPP_ANCHOR_XY[6][0]; ay = MPP_ANCHOR_XY[6][1]; w = 100; h = 50; break;
+-        default: return 0;
+-    }
+-    int x0 = ax - w / 2, y0 = ay - h / 2, x1 = x0 + w, y1 = y0 + h;
+-    if (x0 < 0) x0 = 0;
+-    if (y0 < 0) y0 = 0;
+-    if (x1 > MPP_FACE_W) x1 = MPP_FACE_W;
+-    if (y1 > MPP_FACE_H) y1 = MPP_FACE_H;
+-    b->x = x0; b->y = y0; b->w = x1 - x0; b->h = y1 - y0;
+-    return b->w > 0 && b->h > 0;
+-}
+-
+-/* Bytes of one sprite: the RGB565 plane then the alpha plane (3 bytes a pixel). 0 for a bad layer. */
+-static inline unsigned mkl_sprite_bytes(int layer)
+-{
+-    mkl_box_t b;
+-    return mkl_box(layer, &b) ? (unsigned)(b.w * b.h * 3) : 0u;
++/* The recipe's part on the layer's shelf, or 0 when the recipe has none (a kit without the mood marks still draws: a missing props part is none). */
++static inline unsigned mkl_part_id(const mpp_pack_t* pk, const mk_recipe_t* r, int layer)
++{
++    const int shelf = mkl_shelf(layer);
++    if (shelf < 0 || r->ids[shelf] == 0) return 0;
++    mpp_part_t probe;
++    if (shelf == MPP_SH_PROPS && !mpp_find(pk, MPP_SH_PROPS, r->ids[shelf], &probe)) return 0;
++    return r->ids[shelf];
++}
++
++/* The tight windows of this recipe: for each layer the bounding box of every pixel its part draws over all its poses (the left half of the face for the left
++ * eye and brow, the right half for the right one), clipped to the face. bg is the whole face. px (320 by 240 pixels) and alpha (320 by 240 bytes) are the caller's
++ * scratch. Returns 0, or the negative shelf number when the kit lacks a part the recipe names. */
++static inline int mkl_fit(const mpp_pack_t* pk, const mk_recipe_t* r, mkl_boxes_t* out, uint16_t* px, uint8_t* alpha)
++{
++    memset(out, 0, sizeof(*out));
++    out->b[MKL_BG].x = 0; out->b[MKL_BG].y = 0; out->b[MKL_BG].w = MPP_FACE_W; out->b[MKL_BG].h = MPP_FACE_H;
++    int x0[MKL_LAYERS], y0[MKL_LAYERS], x1[MKL_LAYERS], y1[MKL_LAYERS];
++    for (int l = 0; l < MKL_LAYERS; l++) { x0[l] = MPP_FACE_W; y0[l] = MPP_FACE_H; x1[l] = -1; y1[l] = -1; }
++    static const int SHELF_LAYERS[5][3] = {{MPP_SH_EYES, MKL_EYE_L, MKL_EYE_R}, {MPP_SH_BROWS, MKL_BROW_L, MKL_BROW_R}, {MPP_SH_MOUTH, MKL_MOUTH, MKL_MOUTH},
++                                           {MPP_SH_GLASSES, MKL_FRONT, MKL_FRONT}, {MPP_SH_PROPS, MKL_PROPS, MKL_PROPS}};
++    for (int k = 0; k < 5; k++) {
++        const int la = SHELF_LAYERS[k][1], lb = SHELF_LAYERS[k][2];
++        const unsigned id = mkl_part_id(pk, r, la);
++        if (id == 0) continue;
++        mpp_part_t part;
++        if (!mpp_find(pk, (unsigned)SHELF_LAYERS[k][0], id, &part)) return -(SHELF_LAYERS[k][0] + 1);
++        const int poses = part.nposes > 0 ? part.nposes : 1;
++        for (int pose = 0; pose < poses; pose++) {
++            memset(px, 0, (size_t)MPP_FACE_W * MPP_FACE_H * 2u);
++            memset(alpha, 0, (size_t)MPP_FACE_W * MPP_FACE_H);
++            mpp_canvas_t cv = {px, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
++            mpp_win_t win = {0, 0, alpha};
++            const int n = mpp_compose_part(pk, (unsigned)SHELF_LAYERS[k][0], id, pose, pose, mk_group_pct(r), &cv, &win, r->pal);
++            if (n < 0) return n;
++            for (int y = 0; y < MPP_FACE_H; y++) {
++                for (int x = 0; x < MPP_FACE_W; x++) {
++                    if (alpha[y * MPP_FACE_W + x] == 0) continue;
++                    const int l = (la != lb && x >= MPP_FACE_W / 2) ? lb : la;
++                    if (x < x0[l]) x0[l] = x;
++                    if (x > x1[l]) x1[l] = x;
++                    if (y < y0[l]) y0[l] = y;
++                    if (y > y1[l]) y1[l] = y;
++                }
++            }
++        }
++    }
++    for (int l = 1; l < MKL_LAYERS; l++) {
++        if (x1[l] < 0) continue;
++        out->b[l].x = x0[l]; out->b[l].y = y0[l]; out->b[l].w = x1[l] - x0[l] + 1; out->b[l].h = y1[l] - y0[l] + 1;
++    }
++    return 0;
++}
++
++/* Bytes of one sprite: the RGB565 plane then the alpha plane (3 bytes a pixel). 0 for a bad layer or an empty window. */
++static inline unsigned mkl_sprite_bytes(const mkl_boxes_t* bx, int layer)
++{
++    if (layer < 0 || layer >= MKL_LAYERS || layer == MKL_BG) return 0;
++    return (unsigned)(bx->b[layer].w * bx->b[layer].h * 3);
+ }
+ 
+ /* The poses a frame asks of a layer: *pose and *pose_b (the mirrored copy of a pair; equal to pose for the rest). A sprite is the same picture whenever both agree,
+- * so the pair is its cache key (mkl_key). Bad layer or frame: neutral. */
++ * so the pair is its cache key (mkl_key). The front layer is static: it always asks the neutral poses. Bad layer or frame: neutral. */
+ static inline void mkl_poses(int frame, int layer, int* pose, int* pose_b)
+ {
+     uint8_t p[MPP_SHELVES], pb[MPP_SHELVES];
+-    mk_frame_poses(frame, p);
+-    mk_frame_poses_b(frame, pb);
++    mk_frame_poses(layer == MKL_FRONT ? 0 : frame, p);
++    mk_frame_poses_b(layer == MKL_FRONT ? 0 : frame, pb);
+     const int shelf = mkl_shelf(layer);
+     *pose = shelf >= 0 ? p[shelf] : 0;
+     *pose_b = shelf >= 0 ? pb[shelf] : 0;
+ }
+ static inline unsigned mkl_key(int pose, int pose_b) { return (unsigned)(pose & 255) | ((unsigned)(pose_b & 255) << 8); }
+ 
+-/* True when the layers can show this frame: the background of the neutral frame is the right one (every shelf the layers do not own has the neutral pose), the frame
+- * has no palette variant (the angry tint) and no lone brow shift or tilt (the layers draw both brows alike). Any other frame shows as the whole-frame picture. */
++/* True when the layers can show this frame: the background of the neutral frame is the right one (every shelf the layers do not own has the neutral pose, and so
++ * has the glasses shelf, which is static), the frame has no palette variant (the angry tint) and no lone brow shift or tilt (the layers draw both brows alike).
++ * Any other frame shows as the whole-frame picture. */
+ static inline int mkl_frame_layerable(int frame)
+ {
+     if (frame < 0 || frame >= MK_ALL_FRAMES) return 0;
+@@ -88,8 +124,8 @@
+     return 1;
+ }
+ 
+-/* The static background (320 by 240 RGB565): the backdrop and every shelf except eyes, brows, mouth and props, at the neutral poses. Returns the layers drawn or the
+- * negative shelf number mpp_compose_b gives. */
++/* The static background (320 by 240 RGB565): the backdrop and every shelf except eyes, brows, mouth, glasses and props, at the neutral poses. Returns the layers
++ * drawn or the negative shelf number mpp_compose_b gives. */
+ static inline int mkl_render_bg(const mpp_pack_t* pk, const mk_recipe_t* r, uint16_t* canvas)
+ {
+     for (int i = 0; i < MPP_FACE_W * MPP_FACE_H; i++) canvas[i] = r->pal[0];
+@@ -98,26 +134,25 @@
+     }
+     uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES], poses_b[MPP_SHELVES];
+     memcpy(ids, r->ids, MPP_SHELVES);
+-    ids[MPP_SH_EYES] = ids[MPP_SH_BROWS] = ids[MPP_SH_MOUTH] = ids[MPP_SH_PROPS] = 0;
++    ids[MPP_SH_EYES] = ids[MPP_SH_BROWS] = ids[MPP_SH_MOUTH] = ids[MPP_SH_GLASSES] = ids[MPP_SH_PROPS] = 0;
+     mk_frame_poses(0, poses);
+     mk_frame_poses_b(0, poses_b);
+     mpp_canvas_t cv = {canvas, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
+     return mpp_compose_b(pk, ids, poses, poses_b, 0, 0, NULL, mk_group_pct(r), &cv, r->pal);
+ }
+ 
+-/* Draws one sprite into buf (mkl_sprite_bytes(layer) bytes, 2-byte aligned): clears it, then draws the recipe's shelf at (pose, pose_b). Returns 1 when drawn, 0 when
+- * the recipe has no part on that shelf (an empty sprite), or the negative shelf number when the kit lacks the part. */
+-static inline int mkl_render_sprite(const mpp_pack_t* pk, const mk_recipe_t* r, int layer, int pose, int pose_b, void* buf)
+-{
+-    mkl_box_t b;
++/* Draws one sprite into buf (mkl_sprite_bytes bytes, 2-byte aligned): clears it, then draws the recipe's shelf at (pose, pose_b) into the layer's window. Returns 1
++ * when drawn, 0 when there is nothing to draw (no part or an empty window), or the negative shelf number when the kit lacks the part. */
++static inline int mkl_render_sprite(const mpp_pack_t* pk, const mk_recipe_t* r, const mkl_boxes_t* bx, int layer, int pose, int pose_b, void* buf)
++{
+     const int shelf = mkl_shelf(layer);
+-    if (shelf < 0 || buf == NULL || !mkl_box(layer, &b)) return 0;
++    if (shelf < 0 || buf == NULL) return 0;
++    const mkl_box_t b = bx->b[layer];
++    if (b.w <= 0 || b.h <= 0) return 0;
+     uint16_t* px = (uint16_t*)buf;
+     uint8_t* alpha = (uint8_t*)(px + b.w * b.h);
+     memset(buf, 0, (size_t)(b.w * b.h) * 3u);
+-    unsigned id = r->ids[shelf];
+-    mpp_part_t probe;
+-    if (shelf == MPP_SH_PROPS && id != 0 && !mpp_find(pk, MPP_SH_PROPS, id, &probe)) id = 0;   /* a kit without the mood marks still draws */
++    const unsigned id = mkl_part_id(pk, r, layer);
+     mpp_canvas_t cv = {px, b.w, b.w, b.h};
+     mpp_win_t win = {b.x, b.y, alpha};
+     const int n = mpp_compose_part(pk, (unsigned)shelf, id, pose, pose_b, mk_group_pct(r), &cv, &win, r->pal);
+@@ -125,10 +160,11 @@
+ }
+ 
+ /* Lays a sprite over a 320 by 240 picture the way the screen does: alpha 255 replaces, 0 keeps, in between blends straight. */
+-static inline void mkl_lay(uint16_t* dst, int layer, const void* buf)
+-{
+-    mkl_box_t b;
+-    if (!mkl_box(layer, &b)) return;
++static inline void mkl_lay(uint16_t* dst, const mkl_boxes_t* bx, int layer, const void* buf)
++{
++    if (layer < 0 || layer >= MKL_LAYERS || layer == MKL_BG) return;
++    const mkl_box_t b = bx->b[layer];
++    if (b.w <= 0 || b.h <= 0) return;
+     const uint16_t* px = (const uint16_t*)buf;
+     const uint8_t* alpha = (const uint8_t*)(px + b.w * b.h);
+     for (int y = 0; y < b.h; y++) {
+@@ -141,4 +177,29 @@
+     }
+ }
+ 
++/* The largest sprite of these windows in bytes (the size of the scratch buffer mkl_diff_frame needs). */
++static inline unsigned mkl_max_sprite_bytes(const mkl_boxes_t* bx)
++{
++    unsigned m = 0;
++    for (int l = 1; l < MKL_LAYERS; l++) if (mkl_sprite_bytes(bx, l) > m) m = mkl_sprite_bytes(bx, l);
++    return m;
++}
++
++/* The check the unit runs before it trusts the layers for a frame: draws the whole frame into full, the background plus every sprite of that frame laid in
++ * stacking order into laid, and returns how many pixels differ (0: the layers are the frame), or -1 when a draw failed. A shelf drawn after a layer in the
++ * face (a hat over the mouth, cheeks under the mood marks) can overlap it; such a frame shows as the whole-frame picture. sprite is mkl_max_sprite_bytes bytes. */
++static inline int mkl_diff_frame(const mpp_pack_t* pk, const mk_recipe_t* r, const mkl_boxes_t* bx, int frame, uint16_t* full, uint16_t* laid, void* sprite)
++{
++    if (mk_render_frame_all(pk, r, frame, full) < 0 || mkl_render_bg(pk, r, laid) < 0) return -1;
++    for (int layer = 1; layer < MKL_LAYERS; layer++) {
++        int pose, pose_b;
++        mkl_poses(frame, layer, &pose, &pose_b);
++        if (mkl_render_sprite(pk, r, bx, layer, pose, pose_b, sprite) < 0) return -1;
++        mkl_lay(laid, bx, layer, sprite);
++    }
++    int diff = 0;
++    for (int i = 0; i < MPP_FACE_W * MPP_FACE_H; i++) diff += full[i] != laid[i];
++    return diff;
++}
++
+ #endif /* MAIPAI_KITLAYER_CORE_H */
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -28,6 +28,7 @@
+ #include <stackchan/stackchan.h>
+ #include <stackchan/avatar/skins/default/default.h>
+ #include <atomic>
++#include <cstdio>
+ #include <cstring>
+ 
+ using stackchan::avatar::DefaultAvatar;
+@@ -86,7 +87,9 @@
+ struct LayerSet {
+     uint16_t* bg = nullptr;
+     Slot slot[MKL_LAYERS][2];
+-    uint32_t bytes = 0;
++    mkl_boxes_t boxes = {};     // the tight window of each layer for this recipe (SF228c)
++    uint64_t ok_frames = 0;     // the frames the build checked equal to the whole frame (bit n: frame n); only these may show as layers
++    uint32_t bytes = 0;         // PSRAM held by the sprites
+ };
+ std::atomic<LayerSet*> s_layers_next{nullptr};   // published by the worker, taken by the LVGL task
+ LayerSet* s_layers = nullptr;                    // LVGL task only
+@@ -96,6 +99,9 @@
+ bool s_layer_on = false;
+ std::atomic<uint32_t> s_layers_bytes{0};
+ std::atomic<bool> s_layers_shown{false};
++std::atomic<bool> s_layers_built{false};                 // a set was built and published for the face on screen
++std::atomic<const char*> s_layers_why{"no recipe composed yet"};   // why the layer view is not available, or "ok"
++mkl_boxes_t s_status_boxes = {};                         // the windows of the published set, for status (written before s_layers_built is set)
+ 
+ void free_layer_set(LayerSet* set)
+ {
+@@ -160,6 +166,8 @@
+     free_layer_set(s_layers_next.exchange(nullptr));
+     s_layers_bytes.store(0);
+     s_layers_shown.store(false);
++    s_layers_built.store(false);
++    s_layers_why.store("no recipe composed yet");
+ }
+ 
+ void remove_ui()
+@@ -222,18 +230,11 @@
+     s_dsc.data = nullptr;
+     // The seven layer objects, once (no create or delete while the face runs). Hidden until the layers are ready.
+     for (int l = 0; l < MKL_LAYERS; ++l) {
+-        mkl_box_t box;
+-        mkl_box(l, &box);
+-        s_layer_obj[l] = lv_image_create(s_root);
++        s_layer_obj[l] = lv_image_create(s_root);   // the stacking order is the creation order (the MKL_ enum order); position and size come with the set (adopt_layers)
+         lv_obj_remove_flag(s_layer_obj[l], LV_OBJ_FLAG_CLICKABLE);
+-        lv_obj_set_pos(s_layer_obj[l], box.x, box.y);
+         lv_obj_add_flag(s_layer_obj[l], LV_OBJ_FLAG_HIDDEN);
+         s_layer_dsc[l].header.magic = LV_IMAGE_HEADER_MAGIC;
+         s_layer_dsc[l].header.cf = l == MKL_BG ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_RGB565A8;
+-        s_layer_dsc[l].header.w = box.w;
+-        s_layer_dsc[l].header.h = box.h;
+-        s_layer_dsc[l].header.stride = box.w * 2;
+-        s_layer_dsc[l].data_size = static_cast<uint32_t>(box.w) * box.h * (l == MKL_BG ? 2 : 3);
+         s_layer_data[l] = nullptr;
+     }
+     s_layer_on = false;
+@@ -261,6 +262,15 @@
+     }
+     free_layer_set(s_layers);
+     s_layers = next;
++    for (int l = 0; l < MKL_LAYERS; ++l) {
++        const mkl_box_t box = next->boxes.b[l];
++        if (s_layer_obj[l] == nullptr || box.w <= 0 || box.h <= 0) continue;
++        lv_obj_set_pos(s_layer_obj[l], box.x, box.y);
++        s_layer_dsc[l].header.w = box.w;
++        s_layer_dsc[l].header.h = box.h;
++        s_layer_dsc[l].header.stride = box.w * 2;
++        s_layer_dsc[l].data_size = static_cast<uint32_t>(box.w) * box.h * (l == MKL_BG ? 2 : 3);
++    }
+     ESP_LOGI(TAG, "layers adopted: %u bytes in PSRAM", static_cast<unsigned>(next->bytes));
+ }
+ 
+@@ -272,19 +282,24 @@
+ }
+ 
+ // The slot each layer needs for the frame, or false when one is missing.
+-bool find_slots(int frame, int idx[MKL_LAYERS])
+-{
+-    if (s_layers == nullptr || s_layers->bg == nullptr) return false;
++bool find_slots_in(const LayerSet* set, int frame, int idx[MKL_LAYERS])
++{
++    if (set == nullptr || set->bg == nullptr) return false;
+     idx[MKL_BG] = 0;
+-    for (int l = MKL_EYE_L; l < MKL_LAYERS; ++l) {
++    for (int l = 1; l < MKL_LAYERS; ++l) {
+         int pose, pose_b;
+         mkl_poses(frame, l, &pose, &pose_b);
+         const unsigned key = mkl_key(pose, pose_b);
+         idx[l] = -1;
+-        for (int k = 0; k < 2; ++k) if (s_layers->slot[l][k].used && s_layers->slot[l][k].key == key) { idx[l] = k; break; }
++        for (int k = 0; k < 2; ++k) if (set->slot[l][k].used && set->slot[l][k].key == key) { idx[l] = k; break; }
+         if (idx[l] < 0) return false;
+     }
+     return true;
++}
++// LVGL task: the set can show this frame (its build checked the frame equal to the whole frame, and every sprite it needs is in a slot).
++bool find_slots(int frame, int idx[MKL_LAYERS])
++{
++    return s_layers != nullptr && frame >= 0 && frame < 64 && (s_layers->ok_frames & (UINT64_C(1) << frame)) != 0 && find_slots_in(s_layers, frame, idx);
+ }
+ 
+ void show_layers(const int idx[MKL_LAYERS])
+@@ -604,8 +619,9 @@
+     return true;
+ }
+ 
+-// Patch SF228b. Worker side, with the kit still in memory: draws the background and the sprites of the neutral and blink frames (the poses the face rests on), then
+-// publishes the set for the LVGL task. All PSRAM. Returns false when it could not (the whole-frame image keeps showing).
++// Patch SF228b and SF228c. Worker side, with the kit still in memory: fits the windows to this recipe, draws the background and the sprites of the neutral and blink
++// poses, checks every frame those sprites could show against the whole frame, then publishes the set for the LVGL task. All PSRAM. Returns false when it could not
++// (the whole-frame image keeps showing, and status says why).
+ bool maipai_kitface_layers_build(const void* pack, const void* recipe)
+ {
+     const mpp_pack_t* pk = static_cast<const mpp_pack_t*>(pack);
+@@ -613,16 +629,38 @@
+     if (pk == nullptr || r == nullptr || s_cancelled.load() || s_clear_requested.load()) return false;
+     s_writers.fetch_add(1);
+     const int64_t t0 = esp_timer_get_time();
+-    LayerSet* set = static_cast<LayerSet*>(heap_caps_calloc(1, sizeof(LayerSet), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-    bool ok = set != nullptr;
++    const char* why = "ok";
++    const auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
++    LayerSet* set = static_cast<LayerSet*>(heap_caps_calloc(1, sizeof(LayerSet), caps));
++    uint16_t* tmp_a = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps));       // scratch: the fit's pixels, then the checked frame laid over the background
++    uint8_t* tmp_b = static_cast<uint8_t*>(heap_caps_malloc(320u * 240u, caps));         // scratch: the fit's alpha, then one sprite
++    uint16_t* full = nullptr;
++    bool full_owned = false;
++    bool ok = set != nullptr && tmp_a != nullptr && tmp_b != nullptr;
++    if (!ok) why = "the robot is low on large memory";
+     if (ok) {
+-        set->bg = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        const int fit = mkl_fit(pk, r, &set->boxes, tmp_a, tmp_b);
++        if (fit < 0) { ok = false; why = "the face kit lacks a part the recipe names"; }
++    }
++    static const int kFrames[2] = {MKF_NEUTRAL, MKF_BLINK};
++    unsigned predicted = 0;
++    if (ok) {   // the budget: each layer holds one sprite per distinct pose of the two frames
++        for (int l = 1; l < MKL_LAYERS; ++l) {
++            int pa, pb, qa, qb;
++            mkl_poses(kFrames[0], l, &pa, &pb);
++            mkl_poses(kFrames[1], l, &qa, &qb);
++            predicted += mkl_sprite_bytes(&set->boxes, l) * (mkl_key(pa, pb) == mkl_key(qa, qb) ? 1u : 2u);
++        }
++        if (predicted > MKL_SPRITE_BUDGET) { ok = false; why = "the sprites are over the 400 KB budget"; }
++    }
++    if (ok) {
++        set->bg = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps));
+         ok = set->bg != nullptr && mkl_render_bg(pk, r, set->bg) >= 0;
+-        if (ok) set->bytes = kFrameBytes;
+-    }
+-    static const int kFrames[2] = {MKF_NEUTRAL, MKF_BLINK};
++        if (!ok) why = "the background could not be drawn";
++        else set->bytes = 0;
++    }
+     for (int f = 0; ok && f < 2; ++f) {
+-        for (int l = MKL_EYE_L; ok && l < MKL_LAYERS; ++l) {
++        for (int l = 1; ok && l < MKL_LAYERS; ++l) {
+             int pose, pose_b;
+             mkl_poses(kFrames[f], l, &pose, &pose_b);
+             const unsigned key = mkl_key(pose, pose_b);
+@@ -633,19 +671,16 @@
+                 else if (!sl.used && free_slot == nullptr) free_slot = &sl;
+             }
+             if (have != nullptr) continue;
+-            if (free_slot == nullptr) { ok = false; break; }
+-            if (s_cancelled.load() || s_clear_requested.load()) { ok = false; break; }
++            if (free_slot == nullptr) { ok = false; why = "a layer needs more than two sprites"; break; }
++            if (s_cancelled.load() || s_clear_requested.load()) { ok = false; why = "the face was cleared while the layers were drawn"; break; }
+             free_slot->key = key;
+             free_slot->used = true;
+-            const int shelf = mkl_shelf(l);
+-            mpp_part_t probe;
+-            if (r->ids[shelf] == 0 || (shelf == MPP_SH_PROPS && !mpp_find(pk, MPP_SH_PROPS, r->ids[shelf], &probe))) continue;   // no part: an empty sprite
+-            const unsigned bytes = mkl_sprite_bytes(l);
+-            uint8_t* data = static_cast<uint8_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-            if (data == nullptr) { ok = false; break; }
+-            if (mkl_render_sprite(pk, r, l, pose, pose_b, data) < 0) { heap_caps_free(data); ok = false; break; }
+-            mkl_box_t box;
+-            mkl_box(l, &box);
++            const unsigned bytes = mkl_sprite_bytes(&set->boxes, l);
++            if (bytes == 0) continue;   // no part on this shelf: an empty sprite
++            uint8_t* data = static_cast<uint8_t*>(heap_caps_malloc(bytes, caps));
++            if (data == nullptr) { ok = false; why = "the robot is low on large memory"; break; }
++            if (mkl_render_sprite(pk, r, &set->boxes, l, pose, pose_b, data) < 0) { heap_caps_free(data); ok = false; why = "the face kit lacks a part the recipe names"; break; }
++            const mkl_box_t box = set->boxes.b[l];
+             bool any = false;
+             for (const uint8_t* a = data + static_cast<size_t>(box.w) * box.h * 2; a < data + bytes && !any; ++a) any = *a != 0;
+             if (!any) { heap_caps_free(data); continue; }   // nothing drawn: an empty sprite costs no memory
+@@ -653,17 +688,63 @@
+             set->bytes += bytes;
+         }
+     }
++    // The check: a frame shows as layers only when background plus sprites equal the whole frame exactly (a hat over the mouth or cheeks under a mood mark can overlap a layer).
++    if (ok) {
++        full = maipai_kitface_canvas();   // the compose canvas, still held until the compose ends
++        if (full == nullptr) { full = static_cast<uint16_t*>(heap_caps_malloc(kFrameBytes, caps)); full_owned = true; }
++        if (full == nullptr) { ok = false; why = "the robot is low on large memory"; }
++    }
++    unsigned checked = 0, equal = 0;
++    for (int frame = 0; ok && frame < MK_ALL_FRAMES; ++frame) {
++        int idx[MKL_LAYERS];
++        if (!mkl_frame_layerable(frame) || (frame >= 12 && MEM_FRAMES[frame - 12].motion != 0) || !find_slots_in(set, frame, idx)) continue;
++        if (s_cancelled.load() || s_clear_requested.load()) { ok = false; why = "the face was cleared while the layers were checked"; break; }
++        if (mkl_max_sprite_bytes(&set->boxes) > 320u * 240u) { ok = false; why = "a sprite is larger than the check buffer"; break; }
++        const int diff = mkl_diff_frame(pk, r, &set->boxes, frame, full, tmp_a, tmp_b);
++        ++checked;
++        if (diff == 0) { set->ok_frames |= UINT64_C(1) << frame; ++equal; }
++        vTaskDelay(1);
++    }
++    if (ok && (set->ok_frames & 1) == 0) { ok = false; why = "the layers differ from the whole frame at rest"; }
++    if (full_owned && full != nullptr) heap_caps_free(full);
++    if (tmp_a != nullptr) heap_caps_free(tmp_a);
++    if (tmp_b != nullptr) heap_caps_free(tmp_b);
+     if (ok && !(s_cancelled.load() || s_clear_requested.load())) {
+         s_layers_bytes.store(set->bytes);
++        s_status_boxes = set->boxes;
++        s_layers_why.store("ok");
++        s_layers_built.store(true);
+         free_layer_set(s_layers_next.exchange(set));   // an older set the LVGL task never took
+-        ESP_LOGW(TAG, "layers built: %u bytes in PSRAM in %u ms", static_cast<unsigned>(set->bytes), static_cast<unsigned>((esp_timer_get_time() - t0) / 1000));
++        ESP_LOGW(TAG, "layers built: %u sprite bytes in PSRAM, %u of %u checked frames equal, in %u ms", static_cast<unsigned>(set->bytes), equal, checked,
++                 static_cast<unsigned>((esp_timer_get_time() - t0) / 1000));
+     } else {
++        s_layers_built.store(false);
++        s_layers_why.store(why);
+         free_layer_set(set);
+-        ESP_LOGW(TAG, "layers not built; the whole-frame image keeps showing");
++        ESP_LOGW(TAG, "layers not built (%s); the whole-frame image keeps showing", why);
+         ok = false;
+     }
+     s_writers.fetch_sub(1);
+     return ok;
++}
++// Patch SF228c: the layer fields of self.character.status, as JSON members to append (a leading comma, no closing brace). Returns the length written.
++size_t maipai_kitface_layers_json(char* out, size_t cap)
++{
++    if (out == nullptr || cap == 0) return 0;
++    static const char* const names[MKL_LAYERS] = {"bg", "props", "eye_l", "eye_r", "front", "brow_l", "brow_r", "mouth"};
++    const bool built = s_layers_built.load();
++    int n = snprintf(out, cap, ",\"layers_built\":%s,\"layers_bytes\":%u,\"layers_on\":%s,\"layers_why\":\"%s\",\"layers_boxes\":[", built ? "true" : "false",
++                     static_cast<unsigned>(s_layers_bytes.load()), s_layers_shown.load() ? "true" : "false", s_layers_why.load());
++    for (int l = 0; l < MKL_LAYERS && n > 0 && static_cast<size_t>(n) < cap; ++l) {
++        const mkl_box_t b = built ? s_status_boxes.b[l] : mkl_box_t{0, 0, 0, 0};
++        n += snprintf(out + n, cap - n, "%s\"%d,%d,%d,%d\"", l ? "," : "", b.x, b.y, b.w, b.h);
++    }
++    if (n > 0 && static_cast<size_t>(n) < cap) {
++        n += snprintf(out + n, cap - n, "],\"layers_names\":[");
++        for (int l = 0; l < MKL_LAYERS && n > 0 && static_cast<size_t>(n) < cap; ++l) n += snprintf(out + n, cap - n, "%s\"%s\"", l ? "," : "", names[l]);
++        if (n > 0 && static_cast<size_t>(n) < cap) n += snprintf(out + n, cap - n, "]");
++    }
++    return (n < 0 || static_cast<size_t>(n) >= cap) ? 0 : static_cast<size_t>(n);
+ }
+ uint32_t maipai_kitface_layers_bytes() { return s_layers_bytes.load(); }
+ bool maipai_kitface_layers_shown() { return s_layers_shown.load(); }
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -17,6 +17,8 @@
+ bool maipai_kitface_layers_build(const void* pack, const void* recipe);
+ uint32_t maipai_kitface_layers_bytes();
+ bool maipai_kitface_layers_shown();
++// Patch SF228c: the layer fields of the status as JSON members to append (a leading comma, no closing brace); returns the length, 0 when cap is too small.
++size_t maipai_kitface_layers_json(char* out, size_t cap);
+ uint32_t maipai_kitface_frames_bytes();
+ int maipai_kitface_shown_frame();
+ bool maipai_kitface_ready();
+@@ -47,6 +49,7 @@
+ inline bool maipai_kitface_layers_build(const void*, const void*) { return false; }
+ inline uint32_t maipai_kitface_layers_bytes() { return 0; }
+ inline bool maipai_kitface_layers_shown() { return false; }
++inline size_t maipai_kitface_layers_json(char*, size_t) { return 0; }
+ inline uint32_t maipai_kitface_frames_bytes() { return 0; }
+ inline int maipai_kitface_shown_frame() { return -1; }
+ inline bool maipai_kitface_ready() { return false; }
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -499,7 +499,7 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the first twelve frames took, ready and total frame counts, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. kit_version is the version of the face kit last read, kit_max_version the newest this unit can compose and pose_max the most poses a part may have: install a kit only when its version is not above kit_max_version. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint, kit_version, kit_max_version, pose_max, recipe, ids, palette, palette_hash, pack_version, source}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. kit_version is the version of the face kit last read, kit_max_version the newest this unit can compose and pose_max the most poses a part may have: install a kit only when its version is not above kit_max_version. layers_built says the layer view (a background plus eye, brow, mouth, glasses and props sprites) was built, layers_bytes its sprite memory, layers_on that it is showing now, layers_why why it is not available (or ok), layers_boxes the window x,y,w,h of each layer in the order of layers_names. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint, kit_version, kit_max_version, pose_max, recipe, ids, palette, palette_hash, pack_version, source, layers_built, layers_bytes, layers_on, layers_why, layers_boxes, layers_names}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+                     char out[1280];
+@@ -524,8 +524,14 @@
+                         result += "\",\"palette\":\""; result += s_look_palette;
+                         result += "\",\"palette_hash\":\""; result += s_look_hash;
+                         result += "\",\"pack_version\":"; result += std::to_string(s_look_pack_version);
+-                        result += ",\"source\":\""; result += mk_source_name(s_look_source); result += "\"}";
++                        result += ",\"source\":\""; result += mk_source_name(s_look_source); result += "\"";
+                     }
++                    {   // patch SF228c: the layer view (built, sprite bytes, showing now, why not, the window of each layer)
++                        char layers[640];
++                        const size_t n = maipai_kitface_layers_json(layers, sizeof(layers));
++                        if (n > 0) result.append(layers, n);
++                    }
++                    result += "}";
+                     return result;
+                 });
+ #if CONFIG_MAIPAI_DEV_CAPTURE

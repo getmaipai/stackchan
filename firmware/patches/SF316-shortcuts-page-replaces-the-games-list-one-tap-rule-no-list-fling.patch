@@ -1,0 +1,1010 @@
+# Intent: The Shortcuts page replaces the scrolling Games list page; one tap rule for every tappable page; no animated list fling. Four or six host-pushed buttons (color, icon, label, a visible press) send a shortcut id to the host; a swipe over any button, wall tile or settings row never presses it; the remaining lists follow the finger and stop with it; the games list page, its scroll grid and its cards drawing are removed.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages_core.h, maipai_pages.cc, maipai_pages.h, maipai_pages_unit.cc, maipai_apps.cc, maipai_more.cc, maipai_games.cc, maipai_grid.cc, maipai_qa_game.cc, board/hal_bridge.cc and .h (ours)
+# Check after a flash: swipe left from the face twice: clock, face, Shortcuts, back to the clock; a left or right swipe that starts on a shortcut button presses nothing and still changes the page; a tap presses it (bright fill) and the host receives a shortcut event; with no layout the page says so and holds no memory; quitting a game returns to the paged games wall; Settings lists stop when the finger stops.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages_core.h b/firmware/main/hal/maipai_pages_core.h
+index df08e27..1d9d24f 100644
+--- a/firmware/main/hal/maipai_pages_core.h
++++ b/firmware/main/hal/maipai_pages_core.h
+@@ -7,11 +7,11 @@
+  * Six page types, each at most once, up to three on each side of the face (six in all):
+  *   clock    big digits or a ring, dimmed at night; works with no host once the time is set
+  *   timers   the named countdowns of the timer tool, with a cancel and three quick starts
+- *   games    the games on the unit with their best scores and a play button
++ *   shortcuts a grid of four or six big buttons the host pushes (patch SC01): a press sends the host a shortcut id; the games list page it replaced is gone
+  *   actions  two to four big buttons chosen by the owner: beep, dance, game, say hi, camera switch
+  *   frame    the owner's pictures (the picture face pack), one at a time
+  *   tiles    up to six tiles pushed by the host: an icon, a label and a value; the core has no data source
+- * The default is the clock on the left of the face and the games on the right, and nothing else until the owner chooses.
++ * The default is the clock on the left of the face and the shortcuts on the right, and nothing else until the owner chooses.
+  *
+  * The configuration is one short text line saved under one flash key (pages_cfg, 9 characters) and sent by the host as the
+  * same fields in JSON; this file validates and saves the text, the unit maps the JSON to the same setters:
+@@ -39,13 +39,13 @@
+ #define MPG_W_FULL 320
+ 
+ /* ---- page types ---- */
+-enum { MPG_P_CLOCK = 0, MPG_P_TIMERS, MPG_P_GAMES, MPG_P_ACTIONS, MPG_P_FRAME, MPG_P_TILES, MPG_P_COUNT };
++enum { MPG_P_CLOCK = 0, MPG_P_TIMERS, MPG_P_SHORTCUTS, MPG_P_ACTIONS, MPG_P_FRAME, MPG_P_TILES, MPG_P_COUNT };
+ #define MPG_P_NONE 0xFF
+ #define MPG_SIDE_MAX 3
+-static const char* const MPG_PAGE_NAMES[MPG_P_COUNT] = {"clock", "timers", "games", "actions", "frame", "tiles"};
++static const char* const MPG_PAGE_NAMES[MPG_P_COUNT] = {"clock", "timers", "shortcuts", "actions", "frame", "tiles"};
+ static const char* const MPG_PAGE_TITLE[2][MPG_P_COUNT] = {
+-    {"Clock", "Timers", "Games", "Quick actions", "Pictures", "Dashboard"},
+-    {"Reloj", "Temporizadores", "Juegos", "Acciones", "Fotos", "Panel"},
++    {"Clock", "Timers", "Shortcuts", "Quick actions", "Pictures", "Dashboard"},
++    {"Reloj", "Temporizadores", "Atajos", "Acciones", "Fotos", "Panel"},
+ };
+ 
+ /* ---- quick actions ---- */
+@@ -102,6 +102,9 @@ typedef struct {
+ 
+ static inline int mpg_page_by_name(const char* name)
+ {
++    if (name != NULL && strcmp(name, "games") == 0) {
++        return MPG_P_SHORTCUTS;  /* patch SC01: a saved or sent "games" page is the Shortcuts page now (the games list page is gone; games start from the wall, the host or a shortcut) */
++    }
+     for (int i = 0; name != NULL && i < MPG_P_COUNT; i++) {
+         if (strcmp(name, MPG_PAGE_NAMES[i]) == 0) {
+             return i;
+@@ -148,7 +151,7 @@ static inline void mpg_defaults(mpg_cfg_t* c)
+     }
+     c->left[0] = MPG_P_CLOCK;
+     c->n_left = 1;
+-    c->right[0] = MPG_P_GAMES;
++    c->right[0] = MPG_P_SHORTCUTS;
+     c->n_right = 1;
+     c->sheet_s = MPG_SHEET_S_DEFAULT;
+     c->idle_s = 20;
+@@ -1079,13 +1082,83 @@ static inline int mpg_pager_x(int n, int index) { return MPG_ZONE_W / 2 + (index
+ /* Touch targets are at least this many pixels on each side (patch UI01). */
+ #define MPG_TOUCH_MIN 44
+ 
+-/* The games page (patch UI01): no title, the grabber handle at the top; the rows are as tall as the zone allows, at most 52 px, at
+- * least 44 for three games. Rows start at y 10 and end by y 146, above the page dots. */
++/* ---- Shortcuts (patch SC01) ----
++ * The page the games list used to be: four or six big buttons, a grid with no scrolling. The host pushes the layout (self.shortcuts.set); the unit keeps only the active one
++ * in RAM, none at all when nothing is configured. A press is a tap (mgs_is_tap) on an enabled button and sends the host the button's id as a device event; the host decides what it does.
++ * Four buttons are two columns by two rows (148 by 62 px), six are three columns by two rows (96 by 62 px), 8 px gaps and margins; the dots sit below at y 150. */
++#define MSH_MAX 6
++#define MSH_ID_LEN 16
++#define MSH_LABEL_LEN 12
++#define MSH_TOP 10
++#define MSH_AREA_W 304
++#define MSH_AREA_H 132
++#define MSH_GAP 8
++typedef struct {
++    char id[MSH_ID_LEN + 1];
++    char label[MSH_LABEL_LEN + 1];
++    uint32_t color; /* 0xRRGGBB */
++    uint8_t icon;   /* MPG_I_* */
++    uint8_t on;     /* 0 draws it grey and it does nothing */
++} msh_btn_t;
++typedef struct {
++    uint8_t n;     /* 4 or 6; 0 none */
++    uint8_t count; /* buttons given, at most n */
++    msh_btn_t b[MSH_MAX];
++} msh_layout_t;
++static inline void msh_cell(int n, int i, int* x, int* y, int* w, int* h)
++{
++    const int cols = n >= 6 ? 3 : 2;
++    *h = (MSH_AREA_H - MSH_GAP) / 2;
++    *w = (MSH_AREA_W - (cols - 1) * MSH_GAP) / cols;
++    *x = 8 + (i % cols) * (*w + MSH_GAP);
++    *y = MSH_TOP + (i / cols) * (*h + MSH_GAP);
++}
++/* An id is 1 to 16 characters of a to z, 0 to 9, dash or underscore. */
++static inline int msh_id_ok(const char* s)
++{
++    size_t n = 0;
++    for (; s != NULL && s[n] != 0; n++) {
++        const char c = s[n];
++        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return 0;
++    }
++    return n >= 1 && n <= MSH_ID_LEN;
++}
++/* "#RRGGBB" or "RRGGBB" to 0xRRGGBB; -1 when it is not six hex digits. */
++static inline long msh_color(const char* s)
++{
++    if (s != NULL && s[0] == '#') s++;
++    if (s == NULL || strlen(s) != 6) return -1;
++    long v = 0;
++    for (int i = 0; i < 6; i++) {
++        const char c = s[i];
++        int d = c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1));
++        if (d < 0) return -1;
++        v = v * 16 + d;
++    }
++    return v;
++}
++/* Adds one button; 0 ok, -1 no room, -2 a bad id, -3 a bad color. The label is cleaned to the screen font like a tile label. */
++static inline int msh_add(msh_layout_t* l, const char* id, const char* label, const char* color, const char* icon, int on)
++{
++    if (l->count >= MSH_MAX) return -1;
++    if (!msh_id_ok(id)) return -2;
++    const long c = msh_color(color);
++    if (c < 0) return -3;
++    msh_btn_t* b = &l->b[l->count];
++    memset(b, 0, sizeof(*b));
++    memcpy(b->id, id, strlen(id));
++    mpg_clean_text(b->label, MSH_LABEL_LEN, label);
++    b->color = (uint32_t)c;
++    b->icon  = (uint8_t)mpg_icon_by_name(icon);
++    b->on    = on ? 1 : 0;
++    l->count++;
++    return 0;
++}
++
++/* The paged games list of the More screen (patch UI13): two columns and three rows of 44 px tiles (slot 0 to 5, row by row); with more than six games the last slot is a "More" tile and the
++ * others show five games a page. The Games page of the swipe strip no longer exists (patch SC01); this paging serves the More screen. */
+ #define MPG_GAMES_TOP 10
+-#define MPG_GAMES_AREA_H 136
+ #define MPG_GAMES_GAP 2
+-/* Patch UI13: seven games do not fit three rows. The games page is a grid of two columns and three rows of 44 px tiles (slot 0 to 5, row by
+- * row); with more than six games the last slot is a "More" tile and the others show five games a page. */
+ #define MPG_GAMES_COLS 2
+ #define MPG_GAMES_SLOTS 6
+ #define MPG_GAMES_TILE_W 150
+@@ -1107,40 +1180,6 @@ static inline int mpg_games_next_offset(int offset, int total)
+     return next >= total ? 0 : next;
+ }
+ 
+-/* Patch UX13e: the games page at finger size, as a scrolling grid instead of More paging. Two columns of 148 by 64 px tiles with an 8 px gap and an 8 px margin (the screen standard,
+- * docs/design/screen-style.md), as many rows as there are games; the area shows two rows exactly (10 to 146, above the page dots) and a scroll bar on the right tells that the list goes on; a finger scrolls it.
+- * A tile is the name (20 px) over its best score (16 px); a long name wraps in 16 px and keeps the best line. */
+-#define MPG_GSCROLL_COLS 2
+-#define MPG_GSCROLL_TILE_W 148
+-#define MPG_GSCROLL_TILE_H 64
+-#define MPG_GSCROLL_GAP 8
+-#define MPG_GSCROLL_MARGIN 8
+-static inline void mpg_gscroll_tile(int i, int* x, int* y, int* w, int* h)
+-{
+-    *w = MPG_GSCROLL_TILE_W;
+-    *h = MPG_GSCROLL_TILE_H;
+-    *x = MPG_GSCROLL_MARGIN + (i % MPG_GSCROLL_COLS) * (MPG_GSCROLL_TILE_W + MPG_GSCROLL_GAP);
+-    *y = (i / MPG_GSCROLL_COLS) * (MPG_GSCROLL_TILE_H + MPG_GSCROLL_GAP);   /* inside the scrolling area */
+-}
+-static inline int mpg_gscroll_content_h(int total)
+-{
+-    const int rows = (total + MPG_GSCROLL_COLS - 1) / MPG_GSCROLL_COLS;
+-    return rows < 1 ? 0 : rows * (MPG_GSCROLL_TILE_H + MPG_GSCROLL_GAP) - MPG_GSCROLL_GAP;
+-}
+-
+-static inline void mpg_games_row(int n, int i, int* y, int* h)
+-{
+-    if (n < 1) {
+-        n = 1;
+-    }
+-    int hh = (MPG_GAMES_AREA_H - (n - 1) * MPG_GAMES_GAP) / n;
+-    if (hh > 52) {
+-        hh = 52;
+-    }
+-    *h = hh;
+-    *y = MPG_GAMES_TOP + i * (hh + MPG_GAMES_GAP);
+-}
+-
+ /* The timers page at finger size (patches UI01 and UX13f): rows 56 px high on an 8 px gap with a 56 by 56 Cancel at the right edge, at most two rows (a third and more are listed in the
+  * Timers app: the page says "+N more"); with two rows the title gives way (rows start at y 10), with one or none there is room for the three quick starts, 56 px high. Rows start at y 24
+  * under the title, the quick starts at y 88 (72 with no timer) and end by y 144, above the page dots. */
+diff --git a/firmware/main/hal/maipai_pages.h b/firmware/main/hal/maipai_pages.h
+index f04425c..e468e5a 100644
+--- a/firmware/main/hal/maipai_pages.h
++++ b/firmware/main/hal/maipai_pages.h
+@@ -64,6 +64,9 @@ public:
+     virtual const char* game_start(int) { return "No games on this unit."; }  // "" on success, else a plain sentence
+     // quick actions
+     virtual void action(int) {}
++    // shortcuts (patch SC01): the host's active layout, copied out (false when none is set); a press tells the host the button's id
++    virtual bool shortcuts(msh_layout_t*) { return false; }
++    virtual void shortcut_press(const char*) {}
+     // host fed tiles
+     virtual const mpg_tiles_t* tiles(uint32_t* age_s) { *age_s = 0; return nullptr; }
+     // pictures: a buffer of 320 x 240 RGB565 (153,600 bytes) the page gives back when it closes
+@@ -136,6 +139,10 @@ bool maipai_pages_touch_up(int x, int y);
+ void maipai_pages_event(int ev);
+ // Host driven (self.page.show): show a page type by id, the face (-1) or the sheet (-2). LVGL lock held. False when it cannot.
+ bool maipai_pages_show(int type);
++void maipai_pages_refresh_shortcuts();  // patch SC01: rebuild the Shortcuts page when it is up and the host pushed a new layout (the caller holds the display lock)
++void maipai_pages_tap_gate(lv_event_t* e);  // patch SC01: register before a CLICKED handler; it stops the click when the finger swiped or held
++void maipai_pages_guard(lv_obj_t* o);   // patch SC01: one call per tappable object: a swipe or drag never clicks it and never leaves it looking pressed
++bool maipai_pages_click_is_tap();       // patch SC01: the click being handled came from a finger that tapped (moved at most MGS_TAP_MAX_PX, lifted within MGS_TAP_MAX_MS); true for a click made by code
+ void maipai_pages_refresh_clock();  // patch SF314: rebuild the clock page in the look just pushed, when it is up
+ // Runs the timer's work now (the host renderer calls this instead of waiting for the timer).
+ void maipai_pages_step();
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index 49830df..a473cc5 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -46,6 +46,8 @@ int s_page_pos      = 99;
+ lv_obj_t* s_dot[8];  // patch SF315: the page dots, hidden about 2 s after a swipe
+ int s_dot_n = 0;
+ uint32_t s_dots_until = 0;
++char s_sc_id[MSH_MAX][MSH_ID_LEN + 1];  // patch SC01: the ids of the buttons on the page that is up
++int s_sc_n = 0;
+ int s_extra_type    = -1;  // the page showing at position 0 when it is not in the strip
+ bool s_night_seen   = false;
+ bool s_asleep_seen  = false;
+@@ -680,6 +682,7 @@ void build_timers(lv_obj_t* root)
+         lv_obj_set_style_bg_color(x, fg(60), LV_STATE_PRESSED);
+         lv_obj_t* xl = text(x, LV_SYMBOL_CLOSE, maipai_ui_style::symbol_font(), fg(100));
+         lv_obj_center(xl);
++        maipai_pages_guard(x);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(x, on_timer_cancel, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(t[i].id)));
+     }
+     if (total > MPG_TIMER_SHOWN) {
+@@ -708,78 +711,67 @@ void build_timers(lv_obj_t* root)
+             snprintf(s, sizeof(s), "+%u min", static_cast<unsigned>(MPG_QUICK_TIMER_MIN[i]));
+             lv_obj_t* l = text(b, s, kBig, fg(100));
+             lv_obj_center(l);
++            maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+             lv_obj_add_event_cb(b, on_timer_add, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(MPG_QUICK_TIMER_MIN[i])));
+         }
+     }
+ }
+ 
+-// ---- Games ----
+-void on_game(lv_event_t* e)
++// ---- Shortcuts (patch SC01) ----
++// The page the games list was: four or six big buttons with a color, an icon and a label; a press is a tap on an enabled button and goes to the host as an id. No scrolling, no animation.
++void on_shortcut(lv_event_t* e)
+ {
+     const int i = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+-    const char* why = s_host->game_start(i);
+-    if (why != nullptr && why[0] != '\0') {
+-        toast(why);
+-    }
++    if (s_page == nullptr || s_page_type != MPG_P_SHORTCUTS || i < 0 || i >= MSH_MAX || s_sc_n == 0 || i >= s_sc_n) return;
++    s_host->shortcut_press(s_sc_id[i]);
+ }
+ 
+-void build_games(lv_obj_t* root)
++void build_shortcuts(lv_obj_t* root)
+ {
+     pager(root);
+-    const int total = s_host->game_count();
+-    if (total == 0) {
+-        lv_obj_t* none = text(root, tx("No games on this unit", "No hay juegos en esta unidad"), kBig, fg(70));
+-        lv_obj_set_width(none, MPG_ZONE_W);
++    msh_layout_t L;
++    memset(&L, 0, sizeof(L));
++    if (!s_host->shortcuts(&L) || L.n == 0) {
++        lv_obj_t* none = text(root, tx("No shortcuts yet. Set them up in the server app, under Personalize.", "Aun no hay atajos. Configuralos en la app del servidor, en Personalizar."), kSmall, fg(70));
++        lv_obj_set_width(none, 280);
+         lv_obj_set_style_text_align(none, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_set_pos(none, 0, 56);
++        lv_obj_set_pos(none, 20, 52);
++        s_sc_n = 0;
+         return;
+     }
+-    // Patch UX13e: a scrolling grid of 148 by 64 px tiles (two columns, 8 px gaps); the scroll bar is always on, so a list that goes on is plain to see.
+-    lv_obj_t* list = lv_obj_create(root);
+-    lv_obj_remove_style_all(list);
+-    lv_obj_set_pos(list, 0, MPG_GAMES_TOP);
+-    lv_obj_set_size(list, MPG_ZONE_W, MPG_GAMES_AREA_H);
+-    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+-    lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLL_ELASTIC);
+-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_ON);
+-    lv_obj_set_style_bg_color(list, fg(40), LV_PART_SCROLLBAR);
+-    lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_SCROLLBAR);
+-    lv_obj_set_style_width(list, 4, LV_PART_SCROLLBAR);
+-    for (int i = 0; i < total; i++) {
++    s_sc_n = L.count;
++    const int night = night_pct();
++    for (int i = 0; i < L.count; i++) {
+         int x, y, w, h;
+-        mpg_gscroll_tile(i, &x, &y, &w, &h);
+-        // patch UX35: each tile has the game's own color (a quarter of its accent, as on the wall), its card at three quarters of the wall's size on the left, and the title and the best on the right
+-        const char* gid      = s_host->game_id(i);
+-        const lv_color_t ac  = lv_color_hex(mac_game_accent(gid));
+-        const int night      = night_pct();
+-        lv_obj_t* b = box(list, x, y, w, h, shade(ac, MAC_TILE_BG_PCT * night / 100), 12, true);
++        msh_cell(L.n, i, &x, &y, &w, &h);
++        const msh_btn_t& bt = L.b[i];
++        snprintf(s_sc_id[i], sizeof(s_sc_id[i]), "%s", bt.id);
++        const lv_color_t ac = lv_color_hex(bt.color);
++        const bool on       = bt.on != 0;
++        lv_obj_t* b = box(root, x, y, w, h, on ? shade(ac, 30 * night / 100) : fg(8), 12, on);
+         lv_obj_set_style_border_width(b, 2, 0);
+-        lv_obj_set_style_border_color(b, shade(ac, MAC_TILE_BORDER_PCT * night / 100), 0);
+-        lv_obj_set_style_bg_color(b, shade(ac, MAC_TILE_PRESSED_PCT * night / 100), LV_STATE_PRESSED);
+-        const mgc_card_t* card = mgc_card(gid);
+-        const lv_color_t roles[MGC_ROLES] = {shade(maipai_ui_style::bad(), night), shade(maipai_ui_style::good(), night), shade(maipai_ui_style::accent(), night),
+-                                             shade(maipai_ui_style::warn(), night), shade(maipai_ui_style::text(), night), shade(maipai_ui_style::surface(), night)};
+-        lv_obj_t* art = box(b, 5, 14, 36, 33, fg(0), 0);
+-        lv_obj_set_style_bg_opa(art, LV_OPA_TRANSP, 0);
+-        lv_obj_remove_flag(art, LV_OBJ_FLAG_CLICKABLE);
+-        mgcd::draw(art, card != nullptr ? card : mgc_pack_card(), roles, 0, 0, 3, 4);
+-        lv_obj_t* col = box(b, 44, 0, w - 48, h - 4, fg(0), 0);   // the words: stacked and centered in the space right of the card, so nothing overlaps whatever the language
+-        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+-        lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
+-        lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+-        lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+-        lv_obj_set_style_pad_row(col, 0, 0);
+-        lv_obj_t* name = text(col, s_host->game_title(i), kSmall, fg(100));
+-        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_set_width(name, w - 52);
+-        lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
+-        char best[24];
+-        mpg_best_text(best, sizeof(best), s_host->game_best(i), es());
+-        lv_obj_t* bl = text(col, best, kSmall, fg(70));
+-        lv_obj_set_width(bl, w - 52);
+-        lv_obj_set_style_text_align(bl, LV_TEXT_ALIGN_CENTER, 0);
+-        lv_obj_add_event_cb(b, on_game, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
++        lv_obj_set_style_border_color(b, on ? shade(ac, 80 * night / 100) : fg(25), 0);
++        if (on) {  // the press shows while the finger is down: a bright fill and a white border
++            lv_obj_set_style_bg_color(b, shade(ac, 85 * night / 100), LV_STATE_PRESSED);
++            lv_obj_set_style_border_color(b, fg(100), LV_STATE_PRESSED);
++            maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
++            lv_obj_add_event_cb(b, on_shortcut, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
++        }
++        const lv_color_t ink = on ? fg(100) : fg(40);
++        int ly = 0;
++        if (bt.icon != MPG_I_NONE) {
++            draw_icon(b, bt.icon, (w - 4) / 2 - 12, 6, 1, ink, on ? shade(ac, 30 * night / 100) : fg(8));
++            ly = 34;
++        }
++        lv_obj_t* l = text(b, bt.label, fit_font(bt.label, w - 12), ink);
++        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
++        lv_obj_set_width(l, w - 12);
++        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
++        if (ly == 0) {
++            lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
++        } else {
++            lv_obj_set_pos(l, 4, ly);
++        }
+     }
+ }
+ 
+@@ -811,6 +803,7 @@ void build_actions(lv_obj_t* root)
+         lv_obj_set_style_bg_color(b, fg(45), LV_STATE_PRESSED);
+         lv_obj_t* l = text(b, MPG_ACTION_TITLE[es() ? 1 : 0][a], fit_font(MPG_ACTION_TITLE[es() ? 1 : 0][a], w - 12), fg(blocked ? 40 : 100));
+         lv_obj_center(l);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_action, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(a)));
+     }
+ }
+@@ -1008,7 +1001,7 @@ void show_type(int type, int pos)
+             build_clock(s_page);
+             break;
+         case MPG_P_TIMERS: build_timers(s_page); break;
+-        case MPG_P_GAMES: build_games(s_page); break;
++        case MPG_P_SHORTCUTS: build_shortcuts(s_page); break;
+         case MPG_P_ACTIONS: build_actions(s_page); break;
+         case MPG_P_FRAME: build_frame(s_page); break;
+         default: build_tiles(s_page); break;
+@@ -1365,6 +1358,7 @@ void build_sheet()
+         lv_obj_set_style_bg_color(b, fg(45), LV_STATE_PRESSED);
+         s_sh->tile_btn[i] = b;
+         paint_tile(b, q.item, false);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_sheet_tile, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(q.item)));
+     }
+     // the strip under the page: the dots (the shared page indicator: 8 and 6 px, 14 px pitch) and the 80 by 48 px page target
+@@ -1378,6 +1372,7 @@ void build_sheet()
+     lv_obj_set_style_bg_color(nb, fg(45), LV_STATE_PRESSED);
+     lv_obj_t* nt = text(nb, page == 0 ? tx("Next", "Mas") : tx("Back", "Atras"), kBig, fg(90));
+     lv_obj_center(nt);
++    maipai_pages_guard(nb);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(nb, on_sheet_page, LV_EVENT_CLICKED, nullptr);
+     sheet_refresh();
+ }
+@@ -1468,6 +1463,46 @@ void maipai_pages_event(int ev)
+ }
+ 
+ // Patch SF314: the host pushed a new clock look while the clock page is up: build it again in the new look (the caller holds the display lock). No effect on any other page.
++// Patch SC01: the host pushed a new Shortcuts layout: build the page again when it is the page on screen.
++void maipai_pages_refresh_shortcuts()
++{
++    if (s_ready && s_page != nullptr && s_page_type == MPG_P_SHORTCUTS) {
++        const int pos = s_page_pos;
++        s_page_type   = -1;
++        show_type(MPG_P_SHORTCUTS, pos);
++    }
++}
++
++// Patch SC01: one rule for every tappable page and screen: a click counts only when the finger went down, moved at most MGS_TAP_MAX_PX and lifted within MGS_TAP_MAX_MS (mgs_is_tap, SF307).
++// LVGL also sends CLICKED for a swipe over an object that does not scroll, so without this a left or right swipe over a button pressed it.
++void maipai_pages_tap_gate(lv_event_t* e)
++{
++    if (lv_event_get_code(e) == LV_EVENT_PRESSING) {  // the finger is dragging: the press look goes away as soon as it passes the slop
++        lv_indev_t* in = lv_indev_active();
++        if (in == nullptr || !s_ready) return;
++        lv_point_t p = {0, 0};
++        lv_indev_get_point(in, &p);
++        if (mgs_abs(p.x - s_g.x0) > MGS_TAP_MAX_PX || mgs_abs(p.y - s_g.y0) > MGS_TAP_MAX_PX) lv_obj_remove_state(static_cast<lv_obj_t*>(lv_event_get_current_target(e)), LV_STATE_PRESSED);
++        return;
++    }
++    if (!maipai_pages_click_is_tap()) lv_event_stop_processing(e);
++}
++
++void maipai_pages_guard(lv_obj_t* o)
++{
++    lv_obj_add_event_cb(o, maipai_pages_tap_gate, LV_EVENT_PRESSING, nullptr);
++    lv_obj_add_event_cb(o, maipai_pages_tap_gate, LV_EVENT_CLICKED, nullptr);
++}
++
++bool maipai_pages_click_is_tap()
++{
++    lv_indev_t* in = lv_indev_active();
++    if (in == nullptr || !s_ready) return true;  // a click made by code (the bench and the renderer), not by a finger
++    lv_point_t p = {0, 0};
++    lv_indev_get_point(in, &p);
++    return mgs_is_tap(s_g.x0, s_g.y0, s_g.t0, p.x, p.y, now_ms()) != 0;
++}
++
+ void maipai_pages_refresh_clock()
+ {
+     if (s_ready) clock_rebuild(nullptr);
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+index d68f6a4..37c921a 100644
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -7,6 +7,8 @@
+ #include "maipai_pages_unit.h"
+ #if CONFIG_MAIPAI_PAGES
+ #include "maipai_pages.h"
++#include "maipai_games.h"
++#include "device_events.h"
+ #include "maipai_apps.h"
+ #include "maipai_apps_core.h"
+ #include "maipai_version.h"
+@@ -112,6 +113,7 @@ constexpr const char* kKeyTiles = "page_tiles";   // the host fed tiles, saved a
+ 
+ std::mutex s_mu;             // a leaf lock: the tiles, which the tool task writes and the LVGL task reads
+ mpg_tiles_t s_tiles;
++msh_layout_t* s_shortcuts = nullptr;  // patch SC01: the host's active Shortcuts layout; allocated by self.shortcuts.set, freed when it is cleared, null (no memory) when none is configured
+ uint32_t s_tiles_mono_s = 0; // when they last came from the host, seconds since boot (0: loaded from flash)
+ uint32_t s_tiles_unix   = 0; // the wall clock when they were saved or last received (0: unknown)
+ uint32_t s_tiles_saved_s = 0;
+@@ -323,6 +325,20 @@ public:
+         }
+     }
+ 
++    bool shortcuts(msh_layout_t* out) override  // patch SC01: a copy for the page build; false when no layout is set
++    {
++        std::lock_guard<std::mutex> lock(s_mu);
++        if (s_shortcuts == nullptr || s_shortcuts->n == 0) return false;
++        *out = *s_shortcuts;
++        return true;
++    }
++    void shortcut_press(const char* id) override
++    { 
++#if CONFIG_MAIPAI_DEV_LOGS
++        ESP_LOGW(TAG, "shortcut pressed: %s", id);  // development images only: the log shows which button a finger pressed
++#endif
++        char extra[48]; snprintf(extra, sizeof(extra), "\"id\":\"%s\"", id); device_events_push("shortcut", extra); }  // the host polls the event and runs the action
++
+     const mpg_tiles_t* tiles(uint32_t* age) override
+     {
+         {
+@@ -564,8 +580,42 @@ public:
+ UnitHost s_host;
+ 
+ // ---- the touch hook: every finger, whichever object it landed on ----
++// Patch SC01: where the finger went down, kept for every screen (the lock, the first-run screens and the legacy sheet included), so one rule can stop a click
++// that a drag made on any object: LVGL sends CLICKED for a swipe across an object that does not scroll.
++int s_down_x = 0, s_down_y = 0;
++uint32_t s_down_ms = 0;
++
++void on_game_release(lv_event_t* e)
++{
++    lv_indev_t* in = static_cast<lv_indev_t*>(lv_event_get_target(e));
++    if (in == nullptr || !maipai_games_active()) return;
++    lv_point_t p = {0, 0};
++    lv_indev_get_point(in, &p);
++    maipai_games_release(s_down_x, s_down_y, p.x, p.y, lv_tick_get() - s_down_ms);
++}
++
++void on_indev_click(lv_event_t* e)
++{
++    lv_indev_t* in = static_cast<lv_indev_t*>(lv_event_get_target(e));
++    lv_point_t p   = {0, 0};
++    lv_indev_get_point(in, &p);
++    if (mgs_abs(p.x - s_down_x) > MGS_TAP_MAX_PX || mgs_abs(p.y - s_down_y) > MGS_TAP_MAX_PX) {
++        lv_indev_stop_processing(in);  // the object never hears this click
++    }
++}
++
+ void on_indev(lv_event_t* e)
+ {
++    {
++        lv_indev_t* in0 = static_cast<lv_indev_t*>(lv_event_get_target(e));
++        lv_point_t p0   = {0, 0};
++        lv_indev_get_point(in0, &p0);
++        if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
++            s_down_x = p0.x;
++            s_down_y = p0.y;
++            s_down_ms = lv_tick_get();
++        }
++    }
+     if (!maipai_display_ready() || maipai_lock_locked()) {  // patch LK03: locked, no swipe does anything
+         return;
+     }
+@@ -654,6 +707,9 @@ void maipai_pages_unit_attach(lv_color_t (*fg)())
+             if (lv_indev_get_type(in) == LV_INDEV_TYPE_POINTER) {
+                 lv_indev_add_event_cb(in, on_indev, LV_EVENT_PRESSED, nullptr);
+                 lv_indev_add_event_cb(in, on_indev, LV_EVENT_RELEASED, nullptr);
++                lv_indev_add_event_cb(in, on_game_release, LV_EVENT_RELEASED, nullptr);
++                lv_indev_add_event_cb(in, on_indev_click, LV_EVENT_CLICKED, nullptr);
++                lv_indev_add_event_cb(in, on_indev_click, LV_EVENT_SHORT_CLICKED, nullptr);
+                 s_indev = in;
+             }
+         }
+@@ -673,18 +714,20 @@ void maipai_pages_unit_register_tools()
+                     const int type      = maipai_pages_open() && !maipai_pages_sheet_open() ? (pos == 0 ? -1 : mpg_page_at(&cfg, pos)) : -1;
+                     uint32_t age        = 0;
+                     int n               = 0;
++                    int nsc             = 0;
+                     {
+                         std::lock_guard<std::mutex> lock(s_mu);
+                         n = s_tiles.n;
++                        nsc = s_shortcuts != nullptr ? s_shortcuts->count : 0;
+                         age = s_tiles_mono_s != 0 ? mono_s() - s_tiles_mono_s : 0;
+                     }
+                     char buf[512];
+                     snprintf(buf, sizeof(buf),
+-                             "{\"ok\":true,\"version\":1,\"open\":%s,\"page\":\"%s\",\"position\":%d,\"sheet\":%s,\"tiles\":%d,\"tiles_age_s\":%u,"
+-                             "\"pages\":[\"clock\",\"timers\",\"games\",\"actions\",\"frame\",\"tiles\"],\"actions\":[\"beep\",\"dance\",\"game\",\"hello\"],"
++                             "{\"ok\":true,\"version\":1,\"open\":%s,\"page\":\"%s\",\"position\":%d,\"sheet\":%s,\"tiles\":%d,\"tiles_age_s\":%u,\"shortcuts\":%d,"
++                             "\"pages\":[\"clock\",\"timers\",\"shortcuts\",\"actions\",\"frame\",\"tiles\"],\"actions\":[\"beep\",\"dance\",\"game\",\"hello\"],"
+                              "\"sheet_items\":[\"volume\",\"brightness\",\"mute\",\"quiet\",\"lock\",\"timers\",\"games\",\"wifi\",\"battery\",\"tailnet\",\"address\"]}",
+                              maipai_pages_open() ? "true" : "false", type >= 0 ? MPG_PAGE_NAMES[type] : (maipai_pages_open() && !maipai_pages_sheet_open() ? "extra" : "face"),
+-                             pos, maipai_pages_sheet_open() ? "true" : "false", n, static_cast<unsigned>(age));
++                             pos, maipai_pages_sheet_open() ? "true" : "false", n, static_cast<unsigned>(age), nsc);
+                     return std::string(buf);
+                 });
+     mcp.AddTool("self.pages.get",
+@@ -692,7 +735,7 @@ void maipai_pages_unit_register_tools()
+                 "(nearest first), the control sheet's closing time (8 to 30 s), the page idle time (5 to 300 s), the quick actions and the sheet items.",
+                 std::vector<Property>{}, [](const PropertyList&) -> ReturnValue { return cfg_json(maipai_pages_config()); });
+     mcp.AddTool("self.pages.set",
+-                "Change the swipe pages: json is an object with any of left and right (arrays of up to three of clock, timers, games, actions, frame, tiles; "
++                "Change the swipe pages: json is an object with any of left and right (arrays of up to three of clock, timers, shortcuts, actions, frame, tiles; \"games\" is read as shortcuts; "
+                 "a page at most once in all), sheet_s (8 to 30), idle_s (5 to 300), actions (2 to 4 of beep, dance, game, hello) and sheet_items "
+                 "(volume, brightness, mute, quiet, lock, timers, games, wifi, battery, tailnet, address; a saved or sent \"light\" is read as lock). Saved in flash and applied at once; "
+                 "nothing changes unless every field is valid. Answers {ok} or {ok:false,error}.",
+@@ -701,7 +744,7 @@ void maipai_pages_unit_register_tools()
+                     cJSON* root            = cJSON_Parse(text.c_str());
+                     if (root == nullptr || !cJSON_IsObject(root)) {
+                         cJSON_Delete(root);
+-                        return error_json("The page choice must be a JSON object. Send something like {\"left\":[\"clock\"],\"right\":[\"games\"]}.");
++                        return error_json("The page choice must be a JSON object. Send something like {\"left\":[\"clock\"],\"right\":[\"shortcuts\"]}.");
+                     }
+                     mpg_cfg_t cfg = maipai_pages_config();
+                     const char* why = nullptr;
+@@ -755,7 +798,7 @@ void maipai_pages_unit_register_tools()
+                     return std::string("{\"ok\":true}");
+                 });
+     mcp.AddTool("self.page.show",
+-                "Show a page on the screen now: name is clock, timers, games, actions, frame or tiles; face goes back to the face; sheet opens the control "
++                "Show a page on the screen now: name is clock, timers, shortcuts, actions, frame or tiles; face goes back to the face; sheet opens the control "
+                 "sheet; games_wall and apps_wall open the walls of games and apps (the pictures and colours of every game); settings, wifi and more open those screens (only one screen is up at a time). It returns to the face by itself after the page idle time. Answers {ok} or {ok:false,error}.",
+                 PropertyList({Property("name", kPropertyTypeString, std::string("face"))}), [](const PropertyList& properties) -> ReturnValue {
+                     const std::string name = properties["name"].value<std::string>();
+@@ -786,7 +829,7 @@ void maipai_pages_unit_register_tools()
+                         return std::string("{\"ok\":true}");
+                     }
+                     if (type == MPG_P_NONE || (type < 0 && name != "face" && name != "sheet")) {
+-                        return error_json("The page name must be one of clock, timers, games, actions, frame, tiles, sheet or face. Send one of those names.");
++                        return error_json("The page name must be one of clock, timers, shortcuts, actions, frame, tiles, sheet or face. Send one of those names.");
+                     }
+                     if (!maipai_display_ready()) {
+                         return error_json("The unit is still starting up. Try again in a few seconds.");
+@@ -829,6 +872,70 @@ void maipai_pages_unit_register_tools()
+                     if (save) maipai_face_save_config();
+                     return std::string("{\"ok\":true}");
+                 });
++    mcp.AddTool("self.shortcuts.set",
++                "Send the layout of the Shortcuts page: json is {n, buttons}; n is 4 or 6 (0 or an empty buttons list clears it and frees its memory); buttons is up to n objects "
++                "{id, label, color, icon, on}: id 1 to 16 of a-z 0-9 - _, label up to 12 plain characters, color #RRGGBB, icon one of sun, cloud, rain, home, bell, heart, lamp, temp, check or none, "
++                "on 1 (default) or 0 (drawn grey and not pressable). A press is sent to the host as the device event shortcut with the id. Held in RAM only: the host sends it again after a restart. "
++                "Answers {ok, buttons} or {ok:false,error}.",
++                PropertyList({Property("json", kPropertyTypeString, std::string("{\"n\":0}"))}), [](const PropertyList& properties) -> ReturnValue {
++                    const std::string text = properties["json"].value<std::string>();
++                    cJSON* root            = cJSON_Parse(text.c_str());
++                    if (root == nullptr || !cJSON_IsObject(root)) {
++                        cJSON_Delete(root);
++                        return error_json("The shortcuts must be a JSON object. Send something like {\"n\":4,\"buttons\":[{\"id\":\"lamp\",\"label\":\"Lamp\",\"color\":\"#E0A030\",\"icon\":\"lamp\"}]}.");
++                    }
++                    const cJSON* jn = cJSON_GetObjectItemCaseSensitive(root, "n");
++                    const cJSON* jb = cJSON_GetObjectItemCaseSensitive(root, "buttons");
++                    const int n     = cJSON_IsNumber(jn) ? static_cast<int>(jn->valuedouble) : 0;
++                    if (n != 0 && n != 4 && n != 6) {
++                        cJSON_Delete(root);
++                        return error_json("n must be 4 or 6, or 0 to clear. Send one of those.");
++                    }
++                    msh_layout_t* next = nullptr;
++                    if (n != 0 && cJSON_IsArray(jb) && cJSON_GetArraySize(jb) > 0) {
++                        next = static_cast<msh_layout_t*>(calloc(1, sizeof(msh_layout_t)));
++                        if (next == nullptr) {
++                            cJSON_Delete(root);
++                            return error_json("The unit is low on memory. Try again in a moment.");
++                        }
++                        next->n         = static_cast<uint8_t>(n);
++                        const cJSON* it = nullptr;
++                        cJSON_ArrayForEach(it, jb)
++                        {
++                            const cJSON* id = cJSON_GetObjectItemCaseSensitive(it, "id");
++                            const cJSON* lb = cJSON_GetObjectItemCaseSensitive(it, "label");
++                            const cJSON* co = cJSON_GetObjectItemCaseSensitive(it, "color");
++                            const cJSON* ic = cJSON_GetObjectItemCaseSensitive(it, "icon");
++                            const cJSON* on = cJSON_GetObjectItemCaseSensitive(it, "on");
++                            const int rc = msh_add(next, cJSON_IsString(id) ? id->valuestring : "", cJSON_IsString(lb) ? lb->valuestring : "",
++                                                   cJSON_IsString(co) ? co->valuestring : "#808080", cJSON_IsString(ic) ? ic->valuestring : nullptr,
++                                                   cJSON_IsNumber(on) ? on->valuedouble != 0 : 1);
++                            if (rc != 0 || next->count > n) {
++                                free(next);
++                                cJSON_Delete(root);
++                                return error_json(rc == -1 || rc == 0 ? "There is room for as many buttons as n says (4 or 6). Send fewer."
++                                                                       : (rc == -2 ? "A button id is 1 to 16 characters of a to z, 0 to 9, dash or underscore. Fix the id and send again."
++                                                                                   : "A button color is #RRGGBB, six hex digits. Fix the color and send again."));
++                            }
++                        }
++                    }
++                    cJSON_Delete(root);
++                    const int count = next != nullptr ? next->count : 0;
++                    msh_layout_t* old;
++                    {
++                        std::lock_guard<std::mutex> lock(s_mu);
++                        old          = s_shortcuts;
++                        s_shortcuts = next;
++                    }
++                    free(old);
++                    if (maipai_display_ready()) {
++                        LvglLockGuard lock;
++                        maipai_pages_refresh_shortcuts();   // the page is up in the old layout: show the new one
++                    }
++                    char buf[48];
++                    snprintf(buf, sizeof(buf), "{\"ok\":true,\"buttons\":%d}", count);
++                    return std::string(buf);
++                });
+     mcp.AddTool("self.page.tiles",
+                 "Send the tiles for the Dashboard page: json is an array of up to six objects {icon, label, value}; icon is one of sun, cloud, rain, home, "
+                 "bell, heart, lamp, temp, check or none; label up to 12 and value up to 10 plain characters. An empty array clears them. The unit has no "
+@@ -882,7 +989,7 @@ void maipai_pages_unit_register_tools()
+                     snprintf(buf, sizeof(buf), "{\"ok\":true,\"tiles\":%d}", static_cast<int>(next.n));
+                     return std::string(buf);
+                 });
+-#if CONFIG_MAIPAI_FACE_BENCH
++#if CONFIG_MAIPAI_FACE_BENCH || CONFIG_MAIPAI_DEV_LOGS   // patch SC01: development images (the developer update key) have the two finger tools as well, so a tap or a swipe can be checked on a robot that takes the image over the air
+     // Bench builds only (patch P13): a finger made of numbers. It goes through the same touch point the real panel fills, so the
+     // swipe passes the screen wake rule, LVGL's input device, the gesture state machine and the pages exactly as a hand would.
+     mcp.AddTool("self.page.bench_swipe",
+diff --git a/firmware/main/hal/maipai_apps.cc b/firmware/main/hal/maipai_apps.cc
+index 7147ae2..46af90c 100644
+--- a/firmware/main/hal/maipai_apps.cc
++++ b/firmware/main/hal/maipai_apps.cc
+@@ -6,6 +6,7 @@
+  */
+ #include <sdkconfig.h>
+ #include "maipai_apps.h"
++#include "maipai_pages.h"
+ #if CONFIG_MAIPAI_PAGES || defined(MAIPAI_HOST_RENDER)
+ #include <atomic>
+ #include <cstdio>
+@@ -510,6 +511,7 @@ void build_wall(int view)
+         lv_obj_set_style_border_color(b, acc(ac, MAC_TILE_BORDER_PCT), 0);
+         lv_obj_set_style_bg_color(b, acc(ac, MAC_TILE_PRESSED_PCT), LV_STATE_PRESSED);  // the press brightens it
+         lv_obj_set_style_border_color(b, acc(ac, 100), LV_STATE_PRESSED);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_wall_tile, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(idx)));
+         int ax, ay, aw, ah;
+         mac_tile_art_box(&ax, &ay, &aw, &ah);
+@@ -657,6 +659,7 @@ void list_rows(int kind)
+     lv_obj_add_flag(l, LV_OBJ_FLAG_CLICKABLE);
+     lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE);
+     lv_obj_add_flag(l, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLL_MOMENTUM);  // patch SC01: the list follows the finger and stops with it, no animated fling
+     lv_obj_set_scroll_dir(l, LV_DIR_VER);
+     lv_obj_set_scrollbar_mode(l, LV_SCROLLBAR_MODE_OFF);
+     lv_obj_remove_flag(l, LV_OBJ_FLAG_SCROLL_ELASTIC);
+@@ -699,6 +702,7 @@ void list_rows(int kind)
+             int x, yy, w, h;
+             mac_trow_cancel_box(&x, &yy, &w, &h);
+             lv_obj_t* c = button(l, x, y + yy, w, h, tx(MAC_S_CANCEL), kBig);
++            maipai_pages_guard(c);  // patch SC01: a swipe is never a tap
+             lv_obj_add_event_cb(c, on_cancel, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(t[i].id)));
+             continue;
+         }
+@@ -715,6 +719,7 @@ void list_rows(int kind)
+         int x, yy, w, h;
+         mac_cancel_box(0, &x, &yy, &w, &h);
+         lv_obj_t* c = button(l, x, y, w, h, tx(MAC_S_CANCEL), kBig);
++        maipai_pages_guard(c);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(c, on_cancel, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(t[i].id)));
+     }
+ }
+@@ -730,6 +735,7 @@ void build_timers()
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_CLICKABLE);
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_EVENT_BUBBLE);
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(pane, LV_OBJ_FLAG_SCROLL_MOMENTUM);  // patch SC01: the list follows the finger and stops with it, no animated fling
+     lv_obj_set_scroll_dir(pane, LV_DIR_VER);
+     lv_obj_set_scrollbar_mode(pane, LV_SCROLLBAR_MODE_OFF);
+     lv_obj_remove_flag(pane, LV_OBJ_FLAG_SCROLL_ELASTIC);
+@@ -743,6 +749,7 @@ void build_timers()
+             snprintf(n, sizeof(n), "%s", tx(MAC_S_CUSTOM));
+         }
+         lv_obj_t* b = button(pane, x, y, w, h, n, kBig, i == MAC_PRESETS);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_preset, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i < MAC_PRESETS ? MAC_PRESET_MIN[i] : 0)));
+     }
+     S->pane   = pane;
+@@ -765,6 +772,7 @@ void build_timers()
+ void build_alarms()
+ {
+     lv_obj_t* add = button(S->root, 8, Y(MAC_BTN_ROW_Y), 304, MAC_BTN_ROW_H, tx(MAC_S_ADD_ALARM), kBig);
++    maipai_pages_guard(add);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(add, on_add_alarm, LV_EVENT_CLICKED, nullptr);
+     list_rows(kKindAlarm);
+ }
+@@ -861,6 +869,7 @@ void build_picker()
+         int x, y, w, h;
+         mac_pick_plus_box(col, c24 ? 1 : 0, &x, &y, &w, &h);
+         lv_obj_t* up = button(S->root, x, Y(y), w, h, "+", kBig);
++        maipai_pages_guard(up);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(up, on_step, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(col == 0 ? 1 : 2)));
+         lv_obj_add_event_cb(up, on_step, LV_EVENT_LONG_PRESSED_REPEAT, reinterpret_cast<void*>(static_cast<intptr_t>(col == 0 ? 1 : 2)));
+         mac_pick_val_box(col, c24 ? 1 : 0, &x, &y, &w, &h);
+@@ -869,6 +878,7 @@ void build_picker()
+         lv_obj_center(S->pick_val[col]);
+         mac_pick_minus_box(col, c24 ? 1 : 0, &x, &y, &w, &h);
+         lv_obj_t* dn = button(S->root, x, Y(y), w, h, "-", kBig);
++        maipai_pages_guard(dn);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(dn, on_step, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(col == 0 ? -1 : -2)));
+         lv_obj_add_event_cb(dn, on_step, LV_EVENT_LONG_PRESSED_REPEAT, reinterpret_cast<void*>(static_cast<intptr_t>(col == 0 ? -1 : -2)));
+     }
+@@ -883,6 +893,7 @@ void build_picker()
+             int x, y, w, h;
+             mac_pick_ampm_box(pm, &x, &y, &w, &h);
+             lv_obj_t* b = button(S->root, x, Y(y), w, h, tx(pm ? MAC_S_PM : MAC_S_AM), kBig);
++            maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+             lv_obj_add_event_cb(b, on_ampm, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(pm)));
+             S->ampm[pm] = b;
+         }
+@@ -890,9 +901,11 @@ void build_picker()
+     int x, y, w, h;
+     mac_pick_cancel_box(&x, &y, &w, &h);
+     lv_obj_t* c = button(S->root, x, Y(y), w, h, tx(MAC_S_CANCEL), kBig);
++    maipai_pages_guard(c);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(c, on_pick_cancel, LV_EVENT_CLICKED, nullptr);
+     mac_pick_save_box(&x, &y, &w, &h);
+     lv_obj_t* sv = button(S->root, x, Y(y), w, h, tx(MAC_S_SAVE), kBig, true);
++    maipai_pages_guard(sv);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(sv, on_pick_save, LV_EVENT_CLICKED, nullptr);
+     pick_paint();
+ }
+@@ -1157,6 +1170,7 @@ void build_line_row(lv_obj_t* parent, const mac_row_t& r, int i)
+     lv_obj_set_style_border_color(b, fg(clickable ? 40 : 24), 0);
+     if (clickable) {
+         lv_obj_set_style_bg_color(b, fg(45), LV_STATE_PRESSED);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_row, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(r.id)));
+     }
+     S->row_obj[i] = b;
+@@ -1200,6 +1214,7 @@ void build_settings()
+     lv_obj_set_pos(col, MAC_TAB_X, Y(MAC_TAB_Y0));
+     lv_obj_set_size(col, MAC_TAB_W, MAC_TAB_COL_H);
+     lv_obj_add_flag(col, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLL_MOMENTUM);  // patch SC01: the list follows the finger and stops with it, no animated fling
+     lv_obj_set_scroll_dir(col, LV_DIR_VER);
+     lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_OFF);
+     lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLL_ELASTIC);
+@@ -1210,6 +1225,7 @@ void build_settings()
+         const bool on = t == S->set.tab;
+         const char* nm = MAC_TAB_TITLE[es() ? 1 : 0][t];
+         lv_obj_t* b = button(col, x, y, w, h, nm, kBig, on);
++        maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+         lv_obj_add_event_cb(b, on_tab, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(t)));
+         if (on) {
+             on_tab_btn = b;
+@@ -1225,6 +1241,7 @@ void build_settings()
+     int dx, dy, dw, dh;
+     mac_done_box(&dx, &dy, &dw, &dh);
+     lv_obj_t* done = button(S->root, dx, Y(dy), dw, dh, tx(MAC_S_DONE), kBig);
++    maipai_pages_guard(done);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(done, on_done, LV_EVENT_CLICKED, nullptr);
+     // the list on the right: a vertical scroll area
+     S->n_set_rows = mac_set_rows(S->set.tab, set_flags(), S->rows);
+@@ -1235,6 +1252,7 @@ void build_settings()
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_CLICKABLE);
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_EVENT_BUBBLE);
+     lv_obj_add_flag(pane, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(pane, LV_OBJ_FLAG_SCROLL_MOMENTUM);  // patch SC01: the list follows the finger and stops with it, no animated fling
+     lv_obj_set_scroll_dir(pane, LV_DIR_VER);
+     lv_obj_set_scrollbar_mode(pane, LV_SCROLLBAR_MODE_OFF);
+     lv_obj_remove_flag(pane, LV_OBJ_FLAG_SCROLL_ELASTIC);
+diff --git a/firmware/main/hal/maipai_more.cc b/firmware/main/hal/maipai_more.cc
+index df25cc8..668a87c 100644
+--- a/firmware/main/hal/maipai_more.cc
++++ b/firmware/main/hal/maipai_more.cc
+@@ -7,6 +7,7 @@
+  */
+ #include <sdkconfig.h>
+ #include "maipai_more.h"
++#include "maipai_pages.h"
+ #if MAIPAI_MORE_SCREEN
+ #include "maipai_screens.h"
+ #include "maipai_lock.h"
+@@ -97,6 +98,7 @@ lv_obj_t* button(lv_obj_t* parent, const char* text, int width_pct, Click on_cli
+     lv_obj_t* l = label(b, text, maipai_ui_style::big_font());
+     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+     lv_obj_center(l);
++    maipai_pages_guard(b);  // patch SC01: a swipe is never a tap
+     lv_obj_add_event_cb(b, on_click, LV_EVENT_CLICKED, user);
+     return b;
+ }
+@@ -124,6 +126,7 @@ void clear_page()
+     lv_obj_set_style_pad_row(s_list, 8, 0);
+     lv_obj_set_style_pad_column(s_list, 8, 0);
+     lv_obj_add_flag(s_list, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_remove_flag(s_list, LV_OBJ_FLAG_SCROLL_MOMENTUM);  // patch SC01: the list follows the finger and stops with it, no animated fling
+     lv_obj_set_scroll_dir(s_list, LV_DIR_VER);
+     lv_obj_set_scrollbar_mode(s_list, LV_SCROLLBAR_MODE_AUTO);
+     lv_obj_set_style_bg_color(s_list, lv_color_hex(0x8C96AA), LV_PART_SCROLLBAR);
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+index 206328a..b20b53f 100644
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -19,6 +19,7 @@
+ #include "maipai_game_sound_core.h"  // patch SF63: the grid games (Four in a Row, Memory Match)
+ #include "maipai_game_over_wire.h"  // patch SF86: the shared game-over screen
+ #include "maipai_pages.h"
++#include "maipai_apps.h"
+ #include "maipai_pages_core.h"
+ #include "maipai_games_draw.h"
+ #include "maipai_games_input_core.h"
+@@ -799,7 +800,7 @@ void game_over_tap(Game* g, int x, int y)
+     snprintf(src, sizeof(src), "%s", g->source);
+     end_locked(b == MGO_BTN_AGAIN ? "again" : "quit");
+     if (b == MGO_BTN_AGAIN) (void)maipai_games_start_locked(id, src);
+-    else if (!maipai_pages_show(MPG_P_GAMES)) ESP_LOGW(TAG, "quit: the games page did not open");  // patch SF297
++    else if (!maipai_apps_show(MAV_GAMES)) ESP_LOGW(TAG, "quit: the games wall did not open");  // patch SF297
+ }
+ 
+ void after_event(Game* g)
+@@ -1124,8 +1125,23 @@ bool maipai_games_request_stop(const char* how)
+     return true;
+ }
+ 
++// Patch SC01: a finger that goes down on a game is a tap only if it lifts where it began (a swipe left or right, or a drag, is not a tap). The press is
++// remembered here and acted on at the lift, by maipai_games_release; a game that takes drags (the paddle, the slide and snake swipes) reads the lift itself.
++static int  s_pend_x = 0, s_pend_y = 0;
++static bool s_pend = false;
++
+ void maipai_games_touch(int x, int y)
+ {
++    s_pend_x = x;
++    s_pend_y = y;
++    s_pend   = true;
++}
++
++void maipai_games_tap(int x, int y)
++{
++#if CONFIG_MAIPAI_DEV_LOGS
++    ESP_LOGW(TAG, "game tap at %d,%d", x, y);  // patch SC01: a bench with a finger can see which touches became taps
++#endif
+     maipai_grid_touch(x, y);  // patch SF63: does nothing unless a grid game runs
+     maipai_qa_touch(x, y);    // patch SF88: nor unless a question game runs
+     Game* g = s_game;
+@@ -1148,6 +1164,10 @@ void maipai_games_touch(int x, int y)
+ // still touch as a tap where it began; a swipe down or up is the unit's (stop, quick settings) and never reaches here.
+ void maipai_games_release(int x0, int y0, int x1, int y1, uint32_t held_ms)
+ {
++    if (s_pend) {  // patch SC01: the press becomes a tap only when the finger did not drag past the slop (a long still hold is still a press: Mine Finder flags on it)
++        s_pend = false;
++        if (mgs_abs(x1 - s_pend_x) <= MGS_TAP_MAX_PX && mgs_abs(y1 - s_pend_y) <= MGS_TAP_MAX_PX) maipai_games_tap(s_pend_x, s_pend_y);
++    }
+     maipai_grid_release(x0, y0, x1, y1, held_ms);
+     Game* g = s_game;
+     if (g != nullptr && mg_drag_dismiss(x0, y0, x1, y1, held_ms)) {
+@@ -1542,7 +1562,7 @@ void maipai_games_register_tools()
+                     if (s_game->tap_on_release) {
+                         maipai_games_release(x, y, x, y, 100);  // a still touch of 100 ms: what a finger does for a game that takes taps on release
+                     } else {
+-                        maipai_games_touch(x, y);
++                        maipai_games_tap(x, y);  // patch SC01: a bench tap is a whole tap (a finger's press waits for its lift)
+                     }
+                     return std::string("{\"ok\":true,\"edge\":false}");
+                 });
+diff --git a/firmware/main/hal/maipai_games.h b/firmware/main/hal/maipai_games.h
+index effd613..a2c9986 100644
+--- a/firmware/main/hal/maipai_games.h
++++ b/firmware/main/hal/maipai_games.h
+@@ -26,6 +26,7 @@ bool maipai_games_stop_locked(const char* how);
+ bool maipai_games_request_stop(const char* how);
+ // A touch that began outside the screen edges, in screen pixels (LVGL task, lock held).
+ void maipai_games_touch(int x, int y);
++void maipai_games_tap(int x, int y);  // patch SC01: the tap a finger made (the press is remembered; the lift calls this when it did not drag)
+ // Patch UI13: the finger lifted (LVGL task, lock held). Only a game that takes its taps on release uses it (a swipe left or right, or a tap).
+ void maipai_games_release(int x0, int y0, int x1, int y1, uint32_t held_ms);
+ enum { MAIPAI_GAME_EV_SHAKE = 5, MAIPAI_GAME_EV_PET = 6 };  // equal to MG_EV_SHAKE and MG_EV_PET (checked in maipai_games.cc)
+@@ -51,6 +52,7 @@ inline bool maipai_games_active() { return false; }
+ inline bool maipai_games_request_stop(const char*) { return false; }
+ inline bool maipai_games_stop_locked(const char*) { return false; }
+ inline void maipai_games_touch(int, int) {}
++inline void maipai_games_tap(int, int) {}
+ inline void maipai_games_release(int, int, int, int, unsigned) {}
+ inline void maipai_games_post_input(int) {}
+ enum { MAIPAI_GAME_EV_SHAKE = 5, MAIPAI_GAME_EV_PET = 6 };
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+index 08d555f..d49ecb5 100644
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -18,6 +18,7 @@
+ #include "maipai_game_over_wire.h"
+ #include "maipai_pages_core.h"
+ #include "maipai_pages.h"
++#include "maipai_apps.h"
+ #include "maipai_grid_slide_core.h"
+ #include "maipai_grid_snake_core.h"
+ #include "maipai_games_sfx_core.h"
+@@ -1089,7 +1090,7 @@ void maipai_grid_touch(int x, int y)
+         snprintf(src, sizeof(src), "%s", g->source);
+         end_locked(b == MGO_BTN_AGAIN ? "again" : "quit");
+         if (b == MGO_BTN_AGAIN) (void)maipai_grid_start_locked(id, src);
+-        else (void)maipai_pages_show(MPG_P_GAMES);
++        else (void)maipai_apps_show(MAV_GAMES);  // patch SC01: back to the paged wall of games
+         return;
+     }
+     if (g == nullptr || mg_drag_press_dead(y) || g->result != GR_PLAYING) return;
+diff --git a/firmware/main/hal/maipai_qa_game.cc b/firmware/main/hal/maipai_qa_game.cc
+index 53ef958..e47275f 100644
+--- a/firmware/main/hal/maipai_qa_game.cc
++++ b/firmware/main/hal/maipai_qa_game.cc
+@@ -18,6 +18,7 @@
+ #include "maipai_qa_state_core.h"
+ #include "maipai_game_over_wire.h"
+ #include "maipai_pages.h"
++#include "maipai_apps.h"
+ #include "maipai_pages_core.h"
+ #include "maipai_banner.h"
+ #include "maipai_face.h"
+@@ -406,7 +407,7 @@ void game_over_tap(Qa* g, int x, int y)
+     } else {
+         device_events_push("qa_quit", extra);
+         end_locked("quit");
+-        (void)maipai_pages_show(MPG_P_GAMES);
++        (void)maipai_apps_show(MAV_GAMES);  // patch SC01: back to the paged wall of games
+     }
+ }
+ 
+diff --git a/firmware/main/hal/board/hal_bridge.cc b/firmware/main/hal/board/hal_bridge.cc
+index 7655b78..08755c8 100644
+--- a/firmware/main/hal/board/hal_bridge.cc
++++ b/firmware/main/hal/board/hal_bridge.cc
+@@ -53,7 +53,7 @@ Data_t& get_data()
+     return _data;
+ }
+ 
+-#if CONFIG_MAIPAI_FACE_BENCH
++#if CONFIG_MAIPAI_FACE_BENCH || CONFIG_MAIPAI_DEV_LOGS  // patch SC01: development images carry the finger tools too
+ static std::atomic<bool> s_touch_injected{false};
+ 
+ void touch_inject(bool on)
+@@ -77,7 +77,7 @@ void touch_inject_point(int num, int x, int y)
+ 
+ void set_touch_point(int num, int x, int y)
+ {
+-#if CONFIG_MAIPAI_FACE_BENCH
++#if CONFIG_MAIPAI_FACE_BENCH || CONFIG_MAIPAI_DEV_LOGS  // patch SC01: development images carry the finger tools too
+     if (s_touch_injected.load()) {
+         return;  // a bench finger is down: the panel's own "nothing here" must not lift it
+     }
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+index 9520e59..b6b2522 100644
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -40,7 +40,7 @@ void set_touch_point(int num, int x, int y);
+ // Bench builds only (patch P13): the real touch driver writes "no finger" over any point put in by hand every few milliseconds, so a
+ // finger made of numbers must switch the driver off first. inject(true) makes set_touch_point ignore the driver; inject_point sets
+ // the point (the screen wake rule runs as for a real finger); inject(false) lifts the finger and gives the driver back.
+-#if CONFIG_MAIPAI_FACE_BENCH
++#if CONFIG_MAIPAI_FACE_BENCH || CONFIG_MAIPAI_DEV_LOGS  // patch SC01: development images carry the finger tools too
+ void touch_inject(bool on);
+ void touch_inject_point(int num, int x, int y);
+ #endif

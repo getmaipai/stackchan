@@ -1,0 +1,903 @@
+{
+ "settle_s": 2,
+ "heap_interval_s": 10,
+ "tolerance_file": "host/tests/golden/tolerance.json",
+ "name": "combo-games-cycle",
+ "build_dir": "~/esp/stackchan-rebuild/b117/firmware/build-nofontbench",
+ "soak_s": 60,
+ "checks": [
+  {
+   "name": "features-on",
+   "tool": "self.face.get_config",
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "name": "game-memory",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "memory"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-memory",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-molepop",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "molepop"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-molepop",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-tictactoe",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "tictactoe"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-tictactoe",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-doit",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "doit"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-doit",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-rps",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "rps"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-rps",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-askorb",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "askorb"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-askorb",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-dice",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "dice"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-dice",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-fourrow",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "fourrow"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-fourrow",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-match",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "match"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-match",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-hangman",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "hangman"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-hangman",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-mines",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "mines"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-mines",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-slide",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "slide"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-slide",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-snake",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "snake"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-snake",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-hilo",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "hilo"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-hilo",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-reversi",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "reversi"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-reversi",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-dicepoker",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "dicepoker"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-dicepoker",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-fleethunt",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "fleethunt"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-fleethunt",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-paddleball",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "paddleball"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-paddleball",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-flyer",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "flyer"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-flyer",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-balance",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "balance"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-balance",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  },
+  {
+   "name": "game-maze",
+   "pre": [
+    {
+     "tool": "self.privacy.set",
+     "args": {
+      "quiet": 0
+     }
+    },
+    {
+     "tool": "self.audio.set_sound_policy",
+     "args": {
+      "enabled": false,
+      "muted": true,
+      "quiet_now": false
+     }
+    },
+    {
+     "tool": "self.game.start",
+     "args": {
+      "name": "maze"
+     }
+    }
+   ],
+   "tool": "self.bench.heap_info",
+   "expect": {
+    "ok": true,
+    "total_free": {
+     "min": 24000
+    },
+    "largest_free": {
+     "min": 16000
+    }
+   },
+   "wait": 22
+  },
+  {
+   "name": "stop-maze",
+   "tool": "self.game.stop",
+   "args": {},
+   "expect": {}
+  }
+ ],
+ "person": [
+  "Run AFTER the features are on: pantry seeded (scripts/bench-seed-pantry.py), a recipe installed and chosen (scripts/bench-install-asset.py, then self.face.set_config {\"config\":\"{\\\"style\\\":\\\"hose\\\"}\"}), Wi-Fi and host link up. One pass starts each of the 21 games for 22 s and reads total_free and largest_free (floors 24,000 and 16,000). About 10 minutes. Repeat once with the private-network client joined (owner's key)."
+ ],
+ "_notes": "Combined resource proof, games cycle (docs/dev/resource-budget.md). Not for any release."
+}

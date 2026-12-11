@@ -1,0 +1,69 @@
+# Intent: HIGH PRIORITY (privacy). maipai_privacy_boot() ("a unit that was muted or in full quiet when it went off comes back that way": the microphone chip is powered down and read back) was called at the end of Hal::startXiaozhi, after hal_bridge::start_xiaozhi_app(), whose run loop never returns. It has never run on any unit since patch 106. The saved mute, vision-off and quiet bits are still read lazily from saved settings by every gate (maipai_muted(), maipai_vision_off(), maipai_quiet()), so wake word, camera and sound stayed blocked in software, but after a restart the microphone chip was not powered down and verified (the host log says "microphone chip not verified off"). Now the update task calls it once at the first standby (the same hook style as the first-run and pack polls), and the "once, when ready" rule is a tested core (maipai_boot_once_core.h).
+# Placement: unit (start-up of the privacy state)
+# Verdict: REBUILD (moves one call to where it runs)
+# Upstream: ours (patch 106), MIT.
+# Memory: no new task or buffer; image +80 bytes.
+# Check after a flash: mute the unit, restart it; after the first standby self.privacy.get answers muted 1 and mic_off_verified 1 (before this patch it stayed 0), and the host log says "microphone chip verified off".
+
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 1111111..2222222 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -168,6 +168,7 @@
+ #include <apps/common/common.h>
+ #include <assets/assets.h>
+ #include "maipai_privacy.h"
++#include "maipai_boot_once_core.h"
+ #include "maipai_timers.h"
+ #include "maipai_lock.h"
+ #include "maipai_tailnet.h"
+@@ -225,6 +226,15 @@
+         maipai_daily_tick();   // the daily rules: low battery and the rest (patches T01 to T05)
+         maipai_packs_boot_poll(hal_bridge::is_xiaozhi_ready());  // patch FM04: the saved look and filler, once, at the first standby
+         maipai_firstrun_boot_poll(hal_bridge::is_xiaozhi_ready());  // patch SF09: the first-run flow, once, when no answers are saved
++        {
++            // Patch PB01: a unit that was muted, vision off or in full quiet when it went off comes back that way: the microphone chip is powered down and read
++            // back (patch 106). Once, at the first standby, from here because the call after the app's run loop never ran.
++            static bool privacy_booted = false;
++            if (mpb_due(privacy_booted, hal_bridge::is_xiaozhi_ready())) {
++                privacy_booted = true;
++                maipai_privacy_boot();
++            }
++        }
+ 
+         // Patch SF31: the servo and LED buses are written by their own task every 20 ms (servo_step), not by this loop, whose period is its
+         // delay plus its work (25 to 40 ms, jittering with the screen lock).
+@@ -297,8 +307,8 @@
+ 
+     hal_bridge::start_xiaozhi_app();
+ 
+-    // A unit that was muted or in full quiet when it went off comes back that way (patch 106).
+-    maipai_privacy_boot();
++    // (Patch PB01: maipai_privacy_boot() used to be called here, after start_xiaozhi_app(), whose run loop never returns, so it never ran. It runs from the
++    // update task at the first standby, below.)
+ }
+ 
+ XiaozhiConfig_t Hal::getXiaozhiConfig()
+diff --git a/firmware/main/hal/maipai_boot_once_core.h b/firmware/main/hal/maipai_boot_once_core.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/firmware/main/hal/maipai_boot_once_core.h
+@@ -0,0 +1,17 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch PB01: a start-up step that needs the voice app (the first standby) runs once, from the update task. Never from code after hal_bridge::start_xiaozhi_app():
++ * that call runs the app's loop and never returns, so anything written after it never runs (found for maipai_privacy_boot() and maipai_avatar_start(), 2026-11-25).
++ * Host test: host/tests/firmware/boot_once_core_test.c.
++ */
++#ifndef MAIPAI_BOOT_ONCE_CORE_H
++#define MAIPAI_BOOT_ONCE_CORE_H
++
++/* True exactly when the step has not run and the voice app is ready. */
++static inline int mpb_due(int already_done, int app_ready)
++{
++    return !already_done && app_ready;
++}
++
++#endif

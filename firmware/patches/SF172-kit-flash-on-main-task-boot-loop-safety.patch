@@ -1,0 +1,296 @@
+# Intent: Fix the panic of SF171 (the owner's robot, 2026-11-20: task kit_compose, assert at cache_utils.c:134, "esp_task_stack_is_sane_cache_disabled"): ESP-IDF refuses a flash operation from a task whose stack is in PSRAM, and the compose worker (stack in PSRAM) read the kit from the store. Now the worker never touches flash: the kit is read into PSRAM on the main task (Application::Schedule) which then wakes the worker, and the recipe is saved on the main task after the worker has composed and shown the face. Boot-loop safety: before the after-boot compose a marker (pending) is stored and cleared only after a success or a clean failure; a boot that finds the marker set deletes the saved recipe, and a boot that follows a panic or watchdog reset does not compose, so a bad recipe can never loop the robot (mk_boot_decision in maipai_kit_core.h, tested). A saved recipe is also read at registration, on the registering task's own stack, not on the worker.
+# Placement: unit (face kit consumer)
+# Upstream: main/hal/maipai_kit.cc and maipai_kit_core.h of patch SF171 in this tree (MIT)
+# Check after a flash: self.character.set with the kit installed answers composing, self.character.status reaches ready, the face changes, and there is no panic; after "save" a restart shows the face again about 15 seconds after boot; after a deliberate crash boot the saved face is not composed (the console says so) and the next clean boot composes it.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -1,12 +1,21 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * The face kit on the unit, device side (patch SF171). The pure logic is maipai_kit_core.h, the parts and the renderer are maipai_parts_core.h.
++ * The face kit on the unit, device side (patches SF171 and SF172). The pure logic is maipai_kit_core.h, the parts and the renderer are maipai_parts_core.h.
+  *
+  * The kit is one installed asset (kind "kit", slot 0), put there by the host like a style. self.character.set takes a recipe (one part id per shelf and the 17
+- * colors), composes five whole-face frames into PSRAM on a task of its own (stack in PSRAM, lowest priority: nothing in internal RAM is held while it works),
+- * and hands them to the picture-face show, which then switches between them as the expression changes. The recipe is saved and composed again after a restart.
+- * Every compose logs the milliseconds per frame and the lowest internal block seen, so the first run measures itself.
++ * colors), reads the kit into PSRAM on the main task, composes five whole-face frames on a worker of its own and hands them to the picture-face show, which then
++ * switches between them as the expression changes. The recipe is saved only after a face was composed and shown, and composed again 15 seconds after a restart.
++ *
++ * RULE (SF172, from the panic of SF171): the worker's stack lives in PSRAM, and ESP-IDF refuses any flash operation (read, write or erase, including an NVS
++ * setting or a partition read) from a task whose stack is in external memory: the cache is off during a flash operation and the stack would not be there. So the
++ * worker never touches flash. Every read of the kit and every save of the recipe runs on the main task through Application::Schedule. A host test checks that
++ * the worker's code names none of the flash calls.
++ *
++ * BOOT-LOOP SAFETY (SF172): before the after-boot compose a marker (pending) is stored; it is cleared only after a success. A boot that finds the marker set, or
++ * that follows a panic or a watchdog reset, does not compose, and a recipe with the marker set is deleted: a bad recipe can never loop the robot.
++ *
++ * Every compose logs the milliseconds per frame and the lowest internal block seen, so a run measures itself.
+  */
+ #include "maipai_kit.h"
+ 
+@@ -15,8 +24,10 @@
+ #include "maipai_assets.h"
+ #include "maipai_kit_core.h"
+ #include "maipai_picface.h"
++#include <application.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
++#include <esp_system.h>
+ #include <esp_timer.h>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+@@ -41,14 +52,18 @@
+ uint32_t s_internal_big_min = 0;
+ uint32_t s_total_ms = 0;
+ bool s_boot_job = false;
++bool s_saved = false;                     // a recipe is stored (set at registration and after a save; read by status, which must not read flash itself... it may, on its own stack)
+ 
+ struct Job {
+     mk_recipe_t recipe;
+     char ids[96];
+     char pal[160];
+     bool save;
++    bool boot;
++    uint8_t* kit;                         // the kit, read into PSRAM on the main task; the worker frees it
++    uint32_t kit_size;
+ };
+-Job s_job;                                // copied by the tool; the worker reads it after the notify
++Job s_job;
+ TaskHandle_t s_worker = nullptr;
+ 
+ void set_error(const char* why)
+@@ -56,23 +71,56 @@
+     snprintf(s_error, sizeof(s_error), "%s", why);
+     s_state = kFailed;
+     ESP_LOGW(TAG, "character failed: %s", why);
+-}
+-
+-// Composes the five frames and shows them. Runs on the worker.
+-void run_job(const Job& job)
+-{
+-    s_error[0] = '\0';
++    // A compose that failed cleanly (no kit, a missing part) is not a crash: the boot-loop marker goes, the recipe stays. Flash work, so on the main task.
++    if (s_job.boot) {
++        s_job.boot = false;
++        Application::GetInstance().Schedule([]() { Settings st("mp_char", true); st.EraseKey("pending"); });
++    }
++}
++
++// ---- main task only (internal stack): everything that touches flash ----
++
++// Reads the kit into PSRAM, then wakes the worker. Runs through Application::Schedule.
++void load_kit_on_main()
++{
+     uint8_t slots[8] = {};
+     if (maipai_assets_slots(kKitKind, slots) < 1) { set_error("No face kit is installed on this robot. Install the kit from the host, then send the recipe again."); return; }
+     uint32_t size = 0;
+     if (!maipai_assets_info(kKitKind, slots[0], &size, nullptr) || size == 0 || size > MPP_MAX_PACK) { set_error("The installed face kit has an unusable size. Install the kit again."); return; }
+     uint8_t* kit = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+     if (kit == nullptr) { set_error("The robot is low on large memory. Restart it and send the recipe again."); return; }
+-    struct FreeKit { uint8_t* p; ~FreeKit() { heap_caps_free(p); } } free_kit{kit};
+-    if (!maipai_assets_read(kKitKind, slots[0], 0, kit, size)) { set_error("The face kit could not be read from the store. Install the kit again."); return; }
++    if (!maipai_assets_read(kKitKind, slots[0], 0, kit, size)) { heap_caps_free(kit); set_error("The face kit could not be read from the store. Install the kit again."); return; }
++    s_job.kit = kit;
++    s_job.kit_size = size;
+     s_kit_bytes = size;
++    xTaskNotifyGive(s_worker);
++}
++
++void save_recipe_on_main(std::string ids, std::string pal, bool save)
++{
++    Settings st("mp_char", true);
++    if (save) {
++        st.SetString("ids", ids);
++        st.SetString("pal", pal);
++        s_saved = true;
++    }
++    st.EraseKey("pending");   // the after-boot compose finished (or this was a set): the boot-loop marker goes
++}
++
++void mark_pending_on_main()
++{
++    Settings st("mp_char", true);
++    st.SetInt("pending", 1);
++}
++
++// ---- the worker (stack in PSRAM): no flash call below this line, see the RULE above ----
++
++void run_job(Job& job)
++{
++    s_error[0] = '\0';
++    struct FreeKit { Job& j; ~FreeKit() { heap_caps_free(j.kit); j.kit = nullptr; } } free_kit{job};
+     mpp_pack_t pk;
+-    const int pr = mpp_parse(kit, size, &pk);
++    const int pr = mpp_parse(job.kit, job.kit_size, &pk);
+     if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
+ 
+     uint8_t* frames[MK_FRAMES] = {};
+@@ -102,33 +150,14 @@
+     }
+     s_state = kReady;
+     ESP_LOGW(TAG, "character on: %d frames in %u ms, lowest internal block %u bytes", MK_FRAMES, static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_internal_big_min));
+-    if (job.save) {
+-        Settings st("mp_char", true);
+-        st.SetString("ids", job.ids);
+-        st.SetString("pal", job.pal);
+-    }
++    // Saving writes flash: hand it to the main task, and only now that a face was composed and shown.
++    std::string ids = job.ids, pal = job.pal;
++    const bool save = job.save;
++    Application::GetInstance().Schedule([ids, pal, save]() { save_recipe_on_main(ids, pal, save); });
+ }
+ 
+ void worker(void*)
+ {
+-    {   // after a restart: compose the saved recipe once the rest of the system is up
+-        Settings st("mp_char", false);
+-        const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", "");
+-        if (!ids.empty() && !pal.empty() && ids.size() < sizeof(s_job.ids) && pal.size() < sizeof(s_job.pal)) {
+-            vTaskDelay(pdMS_TO_TICKS(15000));
+-            const char* why = "";
+-            Job* j = new Job();
+-            if (mk_parse_recipe(ids.c_str(), pal.c_str(), &j->recipe, &why) == 0) {
+-                snprintf(j->ids, sizeof(j->ids), "%s", ids.c_str());
+-                snprintf(j->pal, sizeof(j->pal), "%s", pal.c_str());
+-                j->save = false;
+-                s_boot_job = true;
+-                s_state = kComposing;
+-                run_job(*j);
+-            }
+-            delete j;
+-        }
+-    }
+     for (;;) {
+         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+         s_state = kComposing;
+@@ -143,20 +172,53 @@
+     return xTaskCreatePinnedToCoreWithCaps(worker, "kit_compose", 8192, nullptr, tskIDLE_PRIORITY, &s_worker, 1, MALLOC_CAP_SPIRAM) == pdPASS;
+ }
+ 
++// ---- the after-boot compose of a saved recipe: a task of its own with an internal stack that only waits, then asks the main task ----
++void boot_waiter(void*)
++{
++    vTaskDelay(pdMS_TO_TICKS(15000));
++    s_state = kComposing;
++    Application::GetInstance().Schedule([]() { load_kit_on_main(); });
++    vTaskDelete(nullptr);
++}
++
+ }  // namespace
+ 
+ void maipai_kit_register_tools()
+ {
+     auto& mcp = McpServer::GetInstance();
+-    {   // a saved recipe is composed again after a restart: the worker starts for it
+-        Settings st("mp_char", false);
+-        if (!st.GetString("ids", "").empty()) ensure_worker();
++    {   // a saved recipe is composed again after a restart, unless the boot-loop safety says no (read here, on the registering task's own stack)
++        Settings st("mp_char", true);
++        const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", "");
++        const bool saved = !ids.empty() && !pal.empty() && ids.size() < sizeof(s_job.ids) && pal.size() < sizeof(s_job.pal);
++        const bool pending = st.GetInt("pending", 0) != 0;
++        const esp_reset_reason_t rr = esp_reset_reason();
++        const bool crashed = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT;
++        s_saved = saved;
++        const mk_boot_t d = mk_boot_decision(saved, pending, crashed);
++        if (d == MK_BOOT_DROP_PENDING) {
++            ESP_LOGW(TAG, "the saved character was being composed when the unit last stopped: it is forgotten, send the recipe again");
++            st.EraseAll();
++            s_saved = false;
++        } else if (d == MK_BOOT_SKIP_CRASH) {
++            ESP_LOGW(TAG, "the last reset was a crash: the saved character is kept but not composed on this boot");
++        } else if (d == MK_BOOT_COMPOSE) {
++            const char* why = "";
++            if (mk_parse_recipe(ids.c_str(), pal.c_str(), &s_job.recipe, &why) == 0 && ensure_worker()) {
++                snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
++                snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
++                s_job.save = false;
++                s_job.boot = true;
++                s_boot_job = true;
++                st.SetInt("pending", 1);   // cleared only after a face was composed and shown
++                xTaskCreate(boot_waiter, "kit_boot", 2048, nullptr, tskIDLE_PRIORITY, nullptr);
++            }
++        }
+     }
+     mcp.AddTool("self.character.set",
+                 "Show an assembled face from the installed face kit. ids: 13 part ids separated by commas, one for each shelf (eyes, brows, mouth, nose, top, glasses, cheeks, hat, "
+                 "facial, ears, neck, phones, head), 0 for none. palette: 17 colors as six hex digits separated by commas (bg, back, shade, white, iris, pupil, spark, brow, mouth, "
+                 "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes five faces (neutral, happy, thinking, sleepy, speaking) in a few seconds and then "
+-                "switches between them with the expression. save keeps it across restarts. Answers {ok, composing}; poll self.character.status.",
++                "switches between them with the expression. save keeps it across restarts (only once the face is on the screen). Answers {ok, composing}; poll self.character.status.",
+                 PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true)}),
+                 [](const PropertyList& properties) -> ReturnValue {
+                     const std::string ids = properties["ids"].value<std::string>(), pal = properties["palette"].value<std::string>();
+@@ -167,36 +229,38 @@
+                     mk_recipe_t probe;
+                     const char* why = "";
+                     if (mk_parse_recipe(ids.c_str(), pal.c_str(), &probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
++                    if (!ensure_worker()) return std::string(R"({"ok":false,"error":"The robot is low on memory for a task. Restart it and send the recipe again."})");
+                     s_job.recipe = probe;
+                     snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
+                     snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
+                     s_job.save = properties["save"].value<bool>();
+-                    if (!ensure_worker()) return std::string(R"({"ok":false,"error":"The robot is low on memory for a task. Restart it and send the recipe again."})");
++                    s_job.boot = false;
++                    s_job.kit = nullptr;
+                     s_state = kComposing;
+-                    xTaskNotifyGive(s_worker);
++                    s_error[0] = '\0';
++                    Application::GetInstance().Schedule([]() { load_kit_on_main(); });   // the flash read runs on the main task; it wakes the worker
+                     return std::string(R"({"ok":true,"composing":true,"frames":5})");
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the five frames took, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000). Answers {ok, state, error, ms, total_ms, kit_bytes, internal_big_min, saved}.",
++                "the lowest internal block seen while composing (it must stay above 24,000). Answers {ok, state, error, ms, total_ms, kit_bytes, internal_big_min, saved, boot}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+-                    Settings st("mp_char", false);
+                     char out[480];
+                     snprintf(out, sizeof(out),
+                              "{\"ok\":true,\"state\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
+                              names[s_state.load()], s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]),
+                              static_cast<unsigned>(s_ms[3]), static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
+-                             static_cast<unsigned>(s_internal_big_min), st.GetString("ids", "").empty() ? "false" : "true", s_boot_job ? "true" : "false");
++                             static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
+                     return std::string(out);
+                 });
+     mcp.AddTool("self.character.clear", "Go back to the drawn face and forget the saved character. Answers {ok}.", PropertyList(), [](const PropertyList&) -> ReturnValue {
+         const char* why = "";
+         maipai_picface_apply_look(nullptr, 0, &why);
+-        Settings st("mp_char", true);
+-        st.EraseAll();
+         s_state = kIdle;
+         s_error[0] = '\0';
++        s_saved = false;
++        Application::GetInstance().Schedule([]() { Settings st("mp_char", true); st.EraseAll(); });
+         return std::string(R"({"ok":true})");
+     });
+ }
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -79,6 +79,18 @@
+  * after it at 92 percent. */
+ static inline int mk_group_pct(const mk_recipe_t* r) { return r->ids[MPP_SH_HEAD] > 1 ? MK_HEADED_PCT : 100; }
+ 
++/* Boot-loop safety (patch SF172). What the unit does at boot with a saved recipe:
++ *   saved    a recipe is in the store, pending  the last boot began composing it and never finished (the marker is cleared only after a success),
++ *   crashed  the last reset was a panic or a watchdog. A recipe that crashed the unit once is dropped, never composed again. */
++typedef enum { MK_BOOT_NOTHING = 0, MK_BOOT_COMPOSE, MK_BOOT_SKIP_CRASH, MK_BOOT_DROP_PENDING } mk_boot_t;
++static inline mk_boot_t mk_boot_decision(int saved, int pending, int crashed)
++{
++    if (!saved) return MK_BOOT_NOTHING;
++    if (pending) return MK_BOOT_DROP_PENDING;   /* it began composing at the last boot and the unit did not finish: forget it */
++    if (crashed) return MK_BOOT_SKIP_CRASH;     /* the unit crashed for some other reason: keep the recipe, but do not compose it on this boot */
++    return MK_BOOT_COMPOSE;
++}
++
+ /* Draws one whole frame (320 by 240 RGB565, canvas of MPP_FACE_W * MPP_FACE_H pixels) of the recipe from the kit. Returns the number of layers drawn, or
+  * -(shelf + 1) for the shelf whose part the kit does not have (the plain sentence for that is MPP_ERR_EN[MPP_E_MISSING]). */
+ static inline int mk_render_frame(const mpp_pack_t* pk, const mk_recipe_t* r, int frame, uint16_t* canvas)

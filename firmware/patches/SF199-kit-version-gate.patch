@@ -1,0 +1,69 @@
+# Intent: Refuse a face kit whose version is newer than the unit knows (no compose, no panic) and report kit_version, kit_max_version and pose_max in self.character.status, so the host can check before it installs a kit.
+# Placement: unit (kit reader); host half: the installer reads status first.
+# Upstream: firmware/main/hal/maipai_parts_core.h and maipai_kit.cc of this tree (MIT).
+# Check after a flash: self.character.status shows kit_max_version 10 and pose_max 16; a pack with header byte 6 above 10 fails with the plain "newer version" error and the face stays as it was.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+--- a/firmware/main/hal/maipai_parts_core.h
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -41,6 +41,7 @@
+ #include <string.h>
+ 
+ #define MPP_VERSION 2
++#define MPP_KIT_MAX_VERSION 10   /* the newest kit version (header byte 6) this reader knows: a newer pack is refused with MPP_E_VERSION, never composed (patch SF199) */
+ #define MPP_HDR_BYTES 12u
+ #define MPP_ENTRY_BYTES 8u
+ #define MPP_PART_HDR 12u
+@@ -169,6 +170,7 @@
+     if (pack == NULL || len < MPP_HDR_BYTES) return MPP_E_SHORT;
+     if (pack[0] != 'M' || pack[1] != 'P' || pack[2] != 'K' || pack[3] != '2') return MPP_E_MAGIC;
+     if (pack[4] != MPP_VERSION) return MPP_E_VERSION;
++    if (pack[6] > MPP_KIT_MAX_VERSION) return MPP_E_VERSION;   /* patch SF199: a newer kit than this unit knows */
+     if (pack[5] == 0) return MPP_E_COUNT;   /* a byte cannot hold more than MPP_MAX_PARTS (255) */
+     if (len > MPP_MAX_PACK || mpp_u32(pack + 8) != len || pack[7] != 0) return MPP_E_LENGTH;
+     const unsigned n = pack[5];
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -54,6 +54,7 @@
+ uint32_t s_ms[12] = {};
+ std::atomic<uint32_t> s_frames_ready{0};
+ uint32_t s_kit_bytes = 0;
++std::atomic<uint32_t> s_kit_version{0};   // patch SF199: the kit version byte of the pack being or last composed
+ uint32_t s_internal_big_min = 0;
+ uint32_t s_total_ms = 0;
+ bool s_boot_job = false;
+@@ -132,6 +133,7 @@
+     struct EndCompose { ~EndCompose() { maipai_kitface_compose_end(); } } end_compose;
+     mpp_pack_t pk;
+     const int pr = mpp_parse(job.kit, job.kit_size, &pk);
++    if (pr == MPP_OK || pr == MPP_E_VERSION) s_kit_version = job.kit_size >= 7 ? job.kit[6] : 0;   // patch SF199
+     if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
+ 
+     s_internal_big_min = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+@@ -314,12 +316,12 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the first twelve frames took, ready and total frame counts, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. kit_version is the version of the face kit last read, kit_max_version the newest this unit can compose and pose_max the most poses a part may have: install a kit only when its version is not above kit_max_version. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint, kit_version, kit_max_version, pose_max}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+                     char out[1280];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"pose\":\"%s\",\"blinks\":%u,\"want\":\"%s\",\"emotion\":%d,\"blinks_due\":%u,\"blink_why\":\"%s\",\"held_ms\":%u,\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"frames_ready\":%u,\"frames_total\":%u,\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s,\"tint\":%s}",
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"pose\":\"%s\",\"blinks\":%u,\"want\":\"%s\",\"emotion\":%d,\"blinks_due\":%u,\"blink_why\":\"%s\",\"held_ms\":%u,\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"frames_ready\":%u,\"frames_total\":%u,\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s,\"tint\":%s,\"kit_version\":%u,\"kit_max_version\":%u,\"pose_max\":%u}",
+                              names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style",
+                              maipai_kitface_shown_frame() >= 0 ? MK_ALL_FRAME_NAME[maipai_kitface_shown_frame()] : "none",
+                              maipai_kitface_blinks(), maipai_kitface_want_frame() >= 0 ? MK_ALL_FRAME_NAME[maipai_kitface_want_frame()] : "none",
+@@ -328,7 +330,8 @@
+                              static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_ms[5]), static_cast<unsigned>(s_ms[6]), static_cast<unsigned>(s_ms[7]),
+                              static_cast<unsigned>(s_ms[8]), static_cast<unsigned>(s_ms[9]), static_cast<unsigned>(s_ms[10]), static_cast<unsigned>(s_ms[11]),
+                              static_cast<unsigned>(s_frames_ready.load()), static_cast<unsigned>(MK_ALL_FRAMES), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes), static_cast<unsigned>(maipai_kitface_frames_bytes()),
+-                             static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false", s_tint ? "true" : "false");
++                             static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false", s_tint ? "true" : "false",
++                             static_cast<unsigned>(s_kit_version.load()), static_cast<unsigned>(MPP_KIT_MAX_VERSION), static_cast<unsigned>(MPP_MAX_POSES));
+                     return std::string(out);
+                 });
+ #if CONFIG_MAIPAI_DEV_CAPTURE

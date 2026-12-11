@@ -1,0 +1,396 @@
+# Intent: The digit pairing exchange is removed from the shipped image. A robot is adopted by cable with its pairing key already in flash (SF142), so there is one way to pair: no self.link.pair tool, no six digits on the screen, no Keep confirmation, no pairing socket, timer or state machine. What stays in this file: self.link.set_encrypted (the encrypted-link switch) and self.link.forget (erases the key, which returns the robot to the Connect to computer screen after a reset or de-adoption). maipai_linkpair_waiting now always answers no (the tailnet status still asks). The link proof (SF130), the sealed key and the key storage are untouched. The host's old-firmware pairing flow no longer works against this firmware; the host adopts by cable.
+# Placement: unit (adoption is by cable; one way to pair)
+# Upstream: maipai_linkpair.cc of SF35, SF128, SF131 and SF132 in this tree (MIT)
+# Check after a flash: tools/list has no self.link.pair; self.link.set_encrypted and self.link.forget answer; the banner "Type ... on the host to pair" never appears; a provisioned robot still sends its link proof on the first connection; app size is smaller than the build before.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_linkpair.cc b/firmware/main/hal/maipai_linkpair.cc
+--- a/firmware/main/hal/maipai_linkpair.cc
++++ b/firmware/main/hal/maipai_linkpair.cc
+@@ -1,292 +1,38 @@
+ /*
+  * SPDX-License-Identifier: MIT
+  *
+- * Patch SF35 (CONFIG_MAIPAI_LINK_PSK): the unit's side of pairing with a host, the socket and the screen. The state machine is maipai_pairx_core.h
+- * (host test), the curve calls and the key in flash are maipai_linkpsk.cc. Message order and framing: docs/plan/link-key-exchange.md.
+- *
+- * self.link.pair starts it: the unit opens the host's plain pairing port with the header Pair-Exchange: 1, sends its public key, answers the
+- * host's commitment with its nonce, and shows the six digits on its screen until the owner has typed them on the host (up to 5 minutes).
+- * A unit that already holds a link key, or is locked, refuses to start: the key is changed only after the owner erased it on the unit.
++ * Link key tools (patches SF35, SF128, SF131, reduced by SF148). The digit pairing exchange (six digits on the unit's screen, typed on the
++ * host) is removed from the shipped image: a robot is adopted by cable with its pairing key already in flash (docs/design/provisioning.md),
++ * so there is one way to pair. What stays is the switch for the encrypted link and the tool that erases the key.
+  */
+ #include "maipai_linkpsk.h"
+-extern "C" void maipai_setup_state_set(int state, int code, const char* detail);  // patch SF141: first-boot state (portal/maipai_setupstate_core.h: 8 pairing_digits, 9 paired)
+ 
+ #if CONFIG_MAIPAI_LINK_PSK
+-#include "maipai_pairx_core.h"
+ #include "maipai_lock.h"
+ #include "device_events.h"
+-#include "hal.h"
+-#include <lvgl.h>
+-#include <application.h>
+-#include <board.h>
+-#include <display/display.h>
+-#include <system_info.h>
+-#include <settings.h>
+ #include <mcp_server.h>
+-#include <web_socket.h>
+-#include <cJSON.h>
+-#include <mbedtls/base64.h>
+-#include <esp_log.h>
+-#include <esp_random.h>
+-#include <esp_timer.h>
+-#include <algorithm>
+-#include <memory>
+-#include <mutex>
++#include <cstdint>
++#include <cstring>
+ #include <string>
+ 
+ namespace {
+-const char* const kTag = "MaipaiPair";
+-std::mutex s_mu;
+-mpx_t s_px;
+-uint32_t s_key_id = 0;
+-std::shared_ptr<WebSocket> s_ws;
+-esp_timer_handle_t s_timer = nullptr;
+-bool s_active = false;
+-
+-uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
+-
+-std::string b64(const uint8_t* d, size_t n)
+-{
+-    unsigned char out[96];
+-    size_t olen = 0;
+-    if (mbedtls_base64_encode(out, sizeof(out), &olen, d, n) != 0) return std::string();
+-    return std::string(reinterpret_cast<char*>(out), olen);
+-}
+-
+-bool unb64(const cJSON* item, uint8_t* out, size_t want)
+-{
+-    if (!cJSON_IsString(item)) return false;
+-    size_t olen = 0;
+-    uint8_t tmp[64];
+-    if (mbedtls_base64_decode(tmp, sizeof(tmp), &olen, reinterpret_cast<const unsigned char*>(item->valuestring), strlen(item->valuestring)) != 0 || olen != want) return false;
+-    memcpy(out, tmp, want);
+-    return true;
+-}
+-
+-std::string device_id()
+-{
+-    std::string id = SystemInfo::GetMacAddress();
+-    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return std::tolower(c); });
+-    return id;
+-}
+-
+-void say(const std::string& text, int ms)
++void lk_wipe(void* p, size_t n)  // the key does not stay in memory
+ {
+-    Application::GetInstance().Schedule([text, ms]() {
+-        if (auto display = Board::GetInstance().GetDisplay()) display->ShowNotification(text, ms);
+-    });
++    volatile uint8_t* v = static_cast<volatile uint8_t*>(p);
++    while (n--) *v++ = 0;
+ }
+ 
+-// Ends the exchange (s_mu held): wipes the keys, closes the socket, stops the timer.
+-void finish_locked(const char* shown)
++std::string pair_error(const char* code, const char* text)
+ {
+-    maipai_link_destroy_keypair(s_key_id);  // an unused private key leaves the crypto service now (the agree call already consumed it on success: id 0)
+-    s_key_id = 0;
+-    mpx_abort(&s_px);
+-    s_active = false;
+-    if (s_timer != nullptr) esp_timer_stop(s_timer);
+-    auto ws = s_ws;
+-    s_ws.reset();
+-    if (shown != nullptr) say(shown, 8000);
+-    if (ws) {
+-        Application::GetInstance().Schedule([ws]() { ws->Close(); });  // never from the socket's own task
+-    }
+-}
+-
+-// Review fix: after the host says "paired" the unit does not keep the key until the owner taps Keep on the unit's own screen (a forged "paired" on the plain link would
+-// otherwise store an attacker's key). The screen is built and closed on the LVGL task through the main task's queue, never with the pairing lock held.
+-lv_obj_t* s_confirm = nullptr;   // LVGL lock held to touch it
+-
+-void confirm_close_ui()
+-{
+-    LvglLockGuard lock;
+-    if (s_confirm != nullptr) {
+-        lv_obj_delete(s_confirm);
+-        s_confirm = nullptr;
+-    }
+-}
+-
+-void send_json(const char* type, const char* field, const uint8_t* data, size_t n);   // below
+-
+-void confirm_result(bool keep)
+-{
+-    Application::GetInstance().Schedule([keep]() {
+-        confirm_close_ui();
+-        std::lock_guard<std::mutex> lock(s_mu);
+-        if (!s_active || s_px.state != MPX_AWAIT_CONFIRM) return;
+-        if (keep) {
+-            uint8_t k[MLY_KEY];
+-            if (mpx_confirm(&s_px, k) == MPX_OK && maipai_link_key_save(k)) {
+-                finish_locked("Paired. The link stays plain until the encrypted link is switched on.");   // patch SF131: pairing gives the key; the encrypted link is its own setting
+-                maipai_setup_state_set(9, 0, nullptr);  // MSS_PAIRED
+-                device_events_push("link_paired", "\"paired\":true,\"link_encrypted\":false");   // patch SF131: the host learns the result without polling
+-                ESP_LOGI(kTag, "paired: link key stored after the owner confirmed");
+-            } else {
+-                finish_locked("Pairing failed: the key could not be saved. Try again.");
+-            }
+-            lk_wipe(k, sizeof(k));
+-        } else {
+-            send_json("pair_abort", nullptr, nullptr, 0);
+-            mpx_decline(&s_px);
+-            finish_locked("Not paired: you cancelled. Nothing changed.");
+-        }
+-    });
+-}
+-
+-void confirm_show(unsigned code)
+-{
+-    Application::GetInstance().Schedule([code]() {
+-        LvglLockGuard lock;
+-        if (s_confirm != nullptr) return;
+-        lv_obj_t* r = lv_obj_create(lv_layer_top());
+-        lv_obj_remove_style_all(r);
+-        lv_obj_remove_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+-        lv_obj_set_size(r, 320, 240);
+-        lv_obj_set_style_bg_color(r, lv_color_black(), 0);
+-        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+-        lv_obj_t* t = lv_label_create(r);
+-        lv_label_set_text(t, "Keep this host?");
+-        lv_obj_set_style_text_font(t, &lv_font_montserrat_24, 0);
+-        lv_obj_set_style_text_color(t, lv_color_white(), 0);
+-        lv_obj_set_pos(t, 12, 40);
+-        char msg[120];
+-        snprintf(msg, sizeof(msg), "Tap Keep only if you just typed %06u on the host yourself. If not, tap Cancel.", code);
+-        lv_obj_t* m = lv_label_create(r);
+-        lv_label_set_text(m, msg);
+-        lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
+-        lv_obj_set_width(m, 296);
+-        lv_obj_set_style_text_font(m, &lv_font_montserrat_16, 0);
+-        lv_obj_set_style_text_color(m, lv_color_hex(0xC8CED8), 0);
+-        lv_obj_set_pos(m, 12, 84);
+-        for (int i = 0; i < 2; i++) {   // Keep and Cancel: 148 by 56, 8 px apart, the screen standard
+-            lv_obj_t* b = lv_obj_create(r);
+-            lv_obj_remove_style_all(b);
+-            lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+-            lv_obj_set_size(b, 148, 56);
+-            lv_obj_set_pos(b, 8 + i * 156, 176);
+-            lv_obj_set_style_radius(b, 12, 0);
+-            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+-            lv_obj_set_style_bg_color(b, lv_color_hex(i == 0 ? 0x2E7D4F : 0x3A3A3A), 0);
+-            lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+-            lv_obj_add_event_cb(b, [](lv_event_t* e) { confirm_result(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)) == 1); }, LV_EVENT_CLICKED,
+-                                reinterpret_cast<void*>(static_cast<intptr_t>(i == 0 ? 1 : 0)));
+-            lv_obj_t* l = lv_label_create(b);
+-            lv_label_set_text(l, i == 0 ? "Keep" : "Cancel");
+-            lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0);
+-            lv_obj_set_style_text_color(l, lv_color_white(), 0);
+-            lv_obj_center(l);
+-        }
+-        s_confirm = r;
+-    });
+-}
+-
+-void send_json(const char* type, const char* field, const uint8_t* data, size_t n)
+-{
+-    cJSON* root = cJSON_CreateObject();
+-    cJSON_AddStringToObject(root, "type", type);
+-    if (field != nullptr) cJSON_AddStringToObject(root, field, b64(data, n).c_str());
+-    char* text = cJSON_PrintUnformatted(root);
+-    cJSON_Delete(root);
+-    if (text != nullptr) {
+-        std::shared_ptr<WebSocket> ws;
+-        {
+-            ws = s_ws;
+-        }
+-        if (ws) ws->Send(std::string(text));
+-        cJSON_free(text);
+-    }
+-}
+-
+-void on_text(const char* data, size_t len)
+-{
+-    cJSON* root = cJSON_ParseWithLength(data, len);
+-    if (root == nullptr) return;
+-    const cJSON* type = cJSON_GetObjectItem(root, "type");
+-    std::lock_guard<std::mutex> lock(s_mu);
+-    if (!s_active || !cJSON_IsString(type)) {
+-        cJSON_Delete(root);
+-        return;
+-    }
+-    const std::string t = type->valuestring;
+-    if (t == "pair_host") {
+-        uint8_t pk_h[MLY_PK], c[32], n_u[MLY_NONCE];
+-        if (!unb64(cJSON_GetObjectItem(root, "pk_h"), pk_h, MLY_PK) || !unb64(cJSON_GetObjectItem(root, "c"), c, 32)) {
+-            finish_locked("Pairing failed: the host sent a bad key. Try again.");
+-        } else {
+-            esp_fill_random(n_u, sizeof(n_u));
+-            if (mpx_on_host_key(&s_px, pk_h, c, n_u) == MPX_OK) {
+-                send_json("pair_nonce", "n_u", n_u, sizeof(n_u));
+-            } else {
+-                finish_locked("Pairing failed: messages arrived out of order. Try again.");
+-            }
+-        }
+-    } else if (t == "pair_reveal") {
+-        uint8_t n_h[MLY_NONCE];
+-        if (!unb64(cJSON_GetObjectItem(root, "n_h"), n_h, MLY_NONCE) || mpx_on_host_nonce(&s_px, n_h) != MPX_OK) {
+-            finish_locked("Pairing failed: the host did not match. Try again.");
+-        } else {
+-            char msg[64];
+-            snprintf(msg, sizeof(msg), "Type %06u on the host to pair", static_cast<unsigned>(s_px.code));
+-            say(msg, 6000);
+-            maipai_setup_state_set(8, 0, nullptr);  // MSS_PAIRING_DIGITS (the digits stay on the unit, never in the state)
+-            device_events_push("link_pair_waiting", "\"waiting\":true,\"expires_s\":330");   // patch SF132: the digits are on the unit screen now (the digits themselves never leave it)
+-        }
+-    } else if (t == "paired") {
+-        uint8_t z[32];
+-        const std::string id = device_id();
+-        if (s_px.state == MPX_CODE_SHOWN && maipai_link_agree(s_key_id, s_px.pk_h, z)) {
+-            s_key_id = 0;
+-            if (mpx_on_paired(&s_px, z, id.c_str(), now_ms()) == MPX_OK) {   // review fix: the key waits for the owner's tap (Keep) on the unit
+-                lk_wipe(z, sizeof(z));
+-                confirm_show(static_cast<unsigned>(s_px.code));
+-            } else {
+-                lk_wipe(z, sizeof(z));
+-                finish_locked("Pairing failed: the host's key was not accepted. Try again.");
+-            }
+-        } else {
+-            finish_locked("Pairing failed. Try again.");
+-        }
+-    } else if (t == "pair_failed" || t == "pair_abort") {
+-        finish_locked("Not paired: the code did not match. Nothing changed.");
+-    }
+-    cJSON_Delete(root);
+-}
+-
+-void tick(void*)
+-{
+-    std::lock_guard<std::mutex> lock(s_mu);
+-    {   // patch SF132: the digits were shown for 6 seconds only, and the owner has up to 5 minutes to type them on the host: show them again every 4 seconds while they are needed
+-        static uint32_t s_last_show = 0;
+-        if (s_active && s_px.state == MPX_CODE_SHOWN && now_ms() - s_last_show >= 4000u) {
+-            s_last_show = now_ms();
+-            char msg[64];
+-            snprintf(msg, sizeof(msg), "Type %06u on the host to pair", static_cast<unsigned>(s_px.code));
+-            say(msg, 6000);
+-        }
+-    }
+-    if (s_active && mpx_tick(&s_px, now_ms()) != 0) {
+-        finish_locked("Pairing took too long. Try again.");
+-        Application::GetInstance().Schedule([]() { confirm_close_ui(); });
+-    }
++    return std::string("{\"ok\":false,\"error\":\"") + text + "\",\"code\":\"" + code + "\"}";
+ }
+ }  // namespace
+ 
+-// Patch SF132: an error answer with a machine word (code) beside the plain sentence (error), so the dashboard can act on it.
+-static std::string pair_error(const char* code, const char* text)
+-{
+-    return std::string("{\"ok\":false,\"code\":\"") + code + "\",\"error\":\"" + text + "\"}";
+-}
+-
+-// Patch SF132: whether the six digits are on the unit's screen now and how many seconds the exchange has left.
++// The six digits are never on screen now (patch SF148); the tailnet status still asks.
+ bool maipai_linkpair_waiting(unsigned* expires_s)
+ {
+-    std::lock_guard<std::mutex> lock(s_mu);
+-    const bool waiting = s_active && s_px.state == MPX_CODE_SHOWN;
+-    if (expires_s != nullptr) {
+-        const uint32_t used = now_ms() - s_px.started_ms;
+-        *expires_s = waiting && used < MPX_TIMEOUT_MS ? (MPX_TIMEOUT_MS - used) / 1000u : 0u;
+-    }
+-    return waiting;
++    if (expires_s != nullptr) *expires_s = 0;
++    return false;
+ }
+ 
+ void maipai_linkpair_register_tools()
+@@ -306,74 +52,22 @@ void maipai_linkpair_register_tools()
+                     return std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}";
+                 });
+     mcp.AddUserOnlyTool("self.link.forget",   // patch SF131: nothing could erase a held link key, so a paired unit could never pair again
+-                "Erases the pairing key (and the encrypted-link setting) so the unit can be paired again. The host must be told too. Refused when the unit is locked or a pairing is running. "
++                "Erases the pairing key (and the encrypted-link setting): the robot is no longer paired and is adopted again by cable. The host must be told too. Refused when the unit is locked. "
+                 "Answers {ok} or {ok:false, error}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     if (maipai_lock_locked()) return pair_error("locked", "the unit is locked: unlock it first");
+                     {
+-                        std::lock_guard<std::mutex> lock(s_mu);
+-                        if (s_active) return pair_error("already_running", "a pairing is running: wait for it to end, then try again");
+                     }
+                     maipai_link_key_erase();
+                     device_events_push("link_paired", "\"paired\":false,\"link_encrypted\":false");
+                     return std::string("{\"ok\":true}");
+                 });
+-    mcp.AddUserOnlyTool("self.link.pair",   // patch SF131: user-only (the host's channel): the vendor path must not start a pairing
+-                "Starts pairing with the host's pairing port (the saved server address, or url): the unit shows six digits for the owner to type on the host. "
+-                "Refused when the unit is locked or already holds a link key. Answers {ok}; the result is shown on the screen.",
+-                PropertyList({Property("url", kPropertyTypeString, std::string(""))}),
+-                [](const PropertyList& properties) -> ReturnValue {
+-                    if (maipai_lock_locked()) return pair_error("locked", "the unit is locked: unlock it first");
+-                    uint8_t have[32];
+-                    if (maipai_link_key_load(have)) {
+-                        lk_wipe(have, sizeof(have));
+-                        return pair_error("already_paired", "the unit already holds a link key: erase it first with self.link.forget");
+-                    }
+-                    std::string url = properties["url"].value<std::string>();
+-                    if (url.empty()) {
+-                        Settings st("websocket", false);
+-                        url = st.GetString("url");
+-                    }
+-                    if (url.rfind("ws://", 0) != 0) return pair_error("bad_address", "the pairing address must be a plain ws:// address");
+-                    std::unique_lock<std::mutex> lock(s_mu);
+-                    if (s_active) return pair_error("already_running", "a pairing is already running");
+-                    uint8_t pk_u[MLY_PK];
+-                    s_key_id = maipai_link_new_keypair(pk_u);
+-                    if (s_key_id == 0) return pair_error("no_key", "no key could be made: try again");
+-                    auto network = Board::GetInstance().GetNetwork();
+-                    auto socket = network->CreateWebSocket(1);
+-                    if (socket == nullptr) return pair_error("no_connection", "no connection: check the Wi-Fi");
+-                    std::shared_ptr<WebSocket> ws = std::move(socket);
+-                    ws->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+-                    ws->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+-                    ws->SetHeader("Pair-Exchange", "1");
+-                    ws->OnData([](const char* data, size_t len, bool binary) {
+-                        if (!binary) on_text(data, len);
+-                    });
+-                    ws->OnDisconnected([]() {
+-                        std::lock_guard<std::mutex> lk(s_mu);
+-                        if (s_active) finish_locked("Pairing stopped: the host closed the connection.");
+-                    });
+-                    mpx_begin(&s_px, pk_u, now_ms());
+-                    s_ws = ws;
+-                    s_active = true;
+-                    if (s_timer == nullptr) {
+-                        esp_timer_create_args_t args = {};
+-                        args.callback = tick;
+-                        args.name = "link_pair";
+-                        esp_timer_create(&args, &s_timer);
+-                    }
+-                    if (s_timer != nullptr) esp_timer_start_periodic(s_timer, 1000000);
+-                    lock.unlock();  // the socket may call back while it connects
+-                    if (auto connected = ws->Connect(url.c_str()); !connected) {
+-                        lock.lock();
+-                        if (s_active) finish_locked("Pairing failed: the host did not answer. Check it is on and try again.");
+-                        return std::string("{\"ok\":false,\"error\":\"the host did not answer\"}");
+-                    }
+-                    send_json("pair_start", "pk_u", pk_u, sizeof(pk_u));
+-                    return std::string("{\"ok\":true}");
+-                });
+ }
+ #else
++bool maipai_linkpair_waiting(unsigned* expires_s)
++{
++    if (expires_s != nullptr) *expires_s = 0;
++    return false;
++}
+ void maipai_linkpair_register_tools() {}
+ #endif

@@ -1,0 +1,69 @@
+# Intent: Owner request 2026-12-04: a tap on the eyes or the mouth no longer stops the camera or mutes the microphone. On the eyes (camera on or off) and the mouth (mute on or off) the change needs a hold (500 ms or more, still, inside the same region, a drag past 10 px never counts), the same gesture both ways. A tap there does nothing but the greeting line and a 3 s hint on the banner strip that says which way a hold will go. The forehead (quiet) keeps tap on, hold off. Reading chosen where the request was unclear: the request said the stop is a hold, 'the same gesture already used to turn it back on', so both directions are a hold; the hold acts when the finger lifts, as the hold off did before, and there is no press-and-hold animation because the old hold-off had none.
+# Placement: unit (the touch rule runs on the robot)
+# Upstream: main/hal/maipai_touch_core.h and board/stackchan_display.cc of patches 105, SF02, SF180 in this tree (MIT)
+# Check after a flash: tap an eye or the mouth: nothing toggles and the banner says to hold; hold an eye 0.6 s: the camera turns off (privacy vision=1) and the eyes shut; hold it again: the camera is back; same for the mouth and mute; a drag from an eye across the face toggles nothing.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index 3f421c9..a99c2d9 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -2231,12 +2231,12 @@ void StackChanAvatarDisplay::OnFaceRelease(lv_event_t* event)
+     const mtc_action_t action = (kind == MTC_KIND_TAP || kind == MTC_KIND_HOLD) ? mtc_action_for(s_trace.region0, MTC_KIND_TAP) : MTC_ACTION_NONE;
+     if (action != MTC_ACTION_NONE) {
+         const int bit = action == MTC_ACTION_MUTE ? kPrivMute : (action == MTC_ACTION_VISION ? kPrivVision : kPrivQuiet);
+-        if (!mtc_toggle_ok(kind, (maipai_privacy_bits() & bit) != 0)) {
+-            ESP_LOGI(TAG, "face touch ignored: %s needs %s", kind == MTC_KIND_TAP ? "a tap on a switch that is on" : "a hold on a switch that is off",
+-                     kind == MTC_KIND_TAP ? "a hold to turn it off" : "a tap to turn it on");
++        const bool switch_on = (maipai_privacy_bits() & bit) != 0;
++        if (!mtc_toggle_ok_for(action, kind, switch_on ? 1 : 0)) {  // patch SF317: eyes and mouth need a hold either way
++            ESP_LOGI(TAG, "face touch ignored: action %d, %s", static_cast<int>(action), kind == MTC_KIND_TAP ? "a tap (eyes and mouth need a hold)" : "a hold on the forehead switch that is off");
+ #if CONFIG_MAIPAI_BANNER_ROW
+             const bool spanish = strncmp(Lang::CODE, "es", 2) == 0;
+-            const char* hint = mtc_hint(action, kind, spanish);
++            const char* hint = mtc_hint_for(action, kind, switch_on ? 1 : 0, spanish);
+             if (hint[0] != '\0') maipai_banner_post(hint, MB_ICON_NONE, MB_PRIO_PRIVACY, MB_TAG_NONE, 3000);
+ #endif
+             return;
+diff --git a/firmware/main/hal/maipai_touch_core.h b/firmware/main/hal/maipai_touch_core.h
+index bd9233e..f7e2d73 100644
+--- a/firmware/main/hal/maipai_touch_core.h
++++ b/firmware/main/hal/maipai_touch_core.h
+@@ -169,6 +169,16 @@ static inline int mtc_toggle_ok(mtc_kind_t kind, int switch_is_on)
+     return (kind == MTC_KIND_TAP && !switch_is_on) || (kind == MTC_KIND_HOLD && switch_is_on);
+ }
+ 
++/* Owner 2026-12-04 (patch SF317): the eyes (camera) and the mouth (mute) change only on a hold, both ways, so a stray tap never stops
++ * the camera or the microphone. The forehead (quiet) keeps the rule above. */
++static inline int mtc_toggle_ok_for(mtc_action_t action, mtc_kind_t kind, int switch_is_on)
++{
++    if (action == MTC_ACTION_VISION || action == MTC_ACTION_MUTE) {
++        return kind == MTC_KIND_HOLD;
++    }
++    return mtc_toggle_ok(kind, switch_is_on);
++}
++
+ /* A short hint for a touch that did not match the privacy switch state. */
+ static inline const char* mtc_hint(mtc_action_t action, mtc_kind_t kind, int spanish)
+ {
+@@ -184,6 +194,20 @@ static inline const char* mtc_hint(mtc_action_t action, mtc_kind_t kind, int spa
+     return "";
+ }
+ 
++/* The hint after a tap on the eyes or the mouth (patch SF317): says what to do and which way it will go. Other touches use mtc_hint. */
++static inline const char* mtc_hint_for(mtc_action_t action, mtc_kind_t kind, int switch_is_on, int spanish)
++{
++    if (kind == MTC_KIND_TAP && action == MTC_ACTION_VISION) {
++        if (switch_is_on) return spanish ? "Manten pulsados los ojos para activar la camara" : "Hold the eyes to turn the camera back on";
++        return spanish ? "Manten pulsados los ojos para apagar la camara" : "Hold the eyes to turn the camera off";
++    }
++    if (kind == MTC_KIND_TAP && action == MTC_ACTION_MUTE) {
++        if (switch_is_on) return spanish ? "Manten pulsada la boca para quitar el silencio" : "Hold the mouth to turn mute off";
++        return spanish ? "Manten pulsada la boca para silenciar" : "Hold the mouth to turn mute on";
++    }
++    return mtc_hint(action, kind, spanish);
++}
++
+ /* While the finger is still down: has it been held still, in place, long enough to count as a hold in a
+  * hold region? The caller acts once and then ignores the rest of the touch. */
+ static inline mtc_action_t mtc_action_while_down(const mtc_trace_t* trace, uint32_t now_ms)

@@ -1,0 +1,84 @@
+# Intent: A debug-image heap sweep: every 20 s the debug build checks every heap block and, on the first bad one, logs its address and panics, so the next SPI bus-lock crash (a block never freed, so never checked by heap poisoning) is caught near the time it happens. Shipped images compile it to nothing (it needs CONFIG_HEAP_POISONING_COMPREHENSIVE).
+# Placement: unit (debug image only)
+# Upstream: none (new files, one call in hal_mcp.cpp)
+# Check after a flash: the log shows MAIPAI-HEAPSWEEP: heap sweep ok about every 5 minutes; a deliberate overrun in a test build ends in a panic naming the address.
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -43,6 +43,7 @@
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
+ #include "maipai_listen.h"
++#include "maipai_heap_sweep.h"
+ #include "maipai_filler.h"
+ #include "maipai_packs.h"
+ #include "maipai_remote.h"
+@@ -760,6 +761,7 @@
+     // self.listen.test (patch TB01), self.filler.status and play (TB03), self.pack.* and the flash cache (TB02), and
+     // self.remote.* (TB05). Registered together here.
+     maipai_listen_register_tools();
++    maipai_heap_sweep_start();  // patch DBG01: the debug image sweeps the heap every 20 s; nothing in shipped images
+     maipai_filler_register_tools();
+     maipai_packs_register_tools();
+     maipai_remote_register_tools();
+diff --git a/firmware/main/hal/maipai_heap_sweep.h b/firmware/main/hal/maipai_heap_sweep.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_heap_sweep.h
+@@ -0,0 +1,11 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Patch DBG01: a debug-image heap sweep. Heap poisoning only checks a block when it is allocated or freed, so a block that is
++ * never freed (the SPI host and its bus lock) is never checked. The sweep checks every heap every 20 s and, on the first bad
++ * block, logs its address (the heap prints it) and panics so the core dump and backtrace name the neighbourhood.
++ * Built only where CONFIG_HEAP_POISONING_COMPREHENSIVE is on (the debug image); shipped images compile it to nothing.
++ */
++#pragma once
++
++void maipai_heap_sweep_start();
+diff --git a/firmware/main/hal/maipai_heap_sweep.cc b/firmware/main/hal/maipai_heap_sweep.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_heap_sweep.cc
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: MIT. Patch DBG01, see maipai_heap_sweep.h. */
++#include "maipai_heap_sweep.h"
++
++#include <sdkconfig.h>
++
++#if CONFIG_HEAP_POISONING_COMPREHENSIVE
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++
++namespace {
++constexpr const char* kTag = "MAIPAI-HEAPSWEEP";
++constexpr int kPeriodMs    = 20000;
++
++void sweep_task(void*)
++{
++    uint32_t sweeps = 0;
++    for (;;) {
++        vTaskDelay(pdMS_TO_TICKS(kPeriodMs));
++        ++sweeps;
++        if (!heap_caps_check_integrity_all(false)) {
++            ESP_LOGE(kTag, "heap corrupt after %u sweeps: the report below names the first bad block address", static_cast<unsigned>(sweeps));
++            (void)heap_caps_check_integrity_all(true);  // prints the failing block address and its heap
++            abort();                                    // panic: backtrace and core dump show who ran last
++        }
++        if ((sweeps % 15) == 0) {
++            ESP_LOGW(kTag, "heap sweep ok (%u sweeps)", static_cast<unsigned>(sweeps));
++        }
++    }
++}
++}  // namespace
++
++void maipai_heap_sweep_start()
++{
++    xTaskCreate(sweep_task, "heap_sweep", 3072, nullptr, 1, nullptr);
++}
++#else
++void maipai_heap_sweep_start() {}
++#endif

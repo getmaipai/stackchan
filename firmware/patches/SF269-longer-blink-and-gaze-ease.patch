@@ -1,0 +1,30 @@
+# Intent: a blink takes 250 ms (110 ms down, 140 ms up, was 55 and 85) and the eyes' gaze spring is k 450 (was 2600, settles in about 300 ms instead of 120), so each spans 3 or more drawn frames at the 72 ms refresh the unit measures after SF268 instead of one jump of 11 to 22 percent (owner brief 2026-12-01, smooth faces).
+# Placement: unit (animation constants only; the numbers come from docs/design/kit-animation-spec.json)
+# Upstream: none (MaiPai own code).
+# Check after a flash: scripts/anim-smooth.py blink and gaze scenarios show max step under 40 percent and 3 or more distinct frames; the wake word still answers.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kit_anim_const.h b/firmware/main/hal/maipai_kit_anim_const.h
+--- a/firmware/main/hal/maipai_kit_anim_const.h
++++ b/firmware/main/hal/maipai_kit_anim_const.h
+@@ -11,7 +11,7 @@
+ #define MKA_PARTS_SWAY_K                           40
+ #define MKA_PARTS_SWAY_ZETA                        0.9f
+ #define MKA_PARTS_SWAY_DELAY_MS                    0
+-#define MKA_PARTS_EYES_K                           2600
++#define MKA_PARTS_EYES_K                           450
+ #define MKA_PARTS_EYES_ZETA                        0.65f
+ #define MKA_PARTS_EYES_DELAY_MS                    0
+ #define MKA_PARTS_BROWS_K                          900
+@@ -79,9 +79,9 @@
+ #define MKA_BLINK_GAP_MIN_MS                       2600
+ #define MKA_BLINK_GAP_SPAN_MS                      2600
+ #define MKA_BLINK_FIRMWARE_CLOSED_LITERAL_MS       140
+-#define MKA_BLINK_CLOSE_MS                         55
++#define MKA_BLINK_CLOSE_MS                         110
+ #define MKA_BLINK_HOLD_MS                          0
+-#define MKA_BLINK_OPEN_MS                          85
++#define MKA_BLINK_OPEN_MS                          140
+ #define MKA_BLINK_HEIGHT_SCALE_CLOSED              0.03f
+ #define MKA_BLINK_SLEEPY_CLOSE_MS                  160
+ #define MKA_BLINK_SLEEPY_OPEN_MS                   220

@@ -1,0 +1,42 @@
+# Intent: One palette for the top-row icons and the light ring (owner, 2026-11-25). Every icon color is now the ring's own color: listening green (the ring's live-microphone look), speaking cyan (blue is kept for security alerts), camera pink (the camera look), face seen violet, the connection dot green and amber (orange before) with red for "down" on the dot only. The list is schema/palette.json; a host test compares the core's colors with it and with ring.py.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_hearspeak_core.h (HS02, HS03)
+# Check after a flash: while it listens the microphone icon is green, while it speaks the speaker icon is cyan, a photo turns the camera icon pink, a face turns the face icon violet. These match the ring colors of the same states.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_hearspeak_core.h b/firmware/main/hal/maipai_hearspeak_core.h
+--- a/firmware/main/hal/maipai_hearspeak_core.h
++++ b/firmware/main/hal/maipai_hearspeak_core.h
+@@ -76,7 +76,7 @@ static inline int mhs_face(const mhs_in_t* in)
+ /* 1 while `at` (a clock stamp with bit 0 set, 0 for none) is younger than `hold` ms. Safe across the clock wrap. */
+ static inline int mhs_recent(uint32_t at, uint32_t now, uint32_t hold) { return at != 0u && (uint32_t)(now - at) < hold; }
+ 
+-/* The one palette, 0xRRGGBB. Idle is white for all four icons, drawn at half opacity (mhs_opa); active is full opacity. Active has a color per icon (none is red: red is for security
++/* The one palette, 0xRRGGBB; every color here is the ring's own (schema/palette.json lists them, a host test compares them with ring.py).  Idle is white for all four icons, drawn at half opacity (mhs_opa); active is full opacity. Active has a color per icon (none is red: red is for security
+  * alerts). Off is a dimmer gray; the amber cross (0xFFB000) is drawn on top. */
+ #define MHS_COLOR_IDLE 0xFFFFFFu
+ #define MHS_COLOR_OFF 0x7C858Fu
+@@ -89,10 +89,10 @@ static inline uint32_t mhs_color(int icon, int state)
+     if (state == MHS_OFF) return MHS_COLOR_OFF;
+     if (state != MHS_ACTIVE) return MHS_COLOR_IDLE;
+     switch (icon) {
+-        case MHS_ICON_CAMERA: return 0xFF8AD0u; /* pink: the camera cue's own color */
+-        case MHS_ICON_FACE: return 0x2FD3D8u;   /* cyan */
+-        case MHS_ICON_HEAR: return 0x3DD16Fu;   /* green */
+-        default: return 0x4D9DFFu;              /* blue: speaking */
++        case MHS_ICON_CAMERA: return 0xFF408Cu; /* pink: the ring's camera look (ring.py PINK) */
++        case MHS_ICON_FACE: return 0xFFD600u;   /* yellow: the ring's face_seen look (ring.py YELLOW) */
++        case MHS_ICON_HEAR: return 0x00FF1Au;   /* green: the ring's live-microphone look (ring.py GREEN) */
++        default: return 0x00E6FFu;              /* cyan: the ring's CYAN (blue is kept for security alerts) */
+     }
+ }
+ 
+@@ -131,7 +131,7 @@ static inline int mhs_dot_step(mhs_dot_t* d, int raw, uint32_t now)
+     if (d->cand != d->shown && (uint32_t)(now - d->since) >= (d->cand > d->shown ? MHS_DOT_BAD_MS : MHS_DOT_GOOD_MS)) d->shown = d->cand;
+     return d->shown;
+ }
+-static inline uint32_t mhs_dot_color(int s) { return s == MHS_DOT_RED ? 0xFF4D4Du : (s == MHS_DOT_ORANGE ? 0xFF8A00u : 0x3DD16Fu); }
++static inline uint32_t mhs_dot_color(int s) { return s == MHS_DOT_RED ? 0xFF4D4Du : (s == MHS_DOT_ORANGE ? 0xFF7300u : 0x00FF1Au); } /* ring AMBER, red (the dot only), ring GREEN */
+ static inline int mhs_dot_opa(int s) { return s == MHS_DOT_GREEN ? MHS_IDLE_OPA : 255; }
+ 
+ /* Patch HS02: what the upper-left corner shows. It is reserved for network state. Wi-Fi up: the connection dot above. Wi-Fi gone: a Wi-Fi icon with animated

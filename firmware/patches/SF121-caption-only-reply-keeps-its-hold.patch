@@ -1,0 +1,35 @@
+# SF121: a caption-only reply keeps the hold its length earns
+#
+# Intent: the interpreter sends captions with no audio (tts start, the caption, tts stop). The stop clears the banner caption, and a clear before the minimum time only set the end to 1.5 s after
+#   the post, so a caption-only reply showed 1.5 s instead of its hold (about 55 ms a character, 2.6 to 12 s, mb_caption_hold). A clear that arrives within MB_FOLLOW_MS (1 s) of the post now
+#   keeps the caption until its own hold ends; a clear later than that (a spoken caption ending) behaves as before (the minimum time).
+# Placement: unit (body half).
+# Upstream: firmware/main/hal/maipai_banner_core.h (ours, patch N01).
+# Check after a flash: send tts start, a 60 character caption and tts stop with no audio: the caption stays about 3.3 s; a spoken reply's caption still ends with the speech.
+# Kconfig: none.
+# Memory cost: none.
+
+diff --git a/firmware/main/hal/maipai_banner_core.h b/firmware/main/hal/maipai_banner_core.h
+--- a/firmware/main/hal/maipai_banner_core.h
++++ b/firmware/main/hal/maipai_banner_core.h
+@@ -52,6 +52,7 @@
+ #define MB_TEXT_MAX 120
+ #define MB_QUEUE 4
+ #define MB_MIN_MS 1500u
++#define MB_FOLLOW_MS 1000u /* patch SF121: a clear this soon after the post follows a caption-only reply */
+ #define MB_MAX_HOLD_MS 20000u
+ #define MB_SCROLL_PX_S 36
+ #define MB_SCROLL_PAUSE_MS 900u
+@@ -240,8 +241,11 @@ static inline int mb_clear_tag(mb_t* b, uint32_t now, int tag)
+             b->has_cur = 0;
+             b->rev++;
+         } else {
++            /* Patch SF121: an end of speech that follows the caption at once (a caption-only reply: no audio between the start and the stop) must not cut its hold:
++             * the caption keeps the time its length earns (mb_caption_hold). A clear later than MB_FOLLOW_MS after the post is a spoken caption ending: the minimum time applies. */
++            const uint32_t held = (uint32_t)(now - b->shown_ms) < MB_FOLLOW_MS && !b->cur.sticky && tag == MB_TAG_CAPTION && b->cur.hold_ms > MB_MIN_MS ? b->cur.hold_ms : MB_MIN_MS;   /* captions only: a status chip still ends at the minimum time */
+             b->cur.sticky = 0;
+-            b->until_ms = b->shown_ms + MB_MIN_MS;
++            b->until_ms = b->shown_ms + held;
+         }
+         changed = 1;
+     }

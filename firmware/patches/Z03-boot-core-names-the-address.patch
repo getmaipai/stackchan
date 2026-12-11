@@ -1,0 +1,35 @@
+# Intent: Build 12530 panicked in task tcpip (LoadProhibited inside esp_netif_is_netif_up, called from the netif callback on netif_set_up) and the boot_core event did not say what address was read. The boot_core event now carries the faulting address ("va"), keeps three callers after the pc (the pc was listed twice), and a crash with no valid core dump pushes a boot_core event saying "nodump" (the int_wdt of build 12529 produced no boot_core event at all).
+# Placement: unit (reset diagnostics)
+# Upstream: firmware/main/hal/maipai_heal.cc (ours, patches FM02, Z01, Z02)
+# Check after a flash: after a forced panic the host log line "unit crash: boot_core" holds task, pc, cause, va and bt; after a watchdog reset without a dump it holds nodump=1.
+
+diff --git a/firmware/main/hal/maipai_heal.cc b/firmware/main/hal/maipai_heal.cc
+index 91312026..5b1b1ca9 100644
+--- a/firmware/main/hal/maipai_heal.cc
++++ b/firmware/main/hal/maipai_heal.cc
+@@ -417,15 +417,22 @@ void maipai_heal_boot_report()
+                 const uint32_t* bt = sum->exc_bt_info.bt;
+                 const uint32_t n   = sum->exc_bt_info.depth;
+                 char core[112];
+-                snprintf(core, sizeof(core), "\"task\":\"%s\",\"pc\":\"%x\",\"cause\":%u,\"bt\":\"%x:%x:%x:%x\"", task,
++                // Patch Z03: the faulting address ("va", what a LoadProhibited read) is added, and the trace starts after the pc when its first
++                // entry is the pc itself (it was always the same number twice), so three callers fit in the 112 characters.
++                const uint32_t first = (n > 0 && bt[0] == sum->exc_pc) ? 1 : 0;
++                snprintf(core, sizeof(core), "\"task\":\"%s\",\"pc\":\"%x\",\"cause\":%u,\"va\":\"%x\",\"bt\":\"%x:%x:%x\"", task,
+                          static_cast<unsigned>(sum->exc_pc), static_cast<unsigned>(sum->ex_info.exc_cause),
+-                         static_cast<unsigned>(n > 0 ? bt[0] : 0), static_cast<unsigned>(n > 1 ? bt[1] : 0),
+-                         static_cast<unsigned>(n > 2 ? bt[2] : 0), static_cast<unsigned>(n > 3 ? bt[3] : 0));
++                         static_cast<unsigned>(sum->ex_info.exc_vaddr),
++                         static_cast<unsigned>(n > first ? bt[first] : 0), static_cast<unsigned>(n > first + 1 ? bt[first + 1] : 0),
++                         static_cast<unsigned>(n > first + 2 ? bt[first + 2] : 0));
+                 ESP_LOGE(kTag, "core dump: %s", core);
+                 device_events_push("boot_core", core);
+             }
+             heap_caps_free(sum);
+         }
++    } else if (crash && rr != ESP_RST_BROWNOUT) {
++        // Patch Z03: a crash with no valid dump (the int_wdt of build 12529 left none) says so, instead of leaving no boot_core event at all.
++        device_events_push("boot_core", "\"task\":\"none\",\"nodump\":1");
+     }
+ #if !CONFIG_MAIPAI_SERIAL_TOOLS
+     // Patch SF11: a release image keeps no core dump in flash after its summary was reported (it holds task stacks). Bench images

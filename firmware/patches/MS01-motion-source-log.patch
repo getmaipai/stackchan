@@ -1,0 +1,100 @@
+# Intent: Report whether dance or idle started servo movement, with a rate-limited log and device event.
+# Placement: unit (the robot's servo layer)
+# Upstream: none
+# Check after a flash: start a dance and confirm the log and move_src event name dance; confirm idle movement names idle.
+
+diff --git a/firmware/main/hal/maipai_motion_limit.cc b/firmware/main/hal/maipai_motion_limit.cc
+index 338a68a..f90ffef 100644
+--- a/firmware/main/hal/maipai_motion_limit.cc
++++ b/firmware/main/hal/maipai_motion_limit.cc
+@@ -8,8 +8,10 @@
+ #include "maipai_motion_limit.h"
+ #include "maipai_motion_limit_core.h"
+ #include "maipai_marb_core.h"
++#include "maipai_movesrc_core.h"
+ #include "maipai_pickup.h"
+ #include "board/hal_bridge.h"
++#include "device_events.h"
+ #include <stackchan/stackchan.h>
+ #include <application.h>
+ #include <esp_log.h>
+@@ -27,6 +29,7 @@ static const char* TAG = "MAIPAI-MOTION";
+ namespace {
+ mml_t s_mml;
+ marb_t s_marb;  // patch MA02: who holds the head
++mvs_t s_movesrc;
+ thread_local uint8_t t_src = MSRC_COUNT;  // the source of the command being issued on this task; MSRC_COUNT is untagged
+ char s_why[96] = "";
+ bool s_ready = false;
+@@ -50,6 +53,7 @@ void ensure()
+     if (!s_ready) {
+         mml_init(&s_mml);
+         marb_init(&s_marb);
++        mvs_init(&s_movesrc);
+         s_ready = true;
+     }
+ }
+@@ -165,6 +169,13 @@ bool maipai_motion_hold()
+         s_marb.gates = gates_now();
+         const marb_verdict_t v = marb_allow(&s_marb, t_src, hold_for(t_src), now_ms());
+         if (v == MV_MOVED) {
++            if (mvs_note(&s_movesrc, t_src, now_ms())) {
++                const char* name = mvs_name(t_src);
++                char extra[32];
++                snprintf(extra, sizeof(extra), "\"source\":\"%s\"", name);
++                ESP_LOGI(TAG, "servo move from %s", name);
++                device_events_push("move_src", extra);
++            }
+             return false;
+         }
+         say_why(s_why, sizeof(s_why), t_src, v);
+diff --git a/firmware/main/hal/maipai_movesrc_core.h b/firmware/main/hal/maipai_movesrc_core.h
+new file mode 100644
+index 0000000..312dc8a
+--- /dev/null
++++ b/firmware/main/hal/maipai_movesrc_core.h
+@@ -0,0 +1,44 @@
++/* Source names and rate-limited motion notes (MS01). Plain C99, no device dependencies. */
++#ifndef MAIPAI_MOVESRC_CORE_H
++#define MAIPAI_MOVESRC_CORE_H
++
++#include <stdint.h>
++#include "maipai_marb_core.h"
++
++#define MVS_NOTE_INTERVAL_MS 5000u
++
++typedef struct {
++    uint8_t last_source;
++    uint32_t last_note_ms;
++    uint8_t have_note;
++} mvs_t;
++
++static inline void mvs_init(mvs_t* state)
++{
++    state->last_source = MSRC_COUNT;
++    state->last_note_ms = 0;
++    state->have_note = 0;
++}
++
++static inline const char* mvs_name(uint8_t source)
++{
++    static const char* const names[MSRC_COUNT + 1] = {
++        "safe", "user", "dance", "game", "seek", "pet", "gesture", "speak", "idle", "untagged"
++    };
++    return source <= MSRC_COUNT ? names[source] : "unknown";
++}
++
++static inline int mvs_note(mvs_t* state, uint8_t source, uint32_t now_ms)
++{
++    if (state == 0 || (source != MSRC_DANCE && source != MSRC_IDLE)) return 0;
++    if (!state->have_note || state->last_source != source ||
++        (uint32_t)(now_ms - state->last_note_ms) >= MVS_NOTE_INTERVAL_MS) {
++        state->last_source = source;
++        state->last_note_ms = now_ms;
++        state->have_note = 1;
++        return 1;
++    }
++    return 0;
++}
++
++#endif

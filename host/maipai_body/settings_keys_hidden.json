@@ -1,0 +1,22 @@
+{
+  "_about": "Keys in settings_keys.py that have no dashboard row of their own, each with the reason. A key that a person would care about needs a row (unit_prefs.ROBOT_KEYS plus a control in the page script) or an entry here. host/tests/test_settings_keys_visible.py enforces it.",
+  "household.quiet_hours.from": "set on the Quiet hours page (the unit's quiet_schedule setting)",
+  "household.quiet_hours.to": "set on the Quiet hours page (the unit's quiet_schedule setting)",
+  "household.quiet_hours.days": "set on the Quiet hours page (the unit's quiet_schedule setting)",
+  "household.quiet_hours.enabled": "set on the Quiet hours page (the unit's quiet_schedule setting)",
+  "household.quiet_hours.now": "set by the Quiet now switch (the unit's quiet_now setting)",
+  "robot.muted": "set by the mute row and the privacy tool, not a stored setting here",
+  "robot.quiet": "set by the Quiet rows, not a stored setting here",
+  "robot.vision_off": "set by the camera and microphone card through the privacy tool",
+  "robot.night.mode": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.timers.enabled": "TODO follow-up: only Home's settings frame sets it; the Timers page lists timers, not this switch",
+  "robot.announce.enabled": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.repeat.enabled": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.mute.local_unmute": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.sounds.enabled": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.sounds.night": "TODO follow-up: only Home's settings frame sets it; no standalone row yet",
+  "robot.face.variant": "TODO follow-up: faces.set_options has no caller yet, so the host never sends these four to the unit",
+  "robot.face.mouth": "TODO follow-up: faces.set_options has no caller yet, so the host never sends these four to the unit",
+  "robot.face.brows": "TODO follow-up: faces.set_options has no caller yet, so the host never sends these four to the unit",
+  "robot.face.night": "TODO follow-up: faces.set_options has no caller yet, so the host never sends these four to the unit"
+}

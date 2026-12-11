@@ -1,0 +1,120 @@
+# SF123: the face config answer names the recipe in use
+#
+# Intent: a bad or wrong-size face recipe now answers a JSON error (code bad_recipe or bad_recipe_size) with the plain sentence, so the host shows it instead of "The unit refused the install". self.face.get_config and set_config answered style big_eyes while an installed recipe was drawn (the saved base style is kept separately). The answer now carries recipe, the name of the
+#   recipe the face draws now, or an empty string for a base style. The set_config answer shows the choice after the next refresh (the recipe is applied on the main task right after the save).
+# Placement: unit (body half).
+# Upstream: none (MaiPai code only).
+# Check after a flash (nofontbench): install hose, set_config {"style":"hose"}, then get_config answers recipe "hose"; {"style":"minimal"} gives recipe "".
+# Kconfig: none.
+# Memory cost: 13 bytes of RAM for the name.
+
+diff --git a/firmware/main/hal/maipai_assets.cc b/firmware/main/hal/maipai_assets.cc
+--- a/firmware/main/hal/maipai_assets.cc
++++ b/firmware/main/hal/maipai_assets.cc
+@@ -416,11 +416,11 @@ void maipai_assets_register_tools()
+                             f_read(nullptr, (MAS_RING + s_mem->dir.e[i].first) * MAS_SECTOR, recipe, sizeof(recipe)) == 0 &&
+                             ml_recipe_parse(recipe, sizeof(recipe), &parsed, recipe_name, &recipe_why) != 0) {
+                             maipai_style_assets_refresh();
+-                            return std::string(recipe_why != nullptr ? recipe_why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
++                            { const char* w = recipe_why != nullptr ? recipe_why : "This face recipe is invalid. Make it again with scripts/face-recipe.py."; return fail_text("bad_recipe", w, w); }   // patch SF123: a JSON error the host can show
+                         }
+                         if (i >= 0 && s_mem->dir.e[i].size != ML_RECIPE_BYTES) {
+                             maipai_style_assets_refresh();
+-                            return std::string("This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.");
++                            return fail_text("bad_recipe_size", "This face recipe is the wrong size: it must be 44 bytes. Make it again with scripts/face-recipe.py.", "La receta de cara tiene un tamano incorrecto: debe tener 44 bytes. Vuelve a crearla con scripts/face-recipe.py.");
+                         }
+                     }
+                     if (s_mem->plan.h.kind == 2) maipai_style_assets_refresh();
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -257,11 +257,11 @@ std::string config_json(const mf_config_t& c)
+     } else {
+         snprintf(colour, sizeof(colour), "none");
+     }
+-    char out[560];
++    char out[600];
+     snprintf(out, sizeof(out),
+              "{\"ok\":true,\"style\":\"%s\",\"colour\":\"%s\",\"captions\":%s,\"tod\":%s,\"tod_hours\":[%d,%d,%d,%d],"
+              "\"thinking_tone\":%s,\"lang\":\"%s\",\"clock24\":%s,\"clock_style\":\"%s\",\"clock_idle_s\":%u,"
+-             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,"
++             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,\"recipe\":\"%s\","
+              "\"features\":[\"config\""
+ #if CONFIG_MAIPAI_FACE_CAPTIONS
+              ",\"captions\""
+@@ -291,7 +291,7 @@ std::string config_json(const mf_config_t& c)
+              c.tod_from[1], c.tod_from[2], c.tod_from[3], c.thinking_tone ? "true" : "false",
+              MF_LANG_CODES[c.lang < MF_LANG_COUNT ? c.lang : 0], c.clock24 ? "true" : "false",
+              c.clock_style == 2 ? "date_time" : (c.clock_style == 1 ? "ring" : "digits"), static_cast<unsigned>(c.clock_idle_s), MF_CAPTION_NAMES[c.caption_size < 3 ? c.caption_size : 1], background,
+-             c.emotion_tint ? "true" : "false");
++             c.emotion_tint ? "true" : "false", maipai_style_assets_active_name());
+     return out;
+ }
+ }  // namespace
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -23,6 +23,7 @@ constexpr size_t kRecipeBytes = ML_RECIPE_BYTES;
+ const char* TAG = "MAIPAI-STYLES";
+ 
+ std::mutex s_want_mu;
++char s_active[13] = "";      // patch SF123: the name of the recipe the face draws now ("" none), for the config answer
+ std::string s_want;          // patch SF119: "" first installed recipe, "none" the base style, else the recipe name chosen
+ bool s_want_loaded = false;
+ bool s_want_dirty  = false;
+@@ -65,6 +66,7 @@ void refresh_on_main()
+         want = s_want;
+     }
+     if (want == "none") {
++        s_active[0] = 0;
+         maipai_face_set_recipe_active(false);
+         return;
+     }
+@@ -72,6 +74,7 @@ void refresh_on_main()
+         uint8_t recipe[kRecipeBytes];
+         const char* why = nullptr;
+         if (find_recipe(want.c_str(), recipe) >= 0 && ml_recipe_apply(recipe, sizeof(recipe), &why) == 0) {
++            snprintf(s_active, sizeof(s_active), "%s", want.c_str());
+             maipai_face_set_recipe_active(true);
+             return;
+         }
+@@ -99,9 +102,11 @@ void refresh_on_main()
+             ESP_LOGW(TAG, "%s", why != nullptr ? why : "This face recipe is invalid. Make it again with scripts/face-recipe.py.");
+             continue;
+         }
++        snprintf(s_active, sizeof(s_active), "%s", name);
+         maipai_face_set_recipe_active(true);
+         return;
+     }
++    s_active[0] = 0;
+     maipai_face_set_recipe_active(false);
+ }
+ }  // namespace
+@@ -126,6 +131,11 @@ void maipai_style_assets_choose(const char* name)
+     maipai_style_assets_refresh();
+ }
+ 
++const char* maipai_style_assets_active_name()
++{
++    return s_active;   // read from other tasks: a short string, written only on the main task; a torn read at worst shows an old name once
++}
++
+ bool maipai_style_assets_has(const char* name)
+ {
+     if (name == nullptr) return false;
+@@ -147,4 +157,5 @@ void maipai_style_assets_refresh() {}
+ void maipai_style_assets_choose(const char*) {}
+ bool maipai_style_assets_preview(const char*) { return false; }
+ bool maipai_style_assets_has(const char*) { return false; }
++const char* maipai_style_assets_active_name() { return ""; }
+ #endif
+diff --git a/firmware/main/hal/maipai_style_assets.h b/firmware/main/hal/maipai_style_assets.h
+--- a/firmware/main/hal/maipai_style_assets.h
++++ b/firmware/main/hal/maipai_style_assets.h
+@@ -17,3 +17,6 @@ bool maipai_style_assets_preview(const char* name);
+ 
+ // Patch SF119: true when an installed recipe has this name.
+ bool maipai_style_assets_has(const char* name);
++
++// Patch SF123: the name of the recipe the face draws now, or "" (a base style).
++const char* maipai_style_assets_active_name();

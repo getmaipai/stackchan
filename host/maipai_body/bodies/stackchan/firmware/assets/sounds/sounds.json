@@ -1,0 +1,91 @@
+{
+  "about": "Rendered by scripts/render-earcons.py (a synthesized soft bell, no recorded voices).",
+  "earcons": {
+    "charged": {
+      "bytes": 1420,
+      "file": "snd_charged.ogg",
+      "gate": {
+        "night": "no",
+        "rule": "three notes rising; once per charge, day only"
+      },
+      "ms": 450,
+      "seconds": 0.45,
+      "sha256": "bb8a6ed06ac5a3d8fa457c59b372f67a9b8481efa6615c7829d1b3ba2e2d6b4a"
+    },
+    "goodbye": {
+      "bytes": 1405,
+      "file": "snd_goodbye.ogg",
+      "gate": {
+        "night": "yes",
+        "rule": "three notes falling; also at night"
+      },
+      "ms": 450,
+      "seconds": 0.45,
+      "sha256": "8ee1795aaede5dbde0a2096e0064efa5c07b85a49f2272e70c3c5a9cf4ae6ddc"
+    },
+    "needs_you": {
+      "bytes": 1390,
+      "file": "snd_needs_you.ogg",
+      "gate": {
+        "night": "urgent only",
+        "rule": "two notes rising; day only, also at night when the unit cannot work without a person (Wi-Fi setup)"
+      },
+      "ms": 420,
+      "seconds": 0.42,
+      "sha256": "dcbd2bdfbd36a71df76ca33e977059576782adf0b63e81da06f65d1302ad9c46"
+    },
+    "offline": {
+      "bytes": 878,
+      "file": "snd_offline.ogg",
+      "gate": {
+        "night": "no",
+        "rule": "two notes falling; once per outage, day only"
+      },
+      "ms": 400,
+      "seconds": 0.4,
+      "sha256": "106726407217f1db23258e95528ac59a0acfe1cf53a770d4ebbb18df4088f915"
+    },
+    "plug_in": {
+      "bytes": 968,
+      "file": "snd_plug_in.ogg",
+      "gate": {
+        "night": "no",
+        "rule": "two notes rising; day only"
+      },
+      "ms": 300,
+      "seconds": 0.3,
+      "sha256": "48ca27b588b343e32358382a8041cb43f39e8d1242c292157b17951ea409a246"
+    },
+    "shutter": {
+      "bytes": 379,
+      "file": "snd_shutter.ogg",
+      "gate": {
+        "night": "yes",
+        "rule": "a short click; also at night (privacy cue)"
+      },
+      "ms": 130,
+      "seconds": 0.13,
+      "sha256": "a3f915fb04aa4ab890945485058e5e1be61c8a68ae524fcd3b455cd48b63405c"
+    },
+    "unplug": {
+      "bytes": 1003,
+      "file": "snd_unplug.ogg",
+      "gate": {
+        "night": "no",
+        "rule": "one note falling; day only"
+      },
+      "ms": 260,
+      "seconds": 0.26,
+      "sha256": "5626231d6c6a55f1564a5e84de62dac876a6818df6885427ceca98bb7bb4ee0b"
+    }
+  },
+  "format": "Ogg Opus, mono, 16 kHz, 24 kbps, 60 ms frames",
+  "shipped": {
+    "exclamation": "xiaozhi common/exclamation.ogg (0.9 s): an error",
+    "low_battery": "xiaozhi common/low_battery.ogg (1.0 s): the battery is low",
+    "popup": "xiaozhi common/popup.ogg (rising, 0.5 s): the wake word",
+    "success": "xiaozhi common/success.ogg (rising, 1.0 s): back online, ready",
+    "vibration": "xiaozhi common/vibration.ogg (0.8 s): the offline tap tone"
+  },
+  "total_bytes": 7443
+}

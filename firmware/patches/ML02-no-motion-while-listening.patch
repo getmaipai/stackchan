@@ -1,0 +1,29 @@
+# Intent: The robot does not move at all while it listens. maipai_motion_hold() (the one call every servo target passes, from stackchan/motion/servo.cpp and hal_servo.cpp) now also answers true while Application::GetDeviceState() is kDeviceStateListening, so every target is refused and the head holds where it is. The refusal is counted in the same refused counter as the carried and hold bands. Nothing else changes: outside Listening the limiter answers as before.
+# Placement: unit
+# Upstream: ours
+# Check after a flash: say the wake word; while the unit shows Listening a head command (self.robot.head or an idle motion) leaves the head still and self.motion.status refused_count rises; once the state leaves Listening the same command moves the head again.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_motion_limit.cc b/firmware/main/hal/maipai_motion_limit.cc
+index 631cce2..dc44874 100644
+--- a/firmware/main/hal/maipai_motion_limit.cc
++++ b/firmware/main/hal/maipai_motion_limit.cc
+@@ -10,6 +10,7 @@
+ #include "maipai_pickup.h"
+ #include "board/hal_bridge.h"
+ #include <stackchan/stackchan.h>
++#include <application.h>
+ #include <esp_log.h>
+ #include <esp_timer.h>
+ #include <mcp_server.h>
+@@ -96,7 +97,9 @@ int maipai_motion_state()
+ bool maipai_motion_hold()
+ {
+     ensure();
+-    if (mml_scale(&s_mml) > 0) {
++    // Patch ML02: no movement at all while the unit is listening.
++    const bool listening = Application::GetInstance().GetDeviceState() == kDeviceStateListening;
++    if (!listening && mml_scale(&s_mml) > 0) {
+         return false;
+     }
+     s_mml.refused++;

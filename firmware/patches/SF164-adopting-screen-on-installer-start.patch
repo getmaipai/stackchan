@@ -1,0 +1,102 @@
+# Intent: The robot shows the Adopting screen the moment the installer says it is starting, not only after the reboot. The installer sends the Improv vendor command 0xF2 ("adopting") over the cable before it writes the record and the app; the robot answers "adopting" and shows the Adopting screen, which the display keeps while the flash holds the robot in the downloader. Fixes the owner's report of "Waiting for adoption" staying on screen during the install. The screen holds for 10 minutes from the command, then gives way.
+# Placement: unit (adoption by cable)
+# Upstream: portal/maipai_improv.cc, portal/maipai_improv_core.h and main/hal/maipai_setupqr.cc of SF140 to SF163 in this tree (MIT)
+# Check after a flash: send request 0xF2 over the cable (Improv RPC, empty data) to an unadopted robot on the bench: the answer is "adopting" and a snapshot shows the Adopting screen; the console prints "Adopting screen shown"; after 10 minutes with no record the screen gives way. An adopted or unadopted robot still refuses every other request except state, info and the scans.
+# Kconfig: none.
+
+diff --git a/firmware/portal/maipai_improv_core.h b/firmware/portal/maipai_improv_core.h
+--- a/firmware/portal/maipai_improv_core.h
++++ b/firmware/portal/maipai_improv_core.h
+@@ -7,7 +7,7 @@
+  * Types: 1 current state, 2 error state, 3 RPC command, 4 RPC result. An RPC command's data is
+  *   command, data length, data; a result's data is command, data length, then strings (one length byte each).
+  * RPC commands: 1 send Wi-Fi settings (ssid, password), 2 request current state, 3 request device information,
+- * 4 request scanned networks, 0xF1 the vendor scan with channel and auth type (patch SF158), 0xF0 the vendor command "set host" (host address, name index, language; each may be empty).
++ * 4 request scanned networks, 0xF1 the vendor scan with channel and auth type (patch SF158), 0xF2 the vendor command "adopting" (patch SF164: the installer is about to write the record and the app; the robot shows the Adopting screen now and keeps it while the flash runs), 0xF0 the vendor command "set host" (host address, name index, language; each may be empty).
+  * The parser takes bytes one at a time from a line that also carries log text; it finds the header by itself.
+  */
+ #ifndef MAIPAI_IMPROV_CORE_H
+@@ -23,7 +23,7 @@
+ enum { MIM_T_STATE = 1, MIM_T_ERROR = 2, MIM_T_RPC = 3, MIM_T_RESULT = 4 };
+ enum { MIM_S_READY = 2, MIM_S_PROVISIONING = 3, MIM_S_PROVISIONED = 4 };
+ enum { MIM_E_NONE = 0, MIM_E_INVALID = 1, MIM_E_UNKNOWN_RPC = 2, MIM_E_CONNECT = 3, MIM_E_NOT_AUTH = 4, MIM_E_UNKNOWN = 255 };
+-enum { MIM_C_WIFI = 1, MIM_C_STATE = 2, MIM_C_INFO = 3, MIM_C_SCAN = 4, MIM_C_SET_HOST = 0xF0, MIM_C_SCAN_EX = 0xF1 };
++enum { MIM_C_WIFI = 1, MIM_C_STATE = 2, MIM_C_INFO = 3, MIM_C_SCAN = 4, MIM_C_SET_HOST = 0xF0, MIM_C_SCAN_EX = 0xF1, MIM_C_ADOPT_START = 0xF2 };
+ 
+ typedef struct {
+     uint8_t buf[MIM_PACKET_MAX];
+diff --git a/firmware/portal/maipai_improv.cc b/firmware/portal/maipai_improv.cc
+--- a/firmware/portal/maipai_improv.cc
++++ b/firmware/portal/maipai_improv.cc
+@@ -21,6 +21,7 @@
+ #include "maipai_improv_core.h"
+ #include "maipai_portal_core.h"
+ #include "maipai_wifiscan_core.h"
++extern "C" void maipai_setupqr_adopt_announce(void);  // patch SF164 (main/hal/maipai_setupqr.cc)
+ 
+ #define TAG "MaiPaiImprov"
+ 
+@@ -152,7 +153,7 @@
+         send_error(MIM_E_INVALID);
+         return;
+     }
+-    if (s_scan_only && r.cmd != MIM_C_STATE && r.cmd != MIM_C_INFO && r.cmd != MIM_C_SCAN && r.cmd != MIM_C_SCAN_EX) {
++    if (s_scan_only && r.cmd != MIM_C_STATE && r.cmd != MIM_C_INFO && r.cmd != MIM_C_SCAN && r.cmd != MIM_C_SCAN_EX && r.cmd != MIM_C_ADOPT_START) {
+         ESP_LOGW(TAG, "That request needs an adopted robot (the setup hotspot). Before adoption the cable only answers state, device info and the Wi-Fi scan.");
+         send_error(MIM_E_UNKNOWN_RPC);
+         return;
+@@ -161,6 +162,12 @@
+     case MIM_C_STATE:
+         send_state(MIM_S_READY);
+         break;
++    case MIM_C_ADOPT_START: {   // patch SF164: the installer starts now; the screen follows at once (the flash stops the app and the last frame stays)
++        maipai_setupqr_adopt_announce();
++        const char* s[] = {"adopting"};
++        send_result(MIM_C_ADOPT_START, s, 1);
++        break;
++    }
+     case MIM_C_INFO: {
+         const esp_app_desc_t* d = esp_app_get_description();
+         const char* s[] = {"MaiPai StackChan", d ? d->version : "", "ESP32-S3", "StackChan"};
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+--- a/firmware/main/hal/maipai_setupqr.cc
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -40,6 +40,7 @@
+ uint32_t s_t0 = 0, s_change_start = 0;
+ lv_timer_t* s_timer = nullptr;
+ msq_usb_t s_usb;                         // patch SF155: is a computer on the USB port
++uint32_t s_announced = 0;                // patch SF164: tick (never 0) when the installer said it is starting; the Adopting screen holds for kAdoptMs from it
+ bool s_forced = false;                   // bench only (self.bench.setup_state): the screen stays until "normal"
+ int s_force_wait = 0;                    // bench only: show state (b)
+ uint32_t s_wait_t0 = 0;
+@@ -212,7 +213,8 @@
+ {
+     static uint32_t s_since = 0;
+     if (s_since == 0) s_since = lv_tick_get();
+-    const bool want = s_adopting.load() && (s_forced || lv_tick_elaps(s_since) < kAdoptMs) && (s_forced || !WifiManager::GetInstance().IsConfigMode()) && !s_up;
++    const bool announced = s_announced != 0 && lv_tick_elaps(s_announced) < kAdoptMs;   // patch SF164
++    const bool want = s_adopting.load() && (s_forced || announced || (lv_tick_elaps(s_since) < kAdoptMs && !WifiManager::GetInstance().IsConfigMode())) && !s_up;
+     if (want && !s_adopt_up) {
+         adopt_show();
+     } else if (!want && s_adopt_up) {
+@@ -357,6 +359,20 @@
+ }
+ #endif
+ 
++// Patch SF164: the installer's first word over the cable (Improv vendor command 0xF2): show Adopting now, before the flash stops the app, so the robot
++// never sits on "Waiting for adoption" while the install runs. The frame stays (the flash resets the robot into download mode and the display holds it).
++extern "C" void maipai_setupqr_adopt_announce(void)
++{
++    if (!lvgl_port_lock(1000)) return;
++    teardown();
++    s_adopting = true;
++    s_announced = lv_tick_get() | 1;
++    if (!s_adopt_timer) s_adopt_timer = lv_timer_create(on_adopt_timer, kFrameMs, nullptr);
++    adopt_hide();
++    adopt_show();
++    lvgl_port_unlock();
++}
++
+ // Patch SF156: whether an adoption is in progress now (the hub-link banner stays quiet while it is).
+ extern "C" int maipai_adopting_now(void) { return s_adopting.load() ? 1 : 0; }
+ 

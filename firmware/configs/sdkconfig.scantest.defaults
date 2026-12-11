@@ -1,0 +1,2 @@
+# The scan test image (patch SF158): the shipped kind (nofont) with the Wi-Fi scan over the USB cable switched on for a robot that is not adopted. Never released.
+CONFIG_MAIPAI_UNADOPTED_SCAN=y

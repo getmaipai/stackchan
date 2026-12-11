@@ -1,0 +1,134 @@
+# Intent: Heap marks for development builds: the internal heap (free, lowest, largest block) is sent to the host as the device event heap_mark every 15 s for the first 20 minutes of uptime, at every wake word and at the first reply packet of a turn, so the lab log shows exactly when the largest internal block moves from 36,864 to 25,600 bytes.
+# Placement: unit (diagnostics, CONFIG_MAIPAI_DEV_CAPTURE builds only; the calls compile to nothing otherwise).
+# Upstream: firmware/main/hal/hal.cpp and xiaozhi-esp32/main/audio/audio_service.cc of this tree (MIT).
+# Check after a flash: the host log shows heap_mark events with tag t every 15 s, wake at the wake word and first_reply_packet at the first reply packet.
+# Kconfig: CONFIG_MAIPAI_DEV_CAPTURE
+
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -15,6 +15,7 @@
+ #include "maipai_update.h"
+ #include "maipai_heal.h"
+ #include "maipai_crash.h"   // patch SF200
++#include "maipai_heapmark.h"   // patch SF232
+ #if CONFIG_MAIPAI_RESET_ON_DEVICE
+ #include "maipai_reset.h"
+ #endif
+@@ -83,6 +84,7 @@
+ #endif
+     maipai_update_board_ready();  // patch FM01: a crash before this is the vendor camera's, not the image's
+     xiaozhi_mcp_init();
++    maipai_heapmark_start();    // patch SF232: a heap mark every 15 s for 20 minutes (dev builds)
+     maipai_crash_collect();     // patch SF200: the crash summary is read first, while the flash core dump is still there (main task)
+     maipai_heal_boot_report();  // patch 085
+     head_touch_init();
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -4,6 +4,7 @@
+ #include <hal/maipai_privacy.h>
+ #include <hal/maipai_lock.h>
+ #include <hal/maipai_lat.h>
++#include <hal/maipai_heapmark.h>   // patch SF232
+ #include <esp_heap_caps.h>
+ 
+ volatile int64_t g_mp_pcm_call_us = 0;  // patch UI01: the games set it before a tone (bench builds only read it); 8 bytes
+@@ -101,6 +102,8 @@
+         }
+     });
+     audio_engine_->OnWakeWordDetected([this](const std::string& wake_word) {
++        maipai_heap_mark("wake");   // patch SF232
++        maipai_heap_mark_rearm();
+         xEventGroupClearBits(event_group_, AS_EVENT_WAKE_WORD_RUNNING);
+         if (callbacks_.on_wake_word_detected) {
+             callbacks_.on_wake_word_detected(wake_word);
+@@ -728,6 +731,7 @@
+ }
+ 
+ bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait) {
++    maipai_heap_mark_once("first_reply_packet");   // patch SF232
+     std::unique_lock<std::mutex> lock(audio_queue_mutex_);
+     const uint32_t generation = playback_generation_;
+     if (audio_decode_queue_.size() >= MAX_DECODE_PACKETS_IN_QUEUE) {
+diff --git a/firmware/main/hal/maipai_heapmark.h b/firmware/main/hal/maipai_heapmark.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_heapmark.h
+@@ -0,0 +1,24 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Heap marks (patch SF232, development builds): the internal heap's free bytes, lowest ever and largest block, sent to the host as the device event
++ * "heap_mark" with a tag, so the lab log shows when the largest internal block moves (wake word, first reply packet, first minutes of uptime).
++ */
++#pragma once
++
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_DEV_CAPTURE
++// One mark now. Safe from any task that may allocate (not an interrupt).
++void maipai_heap_mark(const char* tag);
++// A mark every 15 s for the first 20 minutes of uptime (an esp_timer), and the first call of maipai_heap_mark_once after a wake word.
++void maipai_heapmark_start();
++// A mark the first time it is called after maipai_heap_mark_rearm() (the first reply packet of a turn).
++void maipai_heap_mark_once(const char* tag);
++void maipai_heap_mark_rearm();
++#else
++inline void maipai_heap_mark(const char*) {}
++inline void maipai_heapmark_start() {}
++inline void maipai_heap_mark_once(const char*) {}
++inline void maipai_heap_mark_rearm() {}
++#endif
+diff --git a/firmware/main/hal/maipai_heapmark.cc b/firmware/main/hal/maipai_heapmark.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_heapmark.cc
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: MIT
++#include "maipai_heapmark.h"
++
++#if CONFIG_MAIPAI_DEV_CAPTURE
++#include "device_events.h"
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <atomic>
++#include <cstdio>
++
++namespace {
++std::atomic<bool> s_armed{true};
++esp_timer_handle_t s_timer = nullptr;
++constexpr int64_t kEveryUs = 15LL * 1000000LL;
++constexpr int64_t kForUs = 20LL * 60LL * 1000000LL;
++
++void tick(void*)
++{
++    maipai_heap_mark("t");
++    if (esp_timer_get_time() > kForUs && s_timer != nullptr) esp_timer_stop(s_timer);
++}
++}  // namespace
++
++void maipai_heap_mark(const char* tag)
++{
++    char extra[120];
++    std::snprintf(extra, sizeof(extra), "\"tag\":\"%s\",\"up_s\":%u,\"int_free\":%u,\"int_min\":%u,\"int_big\":%u", tag,
++                  static_cast<unsigned>(esp_timer_get_time() / 1000000), static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
++                  static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
++                  static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
++    device_events_push("heap_mark", extra);
++}
++
++void maipai_heapmark_start()
++{
++    const esp_timer_create_args_t args = {.callback = tick, .name = "heapmark"};
++    if (s_timer == nullptr && esp_timer_create(&args, &s_timer) == ESP_OK) esp_timer_start_periodic(s_timer, kEveryUs);
++}
++
++void maipai_heap_mark_once(const char* tag)
++{
++    bool expected = true;
++    if (s_armed.compare_exchange_strong(expected, false)) maipai_heap_mark(tag);
++}
++
++void maipai_heap_mark_rearm() { s_armed.store(true); }
++#endif

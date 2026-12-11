@@ -1,0 +1,66 @@
+# SF131: pairing says the truth about the link, tells the host the result, can be undone, and is not callable by the vendor path
+#
+# Intent: after the owner taps Keep, the screen said "Paired. The link to the host is now encrypted." which stopped being true when SF128 made the encrypted link a separate setting; it now says the link stays plain
+#   until the encrypted link is switched on. The host also had no way to learn the result except by polling: the unit now pushes the event link_paired {paired true, link_encrypted false} on the device link when
+#   the key is stored (self.tailnet.status paired and link_encrypted stay the readable state).
+# Placement: unit (body half).
+# Upstream: none (MaiPai code only).
+# Check after a flash (nofont): pair the host (self.link.pair, six digits on the robot, the owner taps Keep): the screen says the link stays plain, the host log shows the link_paired event, self.tailnet.status says paired true and link_encrypted false.
+# Kconfig: none (under MAIPAI_LINK_PSK).
+# Memory cost: none.
+#   Also: self.link.pair is user-only now (it was a plain tool the vendor path could call), and a new user-only tool self.link.forget erases the pairing key and the encrypted-link setting: nothing erased a held key before, so a paired unit could never pair again (self.link.pair refused with "erase it on the unit first" and no way to do so). Both are on the lock gate; forget also pushes link_paired {paired false}.
+
+diff --git a/firmware/main/hal/maipai_linkpair.cc b/firmware/main/hal/maipai_linkpair.cc
+--- a/firmware/main/hal/maipai_linkpair.cc
++++ b/firmware/main/hal/maipai_linkpair.cc
+@@ -13,6 +13,7 @@
+ #if CONFIG_MAIPAI_LINK_PSK
+ #include "maipai_pairx_core.h"
+ #include "maipai_lock.h"
++#include "device_events.h"
+ #include "hal.h"
+ #include <lvgl.h>
+ #include <application.h>
+@@ -115,7 +116,8 @@ void confirm_result(bool keep)
+         if (keep) {
+             uint8_t k[MLY_KEY];
+             if (mpx_confirm(&s_px, k) == MPX_OK && maipai_link_key_save(k)) {
+-                finish_locked("Paired. The link to the host is now encrypted.");
++                finish_locked("Paired. The link stays plain until the encrypted link is switched on.");   // patch SF131: pairing gives the key; the encrypted link is its own setting
++                device_events_push("link_paired", "\"paired\":true,\"link_encrypted\":false");   // patch SF131: the host learns the result without polling
+                 ESP_LOGI(kTag, "paired: link key stored after the owner confirmed");
+             } else {
+                 finish_locked("Pairing failed: the key could not be saved. Try again.");
+@@ -272,7 +274,20 @@ void maipai_linkpair_register_tools()
+                     if (!maipai_link_set_encrypted(on)) return std::string("{\"ok\":false,\"error\":\"The setting could not be saved. Try again.\"}");
+                     return std::string("{\"ok\":true,\"enabled\":") + (on ? "true" : "false") + "}";
+                 });
+-    mcp.AddTool("self.link.pair",
++    mcp.AddUserOnlyTool("self.link.forget",   // patch SF131: nothing could erase a held link key, so a paired unit could never pair again
++                "Erases the pairing key (and the encrypted-link setting) so the unit can be paired again. The host must be told too. Refused when the unit is locked or a pairing is running. "
++                "Answers {ok} or {ok:false, error}.",
++                PropertyList(), [](const PropertyList&) -> ReturnValue {
++                    if (maipai_lock_locked()) return std::string("{\"ok\":false,\"error\":\"the unit is locked: unlock it first\"}");
++                    {
++                        std::lock_guard<std::mutex> lock(s_mu);
++                        if (s_active) return std::string("{\"ok\":false,\"error\":\"a pairing is running: wait for it to end, then try again\"}");
++                    }
++                    maipai_link_key_erase();
++                    device_events_push("link_paired", "\"paired\":false,\"link_encrypted\":false");
++                    return std::string("{\"ok\":true}");
++                });
++    mcp.AddUserOnlyTool("self.link.pair",   // patch SF131: user-only (the host's channel): the vendor path must not start a pairing
+                 "Starts pairing with the host's pairing port (the saved server address, or url): the unit shows six digits for the owner to type on the host. "
+                 "Refused when the unit is locked or already holds a link key. Answers {ok}; the result is shown on the screen.",
+                 PropertyList({Property("url", kPropertyTypeString, std::string(""))}),
+diff --git a/firmware/main/hal/maipai_lock_gate_core.h b/firmware/main/hal/maipai_lock_gate_core.h
+--- a/firmware/main/hal/maipai_lock_gate_core.h
++++ b/firmware/main/hal/maipai_lock_gate_core.h
+@@ -14,6 +14,7 @@
+ static const char* const MLG_NEEDS_UNLOCK[] = {
+     "self.wifi.",             /* list_saved, add, forget, switch: a locked unit keeps its networks and does not tell them */
+     "self.tailnet.set",       /* the private network's key and address */
++    "self.link.forget", /* patch SF131: erases the pairing key */
+     "self.tailnet.seal_challenge", /* patch SF128: the sealed form of the same */
+     "self.tailnet.set_sealed",
+     "self.network.prefer_tailnet",

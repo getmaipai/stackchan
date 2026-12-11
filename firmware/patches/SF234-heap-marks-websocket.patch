@@ -1,0 +1,55 @@
+# Intent: Heap marks (SF232) at each stage of a websocket connection: before the socket is created, after it is created, connected, after the server hello and at a disconnect, so the lab log shows which stage takes the largest internal block (36,864 B falls to 25,600 B across a host reconnect).
+# Placement: unit (diagnostics, development builds: the marks compile to nothing otherwise).
+# Upstream: firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc of this tree (MIT) and SF232.
+# Check after a flash: restart the lab host once: the host log shows heap_mark events ws_disconnected, ws_before_create, ws_created, ws_connected, ws_server_hello with int_big.
+# Kconfig: CONFIG_MAIPAI_DEV_CAPTURE (the marks only)
+
+diff --git a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -7,6 +7,7 @@
+ #include <hal/maipai_linkpsk.h>
+ #endif
+ #include <hal/maipai_lat.h>
++#include <hal/maipai_heapmark.h>   // patch SF234
+ #include "board.h"
+ #include "system_info.h"
+ #include "application.h"
+@@ -224,11 +225,13 @@
+     closed_before_hello_ = false;
+     uint32_t generation = websocket_generation_.fetch_add(1) + 1;
+     auto network = Board::GetInstance().GetNetwork();
++    maipai_heap_mark("ws_before_create");   // patch SF234: the internal heap at each stage of a connection
+     auto socket = network->CreateWebSocket(1);
+     if (socket == nullptr) {
+         ESP_LOGE(TAG, "Failed to create websocket");
+         return false;
+     }
++    maipai_heap_mark("ws_created");
+     std::shared_ptr<WebSocket> websocket = std::move(socket);
+     {
+         std::lock_guard<std::mutex> lock(websocket_mutex_);
+@@ -322,6 +325,7 @@
+             return;
+         }
+         ESP_LOGI(TAG, "Websocket disconnected");
++        maipai_heap_mark("ws_disconnected");
+ #if CONFIG_STACKCHAN_PERSISTENT_WEBSOCKET
+         xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_DISCONNECTED_EVENT);
+ #endif
+@@ -346,6 +350,7 @@
+     }
+     error_occurred_ = false;
+     MAIPAI_LAT("ws_connected");
++    maipai_heap_mark("ws_connected");
+ 
+     // Send hello message to describe the client
+     auto message = GetHelloMessage();
+@@ -611,6 +616,7 @@
+ }
+ 
+ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
++    maipai_heap_mark("ws_server_hello");   // patch SF234
+     session_id_.clear();   // patch SF130: a hello with no session id must not leave the previous connection's id for the link proof
+     auto transport = cJSON_GetObjectItem(root, "transport");
+     if (!cJSON_IsString(transport) || strcmp(transport->valuestring, "websocket") != 0) {

@@ -1,0 +1,289 @@
+# Intent: Owner ask 2026-12-03: the clock works like the bot faces. The person previews and picks the clock (style, color, shape) in the server app and the host pushes the one chosen look; the robot never changes it by touch. The tap handler, the press tracking, the style-change card flip with its 64-item state and the debounced style save are removed from the robot; swipes on the clock are only page and sheet gestures. A look pushed while the clock page is up shows at once (maipai_pages_refresh_clock).
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_pages.cc, firmware/main/hal/maipai_pages.h, firmware/main/hal/maipai_pages_unit.cc (ours)
+# Check after a flash: tap the clock page: nothing changes; swipe across it: only the page or the sheet moves; push another style with self.page.clock_style show 0 while the clock is up: it changes without a restart.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_pages.cc b/firmware/main/hal/maipai_pages.cc
+index e430c64..93e467f 100644
+--- a/firmware/main/hal/maipai_pages.cc
++++ b/firmware/main/hal/maipai_pages.cc
+@@ -12,7 +12,6 @@
+ #include <cstring>
+ #include <new>
+ #include "maipai_face_clock_core.h"
+-#include "maipai_grid_anim_core.h"  // patch UX14b: the clock flip uses the Memory card flip tween (patch SF74), no new engine
+ #include "maipai_screens.h"
+ #include "maipai_lock.h"
+ #include "maipai_apps.h"
+@@ -318,145 +317,10 @@ void clock_rebuild(void*)
+     }
+ }
+ 
+-// Patch UX14b: the flip. The page closes like a card to its middle line in the first 120 ms, the new style is built there, and it opens in the next 120 ms: the width runs
+-// on the Memory card flip's tween (gan_flip_width, GAN_FLIP_MS 240). Nothing is drawn into a buffer: every box of the page (the digit bars, the colon, the dots) moves its x and
+-// width toward the middle; the labels and the ring are hidden while the card is narrower than 90 percent. The state (about 1 KB) exists only for the 240 ms of the flip.
+-struct FlipItem {
+-    lv_obj_t* o;
+-    int16_t x, w;
+-    uint8_t soft;  // a label or the ring: hidden while narrow
+-};
+-struct Flip {
+-    gan_t anim;
+-    lv_timer_t* timer;
+-    FlipItem it[64];
+-    int n;
+-    bool swapped;
+-};
+-Flip* s_flip = nullptr;
+-
++// Patch SF314: the clock's look (style, color, shape) is chosen in the server app and pushed by the host; a tap or a swipe on the robot never changes it, so the page has no
++// style tween, no tap handler and no press tracking (a swipe on the clock is only a page or sheet gesture).
+ bool flip_page_ok() { return s_page != nullptr && s_page_type == MPG_P_CLOCK; }
+ 
+-void flip_capture(Flip* f)
+-{
+-    f->n = 0;
+-    if (s_page == nullptr) return;  // patch UX14c: no page, nothing to capture (a null page stops the display task for good)
+-    lv_obj_update_layout(s_page);  // a page built a moment ago has no coordinates until it is laid out
+-    const uint32_t kids = lv_obj_get_child_count(s_page);
+-    for (uint32_t i = 0; i < kids && f->n < 64; i++) {
+-        lv_obj_t* o = lv_obj_get_child(s_page, static_cast<int32_t>(i));
+-        FlipItem& it = f->it[f->n++];
+-        it.o    = o;
+-        it.x    = static_cast<int16_t>(lv_obj_get_x(o));
+-        it.w    = static_cast<int16_t>(lv_obj_get_width(o));
+-        it.soft = (lv_obj_check_type(o, &lv_label_class) || lv_obj_check_type(o, &lv_arc_class)) ? 1 : 0;
+-    }
+-}
+-
+-void flip_scale(Flip* f, int permille)
+-{
+-    const int mid = MPG_ZONE_W / 2;
+-    for (int i = 0; i < f->n; i++) {
+-        FlipItem& it = f->it[i];
+-        if (it.soft) {
+-            if (permille < 900) lv_obj_add_flag(it.o, LV_OBJ_FLAG_HIDDEN);
+-            else lv_obj_remove_flag(it.o, LV_OBJ_FLAG_HIDDEN);
+-            continue;
+-        }
+-        int nw = it.w * permille / 1000;
+-        if (nw < 2) nw = 2;
+-        lv_obj_set_x(it.o, mid + (it.x + it.w / 2 - mid) * permille / 1000 - nw / 2);
+-        lv_obj_set_width(it.o, nw);
+-    }
+-}
+-
+-void flip_end(bool touch_objects)
+-{
+-    Flip* f = s_flip;
+-    if (f == nullptr) return;
+-    s_flip = nullptr;
+-    if (touch_objects) flip_scale(f, 1000);  // every box back to its own place and width
+-    if (f->timer != nullptr) lv_timer_delete(f->timer);
+-    delete f;
+-}
+-
+-void flip_cb(lv_timer_t*)
+-{
+-    Flip* f = s_flip;
+-    if (f == nullptr) return;
+-    if (!flip_page_ok()) {  // the page went away (a swipe): nothing of ours is alive
+-        flip_end(false);
+-        return;
+-    }
+-    const uint32_t now = now_ms();
+-    gan_ev_t ev[GAN_EV_MAX];
+-    const int n = gan_tick(&f->anim, now, ev);
+-    bool done = false;
+-    for (int k = 0; k < n; k++) done = done || ev[k].type == GAN_EV_FLIP_DONE;
+-    if (!f->swapped && gan_flip_new_face(&f->anim, 0, now)) {  // the middle of the flip: the page closed, build the new style now
+-        f->swapped = true;
+-        clock_rebuild(nullptr);
+-        if (!flip_page_ok()) { flip_end(false); return; }
+-        flip_capture(f);
+-    }
+-    if (done) {
+-        flip_end(true);
+-        return;
+-    }
+-    flip_scale(f, gan_flip_width(&f->anim, 0, now));
+-}
+-
+-// Patch UX14: a tap cycles the style. A sleeping unit only wakes (the touch that woke it is the unit's own wake, not this tap): the style stays.
+-// Patch UX14b: with the flip; a tap during a flip is ignored.
+-// Patch UX14c: a closed page's root lives until the next display pass and still gets the release of the finger that closed it (a swipe down, a tap as another screen opens).
+-// That tap is not for the clock: with no clock page up, or from a root that is not the page, nothing changes.
+-// Patch SF307: LVGL also sends CLICKED when a finger swiped across the page (the page does not scroll), so every swipe over the clock changed its style. A style change needs a real tap:
+-// this finger went down on this page, moved at most MGS_TAP_MAX_PX and lifted within MGS_TAP_MAX_MS.
+-bool s_tap_down = false;
+-lv_point_t s_tap_p0 = {0, 0};
+-uint32_t s_tap_t0 = 0;
+-
+-void on_clock_press(lv_event_t* e)
+-{
+-    lv_indev_t* in = lv_event_get_indev(e);
+-    s_tap_down = false;
+-    if (in == nullptr) return;
+-    lv_indev_get_point(in, &s_tap_p0);
+-    s_tap_t0 = now_ms();
+-    s_tap_down = true;
+-}
+-
+-bool clock_was_a_tap(lv_event_t* e)
+-{
+-    const bool down = s_tap_down;
+-    s_tap_down = false;
+-    lv_indev_t* in = lv_event_get_indev(e);
+-    if (in == nullptr) return true;  // a click made by code (the bench and the renderer), not by a finger
+-    if (!down) return false;         // the finger went down on another screen and lifted here
+-    lv_point_t p = {0, 0};
+-    lv_indev_get_point(in, &p);
+-    return mgs_is_tap(s_tap_p0.x, s_tap_p0.y, s_tap_t0, p.x, p.y, now_ms());
+-}
+-
+-void on_clock_tap(lv_event_t* e)
+-{
+-    if (!flip_page_ok() || lv_event_get_current_target(e) != s_page) return;
+-    if (!clock_was_a_tap(e)) return;
+-    if (s_host == nullptr || s_host->asleep() || s_flip != nullptr) return;
+-    s_host->clock_set_style(mpg_clock_style_next(s_host->clock_style()));
+-    Flip* f = new (std::nothrow) Flip();
+-    if (f == nullptr) {
+-        lv_async_call(clock_rebuild, nullptr);  // no room for the flip: the style still changes
+-        return;
+-    }
+-    memset(f, 0, sizeof(*f));
+-    gan_init(&f->anim);
+-    flip_capture(f);
+-    gan_flip(&f->anim, now_ms(), 0);
+-    f->timer = lv_timer_create(flip_cb, 30, nullptr);
+-    s_flip   = f;
+-}
+-
+ // Patch SF313: the flip clock's cards flip when their digits change. The digits of the card that changes close to the card's middle line in 120 ms (their bars shrink in height toward
+ // the line), the new digits are drawn there, and they open again in the next 120 ms. Nothing is drawn into a buffer; the state is a few bytes and a 30 ms timer that exist only
+ // for the 240 ms. A sleeping unit and the first paint of a page change at once.
+@@ -525,7 +389,7 @@ void cf_cb(lv_timer_t*)
+ // Patch SF308: puts the digit boxes and the colon where mpg_clock_place says for what shows (see there). Only when a box changed; never while the flip moves the boxes (the build inside the flip places them first).
+ void clock_place_digits(const int box_digit[4])
+ {
+-    if (s_ui == nullptr || (s_flip != nullptr && s_ui->placed_w[0] != -1)) return;
++    if (s_ui == nullptr) return;
+     const mpg_clock_layout_t& l = s_ui->lay;
+     const mpg_clock_place_t p = mpg_clock_place(&l, box_digit, MPG_ZONE_W / 2);
+     for (int d = 0; d < 4; d++) {
+@@ -719,9 +583,6 @@ void build_clock(lv_obj_t* root)
+         lv_obj_t* z = text(root, "Zz", kSmall, w);
+         lv_obj_set_pos(z, l.icon_x + 26, l.icon_y);
+     }
+-    s_tap_down = false;
+-    lv_obj_add_event_cb(root, on_clock_press, LV_EVENT_PRESSED, nullptr);  // patch SF307: where and when the finger went down
+-    lv_obj_add_event_cb(root, on_clock_tap, LV_EVENT_CLICKED, nullptr);  // a tap on the clock changes its style
+     clock_paint();
+ }
+ 
+@@ -1589,6 +1450,12 @@ void maipai_pages_event(int ev)
+     maipai_apps_event(ev);  // patch UI16: the wake word and speech also bring the face back from the apps screens
+ }
+ 
++// Patch SF314: the host pushed a new clock look while the clock page is up: build it again in the new look (the caller holds the display lock). No effect on any other page.
++void maipai_pages_refresh_clock()
++{
++    if (s_ready) clock_rebuild(nullptr);
++}
++
+ bool maipai_pages_show(int type)
+ {
+     if (!s_ready || maipai_lock_locked()) {  // patch LK03: no page, sheet or settings screen while locked
+diff --git a/firmware/main/hal/maipai_pages.h b/firmware/main/hal/maipai_pages.h
+index f95c14e..f04425c 100644
+--- a/firmware/main/hal/maipai_pages.h
++++ b/firmware/main/hal/maipai_pages.h
+@@ -42,11 +42,10 @@ public:
+     virtual bool night() { return false; }
+     virtual bool clock24() { return false; }
+     virtual bool clock_ring() { return false; }
+-    // patch UX14: the clock style (0 classic digits, 1 ring, 2 date and time), changed by a tap and kept across restarts by the unit; and the sleep state
++    // patch UX14: the clock style (0 classic digits, 1 ring, 2 desk, 3 flip), pushed by the host and kept across restarts by the unit (patch SF314: never changed on the robot); and the sleep state
+     virtual int clock_style() { return clock_ring() ? 1 : 0; }
+     virtual int clock_color() { return 0; }   // patch SF310: the clock's color (0 the theme's white, 1 to 7 a palette color) and digit shape (0 segments, 1 round, 2 slim)
+     virtual int clock_font() { return 0; }
+-    virtual void clock_set_style(int) {}  // the unit saves it only when it changed, after a short wait, never from the display task itself (docs/design/clock-styles.md)
+     virtual bool asleep() { return false; }
+     virtual bool spanish() { return false; }
+     virtual bool quiet() { return false; }
+@@ -137,6 +136,7 @@ bool maipai_pages_touch_up(int x, int y);
+ void maipai_pages_event(int ev);
+ // Host driven (self.page.show): show a page type by id, the face (-1) or the sheet (-2). LVGL lock held. False when it cannot.
+ bool maipai_pages_show(int type);
++void maipai_pages_refresh_clock();  // patch SF314: rebuild the clock page in the look just pushed, when it is up
+ // Runs the timer's work now (the host renderer calls this instead of waiting for the timer).
+ void maipai_pages_step();
+ // Closes the sheet and the page and puts the gesture state back to the face, leaving the overlay screens alone (patch NX03).
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+index bb42c46..d68f6a4 100644
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -88,32 +88,6 @@ void save_pending_sliders()
+     });
+ }
+ 
+-esp_timer_handle_t s_clock_timer = nullptr;
+-int s_clock_saved = -1;  // the clock style last written to flash (-1: not known yet)
+-
+-void arm_clock_save()
+-{
+-    if (s_clock_timer == nullptr) {
+-        esp_timer_create_args_t args = {};
+-        args.callback = [](void*) {
+-            Application::GetInstance().Schedule([]() {
+-                const int now = maipai_face_config().clock_style;
+-                if (now != s_clock_saved) {
+-                    s_clock_saved = now;
+-                    maipai_face_save_config();
+-                }
+-            });
+-        };
+-        args.name = "clock_save";
+-        if (esp_timer_create(&args, &s_clock_timer) != ESP_OK) {
+-            s_clock_timer = nullptr;
+-            maipai_face_save_config();
+-            return;
+-        }
+-    }
+-    esp_timer_stop(s_clock_timer);
+-    esp_timer_start_once(s_clock_timer, 700ULL * 1000);
+-}
+ 
+ void arm_slider_save()
+ {
+@@ -265,19 +239,10 @@ public:
+     bool night() override { return maipai_face_is_night(); }
+     bool clock24() override { return maipai_face_config().clock24 != 0; }
+     bool clock_ring() override { return MF_CLK_STYLE(maipai_face_config().clock_style) == 1; }
+-    // Patch SF81 (docs/design/clock-styles.md): the style is kept in the face configuration (0 digits, 1 ring, 2 desk, 3 flip). A tap changes it in memory at once; the flash is written once,
+-    // 700 ms after the last tap, on the application task (never the display task or a task with its stack in PSRAM), and only when the style changed since the last write.
++    // Patch SF81 (docs/design/clock-styles.md): the style is kept in the face configuration (0 digits, 1 ring, 2 desk, 3 flip). The host pushes it with self.page.clock_style (patch SF314); the robot never changes it by touch.
+     int clock_style() override { return MF_CLK_STYLE(maipai_face_config().clock_style); }
+     int clock_color() override { return MF_CLK_COLOR(maipai_face_config().clock_style); }
+     int clock_font() override { return MF_CLK_FONT(maipai_face_config().clock_style); }
+-    void clock_set_style(int v) override
+-    {
+-        const int cur = maipai_face_config().clock_style;
+-        if (v < 0 || v > 3 || v == MF_CLK_STYLE(cur)) return;
+-        if (s_clock_saved < 0) s_clock_saved = cur;  // what flash holds now: the config loaded at boot
+-        maipai_face_set_clock_style(v);
+-        arm_clock_save();
+-    }
+     // The unit has no sleep state of its own: a host that puts it to sleep dims the screen (and any person's touch brings it back: maipai_screen_wake). Asleep means the screen is
+     // dimmed below the level the person saved.
+     bool asleep() override
+@@ -854,6 +819,7 @@ void maipai_pages_unit_register_tools()
+                         maipai_face_set_clock_style(style);
+                         maipai_face_set_clock_look(color, font);
+                         if (!show) {
++                            maipai_pages_refresh_clock();   // patch SF314: the clock page is up in the old look: show the new one
+                             if (save) maipai_face_save_config();
+                             return std::string("{\"ok\":true}");
+                         }

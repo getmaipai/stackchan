@@ -1,0 +1,101 @@
+# Intent: Wait for the kit face blink frame before taking a development screen capture, with a bounded timeout.
+# Placement: unit (dev capture)
+# Upstream: main/hal/maipai_capture.cc from SF177-dev-screen-capture.patch in this tree (MIT)
+# Check after a flash: on a devcapture build, self.screen.capture_begin with on_blink waits up to timeout_ms and captures immediately on a blink; a timeout returns a plain sentence and takes no picture.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_capture_core.h b/firmware/main/hal/maipai_capture_core.h
+--- a/firmware/main/hal/maipai_capture_core.h
++++ b/firmware/main/hal/maipai_capture_core.h
+@@ -11,19 +11,22 @@
+ #define MCAP_E_INDEX 1
+ #define MCAP_E_PRIVACY 2
+ #define MCAP_E_MEMORY 3
+-#define MCAP_E_COUNT 4
++#define MCAP_E_BLINK 4
++#define MCAP_E_COUNT 5
+ 
+ static const char* const MCAP_ERR_EN[MCAP_E_COUNT] = {
+     "No screen capture is running. Start one with self.screen.capture_begin.",
+     "That screen capture piece is out of range. Choose an index from 0 to 133.",
+     "The screen is not captured while a mute, vision-off or quiet look is on. Turn it off and try again.",
+-    "There is not enough memory for a screen capture. End the old capture and try again."
++    "There is not enough memory for a screen capture. End the old capture and try again.",
++    "No blink came within the timeout. Try again, or hold the blink with self.character.pose."
+ };
+ static const char* const MCAP_ERR_ES[MCAP_E_COUNT] = {
+     "No hay una captura de pantalla activa. Inicia una con self.screen.capture_begin.",
+     "Ese fragmento de captura no existe. Elige un indice de 0 a 133.",
+     "La pantalla no se captura mientras estan activados el silencio, la vision apagada o el modo quieto. Desactivalo e intenta de nuevo.",
+-    "No hay memoria suficiente para capturar la pantalla. Finaliza la captura anterior e intenta de nuevo."
++    "No hay memoria suficiente para capturar la pantalla. Finaliza la captura anterior e intenta de nuevo.",
++    "No hubo un parpadeo dentro del plazo. Intenta de nuevo o fija el parpadeo con self.character.pose."
+ };
+ 
+ static inline int mcap_pieces(void) { return (MCAP_BYTES + MCAP_PIECE - 1) / MCAP_PIECE; }
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -4,11 +4,14 @@
+ #include "maipai_capture_core.h"
+ #include "maipai_privacy.h"
+ #include "maipai_remote.h"
++#include "maipai_kitface.h"
+ #include "hal.h"
+ #include "maipai_fx.h"
+ #include <mcp_server.h>
+ #include <esp_heap_caps.h>
+ #include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
+ #include <mbedtls/base64.h>
+ #include <lvgl.h>
+ #include <src/draw/snapshot/lv_snapshot.h>
+@@ -51,6 +54,14 @@
+     lv_draw_buf_destroy(top);
+ }
+ 
++std::string blink_timeout_text(int timeout_ms)
++{
++    char en[192], es[192];
++    std::snprintf(en, sizeof(en), "No blink came within %d ms. Try again, or hold the blink with self.character.pose.", timeout_ms);
++    std::snprintf(es, sizeof(es), "No hubo un parpadeo en %d ms. Intenta de nuevo o fija el parpadeo con self.character.pose.", timeout_ms);
++    return std::string("{\"ok\":false,\"error\":\"") + en + "\",\"error_es\":\"" + es + "\"}";
++}
++
+ std::string error_text(int code)   // {"ok":false,"error":...} like the other tools: the host shows the sentence
+ {
+     return std::string("{\"ok\":false,\"error\":\"") + MCAP_ERR_EN[code] + "\",\"error_es\":\"" + MCAP_ERR_ES[code] + "\"}";
+@@ -61,18 +72,29 @@
+ {
+     auto& mcp = McpServer::GetInstance();
+     mcp.AddTool("self.screen.capture_begin",
+-        "Capture the current screen for development checks over the paired host link. Refused while a privacy look is on.",
++        "Capture the current screen for development checks over the paired host link. Refused while a privacy look is on. Set on_blink to wait for a blink before the capture; timeout_ms sets the wait limit.",
+         PropertyList({Property("source", kPropertyTypeString, std::string("")),
+-                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++                      Property("token", kPropertyTypeInteger, 0, 0, 2147483647),
++                      Property("on_blink", kPropertyTypeBoolean, false),
++                      Property("timeout_ms", kPropertyTypeInteger, 6000, 100, 10000)}),
+         [](const PropertyList& p) -> ReturnValue {
+             if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
+                 return std::string(maipai_remote_refusal());
+             if (maipai_privacy_bits() != 0) return error_text(MCAP_E_PRIVACY);
++            const bool on_blink = p["on_blink"].value<bool>();
++            const int timeout_ms = p["timeout_ms"].value<int>();
++            if (on_blink) {
++                const int64_t started = esp_timer_get_time();
++                while (maipai_kitface_shown_frame() != 11 && (esp_timer_get_time() - started) < static_cast<int64_t>(timeout_ms) * 1000) {
++                    vTaskDelay(pdMS_TO_TICKS(5));
++                }
++                if (maipai_kitface_shown_frame() != 11) return blink_timeout_text(timeout_ms);
++            }
+             uint8_t* fresh = static_cast<uint8_t*>(heap_caps_malloc(MCAP_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+             if (fresh == nullptr) return error_text(MCAP_E_MEMORY);
+             lv_draw_buf_t* snap = nullptr;
+             {
+-                LvglLockGuard lock;
++                LvglLockGuard lock;  // The optional blink wait above stays outside the LVGL lock.
+                 snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+                 if (snap != nullptr) {
+                     blend_layer(snap, lv_layer_top());

@@ -1,0 +1,97 @@
+# Intent: Safety net for the cable-free dev path. In dev images only (CONFIG_MAIPAI_DEV_TRIAL, set when the developer update key is built in), a wirelessly installed image is marked good only after the host link was up for 20 s: the quiet 60 second path of patch FM01 is off, so an image with dead Wi-Fi no longer validates and becomes unreachable. The saved trial record (namespace fwtrial) also counts boots; the third restart without host contact rolls back to the old slot, and the 120 second stall rule still rolls back an image that stays up with no host. Release images are unchanged: the new code is behind MUC_DEV_STRICT, which only the dev option defines, and the PC test runs the old scenarios both ways.
+# Placement: unit (the robot decides about its own boot slot)
+# Upstream: main/hal/{maipai_update.cc,maipai_update_core.h} (patch FM01); main/Kconfig.projbuild
+# Check after a flash: host/tests/firmware/update_core_test.c passes on the PC with and without -DMUC_DEV_STRICT. On the unit, a dev image with a wrong Wi-Fi setting: the log says "restarted three times without reaching the host" or "did not settle within 120 seconds", then the old firmware runs. A good dev image says "reached the host; keeping it" at about 25 s and never "ran 60 seconds".
+# Kconfig: MAIPAI_DEV_TRIAL (default n; scripts/fw-build.sh sets it with FW_DEV_PUBKEY).
+
+diff --git a/firmware/main/hal/maipai_update_core.h b/firmware/main/hal/maipai_update_core.h
+--- a/firmware/main/hal/maipai_update_core.h
++++ b/firmware/main/hal/maipai_update_core.h
+@@ -27,6 +27,7 @@
+ #define MUC_HOST_AFTER_S 20
+ #define MUC_QUIET_AFTER_S 60
+ #define MUC_STALL_AFTER_S 120
++#define MUC_DEV_RESTARTS_TO_ROLLBACK 3 /* dev images only (MUC_DEV_STRICT): restarts in the trial with no host contact before the old slot returns */
+ #define MUC_CAMERA_SETTLE_MS 2000 /* the camera counts as settled this long after board init returns */
+ 
+ typedef struct {
+@@ -80,6 +81,13 @@ static inline muc_boot_t muc_boot(muc_trial_t* t, bool pending, bool crash_reset
+     }
+     t->stage = 0;
+     *dirty = true;
++#ifdef MUC_DEV_STRICT
++    /* Dev images: the saved boot counter. The trial stays open until the host answers, so every boot of it is a boot
++     * with no host contact; the third restart gives the image up (boots counts the install boot as 1). */
++    if (t->boots > MUC_DEV_RESTARTS_TO_ROLLBACK) {
++        return MUC_BOOT_ROLLBACK;
++    }
++#endif
+     return t->strikes >= MUC_STRIKES_TO_ROLLBACK ? MUC_BOOT_ROLLBACK : MUC_BOOT_CONTINUE;
+ }
+ 
+@@ -103,11 +111,13 @@ static inline muc_step_t muc_step(muc_trial_t* t, uint32_t up_s, bool camera_set
+             *dirty = true;
+             return MUC_STEP_KEEP_HOST;
+         }
++#ifndef MUC_DEV_STRICT /* a dev image is kept only after the host answered; a release image keeps the quiet path */
+         if (up_s >= MUC_QUIET_AFTER_S) {
+             t->active = 0;
+             *dirty = true;
+             return MUC_STEP_KEEP_QUIET;
+         }
++#endif
+     }
+     return up_s >= MUC_STALL_AFTER_S ? MUC_STEP_ROLLBACK : MUC_STEP_WAIT;
+ }
+diff --git a/firmware/main/hal/maipai_update.cc b/firmware/main/hal/maipai_update.cc
+--- a/firmware/main/hal/maipai_update.cc
++++ b/firmware/main/hal/maipai_update.cc
+@@ -2,6 +2,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "maipai_update.h"
++#if CONFIG_MAIPAI_DEV_TRIAL
++#define MUC_DEV_STRICT 1  // patch FM06: a dev image is kept only after the host answered, with a saved restart counter
++#endif
+ #include "maipai_update_core.h"
+ #include "hal.h"
+ #include "device_events.h"
+@@ -276,10 +279,20 @@ void maipai_update_arm()
+     if (verdict == MUC_BOOT_START) {
+         // Defuse the boot loader's blind rule (any reset before "good" rolls back): our own record judges from here.
+         esp_ota_mark_app_valid_cancel_rollback();
++#ifdef MUC_DEV_STRICT
++        ESP_LOGI(kTag, "this dev image was installed wirelessly: on trial until it has had the host for 20 s; three restarts or 120 s without the host roll it back");
++#else
+         ESP_LOGI(kTag, "this image was installed wirelessly: on trial for 60 s without a crash, or 20 s with the host");
++#endif
+     }
+     if (dirty) trial_save();
+     if (verdict == MUC_BOOT_ROLLBACK) {
++#ifdef MUC_DEV_STRICT
++        if (s_trial.strikes < MUC_STRIKES_TO_ROLLBACK) {
++            roll_back("The new firmware restarted three times without reaching the host.");
++            return;
++        }
++#endif
+         roll_back("The new firmware crashed twice after it had started.");
+         return;
+     }
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -385,6 +385,14 @@ config MAIPAI_DEV_CAPTURE
+     help
+         Dev builds only. Returns the screen over the paired host link in small pieces. Refused while a privacy look is on.
+ 
++config MAIPAI_DEV_TRIAL
++    bool "Development images: keep a wireless update only after the host answered (never in a release)"
++    default n
++    help
++        Dev builds only (set with the developer update key). The first-boot trial keeps the image only once the host
++        link was up, never on a quiet minute, and gives the image up after three restarts without host contact. Off in
++        every release: the trial rule is the one of patch FM01.
++
+ config MAIPAI_SERIAL_TOOLS
+     bool "Bench only: call the unit's tools over the USB cable"
+     default n

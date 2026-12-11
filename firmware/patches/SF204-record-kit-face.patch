@@ -1,0 +1,209 @@
+# Intent: Let an install record save a validated kit recipe and palette for the first boot.
+# Placement: unit (adoption by cable, kit).
+# Upstream: firmware/portal/maipai_prov_core.h and firmware/main/hal/maipai_kit_core.h of this tree (MIT).
+# Check after a flash: a valid kit group saves mp_char/ids and mp_char/pal; a bad group logs its reason and the rest of the record still applies; a robot without a kit installs the base kit before its saved recipe composes.
+# Kconfig: none
+
+diff --git a/firmware/portal/maipai_prov_kit_core.h b/firmware/portal/maipai_prov_kit_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/portal/maipai_prov_kit_core.h
+@@ -0,0 +1,102 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The optional kit face in a setup record (patch SF204). Plain C99, no ESP-IDF and no heap.
++ * The installer record shape is documented in docs/design/provisioning.md.
++ */
++#ifndef MAIPAI_PROV_KIT_CORE_H
++#define MAIPAI_PROV_KIT_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++/* Keep this in sync with MPP_KIT_MAX_VERSION in main/hal/maipai_parts_core.h. The host source test checks both. */
++#define MPK_KIT_MAX_VERSION 10
++#define MPK_RECIPE_MAX 24
++#define MPK_ID_COUNT 13
++#define MPK_COLOR_COUNT 17
++
++typedef struct {
++    char recipe[MPK_RECIPE_MAX + 1];
++    uint8_t ids[MPK_ID_COUNT];
++    uint16_t pal[MPK_COLOR_COUNT];
++} mpk_kit_t;
++
++static inline uint16_t mpk_rgb565(unsigned rgb)
++{
++    return (uint16_t)((((rgb >> 19) & 31) << 11) | (((rgb >> 10) & 63) << 5) | ((rgb >> 3) & 31));
++}
++
++static inline int mpk_recipe_name_ok(const char* s, size_t* length)
++{
++    size_t n = 0;
++    if (s == NULL) return 0;
++    for (; s[n]; n++) {
++        const char c = s[n];
++        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return 0;
++        if (n == MPK_RECIPE_MAX) return 0;
++    }
++    if (n < 1) return 0;
++    if (length) *length = n;
++    return 1;
++}
++
++/* Parse exact comma-separated record strings. On error, *why says what is wrong and how to fix it. */
++static inline int mpk_parse(const char* recipe, const char* ids, const char* pal, int ver, mpk_kit_t* out, const char** why)
++{
++#define MPK_FAIL(message) do { if (why) *why = message; return -1; } while (0)
++    if (why) *why = "";
++    if (!recipe || !ids || !pal || !out) MPK_FAIL("The kit recipe is incomplete. Write all four kit fields and try again.");
++    size_t recipe_len = 0;
++    if (!mpk_recipe_name_ok(recipe, &recipe_len))
++        MPK_FAIL("The kit recipe name must be 1 to 24 letters, digits or hyphens. Fix it and write the record again.");
++    if (ver < 1 || ver > MPK_KIT_MAX_VERSION)
++        MPK_FAIL("The kit version is not supported by this unit. Use a kit version from 1 to 10 or update the unit.");
++
++    mpk_kit_t parsed;
++    memset(&parsed, 0, sizeof(parsed));
++    memcpy(parsed.recipe, recipe, recipe_len);
++    const char* p = ids;
++    for (unsigned i = 0; i < MPK_ID_COUNT; i++) {
++        if (*p < '0' || *p > '9') MPK_FAIL("The kit ids need exactly 13 decimal numbers from 0 to 255, separated by commas. Fix the ids and write the record again.");
++        unsigned value = 0;
++        do {
++            value = value * 10 + (unsigned)(*p - '0');
++            if (value > 255) MPK_FAIL("A kit part id is over 255. Use ids from 0 to 255 and write the record again.");
++            p++;
++        } while (*p >= '0' && *p <= '9');
++        parsed.ids[i] = (uint8_t)value;
++        if (i + 1 < MPK_ID_COUNT) {
++            if (*p != ',') MPK_FAIL("The kit ids need exactly 13 decimal numbers from 0 to 255, separated by commas. Fix the ids and write the record again.");
++            p++;
++        }
++    }
++    if (*p != '\0') MPK_FAIL("The kit ids need exactly 13 decimal numbers from 0 to 255, separated by commas. Fix the ids and write the record again.");
++
++    p = pal;
++    for (unsigned i = 0; i < MPK_COLOR_COUNT; i++) {
++        unsigned rgb = 0;
++        for (unsigned digit = 0; digit < 6; digit++) {
++            const char c = *p++;
++            unsigned nibble;
++            if (c >= '0' && c <= '9') nibble = (unsigned)(c - '0');
++            else if (c >= 'a' && c <= 'f') nibble = (unsigned)(c - 'a' + 10);
++            else if (c >= 'A' && c <= 'F') nibble = (unsigned)(c - 'A' + 10);
++            else MPK_FAIL("A kit palette color is not six hex digits. Send 17 colors separated by commas and write the record again.");
++            rgb = (rgb << 4) | nibble;
++        }
++        parsed.pal[i] = mpk_rgb565(rgb);
++        if (i + 1 < MPK_COLOR_COUNT) {
++            if (*p != ',') MPK_FAIL("The kit palette needs exactly 17 six-digit colors separated by commas. Fix it and write the record again.");
++            p++;
++        }
++    }
++    if (*p != '\0') MPK_FAIL("The kit palette needs exactly 17 six-digit colors separated by commas. Fix it and write the record again.");
++    *out = parsed;
++    if (why) *why = "";
++    return 0;
++#undef MPK_FAIL
++}
++
++#endif
+diff --git a/firmware/portal/maipai_prov_core.h b/firmware/portal/maipai_prov_core.h
+--- a/firmware/portal/maipai_prov_core.h
++++ b/firmware/portal/maipai_prov_core.h
+@@ -42,6 +42,10 @@
+     char face_color[16];
+     char face_bg[16];
+     char token[132];                      /* key "token": the pairing token the host issued (saved as websocket/token), optional */
++    char kit_recipe[25];                   /* optional kit face group: recipe id, ids, palette and kit version */
++    char kit_ids[64];
++    char kit_pal[128];
++    uint8_t kit_ver;
+ } mpv_rec_t;
+ 
+ enum { MPV_OK = 0, MPV_NONE, MPV_DONE, MPV_BAD };
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -11,6 +11,7 @@
+ #include <string>
+ #include "ssid_manager.h"
+ #include "maipai_prov_core.h"
++#include "maipai_prov_kit_core.h"
+ 
+ #define TAG "MaiPaiProv"
+ 
+@@ -27,6 +28,17 @@
+     out[0] = 0;
+     if (nvs_get_str(h, key, out, &n) != ESP_OK) out[0] = 0;
+     out[cap - 1] = 0;
++}
++
++bool get_kit_str(nvs_handle_t h, const char* key, char* out, size_t cap)
++{
++    size_t n = 0;
++    out[0] = 0;
++    if (nvs_get_str(h, key, nullptr, &n) != ESP_OK) return false;
++    if (n == 0 || n > cap) { out[0] = '?'; out[1] = 0; return true; }
++    if (nvs_get_str(h, key, out, &n) != ESP_OK) { out[0] = '?'; out[1] = 0; }
++    out[cap - 1] = 0;
++    return true;
+ }
+ }  // namespace
+ 
+@@ -45,6 +57,7 @@
+         return;
+     }
+     mpv_init(r);
++    bool kit_group_present = false;
+     nvs_get_u8(h, "ver", &r->ver);
+     nvs_get_u8(h, "done", &r->done);
+     if (r->ver != 0 && !r->done) {
+@@ -77,10 +90,21 @@
+         get_str(h, "face_style", r->face_style, sizeof(r->face_style));
+         get_str(h, "face_color", r->face_color, sizeof(r->face_color));
+         get_str(h, "face_bg", r->face_bg, sizeof(r->face_bg));
++        kit_group_present |= get_kit_str(h, "kit_recipe", r->kit_recipe, sizeof(r->kit_recipe));
++        kit_group_present |= get_kit_str(h, "kit_ids", r->kit_ids, sizeof(r->kit_ids));
++        kit_group_present |= get_kit_str(h, "kit_pal", r->kit_pal, sizeof(r->kit_pal));
++        kit_group_present |= nvs_get_u8(h, "kit_ver", &r->kit_ver) == ESP_OK;
+         get_str(h, "token", r->token, sizeof(r->token));
+     }
+     char url[MPV_HOST_MAX + 16], err[200];
+     int rc = mpv_check(r, url, sizeof(url), err, sizeof(err));
++    mpk_kit_t kit;
++    bool kit_ok = false;
++    if (rc == MPV_OK && kit_group_present) {
++        const char* kit_why = "";
++        if (mpk_parse(r->kit_recipe, r->kit_ids, r->kit_pal, r->kit_ver, &kit, &kit_why) == 0) kit_ok = true;
++        else ESP_LOGW(TAG, "Setup record kit face ignored: %s Stock will be used if no recipe is saved.", kit_why);
++    }
+     if (rc == MPV_BAD) {
+         ESP_LOGE(TAG, "%s The robot opens its setup hotspot instead.", err);
+     } else if (rc == MPV_OK) {
+@@ -136,6 +160,22 @@
+             if (bad > 0 && (bad & 1)) ESP_LOGW(TAG, "face_style '%s' is not a base style (a recipe waits for its asset): kept the default style, applied the rest of the record.", r->face_style);
+             if (bad > 0 && (bad & 2)) ESP_LOGW(TAG, "face_color '%s' is not a color the robot knows: kept the default, applied the rest of the record.", r->face_color);
+             if (bad > 0 && (bad & 4)) ESP_LOGW(TAG, "face_bg '%s' is not a background the robot knows: kept the default, applied the rest of the record.", r->face_bg);
++        }
++        if (kit_ok) {
++            if (nvs_open("mp_char", NVS_READWRITE, &w) == ESP_OK) {
++                const esp_err_t ids_rc = nvs_set_str(w, "ids", r->kit_ids);
++                const esp_err_t pal_rc = nvs_set_str(w, "pal", r->kit_pal);
++                const esp_err_t save_rc = (ids_rc == ESP_OK && pal_rc == ESP_OK) ? nvs_commit(w) : ESP_FAIL;
++                if (save_rc != ESP_OK) {
++                    nvs_erase_key(w, "ids");
++                    nvs_erase_key(w, "pal");
++                    nvs_commit(w);
++                    ESP_LOGW(TAG, "Setup record kit face could not be saved. The robot will use its saved face or Stock.");
++                }
++                nvs_close(w);
++            } else {
++                ESP_LOGW(TAG, "Setup record kit face could not be saved. The robot will use its saved face or Stock.");
++            }
+         }
+         if (r->finish == 1 && nvs_open("mp_firstrun", NVS_READWRITE, &w) == ESP_OK) {
+             nvs_set_i32(w, "done", 1);  // the first-run screens do not run: the installer asked every question

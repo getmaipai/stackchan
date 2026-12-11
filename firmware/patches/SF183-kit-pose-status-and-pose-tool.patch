@@ -1,0 +1,187 @@
+# Intent: Report the kit pose and blink count, and let development builds hold a named pose on screen.
+# Placement: unit (kit face diagnostics)
+# Upstream: main/hal/maipai_kitface.cc from SF181b-kit-face-owner.patch and main/hal/maipai_capture.cc from SF177-dev-screen-capture.patch in this tree (MIT)
+# Check after a flash: on a devcapture build, self.character.status reports pose and blinks; self.character.pose holds a named frame for the requested time, while privacy, clock and timer hides remain active.
+# Kconfig: none. The pose tool needs CONFIG_MAIPAI_DEV_CAPTURE.
+
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+--- a/firmware/main/hal/maipai_kitface_core.h
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -20,6 +20,19 @@
+     MKF_BLINK = 11,
+     MKF_FRAME_COUNT = 12
+ };
++
++static inline int mkf_frame_by_name(const char* name)
++{
++    if (name == 0) return -1;
++    for (int i = 0; i < MKF_FRAME_COUNT; ++i) {
++        const char* candidate = MK_ALL_FRAME_NAME[i];
++        const char* a = name;
++        const char* b = candidate;
++        while (*a != '\0' && *b != '\0' && *a == *b) { ++a; ++b; }
++        if (*a == '\0' && *b == '\0') return i;
++    }
++    return -1;
++}
+ 
+ typedef struct {
+     int emotion;
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+--- a/firmware/main/hal/maipai_kitface.h
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -2,12 +2,16 @@
+ #pragma once
+ #include <sdkconfig.h>
+ #include <cstdint>
++#include <atomic>
+ 
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
+ void maipai_kitface_attach();
+ uint16_t* maipai_kitface_canvas();
+ bool maipai_kitface_frame_store(int id);
+ uint32_t maipai_kitface_frames_bytes();
++int maipai_kitface_shown_frame();
++unsigned maipai_kitface_blinks();
++bool maipai_kitface_force(int frame, uint32_t hold_ms);
+ void maipai_kitface_clear();
+ void maipai_kitface_compose_begin();
+ void maipai_kitface_compose_end();
+@@ -21,6 +25,9 @@
+ inline uint16_t* maipai_kitface_canvas() { return nullptr; }
+ inline bool maipai_kitface_frame_store(int) { return false; }
+ inline uint32_t maipai_kitface_frames_bytes() { return 0; }
++inline int maipai_kitface_shown_frame() { return -1; }
++inline unsigned maipai_kitface_blinks() { return 0; }
++inline bool maipai_kitface_force(int, uint32_t) { return false; }
+ inline void maipai_kitface_clear() {}
+ inline void maipai_kitface_compose_begin() {}
+ inline void maipai_kitface_compose_end() {}
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+--- a/firmware/main/hal/maipai_kitface.cc
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -35,6 +35,10 @@
+ std::atomic<uint32_t> s_frames_bytes{0};
+ std::atomic<unsigned> s_ready{0};
+ std::atomic<unsigned> s_writers{0};
++std::atomic<int> s_shown_frame{-1};
++std::atomic<unsigned> s_blinks{0};
++std::atomic<int> s_forced_frame{-1};
++std::atomic<uint32_t> s_force_until{0};
+ std::atomic<int> s_emotion{0}, s_speaking{0}, s_listening{0}, s_thinking{0}, s_error{0};
+ std::atomic<bool> s_clear_requested{false};
+ std::atomic<bool> s_cancelled{false};
+@@ -91,6 +95,7 @@
+     s_root = nullptr;
+     s_image = nullptr;
+     s_shown = -1;
++    s_shown_frame.store(-1);
+     s_hidden = true;
+     free_display();
+     set_parts_suppressed(false);
+@@ -151,9 +156,11 @@
+         s_hidden = hide;
+         if (hide) {
+             lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
++            s_shown_frame.store(-1);
+             set_parts_suppressed(false);
+         } else {
+             lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
++            s_shown_frame.store(s_shown);
+             set_parts_suppressed(true);
+         }
+     }
+@@ -168,8 +175,11 @@
+     state.muted = 0;
+     state.vision_off = 0;
+     state.quiet = 0;
+-    state.blink = mkf_blink_closed(&s_blink, now_ms());
+-    const int frame = mkf_pick_available(mkf_choose(&state), ready);
++    const uint32_t now = now_ms();
++    const int forced = s_forced_frame.load();
++    const bool force_active = forced >= 0 && !mkf_time_reached(now, s_force_until.load());
++    state.blink = force_active ? 0 : mkf_blink_closed(&s_blink, now);
++    const int frame = mkf_pick_available(force_active ? forced : mkf_choose(&state), ready);
+     if (frame < 0 || frame == s_shown) return;
+     uint8_t* blob = s_frames[frame].load();
+     const size_t length = s_frame_lengths[frame].load();
+@@ -188,6 +198,8 @@
+     lv_obj_invalidate(s_image);
+     s_display_index = next;
+     s_shown = frame;
++    s_shown_frame.store(frame);
++    if (frame == MKF_BLINK && !force_active) s_blinks.fetch_add(1);
+     set_parts_suppressed(true);
+ }
+ }  // namespace
+@@ -249,6 +261,16 @@
+ }
+ 
+ uint32_t maipai_kitface_frames_bytes() { return s_frames_bytes.load(); }
++int maipai_kitface_shown_frame() { return s_shown_frame.load(); }
++unsigned maipai_kitface_blinks() { return s_blinks.load(); }
++bool maipai_kitface_force(int frame, uint32_t hold_ms)
++{
++    if (frame < 0 || frame >= MKF_FRAME_COUNT || hold_ms < 1 || hold_ms > 60000) return false;
++    if ((s_ready.load() & ((1u << frame) | (1u << MKF_NEUTRAL))) == 0) return false;
++    s_force_until.store(now_ms() + hold_ms);
++    s_forced_frame.store(frame);
++    return true;
++}
+ 
+ void maipai_kitface_clear()
+ {
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -26,6 +26,7 @@
+ #include "maipai_kitface.h"
+ #include "maipai_kitface_core.h"
+ #include "maipai_picface.h"
++#include "maipai_remote.h"
+ #include <application.h>
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
+@@ -277,19 +278,39 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the twelve frames took, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, and mode (kit or style). Answers {ok, state, mode, error, ms, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, and the number of blinks shown. Answers {ok, state, mode, pose, blinks, error, ms, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+                     char out[800];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
+-                             names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style", s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]), static_cast<unsigned>(s_ms[3]),
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"pose\":\"%s\",\"blinks\":%u,\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style",
++                             maipai_kitface_shown_frame() >= 0 ? MK_ALL_FRAME_NAME[maipai_kitface_shown_frame()] : "none",
++                             maipai_kitface_blinks(), s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]), static_cast<unsigned>(s_ms[3]),
+                              static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_ms[5]), static_cast<unsigned>(s_ms[6]), static_cast<unsigned>(s_ms[7]),
+                              static_cast<unsigned>(s_ms[8]), static_cast<unsigned>(s_ms[9]), static_cast<unsigned>(s_ms[10]), static_cast<unsigned>(s_ms[11]),
+                              static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes), static_cast<unsigned>(maipai_kitface_frames_bytes()),
+                              static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
+                     return std::string(out);
+                 });
++#if CONFIG_MAIPAI_DEV_CAPTURE
++    mcp.AddTool("self.character.pose", "Hold one kit face pose on screen for development checks.",
++                PropertyList({Property("name", kPropertyTypeString), Property("hold_ms", kPropertyTypeInteger, 3000, 1, 60000),
++                              Property("source", kPropertyTypeString, std::string("")), Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++                [](const PropertyList& p) -> ReturnValue {
++                    if (!maipai_remote_gate("capture", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                        return std::string(maipai_remote_refusal());
++                    const std::string name = p["name"].value<std::string>();
++                    const int frame = mkf_frame_by_name(name.c_str());
++                    if (frame < 0) return std::string(R"({"ok":false,"error":"That pose name is not one of the twelve: neutral, happy, thinking, sleepy, speaking, listening, surprised, muted, camera_off, quiet, error, blink. Pick one of them.","error_es":"Ese nombre de pose no esta entre los doce: neutral, happy, thinking, sleepy, speaking, listening, surprised, muted, camera_off, quiet, error, blink. Elige uno."})");
++                    if (maipai_kitface_shown_frame() < 0) return std::string(R"({"ok":false,"error":"No character face is showing. Send a recipe with self.character.set first.","error_es":"No se muestra ninguna cara de personaje. Envia una receta con self.character.set primero."})");
++                    const int hold_ms = p["hold_ms"].value<int>();
++                    if (!maipai_kitface_force(frame, static_cast<uint32_t>(hold_ms))) return std::string(R"({"ok":false,"error":"That pose cannot be shown yet. Wait for the face to finish composing, then try again.","error_es":"Esa pose aun no se puede mostrar. Espera a que termine la composicion de la cara e intenta de nuevo."})");
++                    char out[128];
++                    std::snprintf(out, sizeof(out), "{\"ok\":true,\"pose\":\"%s\",\"hold_ms\":%d}", MK_ALL_FRAME_NAME[frame], hold_ms);
++                    return std::string(out);
++                });
++#endif
+     mcp.AddTool("self.character.clear", "Go back to the drawn face and forget the saved character. Answers {ok}.", PropertyList(), [](const PropertyList&) -> ReturnValue {
+         clear_kit_face();
+         return std::string(R"({"ok":true})");

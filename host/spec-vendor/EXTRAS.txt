@@ -1,0 +1,3 @@
+# Files vendored from a newer tag than STAMP.md names: path<space>tag<space>commons-path. scripts/spec-drift-check.sh compares each with 'git show TAG:PATH' in the commons repo.
+spec/schemas/systems.schema.json spec-v0.1.479 spec/schemas/systems.schema.json
+spec/fixtures/systems/valid-stackchan-example.json spec-v0.1.479 spec/fixtures/systems/valid-stackchan-example.json

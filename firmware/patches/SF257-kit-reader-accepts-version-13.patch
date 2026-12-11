@@ -1,0 +1,31 @@
+# Intent: the unit reads kit pack version 13 (no banner-row parts, chrome Robo, stepped Glow), so it does not refuse its own embedded kit.
+# Placement: unit (firmware/main/hal/maipai_parts_core.h, firmware/portal/maipai_prov_kit_core.h), beside SF240 which set the limit to 12.
+# Upstream: none (MaiPai own code).
+# Check after a flash: self.character.status reports state ready with kit_version 13 and kit_max_version 13.
+# Kconfig: none
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+index c4bbaf2..1aa362c 100644
+--- a/firmware/main/hal/maipai_parts_core.h
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -41,7 +41,7 @@
+ #include <string.h>
+ 
+ #define MPP_VERSION 2
+-#define MPP_KIT_MAX_VERSION 12   /* the newest kit version (header byte 6) this reader knows: a newer pack is refused with MPP_E_VERSION, never composed (patch SF199) */
++#define MPP_KIT_MAX_VERSION 13   /* the newest kit version (header byte 6) this reader knows: a newer pack is refused with MPP_E_VERSION, never composed (patch SF199) */
+ #define MPP_HDR_BYTES 12u
+ #define MPP_ENTRY_BYTES 8u
+ #define MPP_PART_HDR 12u
+diff --git a/firmware/portal/maipai_prov_kit_core.h b/firmware/portal/maipai_prov_kit_core.h
+index 03de8aa..28722a7 100644
+--- a/firmware/portal/maipai_prov_kit_core.h
++++ b/firmware/portal/maipai_prov_kit_core.h
+@@ -12,7 +12,7 @@
+ #include <string.h>
+ 
+ /* Keep this in sync with MPP_KIT_MAX_VERSION in main/hal/maipai_parts_core.h. The host source test checks both. */
+-#define MPK_KIT_MAX_VERSION 12
++#define MPK_KIT_MAX_VERSION 13
+ #define MPK_RECIPE_MAX 24
+ #define MPK_ID_COUNT 13
+ #define MPK_COLOR_COUNT 17

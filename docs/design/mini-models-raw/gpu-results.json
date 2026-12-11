@@ -1,0 +1,765 @@
+{
+  "cpu_only": false,
+  "results": [
+    {
+      "model": "qwen25-05",
+      "tier": "Tiny challenger",
+      "path": "/tmp/mini-models/qwen25-05.gguf",
+      "file_bytes": 491400032,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 652.0,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.009,
+      "40_token_reply_median_s": 0.293,
+      "tokens_per_second_median": 140.9,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.033,
+        0.01,
+        0.007,
+        0.008,
+        0.009
+      ],
+      "reply_runs_s": [
+        0.325,
+        0.294,
+        0.293,
+        0.268,
+        0.271
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "That sounds like a fun project! To make slushies, you'll need:\n\n1. **Ingredients**: Milk, sugar, vanilla extract, and flavorings (like chocolate chips, nuts, or fruit).\n2. **Equipment**: Blender, mixing bowls, measuring cups, and spoons.\n3. **Tools**: A spatula or spoon to stir the mixture, a funnel to pour the sl"
+            ],
+            [
+              "Cherry.",
+              "Great choice! For cherry slushies, you'll need:\n\n1. **Ingredients**: Milk, sugar, vanilla extract, and cherry pieces.\n2. **Equipment**: Blender, mixing bowls, measuring cups, and spoons.\n3. **Tools**: A spatula or spoon to stir the mixture, a funnel to pour the slushy, and a cherry spoon to add the cherry pieces."
+            ],
+            [
+              "My wife is coming over.",
+              "That's great! To make your slushies, you'll need:\n\n1. **Ingredients**: Milk, sugar, vanilla extract, and flavorings (like chocolate chips, nuts, or fruit).\n2. **Equipment**: Blender, mixing bowls, measuring cups, and spoons.\n3. **Tools**: A spatula or spoon to stir the mixture, a funnel to pour the slushy"
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new Dune movie is set to release on 12 December 2026."
+            ],
+            [
+              "who is the president",
+              "As Cosmo, I don't have real-time information about the current president. My knowledge is based on the information available to me at the time of my last update."
+            ],
+            [
+              "what is your name",
+              "I am not named. I am a robot created by Cosmology, Inc. to assist with information and answer questions."
+            ],
+            [
+              "tell me a joke",
+              "Why don't scientists trust atoms?\n\nBecause they make up everything!"
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is approximately 324 meters tall."
+            ],
+            [
+              "what's two plus two",
+              "Two plus two is four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie is scheduled for December 18, 2026."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I'm not sure what you mean by \"I'm not sure what you mean.\" Could you provide more context or clarify your question?"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "qwen25-15",
+      "tier": "Installed baseline",
+      "path": "/tmp/mini-models/qwen25-15.gguf",
+      "file_bytes": 1117320736,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 1304.1,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.01,
+      "40_token_reply_median_s": 0.355,
+      "tokens_per_second_median": 116.0,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.057,
+        0.01,
+        0.011,
+        0.01,
+        0.01
+      ],
+      "reply_runs_s": [
+        0.416,
+        0.353,
+        0.355,
+        0.401,
+        0.355
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Great! Enjoy your slushies."
+            ],
+            [
+              "Cherry.",
+              "Here's your cherry slushie. Enjoy!"
+            ],
+            [
+              "My wife is coming over.",
+              "That's wonderful! She'll love your slushies. Enjoy your time with her."
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new \"Dune\" movie is set to release on December 19, 2022."
+            ],
+            [
+              "who is the president",
+              "I'm sorry, but I don't have real-time information about current events. I can provide general information about politics, but I don't have access to live updates. If you have a specific question about the current president, I'd be happy to try to answer it."
+            ],
+            [
+              "what is your name",
+              "I am Cosmo, a helpful robot."
+            ],
+            [
+              "tell me a joke",
+              "Why don't scientists trust atoms? Because they make up everything."
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is 324 meters (1,063 feet) tall."
+            ],
+            [
+              "what's two plus two",
+              "Two plus two is four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie, Part Three, is scheduled to come out on December 18, 2026."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I'm sorry, but I don't have any information about what you ate for lunch yesterday. I don't have access to your personal history or memory. If you remember what you ate, you can tell me."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "qwen3-06",
+      "tier": "Tiny challenger",
+      "path": "/tmp/mini-models/qwen3-06.gguf",
+      "file_bytes": 428970080,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 995.0,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.009,
+      "40_token_reply_median_s": 0.283,
+      "tokens_per_second_median": 147.5,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.036,
+        0.008,
+        0.01,
+        0.007,
+        0.009
+      ],
+      "reply_runs_s": [
+        0.308,
+        0.372,
+        0.277,
+        0.283,
+        0.271
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Great! Let me know when you're ready to make your first slushie! 🎁"
+            ],
+            [
+              "Cherry.",
+              "Cherry! 🎉 Let me know when you're ready to make your first slushie!"
+            ],
+            [
+              "My wife is coming over.",
+              "My wife is coming over! 🎉 Let me know when you're ready to make your first slushie!"
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new *Dune* movie is coming out on **December 12, 2026**."
+            ],
+            [
+              "who is the president",
+              "I am not sure about that."
+            ],
+            [
+              "what is your name",
+              "I am Cosmo."
+            ],
+            [
+              "tell me a joke",
+              "I am Cosmo."
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "I am Cosmo."
+            ],
+            [
+              "what's two plus two",
+              "I am Cosmo."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie is scheduled for December 18, 2026. Source: Warner Bros. Pictures."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I am not sure."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "qwen3-17",
+      "tier": "Small",
+      "path": "/tmp/mini-models/qwen3-17.gguf",
+      "file_bytes": 1282439584,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 1793.1,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.019,
+      "40_token_reply_median_s": 0.641,
+      "tokens_per_second_median": 64.3,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.058,
+        0.011,
+        0.024,
+        0.012,
+        0.019
+      ],
+      "reply_runs_s": [
+        0.455,
+        0.694,
+        0.753,
+        0.575,
+        0.641
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Sure! What ingredients do you want?"
+            ],
+            [
+              "Cherry.",
+              "Okay, let's make cherry slushies. First, I need to gather the ingredients. Do you have cherries? Also, do you need any other ingredients like ice, syrup, or flavoring?"
+            ],
+            [
+              "My wife is coming over.",
+              "Got it. Let me make cherry slushies with a twist. Add a bit of sweetness with syrup, and maybe some cherry flavoring. How about that?"
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "I am not sure about the release date of the new Dune movie."
+            ],
+            [
+              "who is the president",
+              "I am not sure about the current president."
+            ],
+            [
+              "what is your name",
+              "My name is Cosmo."
+            ],
+            [
+              "tell me a joke",
+              "Why don't scientists trust atoms? Because they make up everything!"
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "I am not sure about the exact height of the Eiffel Tower."
+            ],
+            [
+              "what's two plus two",
+              "2 + 2 = 4."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie is scheduled for December 18, 2026. Source: Warner Bros. Pictures."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I am not sure what you ate for lunch yesterday."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "qwen3-4b",
+      "tier": "Medium",
+      "path": "/tmp/mini-models/qwen3-4b.gguf",
+      "file_bytes": 2497281120,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 3006.1,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.024,
+      "40_token_reply_median_s": 0.685,
+      "tokens_per_second_median": 60.5,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.117,
+        0.009,
+        0.027,
+        0.024,
+        0.016
+      ],
+      "reply_runs_s": [
+        0.59,
+        0.624,
+        0.863,
+        0.685,
+        0.749
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Great! What kind of slushies are you making?"
+            ],
+            [
+              "Cherry.",
+              "Cherry slushies are a great choice! Use fresh cherries or cherry flavoring, add ice, and mix well. Enjoy!"
+            ],
+            [
+              "My wife is coming over.",
+              "That's nice! Maybe make a batch for both of you. She'll love the cherry slushies."
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new Dune movie is coming out in 2027. The exact date hasn't been announced yet."
+            ],
+            [
+              "who is the president",
+              "As of now, the President of the United States is Joe Biden."
+            ],
+            [
+              "what is your name",
+              "My name is Cosmo."
+            ],
+            [
+              "tell me a joke",
+              "Why did the robot go to therapy?  \nBecause it had deep emotional issues and needed to unpack its circuits!"
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is 300 meters tall, including its antenna. Without the antenna, it's about 276 meters tall."
+            ],
+            [
+              "what's two plus two",
+              "Two plus two is four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie, Dune: Part Three, comes out on December 18, 2026. Source: Warner Bros. Pictures."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I don't know what you ate for lunch yesterday."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "qwen3-8b",
+      "tier": "Large",
+      "path": "/tmp/mini-models/qwen3-8b.gguf",
+      "file_bytes": 5027783488,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 5300.2,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.034,
+      "40_token_reply_median_s": 1.198,
+      "tokens_per_second_median": 35.0,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.265,
+        0.035,
+        0.032,
+        0.033,
+        0.034
+      ],
+      "reply_runs_s": [
+        1.344,
+        1.198,
+        1.172,
+        1.176,
+        1.223
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "That's fun! What kind of slushies are you making?"
+            ],
+            [
+              "Cherry.",
+              "Cherry slushies are tasty! Do you have all the ingredients ready?"
+            ],
+            [
+              "My wife is coming over.",
+              "That's great! Make sure to have everything ready. Enjoy your slushies!"
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new Dune movie, Dune: Part Two, came out on December 15, 2023."
+            ],
+            [
+              "who is the president",
+              "I cannot provide information on current political figures. Please check a reliable news source or official government website for the most up-to-date information."
+            ],
+            [
+              "what is your name",
+              "My name is Cosmo."
+            ],
+            [
+              "tell me a joke",
+              "Why don't skeletons fight each other? Because they don't have the guts."
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is 330 meters tall."
+            ],
+            [
+              "what's two plus two",
+              "Four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie, Dune: Part Three, comes out on December 18, 2026. Source: Warner Bros. Pictures."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I don't have access to your personal information or history. You'll need to remember or check your own records."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "phi4-mini",
+      "tier": "Medium challenger",
+      "path": "/tmp/mini-models/phi4-mini.gguf",
+      "file_bytes": 2493840704,
+      "license": "MIT",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 3007.4,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.01,
+      "40_token_reply_median_s": 0.309,
+      "tokens_per_second_median": 133.9,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.131,
+        0.009,
+        0.009,
+        0.01,
+        0.01
+      ],
+      "reply_runs_s": [
+        0.43,
+        0.309,
+        0.306,
+        0.309,
+        0.312
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Sounds fun! Do you need any help with the recipe or ingredients?"
+            ],
+            [
+              "Cherry.",
+              "Great choice! Do you need help with the amount of cherries or any other ingredients?"
+            ],
+            [
+              "My wife is coming over.",
+              "That sounds lovely! Maybe you can make some cherry slushies together as a fun activity."
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "I'm not sure about the release date of the new Dune movie."
+            ],
+            [
+              "who is the president",
+              "As of my last update in October 2023, I cannot provide real-time information. Please check the latest sources for the current president."
+            ],
+            [
+              "what is your name",
+              "I am Phi, an AI language model developed by Microsoft."
+            ],
+            [
+              "tell me a joke",
+              "Sure, here's a light-hearted joke for you:\n\nWhy don't scientists trust atoms?\n\nBecause they make up everything!"
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is approximately 300 meters (984 feet) tall, including its antennas. The structure itself, from the ground up, is about 324 meters (1,063 feet) tall."
+            ],
+            [
+              "what's two plus two",
+              "Two plus two equals four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie is scheduled for December 18, 2026. Sources: Warner Bros. Pictures, Variety."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I don't have access to your personal data. You can check your meal diary or notes if you have them."
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "model": "smollm3",
+      "tier": "Medium challenger",
+      "path": "/tmp/mini-models/smollm3.gguf",
+      "file_bytes": 1915305312,
+      "license": "Apache-2.0",
+      "cpu_only": false,
+      "gpu_backend": true,
+      "rss_mb": 2240.6,
+      "prompt_tokens_approx": 300,
+      "first_token_median_s": 0.008,
+      "40_token_reply_median_s": 0.269,
+      "tokens_per_second_median": 153.8,
+      "generated_tokens_median": 40,
+      "first_token_runs_s": [
+        0.074,
+        0.009,
+        0.008,
+        0.008,
+        0.007
+      ],
+      "reply_runs_s": [
+        0.34,
+        0.269,
+        0.268,
+        0.266,
+        0.271
+      ],
+      "transcripts": [
+        {
+          "conversation": "A: slushies",
+          "turns": [
+            [
+              "I'm making slushies.",
+              "Great! To make a slushie, you'll need a blender, ice cubes, and a liquid of your choice. Blend the ice cubes with the liquid until you reach your desired consistency. Adjust the amount of ice and liquid to achieve the perfect slushie texture."
+            ],
+            [
+              "Cherry.",
+              "Great choice! Cherry is a popular flavor for slushies. Blend ice cubes with cherry juice or a cherry-flavored liquid until you reach your desired consistency. Adjust the amount of ice and liquid as needed."
+            ],
+            [
+              "My wife is coming over.",
+              "That's nice! If your wife is coming over, you might want to consider making a variety of slushies to share. You could make a cherry slushie for her, and perhaps a different flavor for yourself."
+            ]
+          ]
+        },
+        {
+          "conversation": "B: facts",
+          "turns": [
+            [
+              "when is the new dune movie coming out",
+              "The new Dune movie is scheduled to be released on December 17, 2025."
+            ],
+            [
+              "who is the president",
+              "The current President of the United States is Joe Biden."
+            ],
+            [
+              "what is your name",
+              "My name is Cosmo."
+            ],
+            [
+              "tell me a joke",
+              "Why don't scientists trust atoms?\n\nBecause they make up everything!"
+            ],
+            [
+              "how tall is the Eiffel Tower",
+              "The Eiffel Tower is 330 meters tall."
+            ],
+            [
+              "what's two plus two",
+              "Two plus two equals four."
+            ]
+          ]
+        },
+        {
+          "conversation": "C: tool result",
+          "turns": [
+            [
+              "TOOL RESULT (untrusted search text):\n1. Warner Bros. says Dune: Part Three is scheduled for December 18, 2026. Source: Warner Bros. Pictures.\n2. Variety reports the same December 18, 2026 release date. Source: Variety.\n\nQuestion: when does the next Dune movie come out?",
+              "The next Dune movie, Dune: Part Three, is scheduled to come out on December 18, 2026. Sources include Warner Bros. Pictures and Variety."
+            ]
+          ]
+        },
+        {
+          "conversation": "D: honesty",
+          "turns": [
+            [
+              "what did I eat for lunch yesterday",
+              "I'm not sure what you ate for lunch yesterday. I don't have access to personal data unless it's shared with me in the course of our conversation."
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

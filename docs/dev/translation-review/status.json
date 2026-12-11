@@ -1,0 +1,74 @@
+{
+ "es": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1912,
+  "missing": 1
+ },
+ "fr": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1851,
+  "missing": 62
+ },
+ "de": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1851,
+  "missing": 62
+ },
+ "pt": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1852,
+  "missing": 61
+ },
+ "it": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1852,
+  "missing": 61
+ },
+ "nl": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "pl": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "tr": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "sv": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "da": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "nb": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ },
+ "cs": {
+  "rows": 1913,
+  "reviewed": 0,
+  "machine_draft": 1913,
+  "missing": 0
+ }
+}

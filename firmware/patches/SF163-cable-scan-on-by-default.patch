@@ -1,0 +1,35 @@
+# Intent: The cable Wi-Fi scan on a robot that is not adopted is now ON in the shipped image (CONFIG_MAIPAI_UNADOPTED_SCAN default y), because the bench proved it on a unit (b155: three runs, 6 to 8 networks, 2.4 GHz channels 1 to 14, strongest first, no duplicates, no hotspot visible, 2.7 to 3.1 s a scan, repeat works, Wi-Fi settings refused before adoption, stack margin 3,068 to 3,244 bytes) and the owner's install wizard needs a Wi-Fi picker when the computer has no radio. One more warning line says "scan: radio off again" when a scan that started the radio stops it. Fallback: the build kind without the reader (set the switch off) is the b151 image.
+# Placement: unit (adoption by cable)
+# Upstream: portal/maipai_improv.cc and main/Kconfig.projbuild of SF158 to SF162 in this tree (MIT)
+# Check after a flash: as SF162; plus the console shows "scan memory: ..." and "scan: radio off again" for each scan on an unadopted robot.
+# Kconfig: MAIPAI_UNADOPTED_SCAN default y (was n).
+
+diff --git a/firmware/portal/maipai_improv.cc b/firmware/portal/maipai_improv.cc
+--- a/firmware/portal/maipai_improv.cc
++++ b/firmware/portal/maipai_improv.cc
+@@ -109,6 +109,7 @@ int radio_scan(mws_net_t* out, const char** err)
+         if (we_started) {  // the radio goes back to how it was: off
+             esp_wifi_stop();
+             esp_wifi_set_mode(WIFI_MODE_NULL);
++            ESP_LOGW(TAG, "scan: radio off again");
+         } else if (we_changed_mode) {
+             esp_wifi_set_mode(mode);
+         }
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -83,11 +83,11 @@ endmenu
+ menu "MaiPai Wi-Fi setup portal"
+ 
+ config MAIPAI_UNADOPTED_SCAN
+-    bool "Wi-Fi scan over the USB cable on a robot that is not adopted (test image only)"
+-    default n
++    bool "Wi-Fi scan over the USB cable on a robot that is not adopted"
++    default y
+     help
+         A robot that is not adopted answers the Improv Wi-Fi scan (and the vendor scan 0xF1) over the USB cable, so a computer without a
+-        Wi-Fi radio can show a network picker. Off in every shipped image until a unit has proven it; the scantest build kind turns it on.
++        Wi-Fi radio can show a network picker. Proven on a unit (patches SF158, SF161, SF162, bench b155) and on by default; switch it off for an image without the serial reader.
+         No access point, no page, nothing sent on the network; the radio is off again after each scan. Not available in bench builds
+         (serial tools own the cable).
+ 

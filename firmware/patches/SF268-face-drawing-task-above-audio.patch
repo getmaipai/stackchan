@@ -1,0 +1,21 @@
+# Intent: The LVGL (screen drawing) task runs at priority 4 instead of 3, so the audio front end and the face composer (both 3, same core) no longer share it in 10 ms slices. Measured with SF267 on the robot: with the composer idle, the LVGL task had 21 percent of core 1 while the core was idle 17 percent, and a refresh needing about 25 ms of CPU took 60 to 120 ms of wall time. That is why blinks, gaze and pose changes ran at 8 to 9 refreshes a second (owner brief 2026-12-01, smooth faces).
+# Placement: unit (one task priority)
+# Upstream: none (MaiPai own code).
+# Check after a flash: scripts/anim-smooth.py shows the median refresh gap while moving for gaze, blink and poses falling from about 120 ms toward 50 ms; the wake word still answers and no audio overrun shows in the log.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -257,7 +257,10 @@
+     ESP_LOGI(TAG, "Initialize LVGL port");
+     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+     // port_cfg.task_priority   = 20;
+-    port_cfg.task_priority = 3;
++    // Patch SF268: priority 4, one above the audio front end (3) and the face composer (3), which are busy about a third of the time each on the same core. At 3 the
++    // LVGL task shared the core with them in 10 ms slices, so a refresh that needs 25 ms of CPU took 60 to 120 ms of wall time (measured with SF267: the task got 21 percent
++    // of the core, while the core was idle 17 percent). The servo task (4) keeps its slot because it only runs 9 percent of the time.
++    port_cfg.task_priority = 4;
+     // Patch FI04: the LVGL task's stack was 7168 bytes (the default). Under the screen effects, the overlays and the banner and
+     // subtitle text it fell to 976 free (the gate floor is 1024); 8192 keeps at least 2 KB free. Internal RAM: +1 KB.
+     port_cfg.task_stack = 8192;

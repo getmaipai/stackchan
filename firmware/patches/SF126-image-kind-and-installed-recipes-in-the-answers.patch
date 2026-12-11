@@ -1,0 +1,164 @@
+# SF126: the unit says which image it is and which face recipes it holds
+#
+# Intent: the host explains an old robot to its owner, so it needs facts the unit did not give. self.version.get adds image_kind: core (the plain image, no asset store), nofont (the shipped
+#   image) or lean (also without the stock apps' pictures), from a pure core (mik_kind). self.face.get_config and set_config add installed, the names of the installed face recipes as a JSON
+#   list (empty when none); recipe (the one drawn now) was added by SF123. fw_build was already in self.version.get (the higher of the confirmed number in flash and the one compiled in), which is
+#   what the host check-in keeps.
+# Placement: unit (body half).
+# Upstream: none (MaiPai code only).
+# Check after a flash: self.version.get answers image_kind nofont on the shipped image and core on the plain image; get_config answers installed ["hose"] after installing hose.rcp and [] after removing it.
+# Kconfig: none.
+# Memory cost: a 96 byte list on the stack while the config answer is made; nothing at rest.
+
+diff --git a/firmware/main/hal/maipai_version.cc b/firmware/main/hal/maipai_version.cc
+--- a/firmware/main/hal/maipai_version.cc
++++ b/firmware/main/hal/maipai_version.cc
+@@ -7,6 +7,7 @@
+ #include <sdkconfig.h>
+ #if CONFIG_MAIPAI_VERSION
+ #include "maipai_version.h"
++#include "maipai_image_kind_core.h"
+ #include "maipai_updatehdr_core.h"
+ #include "maipai_super.h"
+ #include "maipai_heal.h"
+@@ -82,6 +83,24 @@ void maipai_version_register_tools()
+                 Settings update_state("mp_update", false);
+                 cJSON_AddNumberToObject(root, "fw_build", static_cast<int>(muh_floor(update_state.GetInt("minbuild", 0), CONFIG_MAIPAI_FW_BUILD)));
+             }
++            {   // Patch SF126: which image this is (core, nofont or lean), so the host can say what the robot has
++                cJSON_AddStringToObject(root, "image_kind", mik_kind(
++#if CONFIG_MAIPAI_ASSET_STORE
++                    1,
++#else
++                    0,
++#endif
++#if CONFIG_MAIPAI_PARTITION_TEXT_FONT
++                    1,
++#else
++                    0,
++#endif
++#if CONFIG_MAIPAI_PARTITION_EXTRA_ASSETS
++                    1));
++#else
++                    0));
++#endif
++            }
+             {   // Patch SF49: why the unit last restarted itself and what the supervisor did since boot
+                 int heal_count = 0;
+                 bool heal_hold = false;
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -257,11 +257,13 @@ std::string config_json(const mf_config_t& c)
+     } else {
+         snprintf(colour, sizeof(colour), "none");
+     }
+-    char out[600];
++    char installed[96];
++    maipai_style_assets_installed_json(installed, sizeof(installed));   // patch SF126
++    char out[720];
+     snprintf(out, sizeof(out),
+              "{\"ok\":true,\"style\":\"%s\",\"colour\":\"%s\",\"captions\":%s,\"tod\":%s,\"tod_hours\":[%d,%d,%d,%d],"
+              "\"thinking_tone\":%s,\"lang\":\"%s\",\"clock24\":%s,\"clock_style\":\"%s\",\"clock_idle_s\":%u,"
+-             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,\"recipe\":\"%s\","
++             "\"caption_size\":\"%s\",\"background\":\"%s\",\"emotion_tint\":%s,\"recipe\":\"%s\",\"installed\":%s,"
+              "\"features\":[\"config\""
+ #if CONFIG_MAIPAI_FACE_CAPTIONS
+              ",\"captions\""
+@@ -291,7 +293,7 @@ std::string config_json(const mf_config_t& c)
+              c.tod_from[1], c.tod_from[2], c.tod_from[3], c.thinking_tone ? "true" : "false",
+              MF_LANG_CODES[c.lang < MF_LANG_COUNT ? c.lang : 0], c.clock24 ? "true" : "false",
+              c.clock_style == 2 ? "date_time" : (c.clock_style == 1 ? "ring" : "digits"), static_cast<unsigned>(c.clock_idle_s), MF_CAPTION_NAMES[c.caption_size < 3 ? c.caption_size : 1], background,
+-             c.emotion_tint ? "true" : "false", maipai_style_assets_active_name());
++             c.emotion_tint ? "true" : "false", maipai_style_assets_active_name(), installed);
+     return out;
+ }
+ }  // namespace
+diff --git a/firmware/main/hal/maipai_style_assets.cc b/firmware/main/hal/maipai_style_assets.cc
+--- a/firmware/main/hal/maipai_style_assets.cc
++++ b/firmware/main/hal/maipai_style_assets.cc
+@@ -140,6 +140,37 @@ const char* maipai_style_assets_active_name()
+     return s_active;   // read from other tasks: a short string, written only on the main task; a torn read at worst shows an old name once
+ }
+ 
++// Patch SF126: the names of the installed recipes as a JSON list ("[\"hose\",\"cartoon\"]"), at most n bytes; "[]" when none or too long.
++void maipai_style_assets_installed_json(char* out, size_t n)
++{
++    if (n < 3) { if (n > 0) out[0] = 0; return; }
++    size_t len = 0;
++    out[len++] = '[';
++    uint8_t slots[8] = {};
++    const int count = maipai_assets_slots(kStyleKind, slots);
++    bool first = true;
++    for (int i = 0; i < count; ++i) {
++        uint32_t size = 0;
++        uint8_t recipe[kRecipeBytes];
++        if (!maipai_assets_info(kStyleKind, slots[i], &size, nullptr) || size != kRecipeBytes) continue;
++        if (!maipai_assets_read(kStyleKind, slots[i], 0, recipe, sizeof(recipe))) continue;
++        ml_style_t parsed;
++        char name[13];
++        const char* why = nullptr;
++        if (ml_recipe_parse(recipe, sizeof(recipe), &parsed, name, &why) != 0) continue;
++        const size_t need = strlen(name) + 3 + (first ? 0 : 1);   // quotes, the comma and the closing bracket
++        if (len + need + 1 > n) break;
++        if (!first) out[len++] = ',';
++        out[len++] = '"';
++        memcpy(out + len, name, strlen(name));
++        len += strlen(name);
++        out[len++] = '"';
++        first = false;
++    }
++    out[len++] = ']';
++    out[len] = 0;
++}
++
+ bool maipai_style_assets_has(const char* name)
+ {
+     if (name == nullptr) return false;
+@@ -161,5 +192,6 @@ void maipai_style_assets_refresh() {}
+ void maipai_style_assets_choose(const char*) {}
+ bool maipai_style_assets_preview(const char*) { return false; }
+ bool maipai_style_assets_has(const char*) { return false; }
++void maipai_style_assets_installed_json(char* out, size_t n) { if (n > 2) { out[0] = '['; out[1] = ']'; out[2] = 0; } else if (n > 0) out[0] = 0; }
+ const char* maipai_style_assets_active_name() { return ""; }
+ #endif
+diff --git a/firmware/main/hal/maipai_style_assets.h b/firmware/main/hal/maipai_style_assets.h
+--- a/firmware/main/hal/maipai_style_assets.h
++++ b/firmware/main/hal/maipai_style_assets.h
+@@ -4,6 +4,7 @@
+  * Installed face recipe wiring. Reads only the fixed 44-byte recipe body.
+  */
+ #pragma once
++#include <stddef.h>
+ 
+ // Queue a refresh on the main task. The refresh reads the store and updates the face under its LVGL lock.
+ void maipai_style_assets_refresh();
+@@ -20,3 +21,6 @@ bool maipai_style_assets_has(const char* name);
+ 
+ // Patch SF123: the name of the recipe the face draws now, or "" (a base style).
+ const char* maipai_style_assets_active_name();
++
++// Patch SF126: the installed recipe names as a JSON list of strings, "[]" when none (at most n bytes written, terminated).
++void maipai_style_assets_installed_json(char* out, size_t n);
+diff --git a/firmware/main/hal/maipai_image_kind_core.h b/firmware/main/hal/maipai_image_kind_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_image_kind_core.h
+@@ -0,0 +1,17 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The image kind the unit reports in self.version.get (patch SF126), so the host can say what a robot has: "core" (the plain image, no asset store), "nofont" (asset store on, the stock text
++ * font left out of the assets partition: the shipped image, decision 37) and "lean" (also without the stock apps' pictures). Pure C99.
++ */
++#ifndef MAIPAI_IMAGE_KIND_CORE_H
++#define MAIPAI_IMAGE_KIND_CORE_H
++
++static inline const char* mik_kind(int store, int stock_font_in_assets, int stock_pictures_in_assets)
++{
++    if (!store) return "core";
++    if (!stock_font_in_assets && !stock_pictures_in_assets) return "lean";
++    return "nofont";
++}
++
++#endif

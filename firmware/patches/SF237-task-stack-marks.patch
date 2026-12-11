@@ -1,0 +1,37 @@
+# Intent: the dev heap mark also reports the unused stack bytes (high-water mark) of the connection and audio tasks (ssl_receive, tcp_receive, ws_reconnect, audio_input, audio_output, main, lvgl) at the server hello and on the periodic mark, as a task_stacks event. Found by the fresh-boot marks: the websocket connect takes 15 KB off the internal heap's largest block; these numbers say which internal stacks can shrink.
+# Placement: unit (dev builds only, the heap mark file of SF232).
+# Upstream: none (MaiPai own code).
+# Check after a flash: the lab log has a task_stacks line after ws_server_hello.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_heapmark.cc b/firmware/main/hal/maipai_heapmark.cc
+--- a/firmware/main/hal/maipai_heapmark.cc
++++ b/firmware/main/hal/maipai_heapmark.cc
+@@ -5,6 +5,9 @@
+ #include "device_events.h"
+ #include <esp_heap_caps.h>
+ #include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <cstring>
+ #include <atomic>
+ #include <cstdio>
+ 
+@@ -29,6 +32,17 @@
+                   static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+                   static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+     device_events_push("heap_mark", extra);
++    // Patch SF237: at the server hello, the stack high-water mark (bytes never used) of the connection's tasks, to size or move their internal stacks.
++    if (std::strcmp(tag, "ws_server_hello") == 0 || std::strcmp(tag, "t") == 0) {
++        static const char* const kNames[] = {"ssl_receive", "tcp_receive", "ws_reconnect", "audio_input", "audio_output", "main", "lvgl"};
++        char stacks[200];
++        int n = std::snprintf(stacks, sizeof(stacks), "\"tag\":\"stacks_%s\",\"up_s\":%u,\"int_free\":0,\"int_min\":0,\"int_big\":0", tag, static_cast<unsigned>(esp_timer_get_time() / 1000000));
++        for (const char* name : kNames) {
++            TaskHandle_t h = xTaskGetHandle(name);
++            if (h != nullptr && n < static_cast<int>(sizeof(stacks)) - 32) n += std::snprintf(stacks + n, sizeof(stacks) - n, ",\"%s\":%u", name, static_cast<unsigned>(uxTaskGetStackHighWaterMark(h)));
++        }
++        device_events_push("heap_mark", stacks);
++    }
+ }
+ 
+ void maipai_heapmark_start()

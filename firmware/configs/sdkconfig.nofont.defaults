@@ -1,0 +1,33 @@
+# The assets image without the stock common text font (patch SF80): the display keeps the compiled-in basic font; 1,287,460 bytes of the assets partition are free.
+# CONFIG_MAIPAI_PARTITION_TEXT_FONT is not set
+# The asset store (patch SF90) lives in the space the smaller image leaves free: the image must end below 0x320000, which the build checks.
+CONFIG_MAIPAI_ASSET_STORE=y
+# The encrypted-link key exchange (patches SF20, SF21, SF35, SF128): the key kept for the sealed tailnet key (docs/design/sealed-key.md); the link itself stays plain until self.link.set_encrypted.
+CONFIG_MAIPAI_LINK_PSK=y
+CONFIG_ESP_TLS_PSK_VERIFICATION=y
+# Camera frames to the paired host over the avatar socket (patch SF44): the face and movement looks need them. Plain link only; off costs nothing.
+CONFIG_MAIPAI_AVATAR_TO_HOST=y
+# Image diet (patch DT02, 2026-11-25; sizes measured against build 12529): no widget the screens never create.
+# The calendar, roller, table, text area, drop-down, spinner, scale, button matrix, check box, switch, arc label and image button
+# are unused (a source search found no call); the chart (setup waveform), slider, bar, arc, line, QR code and canvas stay.
+# CONFIG_LV_USE_CALENDAR is not set
+# CONFIG_LV_USE_ROLLER is not set
+# CONFIG_LV_USE_TABLE is not set
+# CONFIG_LV_USE_TEXTAREA is not set
+# CONFIG_LV_USE_DROPDOWN is not set
+# CONFIG_LV_USE_SPINNER is not set
+# CONFIG_LV_USE_SCALE is not set
+# CONFIG_LV_USE_BUTTONMATRIX is not set
+# CONFIG_LV_USE_CHECKBOX is not set
+# CONFIG_LV_USE_SWITCH is not set
+# CONFIG_LV_USE_ARCLABEL is not set
+# CONFIG_LV_USE_IMAGEBUTTON is not set
+# CONFIG_LV_LABEL_TEXT_SELECTION is not set
+# The shipped image keeps no assert text (file names and expressions); an assert still aborts and the core dump still names the place.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+# Logging functions stay in flash (no log call runs with the flash cache off).
+# CONFIG_LOG_IN_IRAM is not set
+# Corruption evidence (patch Z04, 2026-11-25): the stack-end watchpoint costs no internal heap and stays on in the shipped kind. Light heap poisoning
+# costs about 8 bytes per live block (5 to 7 KB of the largest free block on build 12532, which must stay above 24,576 bytes), so it is NOT here:
+# it lives in the devdebug kind (configs/sdkconfig.devdebug.defaults, comprehensive poisoning). A test fails if this file turns poisoning on.
+CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y

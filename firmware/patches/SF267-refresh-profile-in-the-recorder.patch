@@ -1,0 +1,137 @@
+# Intent: The development recorder also logs where each refresh spends its time (render, wait for the SPI flush, pixels sent) and which tasks used the CPU meanwhile, so the choppy face animations can be fixed from numbers (owner brief 2026-12-01, smooth faces).
+# Placement: unit (dev capture builds only; the file is not in a release image)
+# Upstream: none (MaiPai own code).
+# Check after a flash: after self.screen.record_begin finishes, self.logs.read shows one "refresh profile" line with render, wait (0.1 ms) and pixels for each changed refresh.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_capture.cc b/firmware/main/hal/maipai_capture.cc
+--- a/firmware/main/hal/maipai_capture.cc
++++ b/firmware/main/hal/maipai_capture.cc
+@@ -146,6 +146,14 @@
+     size_t packed_bytes = 0;
+     int frames_want = 0, count = 0, every = 1, y0 = 0, rows = 0, seen = 0;
+     bool dirty = false;
++    // Patch SF267: where each refresh spends its time (render, waiting for the SPI flush, pixels sent), logged when the recording ends
++    uint64_t prof_start = 0, prof_wait_start = 0, prof_wait_sum = 0, prof_px = 0;
++    uint16_t prof_render_ms10[kRecMaxFrames] = {}, prof_wait_ms10[kRecMaxFrames] = {};
++    uint32_t prof_px_n[kRecMaxFrames] = {};
++    int prof_n = 0;
++    struct TaskMark { char name[16]; uint32_t run; uint8_t prio; int8_t core; };
++    static constexpr int kMaxTasks = 48;
++    TaskMark* t0 = nullptr; int t0_n = 0; uint32_t t0_total = 0;
+     uint8_t covered[kRecH] = {};
+     int covered_n = 0;
+     lv_display_t* disp = nullptr;
+@@ -172,10 +180,88 @@
+     if (r != nullptr && r->prev_flush != nullptr) r->prev_flush(d, a, px);
+ }
+ 
++void rec_prof_cb(lv_event_t* e)   // Patch SF267: times each refresh the recorder sees
++{
++    RecState* r = s_rec;
++    if (r == nullptr) return;
++    switch (lv_event_get_code(e)) {
++        case LV_EVENT_REFR_START: r->prof_start = static_cast<uint64_t>(esp_timer_get_time()); r->prof_wait_sum = 0; r->prof_px = 0; break;
++        case LV_EVENT_FLUSH_WAIT_START: r->prof_wait_start = static_cast<uint64_t>(esp_timer_get_time()); break;
++        case LV_EVENT_FLUSH_WAIT_FINISH: r->prof_wait_sum += static_cast<uint64_t>(esp_timer_get_time()) - r->prof_wait_start; break;
++        case LV_EVENT_FLUSH_START: {
++            const lv_area_t* a = static_cast<const lv_area_t*>(lv_event_get_param(e));
++            if (a != nullptr) r->prof_px += static_cast<uint64_t>(lv_area_get_width(a)) * static_cast<uint64_t>(lv_area_get_height(a));
++            break;
++        }
++        case LV_EVENT_REFR_READY:
++            if (r->prof_px > 0 && r->prof_n < kRecMaxFrames && r->covered_n >= kRecH) {
++                const uint64_t t = static_cast<uint64_t>(esp_timer_get_time()) - r->prof_start;
++                r->prof_render_ms10[r->prof_n] = static_cast<uint16_t>((t > r->prof_wait_sum ? t - r->prof_wait_sum : 0) / 100);
++                r->prof_wait_ms10[r->prof_n] = static_cast<uint16_t>(r->prof_wait_sum / 100);
++                r->prof_px_n[r->prof_n] = static_cast<uint32_t>(r->prof_px);
++                r->prof_n++;
++            }
++            break;
++        default: break;
++    }
++}
++
++// Per task CPU use since the recording began: name, priority, core, percent of one core (what keeps the LVGL task from running).
++int rec_task_snapshot(RecState::TaskMark* out, uint32_t* total)
++{
++    TaskStatus_t* st = static_cast<TaskStatus_t*>(heap_caps_malloc(sizeof(TaskStatus_t) * RecState::kMaxTasks, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (st == nullptr) return 0;
++    uint32_t tot = 0;
++    int n = static_cast<int>(uxTaskGetSystemState(st, RecState::kMaxTasks, &tot));
++    for (int i = 0; i < n; ++i) {
++        strncpy(out[i].name, st[i].pcTaskName, 15); out[i].name[15] = 0;
++        out[i].run = st[i].ulRunTimeCounter; out[i].prio = static_cast<uint8_t>(st[i].uxCurrentPriority);
++        out[i].core = st[i].xCoreID > 1 ? -1 : static_cast<int8_t>(st[i].xCoreID);
++    }
++    heap_caps_free(st);
++    *total = tot;
++    return n;
++}
++
++void rec_task_log(const RecState* r)
++{
++    if (r->t0 == nullptr) return;
++    static RecState::TaskMark now[RecState::kMaxTasks]; uint32_t tot = 0;   // static: the LVGL task stack is small
++    const int n = rec_task_snapshot(now, &tot);
++    const uint32_t span = tot - r->t0_total;
++    if (n == 0 || span == 0) return;
++    char line[400]; int len = snprintf(line, sizeof(line), "task cpu over %u ms (name prio core pct):", static_cast<unsigned>(span / 1000));
++    for (int pass = 0; pass < 7; ++pass) {   // the seven busiest
++        int best = -1; uint32_t best_d = 0;
++        for (int i = 0; i < n; ++i) {
++            uint32_t before = 0;
++            for (int j = 0; j < r->t0_n; ++j) if (strcmp(r->t0[j].name, now[i].name) == 0) { before = r->t0[j].run; break; }
++            const uint32_t d = now[i].run - before;
++            if (d > best_d && now[i].prio != 255) best_d = d, best = i;
++        }
++        if (best < 0 || len > static_cast<int>(sizeof(line)) - 50) break;
++        len += snprintf(line + len, sizeof(line) - len, " %s %u %d %u;", now[best].name, now[best].prio, now[best].core, static_cast<unsigned>(100ull * best_d / span));
++        now[best].prio = 255;   // taken
++    }
++    ESP_LOGW(TAG, "%s", line);
++}
++
++void rec_prof_log(const RecState* r)
++{
++    rec_task_log(r);
++    char line[400];
++    int n = snprintf(line, sizeof(line), "refresh profile (render,wait in 0.1 ms; px):");
++    for (int i = 0; i < r->prof_n && n < static_cast<int>(sizeof(line)) - 40; ++i)
++        n += snprintf(line + n, sizeof(line) - n, " %u,%u,%u", static_cast<unsigned>(r->prof_render_ms10[i]), static_cast<unsigned>(r->prof_wait_ms10[i]), static_cast<unsigned>(r->prof_px_n[i]));
++    ESP_LOGW(TAG, "%s", line);   // a warning: the release log level hides the info lines
++}
++
+ void rec_unhook()   // LVGL task or under the LVGL lock
+ {
+     RecState* r = s_rec;
+     if (r == nullptr || r->disp == nullptr) return;
++    rec_prof_log(r);
++    lv_display_remove_event_cb_with_user_data(r->disp, rec_prof_cb, nullptr);
+     lv_display_remove_event_cb_with_user_data(r->disp, rec_ready_cb, nullptr);
+     if (r->disp->flush_cb == rec_flush) lv_display_set_flush_cb(r->disp, r->prev_flush);
+     r->disp = nullptr;
+@@ -200,7 +286,7 @@
+ {
+     RecState* r = s_rec;
+     if (r == nullptr) return;
+-    heap_caps_free(r->shadow); heap_caps_free(r->frames); heap_caps_free(r->packed);
++    heap_caps_free(r->shadow); heap_caps_free(r->frames); heap_caps_free(r->packed); heap_caps_free(r->t0);
+     delete r;
+     s_rec = nullptr;
+     s_rec_state.store(0);
+@@ -457,11 +543,14 @@
+             r->frames = static_cast<uint16_t*>(heap_caps_malloc(static_cast<size_t>(r->frames_want) * r->rows * kRecW * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+             if (r->shadow == nullptr || r->frames == nullptr) { heap_caps_free(r->shadow); heap_caps_free(r->frames); delete r; return rec_err("The robot has no memory left for that recording. Record fewer frames or rows and try again."); }
+             s_rec = r;
++            r->t0 = static_cast<RecState::TaskMark*>(heap_caps_malloc(sizeof(RecState::TaskMark) * RecState::kMaxTasks, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++            if (r->t0 != nullptr) r->t0_n = rec_task_snapshot(r->t0, &r->t0_total);
+             r->disp = disp;
+             r->prev_flush = disp->flush_cb;
+             s_rec_state.store(1);
+             lv_display_set_flush_cb(disp, rec_flush);
+             lv_display_add_event_cb(disp, rec_ready_cb, LV_EVENT_REFR_READY, nullptr);
++            lv_display_add_event_cb(disp, rec_prof_cb, LV_EVENT_ALL, nullptr);   // patch SF267
+             lv_obj_invalidate(lv_screen_active());   // the first whole picture
+             return std::string("{\"ok\":true,\"state\":\"recording\"}");
+         });

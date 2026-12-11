@@ -1,0 +1,8 @@
+# Patch files kept on purpose but not applied by the build (not in ORDER). scripts/fw-patch-check.py accepts a file that is in ORDER, MISPLACED or here.
+# Format: patch | why it is parked. Add the patch to ORDER and delete its row when it is proven.
+UX30-racing.patch | tilt game, unproven, on branch ux/tilt-games (docs/design/racing.md)
+UX31-flying.patch | tilt game, unproven, on branch ux/tilt-games (docs/design/accelerometer-games.md)
+UX34-game-over-art.patch | game-over art, drawn only on a machine's own ORDER (docs/design/game-over-art.md)
+L05-wake-det-mode-95.patch | intentional exclusion: the wake mode stays the default 90 (foundation 70, voice wake and listening)
+SF310-audio-input-cost-counters.patch | superseded by standalone SF320 phase counters; old afe_audio_engine.cc hunk does not apply after WM02
+SF320-audio-input-phase-counters.patch | standalone devgap-only phase counters; apply by hand to current ORDER trees, never a release image

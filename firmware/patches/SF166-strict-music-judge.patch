@@ -1,0 +1,32 @@
+# Intent: Speech in a meeting no longer starts the robot's music dance (the owner's report: the eyes moved side to side during a meeting). The unit's own music judge is always strict (the relaxed mode, which kept room sound and speech alive once a session began, is no longer used), the beat must stay steady for eight seconds before the first nod (was three), and a gap of more than 1.2 seconds in the music restarts that count (was 2.5 seconds, which the pauses between sentences did not exceed). The music features are still off until the host turns them on (self.music.set), and quiet mode and mute still force the robot still. Hand-started dances (self.dance.session, self.robot.dance) are unchanged.
+# Placement: unit (music reaction)
+# Upstream: main/hal/maipai_music.cc and main/hal/maipai_music_judge.h of patches V03 and MD01 in this tree (MIT)
+# Check after a flash: switch music features on, talk for a minute near the robot: no nod, no eye motion, and the console shows no "offline music" line; play a steady song at normal volume: the nod starts after about eight seconds and the dance follows.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/maipai_music.cc b/firmware/main/hal/maipai_music.cc
+--- a/firmware/main/hal/maipai_music.cc
++++ b/firmware/main/hal/maipai_music.cc
+@@ -288,7 +288,7 @@
+     const uint32_t now_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
+     mmj_session_set_block_ms(&session, charging ? MMJ_BLOCK_USB_MS : MMJ_BLOCK_BATTERY_MS);
+     mmj_feat_t input = {f.lv, f.bpm, f.tc, f.fl, f.mo, f.ps, 0};
+-    const mmj_verdict_t verdict = mmj_judge(&input, MMJ_SENS_MEDIUM, session.state != 0);
++    const mmj_verdict_t verdict = mmj_judge(&input, MMJ_SENS_MEDIUM, 0)  /* patch SF166: always strict; the relaxed mode kept room sound and speech alive once a session began */;
+     const mmj_action_t action = mmj_session_step(&session, now_ms, verdict.music);
+     s_state.store(session.state);
+     if (action == MMJ_ACTION_NOD) {
+diff --git a/firmware/main/hal/maipai_music_judge.h b/firmware/main/hal/maipai_music_judge.h
+--- a/firmware/main/hal/maipai_music_judge.h
++++ b/firmware/main/hal/maipai_music_judge.h
+@@ -11,8 +11,8 @@
+ #define MMJ_STEADY_MO_MAX 32
+ #define MMJ_STEADY_PS_MAX 20
+ #define MMJ_STEADY_FL_MAX 97
+-#define MMJ_DETECT_MS 3000U
+-#define MMJ_GAP_MS 2500U
++#define MMJ_DETECT_MS 8000U   /* patch SF166: eight seconds of steady music before the nod (was 3), so speech in a meeting does not start a session */
++#define MMJ_GAP_MS 1200U   /* patch SF166: a gap longer than this restarts the detection (was 2.5 s: the pauses between sentences did not) */
+ #define MMJ_NOD_TO_DANCE_MS 15000U
+ #define MMJ_END_SILENCE_MS 3000U
+ #define MMJ_MIN_GAP_MS 120000U

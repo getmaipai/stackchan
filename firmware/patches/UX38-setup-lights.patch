@@ -1,0 +1,303 @@
+# Intent: Light-bar patterns for the setup and system screens (design docs/design/unit-ui-lights.md, data scripts/virtual-unit/lights_patterns.py, which a host test requires the table to equal). Two new header-only files: the pure core (one const table of 17 patterns: id from the screen and state words, kind pulse, steady, fill, double, sweep or off, color cyan, white or amber, period, peak percent, fill permille; and mul_level, which turns a pattern, a time and a light into a level 0 to 255 for day with a 60 percent cap, night with a 20 percent cap, or quiet with 0; integer math only, no clock, no heap, no state) and the driver (show, fill, stop and a tick for the 15 Hz timer that paints both bars with the same color, at most every 66 ms, stopped while the screen is not showing; a ringing timer, the camera cue and full quiet win). Paint calls: hal_bridge::leds_cue and leds_cue_off (patch TB01), and leds_cue_lights, the twelve-color sibling of leds_cue that the firmware track adds (docs/design/unit-ui-lights-build.md). The call sites on each screen state, the 15 Hz timer, maipai_camera_cue_active (one line in the camera cue patch T05) and the bar pixel order are the firmware track's. Not added to ORDER.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_ui_lights_core.h, maipai_ui_lights.h (new, ours); uses hal_bridge::leds_cue and leds_cue_off (TB01), maipai_quiet and maipai_privacy (106), maipai_timers_ringing (091), maipai_sounds_gate (TB01)
+# Check after a flash: on Wi-Fi setup the bars pulse cyan slowly and show steady cyan once a phone joins; Adopting fills the bars from the base in white in four steps; Update shows the white pulse on a fill that follows the percent and one white sweep at the end; Boot and Reset confirm leave the bars off; at night the same patterns are about a third as bright; full quiet shows nothing; a camera cue or a ringing timer takes the bars over and gives them back. Read the pixel order: the fill must grow from the base of both bars.
+# Kconfig: none
+# Memory cost: flash about 2 KB (the core about 1.1 KB with its 150 byte table, the driver about 0.9 KB), internal RAM 20 bytes of driver state, no task, no heap; the core has no state at all. While no pattern shows, nothing runs.
+
+diff --git a/firmware/main/hal/maipai_ui_lights_core.h b/firmware/main/hal/maipai_ui_lights_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_ui_lights_core.h
+@@ -0,0 +1,168 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Light-bar patterns for the setup and system screens (patch UX38; design docs/design/unit-ui-lights.md; the data
++ * scripts/virtual-unit/lights_patterns.py, which a host test requires this table to equal). One const table of patterns, one
++ * pure function that turns (pattern, time, light) into a level. Both bars show the same color at the same time, six lights each.
++ * Brightness: a pattern's peak is a percent of a light's full output and never goes above the day cap (60); at night the whole
++ * pattern is scaled so its peak stays under the night cap (20); in full quiet it is 0. Nothing flashes faster than 3 changes
++ * of direction a second (the host test samples every pattern). Integer math only, no clock call (the caller passes the time),
++ * no heap, no state. Pure C99.
++ */
++#ifndef MAIPAI_UI_LIGHTS_CORE_H
++#define MAIPAI_UI_LIGHTS_CORE_H
++
++#include <stdint.h>
++
++#define MUL_LIGHTS 6       /* lights on each bar */
++#define MUL_DAY_CAP 60     /* percent of full output */
++#define MUL_NIGHT_CAP 20
++#define MUL_SETTLE_MS 600  /* a steady pattern fades up over this long */
++#define MUL_SHORT_MS 600   /* the length of one pulse when the period is longer than 2 s (one short pulse every 10 s) */
++
++enum { MUL_MODE_DAY = 0, MUL_MODE_NIGHT = 1, MUL_MODE_QUIET = 2 };
++enum { MUL_K_OFF = 0, MUL_K_STEADY, MUL_K_PULSE, MUL_K_FILL, MUL_K_DOUBLE, MUL_K_SWEEP };
++enum { MUL_C_CYAN = 0, MUL_C_WHITE, MUL_C_AMBER, MUL_C_COUNT };
++
++/* The colors of docs/user/lights-and-sounds.md at full level: name, red, green, blue. */
++#define MUL_COLORS(Y) \
++    Y(CYAN, 0x19, 0xd3, 0xe8) \
++    Y(WHITE, 0xf4, 0xf6, 0xfa) \
++    Y(AMBER, 0xff, 0xb0, 0x20)
++
++/* The patterns: id (screen and state words), kind, color, period in ms (one cycle; 0 for off and steady), peak percent, fill in permille of the bar. */
++#define MUL_ROWS(X) \
++    X(CONNECT_COMPUTER_WAITING, PULSE, CYAN, 2000, 60, 0) \
++    X(CONNECT_COMPUTER_COMPUTER_CONNECTED, STEADY, CYAN, 0, 35, 0) \
++    X(CONNECT_COMPUTER_FOUND, DOUBLE, CYAN, 900, 60, 0) \
++    X(WIFI_SETUP_WAITING_FOR_THE_PHONE, PULSE, CYAN, 2000, 60, 0) \
++    X(WIFI_SETUP_PHONE_JOINED, STEADY, CYAN, 0, 40, 0) \
++    X(WIFI_SETUP_JOINED_WI_FI, DOUBLE, CYAN, 900, 60, 0) \
++    X(WIFI_SETUP_JOIN_FAILED, PULSE, AMBER, 10000, 60, 0) \
++    X(ADOPTING_STEP_1_OF_4, FILL, WHITE, 1000, 50, 250) \
++    X(ADOPTING_STEP_2_OF_4, FILL, WHITE, 1000, 50, 500) \
++    X(ADOPTING_STEP_3_OF_4, FILL, WHITE, 1000, 50, 750) \
++    X(ADOPTING_STEP_4_OF_4, FILL, WHITE, 1000, 50, 1000) \
++    X(ADOPTING_DONE, SWEEP, WHITE, 600, 60, 0) \
++    X(UPDATE_PROGRESS, FILL, WHITE, 1000, 50, 500) \
++    X(UPDATE_DONE, SWEEP, WHITE, 600, 60, 0) \
++    X(UPDATE_FAILED, PULSE, AMBER, 10000, 60, 0) \
++    X(BOOT_STARTING_UP, OFF, WHITE, 0, 0, 0) \
++    X(RESET_CONFIRM, OFF, WHITE, 0, 0, 0)
++
++enum {
++#define MUL_X(id, k, c, p, pk, f) MUL_ID_##id,
++    MUL_ROWS(MUL_X)
++#undef MUL_X
++    MUL_ID_COUNT,
++    MUL_ID_NONE = 255
++};
++
++typedef struct {
++    uint8_t kind;
++    uint8_t color;
++    uint16_t period_ms;
++    uint8_t peak;     /* percent of full output, at most MUL_DAY_CAP */
++    uint16_t fill_pm; /* permille of the bar (fill patterns) */
++} mul_row_t;
++
++static const mul_row_t MUL_TABLE[MUL_ID_COUNT] = {
++#define MUL_X(id, k, c, p, pk, f) {MUL_K_##k, MUL_C_##c, p, pk, f},
++    MUL_ROWS(MUL_X)
++#undef MUL_X
++};
++
++static const uint8_t MUL_RGB[MUL_C_COUNT][3] = {
++#define MUL_Y(n, r, g, b) {r, g, b},
++    MUL_COLORS(MUL_Y)
++#undef MUL_Y
++};
++
++/* 0 to 1000 in, 0 to 1000 out: smoothstep, so a pulse eases in and out. */
++static inline uint32_t mul_smooth(uint32_t x)
++{
++    return (x * x * (3000u - 2u * x)) / 1000000u;
++}
++
++/* One rise and fall over `w` ms starting at `phase` 0: 0 to 1000. Zero outside [0, w). */
++static inline uint32_t mul_tri(uint32_t phase, uint32_t w)
++{
++    if (w == 0 || phase >= w) return 0;
++    uint32_t x = phase * 2000u / w;
++    if (x > 1000u) x = 2000u - x;
++    return mul_smooth(x);
++}
++
++/* The shape of a pattern at `t_ms` for light `light` (0 at the base, 5 at the top): 0 to 1000 of its peak. */
++static inline uint32_t mul_shape(const mul_row_t* r, uint32_t t_ms, uint32_t light, uint32_t fill_pm)
++{
++    const uint32_t p = r->period_ms;
++    switch (r->kind) {
++    case MUL_K_STEADY:
++        return t_ms >= MUL_SETTLE_MS ? 1000u : mul_smooth(t_ms * 1000u / MUL_SETTLE_MS);
++    case MUL_K_PULSE:
++        if (p == 0) return 0;
++        return mul_tri(t_ms % p, p <= 2000u ? p : MUL_SHORT_MS);
++    case MUL_K_DOUBLE: { /* two short pulses in one period, once, then off */
++        if (p == 0 || t_ms >= p) return 0;
++        const uint32_t w = p * 2u / 5u, half = p / 2u;
++        return t_ms < half ? mul_tri(t_ms, w) : mul_tri(t_ms - half, w);
++    }
++    case MUL_K_SWEEP: { /* one light travels up the bar, once, then off */
++        if (p == 0 || t_ms >= p) return 0;
++        const uint32_t w = p / (MUL_LIGHTS + 1u), c = (light + 1u) * w;
++        const uint32_t d = t_ms > c ? t_ms - c : c - t_ms;
++        return d >= w ? 0u : (w - d) * 1000u / w;
++    }
++    case MUL_K_FILL: { /* the lights fill from the base to fill_pm of the bar; a pulse rides on the filled part and never goes fully dark */
++        if (p == 0) return 0;
++        if (fill_pm > 1000u) fill_pm = 1000u;
++        const uint32_t reach = fill_pm * MUL_LIGHTS, from = light * 1000u;
++        const uint32_t cover = reach <= from ? 0u : (reach - from >= 1000u ? 1000u : reach - from);
++        return cover * (400u + 600u * mul_tri(t_ms % p, p) / 1000u) / 1000u;
++    }
++    default:
++        return 0;
++    }
++}
++
++/* The level 0..255 of light `light` (0 to 5, the same on both bars) of pattern `id` at `t_ms` since it began, with an explicit fill (the update percent). */
++static inline uint8_t mul_level_fill(uint8_t id, uint32_t t_ms, uint8_t light, uint8_t mode, uint16_t fill_pm)
++{
++    if (id >= MUL_ID_COUNT || light >= MUL_LIGHTS || (mode != MUL_MODE_DAY && mode != MUL_MODE_NIGHT)) return 0;
++    const mul_row_t* r = &MUL_TABLE[id];
++    uint32_t peak = r->peak > MUL_DAY_CAP ? (uint32_t)MUL_DAY_CAP : r->peak;
++    uint32_t shape = mul_shape(r, t_ms, light, fill_pm);
++    if (shape > 1000u) shape = 1000u; /* the cap holds even if a shape ever overshoots */
++    uint32_t v = shape * peak / 100u; /* permille of full output, at most 600 */
++    if (mode == MUL_MODE_NIGHT) v = v * MUL_NIGHT_CAP / MUL_DAY_CAP;
++    return (uint8_t)((v * 255u + 500u) / 1000u);
++}
++
++/* The level of a light with the fill of the table row. */
++static inline uint8_t mul_level(uint8_t id, uint32_t t_ms, uint8_t light, uint8_t mode)
++{
++    return id >= MUL_ID_COUNT ? 0 : mul_level_fill(id, t_ms, light, mode, MUL_TABLE[id].fill_pm);
++}
++
++/* How long a once-only pattern lasts (two pulses, a sweep); 0 for a pattern that goes on until the screen state changes. */
++static inline uint32_t mul_once_ms(uint8_t id)
++{
++    if (id >= MUL_ID_COUNT) return 0;
++    return (MUL_TABLE[id].kind == MUL_K_DOUBLE || MUL_TABLE[id].kind == MUL_K_SWEEP) ? MUL_TABLE[id].period_ms : 0u;
++}
++
++/* A fill never retreats: a repeated or lower step keeps the bar where it was. */
++static inline uint16_t mul_fill_keep(uint16_t shown_pm, uint16_t next_pm)
++{
++    return next_pm > shown_pm ? next_pm : shown_pm;
++}
++
++/* The color of a pattern at `level` (0..255) as red, green, blue. */
++static inline void mul_rgb(uint8_t id, uint8_t level, uint8_t out[3])
++{
++    const uint8_t c = id < MUL_ID_COUNT ? MUL_TABLE[id].color : (uint8_t)MUL_C_WHITE;
++    for (int i = 0; i < 3; i++) out[i] = (uint8_t)(((uint32_t)MUL_RGB[c][i] * level + 127u) / 255u);
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_ui_lights.h b/firmware/main/hal/maipai_ui_lights.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_ui_lights.h
+@@ -0,0 +1,118 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The light-bar driver for the setup and system screens (patch UX38; the table and the math are maipai_ui_lights_core.h). The screen calls
++ * maipai_ui_lights_show(id) when its state changes, maipai_ui_lights_fill(permille) when a progress value moves, and a 15 Hz timer calls
++ * maipai_ui_lights_tick(now_ms, showing) to paint both bars. Nothing is painted while the screen is not showing, while a timer rings, while the
++ * camera cue shows (pink wins and never dims) or in full quiet. The paint calls are the existing hal_bridge ones (patch TB01): leds_cue for a frame
++ * where all six lights are alike, leds_cue_lights (the same call for twelve colors, listed in docs/design/unit-ui-lights-build.md) otherwise;
++ * leds_cue_off puts the ring back from its shadow. At most one paint every 66 ms. Header only, 20 bytes of state, no task, no allocation.
++ */
++#ifndef MAIPAI_UI_LIGHTS_H
++#define MAIPAI_UI_LIGHTS_H
++
++#include <stdint.h>
++#include "maipai_ui_lights_core.h"
++#include "maipai_privacy.h"
++#include "maipai_sounds.h"
++#include "maipai_timers.h"
++#include "board/hal_bridge.h"
++
++/* True while the camera cue (pink) is on the bars. The camera patch (T05) owns the cue; it exports this one-line check. */
++bool maipai_camera_cue_active();
++
++/* The pixel of light `i` (0 at the base) of bar `bar` (0 or 1) in the ring of twelve. The real order is unverified: check it on a unit and change only this line. */
++#define MAIPAI_UI_LIGHTS_PIXEL(bar, i) ((bar) * MUL_LIGHTS + (i))
++#define MAIPAI_UI_LIGHTS_MIN_GAP_MS 66 /* 15 paints a second at most */
++
++typedef struct {
++    uint32_t start_ms;  /* when the pattern began */
++    uint32_t last_ms;   /* when the bars were last painted */
++    uint16_t fill_pm;   /* the fill shown, permille; it only grows while a pattern runs */
++    uint8_t id;         /* MUL_ID_* or MUL_ID_NONE */
++    uint8_t painted;    /* the ring shows our colors now */
++    uint8_t last[MUL_LIGHTS]; /* the levels painted last, to skip a repeat */
++} maipai_ui_lights_t;
++
++static maipai_ui_lights_t s_ui_lights = {0, 0, 0, MUL_ID_NONE, 0, {0}};
++
++/* A screen state began: show pattern `id` from now. The same id again keeps its place; a new one starts over, and a fill pattern starts at its table fill. */
++static inline void maipai_ui_lights_show(uint8_t id, uint32_t now_ms)
++{
++    if (id == s_ui_lights.id) return;
++    s_ui_lights.id       = id < MUL_ID_COUNT ? id : (uint8_t)MUL_ID_NONE;
++    s_ui_lights.start_ms = now_ms;
++    s_ui_lights.fill_pm  = s_ui_lights.id == MUL_ID_NONE ? 0 : MUL_TABLE[s_ui_lights.id].fill_pm;
++}
++
++/* The progress moved (an adopting step or an update percent, as permille of the bar). The bar never retreats. */
++static inline void maipai_ui_lights_fill(uint16_t permille)
++{
++    s_ui_lights.fill_pm = mul_fill_keep(s_ui_lights.fill_pm, permille > 1000 ? (uint16_t)1000 : permille);
++}
++
++/* The screen is gone or its state has no light: stop and give the ring back. */
++static inline void maipai_ui_lights_stop(void)
++{
++    s_ui_lights.id = MUL_ID_NONE;
++    if (s_ui_lights.painted) {
++        hal_bridge::leds_cue_off();
++        s_ui_lights.painted = 0;
++    }
++}
++
++/* Called by the 15 Hz timer of the screen. Sets the color and level of both bars, or gives the ring back. */
++static inline void maipai_ui_lights_tick(uint32_t now_ms, bool showing)
++{
++    maipai_ui_lights_t* u = &s_ui_lights;
++    if (!showing || u->id == MUL_ID_NONE) {
++        if (u->painted) maipai_ui_lights_stop();
++        return;
++    }
++    if (u->painted && now_ms - u->last_ms < MAIPAI_UI_LIGHTS_MIN_GAP_MS) return;
++    bool night = false;
++    (void)maipai_sounds_gate("popup", &night);   // the same night rule the listening light uses
++    uint8_t mode = night ? MUL_MODE_NIGHT : MUL_MODE_DAY;
++    if (maipai_quiet()) mode = MUL_MODE_QUIET;
++    const uint32_t t = now_ms - u->start_ms;
++    uint8_t lv[MUL_LIGHTS];
++    int alike = 1, lit = 0;
++    for (int i = 0; i < MUL_LIGHTS; i++) {
++        lv[i] = mul_level_fill(u->id, t, (uint8_t)i, mode, u->fill_pm);
++        if (lv[i] != lv[0]) alike = 0;
++        if (lv[i]) lit = 1;
++    }
++    if (maipai_camera_cue_active() || maipai_timers_ringing() || !lit) {   // pink and a ringing timer win; a dark frame gives the ring back
++        if (u->painted) {
++            hal_bridge::leds_cue_off();
++            u->painted = 0;
++        }
++        u->last_ms = now_ms;
++        return;
++    }
++    u->last_ms = now_ms;
++    bool same = u->painted != 0;
++    for (int i = 0; i < MUL_LIGHTS; i++) same = same && lv[i] == u->last[i];
++    if (same) return;
++    uint8_t rgb[3];
++    if (alike) {
++        mul_rgb(u->id, lv[0], rgb);
++        hal_bridge::leds_cue(rgb[0], rgb[1], rgb[2]);
++    } else {
++        uint8_t px[12][3];
++        for (int bar = 0; bar < 2; bar++) {
++            for (int i = 0; i < MUL_LIGHTS; i++) {
++                mul_rgb(u->id, lv[i], rgb);
++                const int p = MAIPAI_UI_LIGHTS_PIXEL(bar, i);
++                px[p][0] = rgb[0];
++                px[p][1] = rgb[1];
++                px[p][2] = rgb[2];
++            }
++        }
++        hal_bridge::leds_cue_lights(px);
++    }
++    for (int i = 0; i < MUL_LIGHTS; i++) u->last[i] = lv[i];
++    u->painted = 1;
++}
++
++#endif

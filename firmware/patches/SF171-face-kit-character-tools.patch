@@ -1,0 +1,445 @@
+# Intent: The first assembled face on the robot. self.character.set takes a recipe (13 part ids, one for each shelf, and 17 colors); the unit reads the installed face kit (kind "kit"), composes five whole-face frames (neutral, happy, thinking, sleepy, speaking) into PSRAM on a task of its own (stack in PSRAM, idle priority, no internal memory held) and hands them to the picture-face show as raw frames, which switches between them as the expression changes. The recipe is saved and composed again 15 seconds after a restart. Every compose logs the milliseconds per frame and the lowest internal block seen (warning level, so it shows on the shipped console), and self.character.status answers the same numbers. self.character.clear goes back to the drawn face. No blink and no gaze in this look: they come with the eye layer.
+# Placement: unit (face kit consumer); the picture-face show gains maipai_picface_install_raw
+# Upstream: main/hal/maipai_picface.cc (patch H04 and TB02) in this tree (MIT); the pure logic is main/hal/maipai_kit_core.h
+# Check after a flash: with a kit installed, self.character.set with a recipe answers composing, self.character.status shows ready within seconds, five ms numbers and an internal_big_min above 24,000, and the face on the screen is the assembled one; the expression changes the picture; self.character.clear brings the drawn face back; after a restart the saved face returns about 15 seconds after boot.
+# Kconfig: none (needs the asset store, picture faces and the face config, all on in the shipped image).
+
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -0,0 +1,100 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The face kit consumer, the pure logic (patch SF171): a recipe (one part id per shelf and the 17 colors) and the frames of one assembled face. Plain C99, no
++ * ESP-IDF, no heap, so a host compiler tests it; the device side is maipai_kit.cc. The parts and the renderer are maipai_parts_core.h.
++ *
++ * The first look composes five whole-face frames, one per expression the picture-face show already switches between (maipai_picface_core.h): neutral, happy,
++ * thinking (its "doubt" slot), sleepy and speaking (its "speaking" slot, neutral eyes with the mouth of the happy pose, open). Blink and gaze are not in this
++ * look; they come with the eye layer. The backdrop is drawn here: the face color everywhere, then the shade band over the bottom 34 rows at half strength.
++ */
++#ifndef MAIPAI_KIT_CORE_H
++#define MAIPAI_KIT_CORE_H
++
++#include <stdint.h>
++#include <string.h>
++#include "maipai_parts_core.h"
++
++#define MK_FRAMES 5
++#define MK_STATES 5   /* the kit's poses: 0 neutral, 1 happy, 2 thinking, 3 surprised, 4 sleepy */
++#define MK_HEADED_PCT 92
++#define MK_BAND_Y 206
++
++/* The picture-face slot each frame goes to (the numbers of maipai_picface_core.h PF_SLOT_*, a host test checks they agree). */
++static const uint8_t MK_FRAME_SLOT[MK_FRAMES] = {0 /* neutral */, 1 /* happy */, 4 /* doubt */, 5 /* sleepy */, 6 /* speaking */};
++static const char* const MK_FRAME_NAME[MK_FRAMES] = {"neutral", "happy", "thinking", "sleepy", "speaking"};
++
++typedef struct {
++    uint8_t ids[MPP_SHELVES];   /* one part id per shelf (0 none): eyes, brows, mouth, nose, top, glasses, cheeks, hat, facial, ears, neck, phones, head, props */
++    uint16_t pal[MPP_COLORS];   /* RGB565 */
++} mk_recipe_t;
++
++static inline uint16_t mk_rgb565(unsigned rgb) { return (uint16_t)((((rgb >> 19) & 31) << 11) | (((rgb >> 10) & 63) << 5) | ((rgb >> 3) & 31)); }
++
++/* Reads "a,b,c,..." as 13 part ids (0 to 255) and "rrggbb,..." as 17 colors. Returns 0, or -1 with a plain sentence in *why. */
++static inline int mk_parse_recipe(const char* ids, const char* pal, mk_recipe_t* r, const char** why)
++{
++    memset(r, 0, sizeof(*r));
++    unsigned n = 0;
++    const char* p = ids;
++    while (p != NULL && *p != '\0') {
++        if (n >= 13) { *why = "The recipe has more than 13 part ids. Send one id for each of the 13 shelves, 0 for none."; return -1; }
++        unsigned v = 0, digits = 0;
++        while (*p >= '0' && *p <= '9') { v = v * 10 + (unsigned)(*p - '0'); digits++; p++; if (v > 255) break; }
++        if (digits == 0 || v > 255) { *why = "A part id is not a number from 0 to 255. Send the 13 ids as numbers separated by commas."; return -1; }
++        r->ids[n++] = (uint8_t)v;
++        if (*p == ',') p++; else if (*p != '\0') { *why = "A part id is not a number from 0 to 255. Send the 13 ids as numbers separated by commas."; return -1; }
++    }
++    if (n != 13) { *why = "The recipe needs 13 part ids (eyes, brows, mouth, nose, top, glasses, cheeks, hat, facial, ears, neck, phones, head). Send all 13, 0 for none."; return -1; }
++    r->ids[MPP_SH_PROPS] = 1;   /* the mood marks are part of the kit, not of a recipe */
++    n = 0;
++    p = pal;
++    while (p != NULL && *p != '\0') {
++        if (n >= MPP_COLORS) { *why = "The palette has more than 17 colors. Send exactly 17 colors as six hex digits each."; return -1; }
++        unsigned v = 0, digits = 0;
++        while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) {
++            v = v * 16 + (unsigned)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
++            digits++; p++;
++            if (digits > 6) break;
++        }
++        if (digits != 6) { *why = "A palette color is not six hex digits. Send 17 colors like 238c93, separated by commas."; return -1; }
++        r->pal[n++] = mk_rgb565(v);
++        if (*p == ',') p++; else if (*p != '\0') { *why = "A palette color is not six hex digits. Send 17 colors like 238c93, separated by commas."; return -1; }
++    }
++    if (n != MPP_COLORS) { *why = "The palette needs 17 colors (bg, back, shade, white, iris, pupil, spark, brow, mouth, tongue, teeth, cheek, sig, sig2, nose, glass, circ). Send all 17."; return -1; }
++    *why = "";
++    return 0;
++}
++
++/* The pose each shelf shows in frame 0 to 4. The speaking frame keeps the neutral eyes and takes the happy pose's open mouth. */
++static inline void mk_poses(int frame, uint8_t poses[MPP_SHELVES])
++{
++    memset(poses, 0, MPP_SHELVES);
++    static const uint8_t state_pose[MK_FRAMES] = {0, 1, 2, 4, 0};
++    for (int s = 0; s < MPP_SHELVES; s++) poses[s] = state_pose[frame];
++    if (frame == 4) poses[MPP_SH_MOUTH] = 1;
++}
++
++/* The group scale of the headed faces: head part 1 is the plain full-screen head (a character), any later head part is an object head and draws the layers
++ * after it at 92 percent. */
++static inline int mk_group_pct(const mk_recipe_t* r) { return r->ids[MPP_SH_HEAD] > 1 ? MK_HEADED_PCT : 100; }
++
++/* Draws one whole frame (320 by 240 RGB565, canvas of MPP_FACE_W * MPP_FACE_H pixels) of the recipe from the kit. Returns the number of layers drawn, or
++ * -(shelf + 1) for the shelf whose part the kit does not have (the plain sentence for that is MPP_ERR_EN[MPP_E_MISSING]). */
++static inline int mk_render_frame(const mpp_pack_t* pk, const mk_recipe_t* r, int frame, uint16_t* canvas)
++{
++    if (frame < 0 || frame >= MK_FRAMES) return -1;
++    for (int i = 0; i < MPP_FACE_W * MPP_FACE_H; i++) canvas[i] = r->pal[0];
++    for (int y = MK_BAND_Y; y < MPP_FACE_H; y++) {
++        for (int x = 0; x < MPP_FACE_W; x++) canvas[y * MPP_FACE_W + x] = mpp_blend(canvas[y * MPP_FACE_W + x], r->pal[2], 50);
++    }
++    uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES];
++    memcpy(ids, r->ids, MPP_SHELVES);
++    mpp_part_t probe;
++    if (ids[MPP_SH_PROPS] != 0 && !mpp_find(pk, MPP_SH_PROPS, ids[MPP_SH_PROPS], &probe)) ids[MPP_SH_PROPS] = 0;   /* a kit without the mood marks still draws */
++    mk_poses(frame, poses);
++    mpp_canvas_t cv = {canvas, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
++    return mpp_compose(pk, ids, poses, NULL, mk_group_pct(r), &cv, r->pal);
++}
++
++#endif /* MAIPAI_KIT_CORE_H */
+diff --git a/firmware/main/hal/maipai_kit.h b/firmware/main/hal/maipai_kit.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_kit.h
+@@ -0,0 +1,9 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The face kit on the unit (patch SF171). Registers self.character.set, status and clear. Nothing is held until a recipe is sent; with the asset store, picture
++ * faces or the face config off nothing here is compiled.
++ */
++#pragma once
++
++void maipai_kit_register_tools();
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -0,0 +1,206 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The face kit on the unit, device side (patch SF171). The pure logic is maipai_kit_core.h, the parts and the renderer are maipai_parts_core.h.
++ *
++ * The kit is one installed asset (kind "kit", slot 0), put there by the host like a style. self.character.set takes a recipe (one part id per shelf and the 17
++ * colors), composes five whole-face frames into PSRAM on a task of its own (stack in PSRAM, lowest priority: nothing in internal RAM is held while it works),
++ * and hands them to the picture-face show, which then switches between them as the expression changes. The recipe is saved and composed again after a restart.
++ * Every compose logs the milliseconds per frame and the lowest internal block seen, so the first run measures itself.
++ */
++#include "maipai_kit.h"
++
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#include "maipai_assets.h"
++#include "maipai_kit_core.h"
++#include "maipai_picface.h"
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <mcp_server.h>
++#include <settings.h>
++#include <atomic>
++#include <cstdio>
++#include <cstring>
++#include <string>
++
++namespace {
++
++constexpr int kKitKind = 9;              // schema/asset-kinds.json: kit
++constexpr size_t kFrameBytes = MPP_FACE_W * MPP_FACE_H * 2;
++const char* TAG = "MAIPAI-KIT";
++
++enum State { kIdle, kComposing, kReady, kFailed };
++std::atomic<int> s_state{kIdle};
++char s_error[160] = "";
++uint32_t s_ms[MK_FRAMES] = {};
++uint32_t s_kit_bytes = 0;
++uint32_t s_internal_big_min = 0;
++uint32_t s_total_ms = 0;
++bool s_boot_job = false;
++
++struct Job {
++    mk_recipe_t recipe;
++    char ids[96];
++    char pal[160];
++    bool save;
++};
++Job s_job;                                // copied by the tool; the worker reads it after the notify
++TaskHandle_t s_worker = nullptr;
++
++void set_error(const char* why)
++{
++    snprintf(s_error, sizeof(s_error), "%s", why);
++    s_state = kFailed;
++    ESP_LOGW(TAG, "character failed: %s", why);
++}
++
++// Composes the five frames and shows them. Runs on the worker.
++void run_job(const Job& job)
++{
++    s_error[0] = '\0';
++    uint8_t slots[8] = {};
++    if (maipai_assets_slots(kKitKind, slots) < 1) { set_error("No face kit is installed on this robot. Install the kit from the host, then send the recipe again."); return; }
++    uint32_t size = 0;
++    if (!maipai_assets_info(kKitKind, slots[0], &size, nullptr) || size == 0 || size > MPP_MAX_PACK) { set_error("The installed face kit has an unusable size. Install the kit again."); return; }
++    uint8_t* kit = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (kit == nullptr) { set_error("The robot is low on large memory. Restart it and send the recipe again."); return; }
++    struct FreeKit { uint8_t* p; ~FreeKit() { heap_caps_free(p); } } free_kit{kit};
++    if (!maipai_assets_read(kKitKind, slots[0], 0, kit, size)) { set_error("The face kit could not be read from the store. Install the kit again."); return; }
++    s_kit_bytes = size;
++    mpp_pack_t pk;
++    const int pr = mpp_parse(kit, size, &pk);
++    if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
++
++    uint8_t* frames[MK_FRAMES] = {};
++    auto free_frames = [&]() { for (auto& f : frames) { heap_caps_free(f); f = nullptr; } };
++    s_internal_big_min = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++    const int64_t t_all = esp_timer_get_time();
++    for (int i = 0; i < MK_FRAMES; i++) {
++        frames[i] = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (frames[i] == nullptr) { free_frames(); set_error("The robot is low on large memory. Restart it and send the recipe again."); return; }
++        const int64_t t0 = esp_timer_get_time();
++        const int n = mk_render_frame(&pk, &job.recipe, i, reinterpret_cast<uint16_t*>(frames[i]));
++        s_ms[i] = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
++        const uint32_t big = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++        if (big < s_internal_big_min) s_internal_big_min = big;
++        if (n < 0) { free_frames(); set_error(MPP_ERR_EN[MPP_E_MISSING]); return; }
++        ESP_LOGW(TAG, "frame %s: %u layers in %u ms (lowest internal block so far %u bytes)", MK_FRAME_NAME[i], static_cast<unsigned>(n), static_cast<unsigned>(s_ms[i]),
++                 static_cast<unsigned>(s_internal_big_min));
++        vTaskDelay(pdMS_TO_TICKS(10));
++    }
++    s_total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_all) / 1000);
++    const char* why = "";
++    const uint8_t* cframes[MK_FRAMES];
++    for (int i = 0; i < MK_FRAMES; i++) cframes[i] = frames[i];
++    if (!maipai_picface_install_raw(MK_FRAME_SLOT, cframes, MK_FRAMES, &why)) {   // takes the frames, also on failure
++        set_error(why[0] != '\0' ? why : "The robot could not show the face. Send the recipe again.");
++        return;
++    }
++    s_state = kReady;
++    ESP_LOGW(TAG, "character on: %d frames in %u ms, lowest internal block %u bytes", MK_FRAMES, static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_internal_big_min));
++    if (job.save) {
++        Settings st("mp_char", true);
++        st.SetString("ids", job.ids);
++        st.SetString("pal", job.pal);
++    }
++}
++
++void worker(void*)
++{
++    {   // after a restart: compose the saved recipe once the rest of the system is up
++        Settings st("mp_char", false);
++        const std::string ids = st.GetString("ids", ""), pal = st.GetString("pal", "");
++        if (!ids.empty() && !pal.empty() && ids.size() < sizeof(s_job.ids) && pal.size() < sizeof(s_job.pal)) {
++            vTaskDelay(pdMS_TO_TICKS(15000));
++            const char* why = "";
++            Job* j = new Job();
++            if (mk_parse_recipe(ids.c_str(), pal.c_str(), &j->recipe, &why) == 0) {
++                snprintf(j->ids, sizeof(j->ids), "%s", ids.c_str());
++                snprintf(j->pal, sizeof(j->pal), "%s", pal.c_str());
++                j->save = false;
++                s_boot_job = true;
++                s_state = kComposing;
++                run_job(*j);
++            }
++            delete j;
++        }
++    }
++    for (;;) {
++        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
++        s_state = kComposing;
++        run_job(s_job);
++    }
++}
++
++bool ensure_worker()
++{
++    if (s_worker != nullptr) return true;
++    // The stack lives in PSRAM and the priority is the idle one: composing a face holds no internal memory and never starves anything.
++    return xTaskCreatePinnedToCoreWithCaps(worker, "kit_compose", 8192, nullptr, tskIDLE_PRIORITY, &s_worker, 1, MALLOC_CAP_SPIRAM) == pdPASS;
++}
++
++}  // namespace
++
++void maipai_kit_register_tools()
++{
++    auto& mcp = McpServer::GetInstance();
++    {   // a saved recipe is composed again after a restart: the worker starts for it
++        Settings st("mp_char", false);
++        if (!st.GetString("ids", "").empty()) ensure_worker();
++    }
++    mcp.AddTool("self.character.set",
++                "Show an assembled face from the installed face kit. ids: 13 part ids separated by commas, one for each shelf (eyes, brows, mouth, nose, top, glasses, cheeks, hat, "
++                "facial, ears, neck, phones, head), 0 for none. palette: 17 colors as six hex digits separated by commas (bg, back, shade, white, iris, pupil, spark, brow, mouth, "
++                "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes five faces (neutral, happy, thinking, sleepy, speaking) in a few seconds and then "
++                "switches between them with the expression. save keeps it across restarts. Answers {ok, composing}; poll self.character.status.",
++                PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    const std::string ids = properties["ids"].value<std::string>(), pal = properties["palette"].value<std::string>();
++                    if (ids.size() >= sizeof(s_job.ids) || pal.size() >= sizeof(s_job.pal)) {
++                        return std::string(R"({"ok":false,"error":"The recipe is too long. Send 13 ids and 17 six-digit colors only."})");
++                    }
++                    if (s_state.load() == kComposing) return std::string(R"({"ok":false,"error":"The robot is still composing the last face. Wait for it to finish, then send the recipe again."})");
++                    mk_recipe_t probe;
++                    const char* why = "";
++                    if (mk_parse_recipe(ids.c_str(), pal.c_str(), &probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
++                    s_job.recipe = probe;
++                    snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
++                    snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
++                    s_job.save = properties["save"].value<bool>();
++                    if (!ensure_worker()) return std::string(R"({"ok":false,"error":"The robot is low on memory for a task. Restart it and send the recipe again."})");
++                    s_state = kComposing;
++                    xTaskNotifyGive(s_worker);
++                    return std::string(R"({"ok":true,"composing":true,"frames":5})");
++                });
++    mcp.AddTool("self.character.status",
++                "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the five frames took, the kit size, and "
++                "the lowest internal block seen while composing (it must stay above 24,000). Answers {ok, state, error, ms, total_ms, kit_bytes, internal_big_min, saved}.",
++                PropertyList(), [](const PropertyList&) -> ReturnValue {
++                    static const char* const names[] = {"idle", "composing", "ready", "failed"};
++                    Settings st("mp_char", false);
++                    char out[480];
++                    snprintf(out, sizeof(out),
++                             "{\"ok\":true,\"state\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             names[s_state.load()], s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]),
++                             static_cast<unsigned>(s_ms[3]), static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
++                             static_cast<unsigned>(s_internal_big_min), st.GetString("ids", "").empty() ? "false" : "true", s_boot_job ? "true" : "false");
++                    return std::string(out);
++                });
++    mcp.AddTool("self.character.clear", "Go back to the drawn face and forget the saved character. Answers {ok}.", PropertyList(), [](const PropertyList&) -> ReturnValue {
++        const char* why = "";
++        maipai_picface_apply_look(nullptr, 0, &why);
++        Settings st("mp_char", true);
++        st.EraseAll();
++        s_state = kIdle;
++        s_error[0] = '\0';
++        return std::string(R"({"ok":true})");
++    });
++}
++
++#else
++void maipai_kit_register_tools() {}
++#endif
+diff --git a/firmware/main/hal/maipai_picface.h b/firmware/main/hal/maipai_picface.h
+--- a/firmware/main/hal/maipai_picface.h
++++ b/firmware/main/hal/maipai_picface.h
+@@ -17,6 +17,11 @@
+ // The shared pack loader's look (patch TB02): a zip payload with look.json and frame files, or null/0 to go back to the drawn
+ // face. False, with a plain reason in *why, when the pack cannot be used; the face then stays as it was.
+ bool maipai_picface_apply_look(const uint8_t* payload, size_t len, const char** why);
++// Patch SF171: a pack of whole frames made on the unit (the face kit). slots[i] is the slot (PF_SLOT_*) of frames[i], each a 320 by 240 RGB565 buffer from PSRAM
++// (153,600 bytes, raw). The picture mode shows them as the expression changes. The frames belong to this call from the moment it starts, also when it fails
++// (they are freed). False, with a plain reason in *why, when the pack cannot be used; the face then stays as it was.
++bool maipai_picface_install_raw(const uint8_t* slots, const uint8_t* const* frames, int n, const char** why);
++
+ // Patch P13: the frames of the held pack for the picture frame page. total: how many (0 with no pack); request: starts decoding frame
+ // `index` into `dst` (a 320 by 240 RGB565 buffer, 153,600 bytes) on a task of its own; poll: 1 ready, 0 working, -1 failed or none;
+ // cancel: before the buffer is freed.
+@@ -32,4 +37,5 @@
+ inline void maipai_picface_register_tools() {}
+ inline bool maipai_picface_showing() { return false; }
+ inline bool maipai_picface_apply_look(const uint8_t*, size_t, const char** why) { *why = "This build has no picture faces."; return false; }
++inline bool maipai_picface_install_raw(const uint8_t*, const uint8_t* const*, int, const char** why) { *why = "This build has no picture faces."; return false; }
+ #endif
+diff --git a/firmware/main/hal/maipai_picface.cc b/firmware/main/hal/maipai_picface.cc
+--- a/firmware/main/hal/maipai_picface.cc
++++ b/firmware/main/hal/maipai_picface.cc
+@@ -787,6 +787,63 @@
+     return true;
+ }
+ 
++// Patch SF171: frames composed on the unit (the face kit) go in as raw frames of the picture mode, exactly as a look pack's raw frames do.
++bool maipai_picface_install_raw(const uint8_t* slots, const uint8_t* const* frames, int n, const char** why)
++{
++    *why = "";
++    auto free_given = [&](int from) { for (int i = from; i < n; i++) heap_caps_free(const_cast<uint8_t*>(frames[i])); };
++    if (n < 1 || n > PF_MAX_FRAMES) { free_given(0); *why = pf_say(PF_ERR_TOO_MANY_FRAMES, false); return false; }
++    pf_err_t e = pf_start_ok(PF_MODE_PICTURE, PF_DEFAULT_FPS);
++    if (e != PF_OK) { free_given(0); *why = pf_say(e, false); return false; }
++    Pack* np = static_cast<Pack*>(heap_caps_calloc(1, sizeof(Pack), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (np == nullptr) { free_given(0); *why = pf_say(PF_ERR_MEMORY, false); return false; }
++    new (np) Pack();
++    pf_plan_init(&np->plan, PF_MODE_PICTURE, PF_DEFAULT_FPS);
++    np->ov = pf_overlay_default();
++    for (int i = 0; i < n; i++) {
++        const int slot = slots[i];
++        const pf_err_t ae = (slot < 0 || slot >= PF_SLOTS) ? PF_ERR_SLOT : pf_admit(&np->plan, slot, 0, PF_FRAME_BYTES, 0);
++        if (ae != PF_OK) {
++            for (int s = 0; s < PF_SLOTS; s++) for (int k = 0; k < PF_MAX_FRAMES_PER_SLOT; k++) free_frame(np->fr[s][k]);
++            heap_caps_free(np);
++            free_given(i);
++            *why = pf_say(ae, false);
++            return false;
++        }
++        Frame& f = np->fr[slot][0];
++        f.data   = const_cast<uint8_t*>(frames[i]);
++        f.comp   = PF_FRAME_BYTES;
++        f.flags  = PF_FLAG_RAW;
++        f.crc_run = pf_crc32(0, f.data, f.comp);
++        f.crc_want = f.crc_run;
++        f.got  = f.comp;
++        f.done = true;
++        np->plan.bytes += f.comp;
++        np->plan.frames[slot] = 1;
++        np->plan.received[slot][0] = 1;
++        np->plan.total_frames = total_frames(np->plan);
++    }
++    {
++        LvglLockGuard lock;
++        xSemaphoreTake(s_mu, portMAX_DELAY);
++        teardown_ui();
++        free_pack_locked();
++        s_pack = np;
++        xSemaphoreGive(s_mu);
++    }
++    const std::string out = commit_pack();
++    if (out.find("\"ok\":true") == std::string::npos) {
++        LvglLockGuard lock;
++        xSemaphoreTake(s_mu, portMAX_DELAY);
++        teardown_ui();
++        free_pack_locked();
++        xSemaphoreGive(s_mu);
++        *why = "The robot could not open the composed faces. Send the recipe again.";
++        return false;
++    }
++    return true;
++}
++
+ bool maipai_picface_showing()
+ {
+     return s_showing.load();
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -35,6 +35,7 @@
+ #include "maipai_lock.h"
+ #include "maipai_facebench.h"
+ #include "maipai_picface.h"
++#include "maipai_kit.h"
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
+ #include "maipai_listen.h"
+@@ -822,6 +823,9 @@
+     // self.facepic.begin, frame, data, commit, clear and status (patch H04). Nothing is held until a pack is sent.
+     maipai_picface_register_tools();
+ 
++    // self.character.set, status and clear (patch SF171): the assembled face from the installed face kit.
++    maipai_kit_register_tools();
++
+     mclog::tagInfo(_tag, "add robot.dance tool");
+     mcp_server.AddTool("self.robot.dance",
+                        "Play one of the robot's dances once, then return to normal. Built in: happy, robot, panic, look_around. More "

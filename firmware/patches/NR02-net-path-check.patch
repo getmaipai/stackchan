@@ -1,0 +1,59 @@
+# Intent: Network uses its reconnect and path policy (component net.reconnect): the self-check list gains a net.path check that feeds the home and private networks' state into the path policy and reports which one is in use. It only watches; the Wi-Fi retries are unchanged.
+# Placement: unit (the robot's network layer)
+# Upstream: none (patch DG03's file)
+# Check after a flash: self.diag.run lists net.path as ok using the home network; with Wi-Fi off and the private network up it warns.
+diff --git a/firmware/main/hal/maipai_diag.cc b/firmware/main/hal/maipai_diag.cc
+index 0927bb4..eb60bdb 100644
+--- a/firmware/main/hal/maipai_diag.cc
++++ b/firmware/main/hal/maipai_diag.cc
+@@ -9,6 +9,9 @@
+ #include "maipai_diag.h"
+ #include "maipai_diag_core.h"
+ #include "maipai_diag_bundle.h"
++#include "maipai_netpath_core.h"   // patch NR02
++#include "maipai_tailnet.h"
++#include <wifi_manager.h>
+ #include <application.h>
+ #include <mcp_server.h>
+ #include <cJSON.h>
+@@ -49,6 +52,32 @@ mdg_level_t check_image(char* detail, size_t size)
+     return MDG_OK;
+ }
+ 
++// Patch NR02: the unit's two network paths seen through the path policy (maipai_netpath_core.h). This only watches: the Wi-Fi code
++// still does its own retries; the policy says which path is in use and the check reports it.
++mnp_t g_net;
++bool g_net_ready = false;
++int g_lan = MNP_NONE;
++int g_tail = MNP_NONE;
++
++mdg_level_t check_net_path(char* detail, size_t size)
++{
++    if (!g_net_ready) {
++        mnp_init(&g_net);
++        g_lan = mnp_add(&g_net, "home", 10);
++        g_tail = mnp_add(&g_net, "private", 5);
++        g_net_ready = true;
++    }
++    const uint32_t now = static_cast<uint32_t>(esp_timer_get_time() / 1000);
++    if (WifiManager::GetInstance().IsConnected()) mnp_up(&g_net, g_lan, now); else mnp_down(&g_net, g_lan, now, 0);
++    if (maipai_tailnet_ready()) mnp_up(&g_net, g_tail, now); else mnp_down(&g_net, g_tail, now, 0);
++    if (g_net.in_use == MNP_NONE) {
++        snprintf(detail, size, "no network, check the router");
++        return MDG_FAIL;
++    }
++    snprintf(detail, size, "using the %s network", g_net.p[g_net.in_use].name);
++    return g_net.in_use == g_lan ? MDG_OK : MDG_WARN;
++}
++
+ mdg_list_t g_list;
+ bool g_ready = false;
+ 
+@@ -59,6 +88,7 @@ void ensure_list()
+     mdg_add(&g_list, "mem", "internal", check_internal);
+     mdg_add(&g_list, "mem", "psram", check_psram);
+     mdg_add(&g_list, "ota", "image", check_image);
++    mdg_add(&g_list, "net", "path", check_net_path);
+     g_ready = true;
+ }
+ 

@@ -1,0 +1,722 @@
+# Intent: One module owns the kit face: it keeps up to twelve composed frames in PSRAM, picks the frame from the robot's state (emotion, speaking, listening, thinking), blinks, and shows one raw image; the kit no longer goes through the picture-face show.
+# Placement: unit (kit face)
+# Upstream: main/hal/maipai_picface.cc (H04) tick and set_avatar_parts as the model, maipai_kit.cc of patches SF171, SF172 in this tree (MIT)
+# Check after a flash: after self.character.set the neutral face shows within about a second, the other frames fill in over about six seconds (the log prints each frame time); the face changes with the emotion, shows the speaking frame while the robot talks, the listening frame while it listens, the thinking frame while it thinks, and blinks every few seconds; self.character.clear brings the drawn face back; a mute, camera-off or quiet look still hides the kit face as before.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index 59a10dd4d575a65c90fba3945421ba7bbaf70f4f..4fb6462a9fd4c5a64e0dbce199e93befc48253e2 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -34,6 +34,7 @@ extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <hal/hal.h>
+ #include <hal/maipai_timers.h>
+ #include <hal/maipai_face.h>
++#include <hal/maipai_kitface.h>
+ #include <hal/maipai_react.h>
+ #include <hal/maipai_more.h>
+ #include <hal/maipai_mood.h>
+@@ -1810,6 +1811,10 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+     // ESP_LOGE(TAG, "SetEmotion: %s", emotion);
+ 
+     auto& avatar = stackchan.avatar();
++    auto show_emotion = [&](Emotion resolved) {
++        maipai_kitface_set_emotion(static_cast<int>(resolved));
++        avatar.setEmotion(resolved);
++    };
+ 
+     // The resting face takes the saved mood (patch M01); any other emotion is shown as asked.
+     mood_baseline_ = strcmp(emotion, "neutral") == 0;
+@@ -1829,41 +1834,41 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+ 
+     // Map emotion string to stackchan::Emotion
+     if (strcmp(emotion, "neutral") == 0) {
+-        avatar.setEmotion(MoodResting());
++        show_emotion(MoodResting());
+     } else if (strcmp(emotion, "happy") == 0) {
+-        avatar.setEmotion(Emotion::Happy);
++        show_emotion(Emotion::Happy);
+     } else if (strcmp(emotion, "laughing") == 0 || strcmp(emotion, "joy") == 0) {
+-        avatar.setEmotion(Emotion::Happy);  // a big grin: the happy eyes with the mouth open
++        show_emotion(Emotion::Happy);  // a big grin: the happy eyes with the mouth open
+         grin(85);
+     } else if (strcmp(emotion, "winking") == 0 || strcmp(emotion, "wink") == 0) {
+-        avatar.setEmotion(Emotion::Happy);  // the right eye shuts to a line for a moment
++        show_emotion(Emotion::Happy);  // the right eye shuts to a line for a moment
+         stackchan::avatar::g_ml_wink_until_ms = mt_stamp(accent_now, 900);
+     } else if (strcmp(emotion, "silly") == 0) {
+-        avatar.setEmotion(Emotion::Happy);  // a wink and the tongue out
++        show_emotion(Emotion::Happy);  // a wink and the tongue out
+         stackchan::avatar::g_ml_wink_until_ms = mt_stamp(accent_now, 900);
+         stackchan::avatar::g_ml_tongue        = true;
+     } else if (strcmp(emotion, "serene") == 0) {
+-        avatar.setEmotion(Emotion::Happy);  // content with the eyes shut: two arcs and a smile
++        show_emotion(Emotion::Happy);  // content with the eyes shut: two arcs and a smile
+         stackchan::avatar::g_ml_shut_eyes = true;
+     } else if (strcmp(emotion, "excited") == 0) {
+-        avatar.setEmotion(Emotion::Surprised);  // wide eyes and a big open smile
++        show_emotion(Emotion::Surprised);  // wide eyes and a big open smile
+         grin(60);
+     } else if (strcmp(emotion, "love") == 0) {
+-        avatar.setEmotion(Emotion::Love);
++        show_emotion(Emotion::Love);
+     } else if (strcmp(emotion, "content") == 0) {
+-        avatar.setEmotion(Emotion::Content);
++        show_emotion(Emotion::Content);
+     } else if (strcmp(emotion, "surprised") == 0 || strcmp(emotion, "shocked") == 0) {
+-        avatar.setEmotion(Emotion::Surprised);
++        show_emotion(Emotion::Surprised);
+     } else if (strcmp(emotion, "tired") == 0) {
+-        avatar.setEmotion(Emotion::Tired);
++        show_emotion(Emotion::Tired);
+     } else if (strcmp(emotion, "angry") == 0) {
+-        avatar.setEmotion(Emotion::Angry);
++        show_emotion(Emotion::Angry);
+     } else if (strcmp(emotion, "sad") == 0) {
+-        avatar.setEmotion(Emotion::Sad);
++        show_emotion(Emotion::Sad);
+     } else if (strcmp(emotion, "crying") == 0) {
+-        avatar.setEmotion(Emotion::Sad);
++        show_emotion(Emotion::Sad);
+     } else if (strcmp(emotion, "sleepy") == 0) {
+-        avatar.setEmotion(Emotion::Sleepy);
++        show_emotion(Emotion::Sleepy);
+         avatar.setSpeech("");  // patch UI06: the sleepy look has no Z at all (no bubble, no floating letters); it nods off instead
+         is_sleeping_ = true;
+         // avatar.mouth().setWeight(10);
+@@ -1883,7 +1888,7 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+ 
+     } else if (strcmp(emotion, "closing") == 0) {
+         // The lids lower in about 1.5 s and stay shut (patch X01); the sleep look follows. No "Zzz" bubble, no head motion.
+-        avatar.setEmotion(Emotion::Closing);
++        show_emotion(Emotion::Closing);
+         avatar.mouth().setWeight(0);
+         avatar.setSpeech("");
+         is_sleeping_ = true;
+@@ -1898,7 +1903,7 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+     } else if (strcmp(emotion, "sleeping") == 0) {
+         // Eyes shut, mouth shut, no "Zzz" bubble and no head motion: the idle sleep look (the host
+         // sends it after five quiet minutes). "sleepy" keeps its U-shaped eyes and bubble.
+-        avatar.setEmotion(Emotion::Sleeping);  // patch X01: the lids close over 1.5 s if they were open, then stay shut
++        show_emotion(Emotion::Sleeping);  // patch X01: the lids close over 1.5 s if they were open, then stay shut
+         avatar.mouth().setWeight(0);
+         snore_start();  // patch UI06: the mouth snores slowly and now and then a drool drop slides down
+         avatar.setSpeech("");
+@@ -1913,10 +1918,10 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+         }
+ 
+     } else if (strcmp(emotion, "doubtful") == 0) {
+-        avatar.setEmotion(Emotion::Doubt);
++        show_emotion(Emotion::Doubt);
+     } else {
+         ESP_LOGW(TAG, "Unknown emotion: %s, using NEUTRAL", emotion);
+-        avatar.setEmotion(Emotion::Neutral);
++        show_emotion(Emotion::Neutral);
+     }
+ 
+     if (had_grin && !s_grin_mouth) {
+@@ -2422,6 +2427,8 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
+ 
+     DisplayLockGuard lock(this);
+ 
++    maipai_kitface_set_speaking(strcmp(status, Lang::Strings::SPEAKING) == 0);
++    maipai_kitface_set_listening(strcmp(status, Lang::Strings::LISTENING) == 0);
+     maipai_face_thinking(false);  // any status change (listening, speaking, standby) ends the thinking cue (patch F05)
+ 
+     bool is_idle      = false;
+diff --git a/firmware/main/hal/maipai_face.cc b/firmware/main/hal/maipai_face.cc
+index 77acda2f172e517d4a295ef3a0aaa30a2adbe4b9..c4324d75c55ccc17332e6173098a24f6a0b11ef9 100644
+--- a/firmware/main/hal/maipai_face.cc
++++ b/firmware/main/hal/maipai_face.cc
+@@ -8,6 +8,7 @@
+ #include "maipai_face.h"
+ #include "maipai_style_assets.h"
+ #include "maipai_kit.h"
++#include "maipai_kitface.h"
+ #include "device_events.h"
+ #include <application.h>
+ #include "maipai_lang.h"
+@@ -383,6 +384,7 @@ uint32_t think_now_ms()
+ // style has them and the mouth gives way to them), and a quiet tone. A cue the host never ended stops after 45 seconds.
+ void maipai_face_thinking(bool on)
+ {
++    maipai_kitface_set_thinking(on);
+     auto* face = current_face();
+     if (!on) {
+         const bool ended = mf_think_end(&s_think);
+@@ -771,6 +773,7 @@ static void face_tick(lv_timer_t*)
+ 
+ void maipai_face_attach(DefaultAvatar* face)
+ {
++    maipai_kitface_attach();
+     const mf_config_t c = maipai_face_config();
+     apply(face, c);
+ #if MAIPAI_FACE_TICKS
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+index d183d3b684d84ef42bd4e4da1df242ce1620c51e..9d1e005cb65e21f88ec4aae1003d74f344ea3c93 100644
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -4,8 +4,8 @@
+  * The face kit on the unit, device side (patches SF171 and SF172). The pure logic is maipai_kit_core.h, the parts and the renderer are maipai_parts_core.h.
+  *
+  * The kit is one installed asset (kind "kit", slot 0), put there by the host like a style. self.character.set takes a recipe (one part id per shelf and the 17
+- * colors), reads the kit into PSRAM on the main task, composes five whole-face frames on a worker of its own and hands them to the picture-face show, which then
+- * switches between them as the expression changes. The recipe is saved only after a face was composed and shown, and composed again 15 seconds after a restart.
++ * colors), reads the kit into PSRAM on the main task, composes twelve whole-face frames on a worker of its own and gives them to the kitface owner. The recipe
++ * is saved after all frames are composed, and composed again 15 seconds after a restart.
+  *
+  * RULE (SF172, from the panic of SF171): the worker's stack lives in PSRAM, and ESP-IDF refuses any flash operation (read, write or erase, including an NVS
+  * setting or a partition read) from a task whose stack is in external memory: the cache is off during a flash operation and the stack would not be there. So the
+@@ -23,6 +23,8 @@
+ #if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
+ #include "maipai_assets.h"
+ #include "maipai_kit_core.h"
++#include "maipai_kitface.h"
++#include "maipai_kitface_core.h"
+ #include "maipai_picface.h"
+ #include <application.h>
+ #include <esp_heap_caps.h>
+@@ -47,7 +49,7 @@ const char* TAG = "MAIPAI-KIT";
+ enum State { kIdle, kComposing, kReady, kFailed };
+ std::atomic<int> s_state{kIdle};
+ char s_error[160] = "";
+-uint32_t s_ms[MK_FRAMES] = {};
++uint32_t s_ms[MK_ALL_FRAMES] = {};
+ uint32_t s_kit_bytes = 0;
+ uint32_t s_internal_big_min = 0;
+ uint32_t s_total_ms = 0;
+@@ -119,38 +121,43 @@ void run_job(Job& job)
+ {
+     s_error[0] = '\0';
+     struct FreeKit { Job& j; ~FreeKit() { heap_caps_free(j.kit); j.kit = nullptr; } } free_kit{job};
++    maipai_kitface_clear();
++    maipai_kitface_compose_begin();
+     mpp_pack_t pk;
+     const int pr = mpp_parse(job.kit, job.kit_size, &pk);
+     if (pr != MPP_OK) { set_error(MPP_ERR_EN[pr]); return; }
+ 
+-    uint8_t* frames[MK_FRAMES] = {};
+-    auto free_frames = [&]() { for (auto& f : frames) { heap_caps_free(f); f = nullptr; } };
+     s_internal_big_min = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+     const int64_t t_all = esp_timer_get_time();
+-    for (int i = 0; i < MK_FRAMES; i++) {
+-        frames[i] = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+-        if (frames[i] == nullptr) { free_frames(); set_error("The robot is low on large memory. Restart it and send the recipe again."); return; }
++    for (int i = 0; i < MK_ALL_FRAMES; i++) {
++        const int frame = MKF_COMPOSE_ORDER[i];
++        uint8_t* canvas = static_cast<uint8_t*>(maipai_kitface_frame_buffer(frame));
++        if (canvas == nullptr) {
++            if (s_state.load() == kIdle) return;
++            maipai_kitface_clear();
++            set_error("The robot is low on large memory. Restart it and send the recipe again.");
++            return;
++        }
+         const int64_t t0 = esp_timer_get_time();
+-        const int n = mk_render_frame(&pk, &job.recipe, i, reinterpret_cast<uint16_t*>(frames[i]));
+-        s_ms[i] = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
++        const int n = mk_render_frame12(&pk, &job.recipe, frame, reinterpret_cast<uint16_t*>(canvas));
++        s_ms[frame] = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
+         const uint32_t big = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+         if (big < s_internal_big_min) s_internal_big_min = big;
+-        if (n < 0) { free_frames(); set_error(MPP_ERR_EN[MPP_E_MISSING]); return; }
+-        ESP_LOGW(TAG, "frame %s: %u layers in %u ms (lowest internal block so far %u bytes)", MK_FRAME_NAME[i], static_cast<unsigned>(n), static_cast<unsigned>(s_ms[i]),
+-                 static_cast<unsigned>(s_internal_big_min));
++        if (n < 0) {
++            maipai_kitface_frame_cancel(frame);
++            maipai_kitface_clear();
++            set_error(MPP_ERR_EN[MPP_E_MISSING]);
++            return;
++        }
++        maipai_kitface_frame_ready(frame);
++        ESP_LOGW(TAG, "frame %s: %u layers in %u ms (lowest internal block so far %u bytes)", MK_ALL_FRAME_NAME[frame], static_cast<unsigned>(n),
++                 static_cast<unsigned>(s_ms[frame]), static_cast<unsigned>(s_internal_big_min));
+         vTaskDelay(pdMS_TO_TICKS(10));
+     }
+     s_total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_all) / 1000);
+-    const char* why = "";
+-    const uint8_t* cframes[MK_FRAMES];
+-    for (int i = 0; i < MK_FRAMES; i++) cframes[i] = frames[i];
+-    if (!maipai_picface_install_raw(MK_FRAME_SLOT, cframes, MK_FRAMES, &why)) {   // takes the frames, also on failure
+-        set_error(why[0] != '\0' ? why : "The robot could not show the face. Send the recipe again.");
+-        return;
+-    }
+     s_state = kReady;
+-    ESP_LOGW(TAG, "character on: %d frames in %u ms, lowest internal block %u bytes", MK_FRAMES, static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_internal_big_min));
+-    // Saving writes flash: hand it to the main task, and only now that a face was composed and shown.
++    ESP_LOGW(TAG, "character on: %d frames in %u ms, lowest internal block %u bytes", MK_ALL_FRAMES, static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_internal_big_min));
++    // Saving writes flash: hand it to the main task, and only now that all twelve frames were composed.
+     std::string ids = job.ids, pal = job.pal;
+     const bool save = job.save;
+     Application::GetInstance().Schedule([ids, pal, save]() { save_recipe_on_main(ids, pal, save); });
+@@ -183,7 +190,10 @@ void boot_waiter(void*)
+ 
+ void clear_kit_face()
+ {
++    maipai_kitface_clear();
+     if (s_state != kReady && !s_saved) {
++        s_state = kIdle;
++        s_error[0] = '\0';
+         return;
+     }
+     const char* why = "";
+@@ -235,7 +245,7 @@ void maipai_kit_register_tools()
+     mcp.AddTool("self.character.set",
+                 "Show an assembled face from the installed face kit. ids: 13 part ids separated by commas, one for each shelf (eyes, brows, mouth, nose, top, glasses, cheeks, hat, "
+                 "facial, ears, neck, phones, head), 0 for none. palette: 17 colors as six hex digits separated by commas (bg, back, shade, white, iris, pupil, spark, brow, mouth, "
+-                "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes five faces (neutral, happy, thinking, sleepy, speaking) in a few seconds and then "
++                "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes twelve kit faces in a few seconds and then "
+                 "switches between them with the expression. save keeps it across restarts (only once the face is on the screen). Answers {ok, composing}; poll self.character.status.",
+                 PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true)}),
+                 [](const PropertyList& properties) -> ReturnValue {
+@@ -254,21 +264,24 @@ void maipai_kit_register_tools()
+                     s_job.save = properties["save"].value<bool>();
+                     s_job.boot = false;
+                     s_job.kit = nullptr;
++                    maipai_kitface_clear();
+                     s_state = kComposing;
+                     s_error[0] = '\0';
+                     Application::GetInstance().Schedule([]() { load_kit_on_main(); });   // the flash read runs on the main task; it wakes the worker
+-                    return std::string(R"({"ok":true,"composing":true,"frames":5})");
++                    return std::string(R"({"ok":true,"composing":true,"frames":12})");
+                 });
+     mcp.AddTool("self.character.status",
+-                "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the five frames took, the kit size, and "
++                "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the twelve frames took, the kit size, and "
+                 "the lowest internal block seen while composing (it must stay above 24,000), and mode (kit or style). Answers {ok, state, mode, error, ms, total_ms, kit_bytes, internal_big_min, saved, boot}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+-                    char out[560];
++                    char out[800];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
+-                             names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style", s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]),
+-                             static_cast<unsigned>(s_ms[3]), static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"total_ms\":%u,\"kit_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style", s_error, static_cast<unsigned>(s_ms[0]), static_cast<unsigned>(s_ms[1]), static_cast<unsigned>(s_ms[2]), static_cast<unsigned>(s_ms[3]),
++                             static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_ms[5]), static_cast<unsigned>(s_ms[6]), static_cast<unsigned>(s_ms[7]),
++                             static_cast<unsigned>(s_ms[8]), static_cast<unsigned>(s_ms[9]), static_cast<unsigned>(s_ms[10]), static_cast<unsigned>(s_ms[11]),
++                             static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes),
+                              static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
+                     return std::string(out);
+                 });
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+index f99ba41634810daf891ea93298409a9e3b325c32..70567819ebe5e211e48776c8c870740313056640 100644
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -137,4 +137,22 @@ static inline void mk_frame_poses(int frame, uint8_t poses[MPP_SHELVES])
+     }
+ }
+ 
++
++/* Draw one of the twelve kit face frames, keeping the same backdrop and part handling as mk_render_frame. */
++static inline int mk_render_frame12(const mpp_pack_t* pk, const mk_recipe_t* r, int frame, uint16_t* canvas)
++{
++    if (frame < 0 || frame >= MK_ALL_FRAMES) return -1;
++    for (int i = 0; i < MPP_FACE_W * MPP_FACE_H; i++) canvas[i] = r->pal[0];
++    for (int y = MK_BAND_Y; y < MPP_FACE_H; y++) {
++        for (int x = 0; x < MPP_FACE_W; x++) canvas[y * MPP_FACE_W + x] = mpp_blend(canvas[y * MPP_FACE_W + x], r->pal[2], 50);
++    }
++    uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES];
++    memcpy(ids, r->ids, MPP_SHELVES);
++    mpp_part_t probe;
++    if (ids[MPP_SH_PROPS] != 0 && !mpp_find(pk, MPP_SH_PROPS, ids[MPP_SH_PROPS], &probe)) ids[MPP_SH_PROPS] = 0;
++    mk_frame_poses(frame, poses);
++    mpp_canvas_t cv = {canvas, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
++    return mpp_compose(pk, ids, poses, NULL, mk_group_pct(r), &cv, r->pal);
++}
++
+ #endif /* MAIPAI_KIT_CORE_H */
+diff --git a/firmware/main/hal/maipai_kitface.cc b/firmware/main/hal/maipai_kitface.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..750407779881e871a1d1f3b158cc7b489d6244c2
+--- /dev/null
++++ b/firmware/main/hal/maipai_kitface.cc
+@@ -0,0 +1,223 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The kit face on the unit: twelve whole-face frames in PSRAM, one raw image on the display.
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++#include "maipai_kitface.h"
++#include "maipai_kitface_core.h"
++#include "maipai_face.h"
++#include "maipai_privacy.h"
++#include "maipai_timers.h"
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <lvgl.h>
++#include <src/misc/cache/instance/lv_image_cache.h>
++#include <stackchan/stackchan.h>
++#include <stackchan/avatar/skins/default/default.h>
++#include <atomic>
++#include <cstring>
++
++using stackchan::avatar::DefaultAvatar;
++
++namespace {
++constexpr size_t kFrameBytes = 320u * 240u * 2u;
++constexpr uint32_t kTickMs = 100;
++std::atomic<uint8_t*> s_frames[MKF_FRAME_COUNT] = {};
++std::atomic<unsigned> s_ready{0};
++std::atomic<unsigned> s_writers{0};
++std::atomic<int> s_emotion{0}, s_speaking{0}, s_listening{0}, s_thinking{0}, s_error{0};
++std::atomic<bool> s_clear_requested{false};
++std::atomic<bool> s_cancelled{false};
++lv_obj_t* s_root = nullptr;
++lv_obj_t* s_image = nullptr;
++lv_timer_t* s_timer = nullptr;
++lv_image_dsc_t s_dsc = {};
++mkf_blink_t s_blink = {};
++int s_shown = -1;
++bool s_hidden = true;
++
++uint32_t now_ms()
++{
++    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
++}
++
++DefaultAvatar* current_face()
++{
++    auto& chan = GetStackChan();
++    return chan.hasAvatar() ? dynamic_cast<DefaultAvatar*>(&chan.avatar()) : nullptr;
++}
++
++void set_parts_suppressed(bool suppressed)
++{
++    auto* face = current_face();
++    if (face != nullptr) {
++        if (suppressed) face->setPartsSuppressed(true);
++        else face->setPartsSuppressed(false);
++    }
++}
++
++void free_frames()
++{
++    for (auto& slot : s_frames) {
++        uint8_t* p = slot.exchange(nullptr);
++        if (p != nullptr) heap_caps_free(p);
++    }
++}
++
++void remove_ui()
++{
++    if (s_image != nullptr) lv_image_cache_drop(&s_dsc);
++    if (s_root != nullptr) lv_obj_delete(s_root);
++    s_root = nullptr;
++    s_image = nullptr;
++    s_shown = -1;
++    s_hidden = true;
++    set_parts_suppressed(false);
++}
++
++void clear_on_lvgl_task()
++{
++    remove_ui();
++    free_frames();
++    s_ready.store(0);
++    s_clear_requested.store(false);
++}
++
++bool build_ui()
++{
++    auto* face = current_face();
++    if (face == nullptr || face->getPanel() == nullptr) return false;
++    s_root = lv_obj_create(face->getPanel()->get());
++    lv_obj_remove_style_all(s_root);
++    lv_obj_remove_flag(s_root, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
++    lv_obj_set_size(s_root, 320, 240);
++    lv_obj_align(s_root, LV_ALIGN_CENTER, 0, 0);
++    lv_obj_move_to_index(s_root, 0);
++    s_image = lv_image_create(s_root);
++    lv_obj_remove_flag(s_image, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_set_pos(s_image, 0, 0);
++    s_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
++    s_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
++    s_dsc.header.w = 320;
++    s_dsc.header.h = 240;
++    s_dsc.header.stride = 640;
++    s_dsc.data_size = kFrameBytes;
++    s_dsc.data = nullptr;
++    s_hidden = false;
++    s_blink = mkf_blink_t{};
++    mkf_blink_init(&s_blink, now_ms(), now_ms() ^ 0x51f181bu);
++    return true;
++}
++
++void tick(lv_timer_t*)
++{
++    if (s_clear_requested.load()) {
++        if (s_writers.load() == 0) clear_on_lvgl_task();
++        return;
++    }
++    const unsigned ready = s_ready.load();
++    if ((ready & (1u << MKF_NEUTRAL)) == 0) return;
++    if (s_root == nullptr && !build_ui()) return;
++
++    const bool hide = maipai_privacy_bits() != 0 || maipai_timers_ringing() || maipai_face_clock_visible();
++    if (hide != s_hidden) {
++        s_hidden = hide;
++        if (hide) {
++            lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
++            set_parts_suppressed(false);
++        } else {
++            lv_obj_remove_flag(s_root, LV_OBJ_FLAG_HIDDEN);
++            set_parts_suppressed(true);
++        }
++    }
++    if (hide) return;
++
++    mkf_state_t state = {};
++    state.emotion = s_emotion.load();
++    state.speaking = s_speaking.load();
++    state.listening = s_listening.load();
++    state.thinking = s_thinking.load();
++    state.error = s_error.load();
++    state.muted = 0;
++    state.vision_off = 0;
++    state.quiet = 0;
++    state.blink = mkf_blink_closed(&s_blink, now_ms());
++    const int frame = mkf_pick_available(mkf_choose(&state), ready);
++    if (frame < 0 || frame == s_shown) return;
++    uint8_t* data = s_frames[frame].load();
++    if (data == nullptr) return;
++    lv_image_cache_drop(&s_dsc);
++    s_dsc.data = data;
++    lv_image_set_src(s_image, &s_dsc);
++    lv_obj_invalidate(s_image);
++    s_shown = frame;
++    set_parts_suppressed(true);
++}
++}  // namespace
++
++void maipai_kitface_attach()
++{
++    if (s_timer == nullptr) s_timer = lv_timer_create(tick, kTickMs, nullptr);
++}
++
++void* maipai_kitface_frame_buffer(int id)
++{
++    if (id < 0 || id >= MKF_FRAME_COUNT || s_cancelled.load()) return nullptr;
++    for (;;) {
++        while (s_clear_requested.load()) vTaskDelay(1);
++        if (s_cancelled.load()) return nullptr;
++        s_writers.fetch_add(1);
++        if (!s_clear_requested.load()) break;
++        s_writers.fetch_sub(1);
++    }
++    uint8_t* next = static_cast<uint8_t*>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (next == nullptr) {
++        s_writers.fetch_sub(1);
++        return nullptr;
++    }
++    uint8_t* old = s_frames[id].exchange(next);
++    if (old != nullptr) heap_caps_free(old);
++    s_ready.fetch_and(~(1u << id));
++    return next;
++}
++
++void maipai_kitface_frame_ready(int id)
++{
++    if (id < 0 || id >= MKF_FRAME_COUNT) return;
++    if (!s_clear_requested.load() && !s_cancelled.load()) s_ready.fetch_or(1u << id);
++    s_writers.fetch_sub(1);
++}
++
++void maipai_kitface_frame_cancel(int id)
++{
++    if (id >= 0 && id < MKF_FRAME_COUNT) s_writers.fetch_sub(1);
++}
++
++void maipai_kitface_clear()
++{
++    s_cancelled.store(true);
++    s_ready.store(0);
++    s_clear_requested.store(true);
++    if (s_timer == nullptr && s_writers.load() == 0) {
++        free_frames();
++        s_ready.store(0);
++        s_clear_requested.store(false);
++    }
++}
++
++void maipai_kitface_compose_begin()
++{
++    while (s_clear_requested.load()) vTaskDelay(1);
++    s_cancelled.store(false);
++}
++
++void maipai_kitface_set_emotion(int emotion) { s_emotion.store(emotion); }
++void maipai_kitface_set_speaking(bool on) { s_speaking.store(on ? 1 : 0); }
++void maipai_kitface_set_listening(bool on) { s_listening.store(on ? 1 : 0); }
++void maipai_kitface_set_thinking(bool on) { s_thinking.store(on ? 1 : 0); }
++void maipai_kitface_set_error(bool on) { s_error.store(on ? 1 : 0); }
++#endif
+diff --git a/firmware/main/hal/maipai_kitface.h b/firmware/main/hal/maipai_kitface.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c7a9ebd13438cd2c13af0756e223b0b68ae9b73
+--- /dev/null
++++ b/firmware/main/hal/maipai_kitface.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: MIT */
++#pragma once
++#include <sdkconfig.h>
++#include <cstdint>
++
++#if CONFIG_MAIPAI_ASSET_STORE && CONFIG_MAIPAI_PICTURE_FACES && CONFIG_MAIPAI_FACE_CONFIG
++void maipai_kitface_attach();
++void* maipai_kitface_frame_buffer(int id);
++void maipai_kitface_frame_ready(int id);
++void maipai_kitface_frame_cancel(int id);
++void maipai_kitface_clear();
++void maipai_kitface_compose_begin();
++void maipai_kitface_set_emotion(int emotion);
++void maipai_kitface_set_speaking(bool on);
++void maipai_kitface_set_listening(bool on);
++void maipai_kitface_set_thinking(bool on);
++void maipai_kitface_set_error(bool on);
++#else
++inline void maipai_kitface_attach() {}
++inline void* maipai_kitface_frame_buffer(int) { return nullptr; }
++inline void maipai_kitface_frame_ready(int) {}
++inline void maipai_kitface_frame_cancel(int) {}
++inline void maipai_kitface_clear() {}
++inline void maipai_kitface_compose_begin() {}
++inline void maipai_kitface_set_emotion(int) {}
++inline void maipai_kitface_set_speaking(bool) {}
++inline void maipai_kitface_set_listening(bool) {}
++inline void maipai_kitface_set_thinking(bool) {}
++inline void maipai_kitface_set_error(bool) {}
++#endif
+diff --git a/firmware/main/hal/maipai_kitface_core.h b/firmware/main/hal/maipai_kitface_core.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1208ffdc77ca45eb985f7d98e6d2237cbb988d96
+--- /dev/null
++++ b/firmware/main/hal/maipai_kitface_core.h
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef MAIPAI_KITFACE_CORE_H
++#define MAIPAI_KITFACE_CORE_H
++
++#include <stdint.h>
++#include "maipai_kit_core.h"
++
++enum {
++    MKF_NEUTRAL = 0,
++    MKF_HAPPY = 1,
++    MKF_THINKING = 2,
++    MKF_SLEEPY = 3,
++    MKF_SPEAKING = 4,
++    MKF_LISTENING = 5,
++    MKF_SURPRISED = 6,
++    MKF_MUTED = 7,
++    MKF_CAMERA_OFF = 8,
++    MKF_QUIET = 9,
++    MKF_ERROR = 10,
++    MKF_BLINK = 11,
++    MKF_FRAME_COUNT = 12
++};
++
++typedef struct {
++    int emotion;
++    int speaking;
++    int listening;
++    int thinking;
++    int error;
++    int muted;
++    int vision_off;
++    int quiet;
++    int blink;
++} mkf_state_t;
++
++typedef struct {
++    uint32_t next_ms;
++    uint32_t until_ms;
++    uint32_t seed;
++} mkf_blink_t;
++
++static inline int mkf_emotion_frame(int emotion)
++{
++    switch (emotion) {
++        case 1:  /* Happy */
++        case 10: /* Love */
++        case 11: /* Content */
++            return MKF_HAPPY;
++        case 6:  /* Surprised */
++            return MKF_SURPRISED;
++        case 5:  /* Sleepy */
++        case 7:  /* Tired */
++        case 8:  /* Closing */
++        case 9:  /* Sleeping */
++            return MKF_SLEEPY;
++        case 4:  /* Doubt */
++            return MKF_THINKING;
++        default:
++            return MKF_NEUTRAL;
++    }
++}
++
++static inline int mkf_choose(const mkf_state_t* s)
++{
++    int frame;
++    if (s->muted) frame = MKF_MUTED;
++    else if (s->quiet) frame = MKF_QUIET;
++    else if (s->vision_off) frame = MKF_CAMERA_OFF;
++    else if (s->error) frame = MKF_ERROR;
++    else if (s->speaking) frame = MKF_SPEAKING;
++    else if (s->listening) frame = MKF_LISTENING;
++    else if (s->thinking) frame = MKF_THINKING;
++    else frame = mkf_emotion_frame(s->emotion);
++    if (s->blink && (frame == MKF_NEUTRAL || frame == MKF_THINKING || frame == MKF_SPEAKING || frame == MKF_LISTENING || frame == MKF_SURPRISED)) {
++        return MKF_BLINK;
++    }
++    return frame;
++}
++
++static inline int mkf_pick_available(int want, unsigned ready_mask)
++{
++    if (want < 0 || want >= MKF_FRAME_COUNT) return -1;
++    if ((ready_mask & (1u << want)) != 0) return want;
++    if ((ready_mask & (1u << MKF_NEUTRAL)) != 0) return MKF_NEUTRAL;
++    return -1;
++}
++
++static const uint8_t MKF_COMPOSE_ORDER[MKF_FRAME_COUNT] = {
++    MKF_NEUTRAL, MKF_MUTED, MKF_CAMERA_OFF, MKF_QUIET, MKF_SPEAKING, MKF_LISTENING,
++    MKF_THINKING, MKF_HAPPY, MKF_SURPRISED, MKF_SLEEPY, MKF_ERROR, MKF_BLINK
++};
++
++static inline uint32_t mkf_blink_interval(mkf_blink_t* b)
++{
++    b->seed = b->seed * 1664525u + 1013904223u;
++    return 2500u + (b->seed % 3501u);
++}
++
++static inline int mkf_time_reached(uint32_t now_ms, uint32_t deadline_ms)
++{
++    return (int32_t)(now_ms - deadline_ms) >= 0;
++}
++
++static inline void mkf_blink_init(mkf_blink_t* b, uint32_t now_ms, uint32_t seed)
++{
++    b->seed = seed;
++    b->until_ms = 0;
++    b->next_ms = now_ms + mkf_blink_interval(b);
++}
++
++static inline int mkf_blink_closed(mkf_blink_t* b, uint32_t now_ms)
++{
++    if (b->until_ms != 0 && !mkf_time_reached(now_ms, b->until_ms)) return 1;
++    if (b->until_ms != 0) b->until_ms = 0;
++    if (mkf_time_reached(now_ms, b->next_ms)) {
++        b->until_ms = now_ms + 160u;
++        b->next_ms = b->until_ms + mkf_blink_interval(b);
++        return 1;
++    }
++    return 0;
++}
++
++#endif /* MAIPAI_KITFACE_CORE_H */

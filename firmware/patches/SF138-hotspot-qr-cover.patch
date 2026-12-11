@@ -1,0 +1,241 @@
+# Intent: The setup hotspot screen shows a Wi-Fi join QR code (the standard WIFI:T:nopass;S:<name>;; string) so a phone camera joins in one scan, with the hotspot name and the six-digit setup code beside it; a touch on the screen swaps to a QR for the setup page address (http://192.168.4.1/) in case the page does not open by itself. The cover is built only while the hotspot is open and deleted when it closes. The QR is made by the LVGL qrcode widget already in the tree (no new encoder); the text rules are a tested core (maipai_setupqr_core.h). The setup code is on the cover, as it was on the old text line, so it is readable only by someone who can see the unit.
+# Placement: unit (first-run join; nothing leaves the home)
+# Upstream: new files; stackchan.cc StartWifiConfigMode and the portal file of this tree (MIT); LVGL lv_qrcode (MIT, nayuki qrcodegen)
+# Check after a flash: on a fresh robot the hotspot screen shows a QR, the name and six digits; a phone camera scan offers to join stackchan-XXXX; touch swaps to the page QR and back; after Wi-Fi is set the cover is gone; free internal memory returns to its value from before the hotspot (log "Setup cover shown"); measure the draw time and the heap used while the cover is up.
+# Kconfig: none (inside the existing CONFIG_MAIPAI_WIFI_PORTAL build).
+
+diff --git a/firmware/portal/maipai_wifi_configuration_ap.cc b/firmware/portal/maipai_wifi_configuration_ap.cc
+--- a/firmware/portal/maipai_wifi_configuration_ap.cc
++++ b/firmware/portal/maipai_wifi_configuration_ap.cc
+@@ -272,6 +272,12 @@ void WifiConfigurationAp::Start()
+     ESP_ERROR_CHECK(esp_timer_start_once(s_window_timer, (uint64_t)MP_PORTAL_WINDOW_S * 1000000ULL));
+ }
+ 
++// Patch SF138: the six-digit setup code for the setup cover's QR screen; empty while the hotspot is closed.
++extern "C" const char* maipai_portal_code(void)
++{
++    return s_active.load() ? s_code : "";
++}
++
+ std::string WifiConfigurationAp::GetSsid()
+ {
+     uint8_t mac[6];
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -13,6 +13,7 @@
+ #include <driver/i2c_master.h>
+ #include <wifi_station.h>
+ #include <wifi_manager.h>
++#include "../maipai_setupqr.h"
+ #include <esp_lcd_panel_io.h>
+ #include <esp_lcd_panel_ops.h>
+ #include <esp_lcd_ili9341.h>
+@@ -716,6 +717,7 @@ public:
+         hint += "  ";
+         hint += wifi.GetApWebUrl();
+         GetDisplay()->SetChatMessage("system", hint.c_str());
++        maipai_setupqr_show(wifi.GetApSsid().c_str(), maipai_portal_code());  // patch SF138: the join code and the page code
+ #else
+         ESP_LOGW(TAG, "WiFi setup required; opening StackChan App setup");
+         GetHAL().requestAppSetup();
+diff --git a/firmware/main/hal/maipai_setupqr.h b/firmware/main/hal/maipai_setupqr.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_setupqr.h
+@@ -0,0 +1,14 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The setup-hotspot cover with two QR codes (patch SF138). The text is maipai_setupqr_core.h.
++ */
++#pragma once
++
++// Shows the cover on the top layer: a Wi-Fi join code for the hotspot `ssid`, the name and the six-digit setup `code`
++// beside it; a touch swaps to a code for the setup page address. It removes itself when the hotspot closes. Takes the
++// LVGL lock itself; safe from any task. Does nothing when the cover cannot be built (the text line stays).
++void maipai_setupqr_show(const char* ssid, const char* code);
++
++// The six-digit setup code of the open hotspot (patch SF138, from the setup portal); "" while the hotspot is closed.
++extern "C" const char* maipai_portal_code(void);
+diff --git a/firmware/main/hal/maipai_setupqr.cc b/firmware/main/hal/maipai_setupqr.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_setupqr.cc
+@@ -0,0 +1,119 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The setup-hotspot cover with two QR codes (patch SF138). Built only while the hotspot is open: two 1-bit QR canvases
++ * (about 3 KB each), a handful of labels, one 500 ms timer; all of it is deleted when the hotspot closes, so an
++ * idle unit holds none of it.
++ */
++#include "maipai_setupqr.h"
++#include "maipai_setupqr_core.h"
++#include <cstring>
++#include <esp_log.h>
++#include <esp_lvgl_port.h>
++#include <lvgl.h>
++#include <wifi_manager.h>
++
++extern "C" const char* maipai_portal_language(void) __attribute__((weak));
++
++namespace {
++const char* kTag = "MAIPAI-SETUPQR";
++lv_obj_t* s_root = nullptr;
++lv_obj_t* s_join = nullptr;
++lv_obj_t* s_page = nullptr;
++lv_obj_t* s_hint = nullptr;
++lv_timer_t* s_timer = nullptr;
++int s_lang = 0;
++bool s_page_on = false;
++
++void teardown()  // LVGL lock held
++{
++    if (s_timer) lv_timer_delete(s_timer);
++    if (s_root) lv_obj_delete(s_root);  // deletes the children with it
++    s_timer = nullptr;
++    s_root = s_join = s_page = s_hint = nullptr;
++    s_page_on = false;
++}
++
++lv_obj_t* label(lv_obj_t* parent, const char* text, int x, int y, int w, const lv_font_t* font, lv_color_t c)
++{
++    lv_obj_t* l = lv_label_create(parent);
++    lv_label_set_text(l, text);
++    lv_obj_set_pos(l, x, y);
++    lv_obj_set_width(l, w);
++    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
++    lv_obj_set_style_text_font(l, font, 0);
++    lv_obj_set_style_text_color(l, c, 0);
++    return l;
++}
++
++lv_obj_t* qr(lv_obj_t* parent, const char* payload, size_t n)
++{
++    lv_obj_t* q = lv_qrcode_create(parent);
++    lv_qrcode_set_size(q, 150);
++    lv_qrcode_set_quiet_zone(q, true);
++    lv_qrcode_set_dark_color(q, lv_color_black());
++    lv_qrcode_set_light_color(q, lv_color_white());
++    if (lv_qrcode_update(q, payload, static_cast<uint32_t>(n)) != LV_RESULT_OK) {
++        ESP_LOGW(kTag, "A code did not fit; the text line on screen still has the name and address");
++        lv_obj_delete(q);
++        return nullptr;
++    }
++    lv_obj_set_pos(q, 8, 44);
++    return q;
++}
++
++void on_tap(lv_event_t*)  // LVGL lock held (an event callback)
++{
++    s_page_on = !s_page_on;
++    if (s_join && s_page) {
++        if (s_page_on) { lv_obj_add_flag(s_join, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_page, LV_OBJ_FLAG_HIDDEN); }
++        else           { lv_obj_add_flag(s_page, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(s_join, LV_OBJ_FLAG_HIDDEN); }
++    }
++    if (s_hint) lv_label_set_text(s_hint, msq_text(s_lang, s_page_on ? 4 : 3));
++}
++
++void on_timer(lv_timer_t*)  // LVGL lock held
++{
++    if (!WifiManager::GetInstance().IsConfigMode()) teardown();
++}
++}  // namespace
++
++void maipai_setupqr_show(const char* ssid, const char* code)
++{
++    if (!ssid || !code) return;
++    char join[MSQ_PAYLOAD_MAX + 8];
++    size_t jn = msq_wifi_payload(ssid, join, sizeof(join));
++    if (jn == 0) {
++        ESP_LOGW(kTag, "Hotspot name does not fit a code; the text line on screen has it");
++        return;
++    }
++    if (!lvgl_port_lock(1000)) return;
++    teardown();
++    const char* lang = maipai_portal_language ? maipai_portal_language() : nullptr;
++    s_lang = (lang && lang[0] == 'e' && lang[1] == 's') ? 1 : 0;
++
++    s_root = lv_obj_create(lv_layer_top());
++    lv_obj_remove_style_all(s_root);
++    lv_obj_set_size(s_root, 320, 240);
++    lv_obj_set_pos(s_root, 0, 0);
++    lv_obj_set_style_bg_color(s_root, lv_color_make(0x0E, 0x10, 0x16), 0);
++    lv_obj_set_style_bg_opa(s_root, LV_OPA_COVER, 0);
++    lv_obj_add_flag(s_root, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_add_event_cb(s_root, on_tap, LV_EVENT_CLICKED, nullptr);
++
++    const lv_color_t white = lv_color_white();
++    const lv_color_t dim = lv_color_make(0xA8, 0xB0, 0xC0);
++    label(s_root, msq_text(s_lang, 0), 10, 10, 300, &lv_font_montserrat_24, white);
++    s_join = qr(s_root, join, jn);
++    s_page = qr(s_root, MSQ_PAGE_URL, strlen(MSQ_PAGE_URL));
++    if (s_page) lv_obj_add_flag(s_page, LV_OBJ_FLAG_HIDDEN);
++    label(s_root, msq_text(s_lang, 1), 170, 46, 146, &lv_font_montserrat_14, dim);
++    label(s_root, ssid, 170, 66, 146, &lv_font_montserrat_14, white);
++    label(s_root, msq_text(s_lang, 2), 170, 104, 146, &lv_font_montserrat_14, dim);
++    label(s_root, code, 170, 124, 146, &lv_font_montserrat_24, white);
++    label(s_root, "192.168.4.1", 170, 168, 146, &lv_font_montserrat_14, dim);
++    s_hint = label(s_root, msq_text(s_lang, 3), 10, 208, 300, &lv_font_montserrat_14, dim);
++    s_timer = lv_timer_create(on_timer, 500, nullptr);
++    lvgl_port_unlock();
++    ESP_LOGI(kTag, "Setup cover shown for %s", ssid);
++}
+diff --git a/firmware/main/hal/maipai_setupqr_core.h b/firmware/main/hal/maipai_setupqr_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_setupqr_core.h
+@@ -0,0 +1,52 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The text of the setup-hotspot QR codes (patch SF138), plain C99, no ESP-IDF. The standard Wi-Fi join string that a
++ * phone camera reads (WIFI:T:nopass;S:<name>;;) and the address of the setup page, both sized to fit QR version 3
++ * (53 bytes at low error correction), plus the on-screen lines in English and Spanish (plain ASCII).
++ */
++#ifndef MAIPAI_SETUPQR_CORE_H
++#define MAIPAI_SETUPQR_CORE_H
++
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++#define MSQ_PAYLOAD_MAX 54   /* version 3, byte mode, ECC low: 53 bytes and the end */
++#define MSQ_PAGE_URL "http://192.168.4.1/"
++
++/* Writes WIFI:T:nopass;S:<ssid>;; with the characters \ ; , : " escaped by a backslash (the Wi-Fi QR convention).
++ * Returns the length, or 0 when it would not fit (nothing is cut). */
++static inline size_t msq_wifi_payload(const char* ssid, char* out, size_t cap)
++{
++    if (!ssid || !ssid[0] || cap < 4) return 0;
++    size_t n = 0;
++    const char* head = "WIFI:T:nopass;S:";
++    size_t hl = strlen(head);
++    if (hl >= cap) return 0;
++    memcpy(out, head, hl);
++    n = hl;
++    for (const char* p = ssid; *p; p++) {
++        int esc = (*p == '\\' || *p == ';' || *p == ',' || *p == ':' || *p == '"');
++        if (n + (esc ? 2 : 1) + 3 > cap) return 0;
++        if (esc) out[n++] = '\\';
++        out[n++] = *p;
++    }
++    if (n + 3 > cap) return 0;
++    out[n++] = ';';
++    out[n++] = ';';
++    out[n] = 0;
++    return n > MSQ_PAYLOAD_MAX - 1 ? 0 : n;
++}
++
++/* The words next to the codes. lang: 0 English, 1 Spanish. slot: 0 title, 1 step one, 2 step two (the code),
++ * 3 the touch hint for the page QR, 4 the touch hint for the join QR. */
++static inline const char* msq_text(int lang, int slot)
++{
++    static const char* const en[] = {"Set up Wi-Fi", "1. Scan to join:", "2. Setup code:", "Touch: page code", "Touch: join code"};
++    static const char* const es[] = {"Configurar Wi-Fi", "1. Escanea para unirte:", "2. Codigo:", "Toca: codigo de la pagina", "Toca: codigo de Wi-Fi"};
++    if (slot < 0 || slot > 4) return "";
++    return lang == 1 ? es[slot] : en[slot];
++}
++
++#endif

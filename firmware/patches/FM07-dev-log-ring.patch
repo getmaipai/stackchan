@@ -1,0 +1,334 @@
+# Intent: Development images (the developer update key built in) keep the last 48 KB of log text in PSRAM and answer the tool self.logs.read, so the lab host can show the last 200 log lines without a cable. A release image has neither the ring nor the tool: both sit behind CONFIG_MAIPAI_DEV_LOGS, which only scripts/fw-build.sh sets, with FW_DEV_PUBKEY.
+# Placement: unit (development diagnostics only)
+# Upstream: main/hal/hal.cpp, main/hal/hal_mcp.cpp, main/Kconfig.projbuild
+# Check after a flash: self.logs.read with from 0 and lines 200 answers {ok,start,next,end,lost,text}; asking again from next until next equals end returns the rest; the text holds the boot lines ("reset reason", "reached the host"). The release build has no self.logs.read in tools/list.
+# Kconfig: MAIPAI_DEV_LOGS (default n).
+
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index e20440f..4ee5126 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -385,6 +385,13 @@ config MAIPAI_DEV_CAPTURE
+     help
+         Dev builds only. Returns the screen over the paired host link in small pieces. Refused while a privacy look is on.
+ 
++config MAIPAI_DEV_LOGS
++    bool "Development images: keep recent log text in memory and let the paired host read it (never in a release)"
++    default n
++    help
++        Dev builds only (set with the developer update key). Keeps the last 48 KB of log text in PSRAM and adds the tool
++        self.logs.read so the lab host can show the last lines without a cable. Off in every release: no ring, no tool, no memory.
++
+ config MAIPAI_DEV_TRIAL
+     bool "Development images: keep a wireless update only after the host answered (never in a release)"
+     default n
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+index 829db28..a3dc1c0 100644
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -13,6 +13,7 @@ extern "C" void maipai_setup_early(void);  // patch SF150
+ extern "C" void maipai_improv_start_unadopted(void);  // patch SF158  // patch SF147: the Adopting screen watcher (maipai_setupqr.cc)
+ #include "hal.h"
+ #include "maipai_update.h"
++#include "maipai_logring.h"  // patch FM07
+ #include "maipai_heal.h"
+ #include "maipai_crash.h"   // patch SF200
+ #include "maipai_heapmark.h"   // patch SF232
+@@ -46,6 +47,7 @@ void Hal::init()
+         ret = nvs_flash_init();
+     }
+     ESP_ERROR_CHECK(ret);
++    maipai_logring_start();  // patch FM07: development images keep the recent log text for the lab host (nothing in a release)
+ 
+     {   // patch SF182: why the unit started, on the console at warning level, so a hang window can be told from a lab outage
+         const esp_reset_reason_t rr = esp_reset_reason();
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 570bf58..f36c57c 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -37,6 +37,7 @@ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_se
+ #include "maipai_facebench.h"
+ #include "maipai_kit.h"
+ #include "maipai_capture.h"
++#include "maipai_logring.h"
+ #include "maipai_screen.h"
+ #include "maipai_banner.h"
+ #include "maipai_listen.h"
+@@ -803,6 +804,9 @@ void Hal::xiaozhi_mcp_init()
+     // self.system.crash_info (patch SF200).
+     maipai_crash_register_tools();
+ 
++    // self.logs.read (patch FM07, development images only).
++    maipai_logring_register_tools();
++
+     // self.tailnet.status and self.tailnet.set (patch TN01).
+     maipai_tailnet_register_tools();
+ 
+diff --git a/firmware/main/hal/maipai_logring.cc b/firmware/main/hal/maipai_logring.cc
+new file mode 100644
+index 0000000..81ab9f0
+--- /dev/null
++++ b/firmware/main/hal/maipai_logring.cc
+@@ -0,0 +1,72 @@
++/*
++ * SPDX-License-Identifier: MIT
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_DEV_LOGS
++#include "maipai_logring.h"
++#include "maipai_logring_core.h"
++#include "maipai_remote.h"
++#include <mcp_server.h>
++#include <esp_log.h>
++#include <esp_heap_caps.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/semphr.h>
++#include <cstdarg>
++#include <cstdio>
++#include <string>
++
++namespace {
++constexpr uint32_t kRingBytes = 48 * 1024;
++constexpr size_t kLineMax = 256;
++constexpr size_t kChunkJson = 1400;  // one tool answer; the host asks again from "next"
++mlr_t s_ring;
++SemaphoreHandle_t s_lock = nullptr;
++vprintf_like_t s_previous = nullptr;
++
++int ring_vprintf(const char* fmt, va_list args)
++{
++    char line[kLineMax];
++    va_list again;
++    va_copy(again, args);
++    const int wanted = vsnprintf(line, sizeof(line), fmt, again);
++    va_end(again);
++    if (wanted > 0 && s_lock != nullptr && xPortInIsrContext() == 0 && xSemaphoreTake(s_lock, 0) == pdTRUE) {  // a busy ring drops this line, never blocks a logger
++        const uint32_t n = static_cast<uint32_t>(wanted < static_cast<int>(sizeof(line)) ? wanted : static_cast<int>(sizeof(line)) - 1);
++        mlr_append(&s_ring, line, n);
++        xSemaphoreGive(s_lock);
++    }
++    return s_previous != nullptr ? s_previous(fmt, args) : vprintf(fmt, args);
++}
++}  // namespace
++
++void maipai_logring_start()
++{
++    if (s_lock != nullptr) return;
++    auto* buf = static_cast<uint8_t*>(heap_caps_malloc(kRingBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (buf == nullptr) return;  // no memory: the unit runs without the ring
++    mlr_init(&s_ring, buf, kRingBytes);
++    s_lock = xSemaphoreCreateMutex();
++    if (s_lock == nullptr) return;
++    s_previous = esp_log_set_vprintf(ring_vprintf);
++}
++
++void maipai_logring_register_tools()
++{
++    McpServer::GetInstance().AddTool(
++        "self.logs.read",
++        "Development images only. Reads the recent log text kept in memory. Answers {ok,start,next,end,lost,text}: ask with from 0 and lines N for the last N lines, "
++        "then again with from set to next until next equals end. lost is 1 when older text was overwritten.",
++        PropertyList({Property("from", kPropertyTypeInteger, 0, 0, 2147483647), Property("lines", kPropertyTypeInteger, 0, 0, 1000),
++                      Property("source", kPropertyTypeString, std::string("")), Property("token", kPropertyTypeInteger, 0, 0, 2147483647)}),
++        [](const PropertyList& p) -> ReturnValue {
++            if (!maipai_remote_gate("logs", p["source"].value<std::string>().c_str(), p["token"].value<int>(), true))
++                return std::string(maipai_remote_refusal());
++            char out[kChunkJson];
++            if (s_lock == nullptr) return std::string(R"({"ok":false,"error":"The log ring is not running on this robot. Reboot it and try again."})");
++            xSemaphoreTake(s_lock, portMAX_DELAY);
++            mlr_chunk_json(&s_ring, static_cast<uint32_t>(p["from"].value<int>()), static_cast<uint32_t>(p["lines"].value<int>()), out, sizeof(out));
++            xSemaphoreGive(s_lock);
++            return std::string(out);
++        });
++}
++#endif
+diff --git a/firmware/main/hal/maipai_logring.h b/firmware/main/hal/maipai_logring.h
+new file mode 100644
+index 0000000..c8d2fda
+--- /dev/null
++++ b/firmware/main/hal/maipai_logring.h
+@@ -0,0 +1,19 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Development log ring (patch FM07). Only in dev images (CONFIG_MAIPAI_DEV_LOGS, set with the developer update key): the last ~24 KB of log text
++ * is kept in PSRAM and the tool self.logs.read returns it in pieces to the paired host. A release image has neither the ring nor the tool.
++ */
++#pragma once
++
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_DEV_LOGS
++// Hooks the log output (the console keeps working) and starts keeping lines. Call once, early, on the main task.
++void maipai_logring_start();
++// Registers self.logs.read.
++void maipai_logring_register_tools();
++#else
++inline void maipai_logring_start() {}
++inline void maipai_logring_register_tools() {}
++#endif
+diff --git a/firmware/main/hal/maipai_logring_core.h b/firmware/main/hal/maipai_logring_core.h
+new file mode 100644
+index 0000000..7952126
+--- /dev/null
++++ b/firmware/main/hal/maipai_logring_core.h
+@@ -0,0 +1,159 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Development log ring (patch FM07). Pure C99, no IDF calls, so a host test compiles it. A byte ring that keeps the most recent log text; `total`
++ * counts every byte ever written, so a reader can ask "from byte N" and learn whether older text was overwritten. Lines are cleaned on the way in
++ * (colour codes and carriage returns removed, other control characters become '?').
++ */
++#ifndef MAIPAI_LOGRING_CORE_H
++#define MAIPAI_LOGRING_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++typedef struct {
++    uint8_t* buf;
++    uint32_t size;
++    uint32_t total; /* bytes ever written */
++} mlr_t;
++
++static inline void mlr_init(mlr_t* r, uint8_t* buf, uint32_t size)
++{
++    r->buf = buf;
++    r->size = size;
++    r->total = 0;
++}
++
++static inline uint32_t mlr_oldest(const mlr_t* r) { return r->total > r->size ? r->total - r->size : 0; }
++static inline uint8_t mlr_byte(const mlr_t* r, uint32_t pos) { return r->buf[pos % r->size]; }
++
++static inline void mlr_put(mlr_t* r, uint8_t c)
++{
++    r->buf[r->total % r->size] = c;
++    r->total++;
++}
++
++/* Append one formatted log line (or any text). Safe on a ring with no buffer (does nothing). */
++static inline void mlr_append(mlr_t* r, const char* s, uint32_t n)
++{
++    uint32_t i = 0;
++    if (r->buf == NULL || r->size == 0) return;
++    while (i < n) {
++        const uint8_t c = (uint8_t)s[i];
++        if (c == 0x1b) { /* ESC [ ... m : a colour code; skip to the final letter */
++            uint32_t j = i + 1;
++            if (j < n && s[j] == '[') {
++                j++;
++                while (j < n && !((s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= 'a' && s[j] <= 'z'))) j++;
++                i = j < n ? j + 1 : n;
++                continue;
++            }
++            i++;
++            continue;
++        }
++        if (c == '\r') { i++; continue; }
++        if (c == '\n' || c == '\t' || (c >= 0x20 && c != 0x7f)) mlr_put(r, c);
++        else mlr_put(r, '?');
++        i++;
++    }
++}
++
++/* The first byte of the line that holds `pos`, or the next line start when `pos` is mid-line at the oldest end. */
++static inline uint32_t mlr_line_start(const mlr_t* r, uint32_t pos)
++{
++    const uint32_t oldest = mlr_oldest(r);
++    if (pos <= oldest) {
++        if (oldest == 0) return 0;
++        pos = oldest; /* the byte before it is gone, so the oldest line may be cut: start after its end */
++        while (pos < r->total && mlr_byte(r, pos) != '\n') pos++;
++        return pos < r->total ? pos + 1 : r->total;
++    }
++    return pos;
++}
++
++/* Where the last `lines` lines start (the oldest whole line when fewer exist). */
++static inline uint32_t mlr_tail_start(const mlr_t* r, uint32_t lines)
++{
++    const uint32_t oldest = mlr_oldest(r);
++    uint32_t pos = r->total, seen = 0;
++    if (lines == 0) return r->total;
++    while (pos > oldest) {
++        pos--;
++        if (mlr_byte(r, pos) == '\n' && pos + 1 != r->total) {
++            seen++;
++            if (seen == lines) return pos + 1;
++        }
++    }
++    return mlr_line_start(r, oldest);
++}
++
++#define MLR_LOST_NONE 0
++#define MLR_LOST_OLDER 1
++
++/* One answer of the tool self.logs.read as a whole JSON object, always valid and never longer than `cap` bytes (cap >= 160).
++ * `from` is a byte position (0 with lines > 0 means "the last `lines` lines"; 0 with lines == 0 means "from the oldest").
++ * The text is JSON-escaped; `next` is the position to ask for next, `end` the ring's total. Returns the length written. */
++static inline size_t mlr_chunk_json(const mlr_t* r, uint32_t from, uint32_t lines, char* out, size_t cap)
++{
++    static const char hex[] = "0123456789abcdef";
++    const uint32_t oldest = mlr_oldest(r);
++    uint32_t pos = from, lost = MLR_LOST_NONE;
++    size_t n = 0, head, tail = 4; /* tail: closing quote, brace, NUL slack */
++    char tmp[96];
++    int hl;
++    if (from == 0) pos = lines > 0 ? mlr_tail_start(r, lines) : mlr_line_start(r, 0);
++    else if (from < oldest) { pos = mlr_line_start(r, oldest); lost = MLR_LOST_OLDER; }
++    if (pos > r->total) pos = r->total;
++    /* Reserve the head; its numbers need at most 10 digits each, so a fixed worst case is used. */
++    head = 100;
++    if (cap < head + tail + 8) { if (cap) out[0] = '\0'; return 0; }
++    {
++        uint32_t p = pos;
++        size_t o = head;
++        while (p < r->total) {
++            const uint8_t c = mlr_byte(r, p);
++            const size_t need = (c == '"' || c == '\\' || c == '\n' || c == '\t') ? 2 : (c < 0x20 ? 6 : 1);
++            if (o + need + tail > cap) break;
++            if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
++            else if (c == '\n') { out[o++] = '\\'; out[o++] = 'n'; }
++            else if (c == '\t') { out[o++] = '\\'; out[o++] = 't'; }
++            else if (c < 0x20) { out[o++] = '\\'; out[o++] = 'u'; out[o++] = '0'; out[o++] = '0'; out[o++] = hex[c >> 4]; out[o++] = hex[c & 15]; }
++            else out[o++] = (char)c;
++            p++;
++        }
++        /* head: {"ok":true,"start":S,"next":N,"end":E,"lost":L,"text":" */
++        hl = 0;
++        {
++            /* digits written by hand: no snprintf in a pure core */
++            const char* parts[4] = {"{\"ok\":true,\"start\":", ",\"next\":", ",\"end\":", ",\"lost\":"};
++            const uint32_t vals[4] = {pos, p, r->total, lost};
++            int k;
++            for (k = 0; k < 4; ++k) {
++                const char* s = parts[k];
++                char d[11];
++                int dn = 0;
++                uint32_t v = vals[k];
++                while (*s) tmp[hl++] = *s++;
++                do { d[dn++] = (char)('0' + v % 10); v /= 10; } while (v);
++                while (dn) tmp[hl++] = d[--dn];
++            }
++            {
++                const char* s = ",\"text\":\"";
++                while (*s) tmp[hl++] = *s++;
++            }
++        }
++        {
++            /* the text starts right after the head actually written; move it down to close the gap */
++            size_t text_len = o - head, i;
++            for (i = 0; i < (size_t)hl; ++i) out[i] = tmp[i];
++            for (i = 0; i < text_len; ++i) out[(size_t)hl + i] = out[head + i];
++            n = (size_t)hl + text_len;
++        }
++    }
++    out[n++] = '"';
++    out[n++] = '}';
++    out[n] = '\0';
++    return n;
++}
++
++#endif

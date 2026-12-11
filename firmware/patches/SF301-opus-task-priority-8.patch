@@ -1,0 +1,27 @@
+# Intent: Replies stutter. The SF299 recorder on build 12667 (5 spoken timer replies, face on) reads 3 to 9 underruns per reply, mostly decoder_late: the decode queue holds 4 packets while the play queue is empty, so the opus task is held off. It ran at priority 5, level with the echo-cancel task (SF298) and below nothing that matters. It now runs at priority 8, under the output task (9) and the input task (8 on core 0).
+# Placement: unit
+# Upstream: firmware/xiaozhi-esp32/main/audio/audio_service.cc
+# Check after a flash: a spoken reply prints "UNDERRUN: sound:" lines with decoder_late near 0.
+# Kconfig: none
+
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -279,7 +279,7 @@
+                 audio_service->OpusCodecTask();
+                 vTaskDelete(NULL);
+             },
+-            "opus_codec", kOpusStack, this, 5, s_opus_stack, s_opus_tcb);
++            "opus_codec", kOpusStack, this, 8, s_opus_stack, s_opus_tcb);  // patch SF301: priority 8, above the echo-cancel and face tasks
+         return;
+     }
+ #endif
+@@ -289,7 +289,7 @@
+             audio_service->OpusCodecTask();
+             vTaskDelete(NULL);
+         },
+-        "opus_codec", 2048 * 12, this, 5, &opus_codec_task_handle_);  // patch Y03: above the screen task (3) and the output task (4), so the face redraw cannot starve decoding
++        "opus_codec", 2048 * 12, this, 8, &opus_codec_task_handle_);  // patch Y03, SF301: priority 8: above the screen task (3) and the output task (4), so the face redraw cannot starve decoding
+ }
+ 
+ void AudioService::Stop() {

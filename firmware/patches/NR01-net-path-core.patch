@@ -1,0 +1,113 @@
+# Intent: The reconnect policy of Network (component net.reconnect): the path in use is the best-ranked path that is up, and a path that is down is retried on the growing delays of the host link. The core only; the Wi-Fi code does not call it yet, so nothing changes on the unit.
+# Placement: unit (the robot's network layer; pure code, tested on the host)
+# Upstream: none (new file)
+# Check after a flash: none yet (not wired); host test netpath_core_test.c
+diff --git a/firmware/main/hal/maipai_netpath_core.h b/firmware/main/hal/maipai_netpath_core.h
+new file mode 100644
+index 0000000..468f771
+--- /dev/null
++++ b/firmware/main/hal/maipai_netpath_core.h
+@@ -0,0 +1,103 @@
++/*
++ * The reconnect policy of Network (component net.reconnect): which path the unit uses, and when a path that is down is tried again.
++ * Each path (for example the home network or the private network) is added once with a rank. The path in use is the best-ranked path that
++ * is up. A path that is down is retried on the same growing delays as the host link (maipai_reconnect_core.h), with jitter. Nothing here
++ * has a clock or a radio: the caller passes the time in ms and says what it saw. Pure code so the host can test it.
++ */
++#pragma once
++#include <stdint.h>
++#include <string.h>
++#include "maipai_reconnect_core.h"
++
++#define MNP_MAX_PATHS 4
++#define MNP_NONE (-1)
++
++typedef struct {
++    const char *name;
++    int rank;            /* higher wins */
++    int up;
++    uint32_t delay_ms;   /* the retry delay while down */
++    uint32_t down_since; /* ms when it went down */
++    uint32_t next_try;   /* ms when the next try is due */
++} mnp_path_t;
++
++typedef struct {
++    mnp_path_t p[MNP_MAX_PATHS];
++    int count;
++    int in_use; /* index, or MNP_NONE */
++} mnp_t;
++
++static inline void mnp_init(mnp_t *n) { memset(n, 0, sizeof *n); n->in_use = MNP_NONE; }
++
++/* Returns the path id, or MNP_NONE for a bad name, a repeated name or a full table. A new path starts down and due at once. */
++static inline int mnp_add(mnp_t *n, const char *name, int rank)
++{
++    if (!n || !name || !name[0] || n->count >= MNP_MAX_PATHS) return MNP_NONE;
++    for (int i = 0; i < n->count; i++)
++        if (!strcmp(n->p[i].name, name)) return MNP_NONE;
++    mnp_path_t *p = &n->p[n->count];
++    memset(p, 0, sizeof *p);
++    p->name = name;
++    p->rank = rank;
++    p->delay_ms = MRC_INITIAL_MS;
++    return n->count++;
++}
++
++static inline int mnp_best(const mnp_t *n)
++{
++    int best = MNP_NONE;
++    for (int i = 0; i < n->count; i++)
++        if (n->p[i].up && (best == MNP_NONE || n->p[i].rank > n->p[best].rank)) best = i;
++    return best;
++}
++
++/* Re-picks the path in use. Returns 1 when it changed (the caller then sends the net_path event), else 0. */
++static inline int mnp_update(mnp_t *n)
++{
++    const int b = mnp_best(n);
++    if (b == n->in_use) return 0;
++    n->in_use = b;
++    return 1;
++}
++
++/* The caller saw the path come up. The retry delay starts over. Returns 1 when the path in use changed. */
++static inline int mnp_up(mnp_t *n, int id, uint32_t now_ms)
++{
++    if (!n || id < 0 || id >= n->count) return 0;
++    mnp_path_t *p = &n->p[id];
++    (void)now_ms;
++    p->up = 1;
++    p->delay_ms = MRC_INITIAL_MS;
++    return mnp_update(n);
++}
++
++/* The caller saw the path go down, or a try fail. The first call marks the time it went down; every call sets the next try. Returns 1 when the path in use changed. */
++static inline int mnp_down(mnp_t *n, int id, uint32_t now_ms, uint32_t rnd)
++{
++    if (!n || id < 0 || id >= n->count) return 0;
++    mnp_path_t *p = &n->p[id];
++    if (p->up) {
++        p->up = 0;
++        p->down_since = now_ms;
++        p->delay_ms = MRC_INITIAL_MS;
++    }
++    const uint32_t cap = mrc_cap(now_ms - p->down_since);
++    p->next_try = now_ms + mrc_wait(p->delay_ms, cap, rnd);
++    p->delay_ms = mrc_grow(p->delay_ms, cap);
++    return mnp_update(n);
++}
++
++/* True when a path that is down should be tried now (wrap-safe). */
++static inline int mnp_try_due(const mnp_t *n, int id, uint32_t now_ms)
++{
++    if (!n || id < 0 || id >= n->count || n->p[id].up) return 0;
++    return (int32_t)(now_ms - n->p[id].next_try) >= 0;
++}
++
++/* The owner changes a rank (for example the setting to prefer the private network). Returns 1 when the path in use changed. */
++static inline int mnp_set_rank(mnp_t *n, int id, int rank)
++{
++    if (!n || id < 0 || id >= n->count) return 0;
++    n->p[id].rank = rank;
++    return mnp_update(n);
++}

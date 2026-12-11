@@ -1,0 +1,57 @@
+# Intent: log the internal free memory, the lowest and the largest block after the main tool registrations so the cost of each is known
+# Placement: unit (diagnostics)
+# Upstream: main/hal/hal_mcp.cpp of the tool patches in this tree (MIT)
+# Check after a flash: the boot log shows five MCP-HEAP lines (start, picface tools, kit tools, capture tools, all tools) at warning level.
+# Kconfig: none.
+
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -60,6 +60,8 @@
+ #include <ssid_manager.h>
+ #include <esp_wifi.h>
+ #include <esp_timer.h>
++#include <esp_log.h>
++#include <esp_heap_caps.h>
+ #include <cstdio>
+ #include <cstring>
+ #include <deque>
+@@ -263,8 +265,17 @@
+ 
+ static const std::string_view _tag = "HAL-MCP";
+ 
++static void log_mcp_heap(const char* after)
++{
++    const auto free = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
++    const auto min = static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
++    const auto big = static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++    ESP_LOGW("MCP-HEAP", "after %s: internal free %u, lowest %u, largest block %u", after, free, min, big);
++}
++
+ void Hal::xiaozhi_mcp_init()
+ {
++    log_mcp_heap("start");
+     mclog::tagInfo(_tag, "init");
+ 
+     static bool events_connected = false;
+@@ -823,10 +834,13 @@
+ 
+     // self.facepic.begin, frame, data, commit, clear and status (patch H04). Nothing is held until a pack is sent.
+     maipai_picface_register_tools();
++    log_mcp_heap("picface tools");
+ 
+     // self.character.set, status and clear (patch SF171): the assembled face from the installed face kit.
+     maipai_kit_register_tools();
++    log_mcp_heap("kit tools");
+     maipai_capture_register_tools();
++    log_mcp_heap("capture tools");
+ 
+     mclog::tagInfo(_tag, "add robot.dance tool");
+     mcp_server.AddTool("self.robot.dance",
+@@ -905,5 +919,6 @@
+                            result += "]";
+                            return result;
+                        });
++    log_mcp_heap("all tools");
+ }
+ 

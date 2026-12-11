@@ -1,0 +1,426 @@
+# Intent: Let the kit renderer show a wink (the mirrored eye with its own pose), move and turn one brow alone, and tint the angry frame's palette from the host.
+# Placement: unit (kit renderer and kit face, body half)
+# Upstream: the files of SF190 and SF191 in this tree (MIT)
+# Check after a flash: send self.character.set with tint=sig=ff7043,white=ffb199, show angry (the tinted face), then winking (the right eye closed, the left open), and read tint true in self.character.status.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_emotions_table.h b/firmware/main/hal/maipai_emotions_table.h
+--- a/firmware/main/hal/maipai_emotions_table.h
++++ b/firmware/main/hal/maipai_emotions_table.h
+@@ -11,35 +11,42 @@
+ static const char* const MK_ALL_FRAME_NAME[MK_ALL_FRAMES] = {"neutral", "happy", "thinking", "sleepy", "speaking", "listening", "surprised", "muted", "camera_off", "quiet", "error", "blink",
+     "laughing", "funny", "sad", "angry", "crying", "loving", "embarrassed", "shocked", "winking", "cool", "relaxed", "delicious", "kissy", "confident", "silly", "confused", "tired", "sleeping", "content", "joy", "excited", "curious", "worried", "crying_tear1", "crying_tear2", "crying_tear3"
+ };
+-typedef struct { const char* name; uint8_t poses[5]; uint8_t motion; int8_t steps[6]; uint8_t step_count; uint16_t step_ms; } mem_frame_t;
++typedef struct { const char* name; uint8_t poses[5]; uint8_t motion; int8_t steps[6]; uint8_t step_count; uint16_t step_ms;
++                    uint8_t eyes_b, brow_b, variant; int16_t brow_dy, brow_tilt; } mem_frame_t;
++typedef struct { uint8_t variant, slot; uint32_t rgb; } mem_variant_slot_t;
++#define MEM_VARIANT_SLOT_COUNT 2
++static const mem_variant_slot_t MEM_VARIANT_SLOTS[MEM_VARIANT_SLOT_COUNT > 0 ? MEM_VARIANT_SLOT_COUNT : 1] = {
++    {1, 12, 0xff7043},
++    {1, 3, 0xffb199},
++};
+ typedef struct { const char* name; const char* target; } mem_alias_t;
+ static const mem_frame_t MEM_FRAMES[MEM_COUNT] = {
+-    {"laughing", {1, 1, 13, 0, 0}, 2, {0, -5, 0, -5, 0, 0}, 5, 110},
+-    {"funny", {1, 5, 13, 11, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"sad", {14, 7, 15, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"angry", {13, 6, 15, 7, 0}, 1, {-4, 4, -3, 3, 0, 0}, 5, 55},
+-    {"crying", {14, 7, 15, 8, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 250},
+-    {"loving", {15, 0, 1, 9, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"embarrassed", {4, 7, 12, 12, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"shocked", {3, 3, 14, 0, 0}, 1, {-3, 3, -2, 2, 0, 0}, 5, 60},
+-    {"winking", {1, 0, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"cool", {12, 9, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"relaxed", {12, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"delicious", {1, 5, 13, 11, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"kissy", {12, 0, 14, 9, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"confident", {0, 9, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"silly", {2, 8, 13, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"confused", {2, 8, 5, 10, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"tired", {14, 4, 4, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"sleeping", {5, 0, 4, 4, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"content", {1, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"joy", {1, 1, 13, 11, 0}, 2, {0, -3, 0, -3, 0, 0}, 5, 120},
+-    {"excited", {3, 3, 13, 11, 0}, 2, {0, -5, 0, -5, 0, 0}, 5, 100},
+-    {"curious", {6, 5, 12, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"worried", {7, 7, 5, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"crying_tear1", {14, 7, 15, 13, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"crying_tear2", {14, 7, 15, 14, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
+-    {"crying_tear3", {14, 7, 15, 15, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0},
++    {"laughing", {1, 1, 13, 0, 0}, 2, {0, -5, 0, -5, 0, 0}, 5, 110, 1, 1, 0, 0, 0},
++    {"funny", {1, 5, 13, 11, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 1, 5, 0, 0, 0},
++    {"sad", {14, 7, 15, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 14, 7, 0, 0, 0},
++    {"angry", {13, 6, 15, 7, 0}, 1, {-4, 4, -3, 3, 0, 0}, 5, 55, 13, 6, 1, 0, 0},
++    {"crying", {14, 7, 15, 8, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 250, 14, 7, 0, 0, 0},
++    {"loving", {15, 0, 1, 9, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 15, 0, 0, 0, 0},
++    {"embarrassed", {4, 7, 12, 12, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 4, 7, 0, 0, 0},
++    {"shocked", {3, 3, 14, 0, 0}, 1, {-3, 3, -2, 2, 0, 0}, 5, 60, 3, 3, 0, 0, 0},
++    {"winking", {1, 0, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 5, 0, 0, 0, 0},
++    {"cool", {12, 9, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 12, 9, 0, 0, 0},
++    {"relaxed", {12, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 12, 0, 0, 0, 0},
++    {"delicious", {1, 5, 13, 11, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 1, 5, 0, 0, 0},
++    {"kissy", {12, 0, 14, 9, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 12, 0, 0, 0, 0},
++    {"confident", {0, 9, 1, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 0, 9, 0, 0, 0},
++    {"silly", {2, 8, 13, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 2, 8, 0, 0, 0},
++    {"confused", {2, 8, 5, 10, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 2, 8, 0, 0, 0},
++    {"tired", {14, 4, 4, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 14, 4, 0, 0, 0},
++    {"sleeping", {5, 0, 4, 4, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 5, 0, 0, 0, 0},
++    {"content", {1, 0, 0, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 1, 0, 0, 0, 0},
++    {"joy", {1, 1, 13, 11, 0}, 2, {0, -3, 0, -3, 0, 0}, 5, 120, 1, 1, 0, 0, 0},
++    {"excited", {3, 3, 13, 11, 0}, 2, {0, -5, 0, -5, 0, 0}, 5, 100, 3, 3, 0, 0, 0},
++    {"curious", {6, 5, 12, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 6, 5, 0, 0, 0},
++    {"worried", {7, 7, 5, 0, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 7, 7, 0, 0, 0},
++    {"crying_tear1", {14, 7, 15, 13, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 14, 7, 0, 0, 0},
++    {"crying_tear2", {14, 7, 15, 14, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 14, 7, 0, 0, 0},
++    {"crying_tear3", {14, 7, 15, 15, 0}, 0, {0, 0, 0, 0, 0, 0}, 0, 0, 14, 7, 0, 0, 0},
+ };
+ static const mem_alias_t MEM_ALIASES[MEM_ALIAS_COUNT] = {
+     {"love", "loving"},
+diff --git a/firmware/main/hal/maipai_kit.cc b/firmware/main/hal/maipai_kit.cc
+--- a/firmware/main/hal/maipai_kit.cc
++++ b/firmware/main/hal/maipai_kit.cc
+@@ -56,12 +56,15 @@
+ uint32_t s_internal_big_min = 0;
+ uint32_t s_total_ms = 0;
+ bool s_boot_job = false;
++bool s_tint = false;                      // the frames on screen were composed with a tint (SF192)
+ bool s_saved = false;                     // a recipe is stored (set at registration and after a save; read by status, which must not read flash itself... it may, on its own stack)
+ 
+ struct Job {
+     mk_recipe_t recipe;
+     char ids[96];
+     char pal[160];
++    mk_tint_t tint;                       // SF192: the slots the angry frame composes with when tint_on
++    bool tint_on;
+     bool save;
+     bool boot;
+     uint8_t* kit;                         // the kit, read into PSRAM on the main task; the worker frees it
+@@ -143,7 +146,7 @@
+             return;
+         }
+         const int64_t t0 = esp_timer_get_time();
+-        const int n = mk_render_frame_all(&pk, &job.recipe, frame, canvas);
++        const int n = mk_render_frame_tint(&pk, &job.recipe, frame, canvas, job.tint_on ? &job.tint : nullptr);
+         const uint32_t frame_ms = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
+         if (frame < 12) s_ms[frame] = frame_ms;
+         const uint32_t big = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+@@ -165,6 +168,7 @@
+         vTaskDelay(pdMS_TO_TICKS(10));
+     }
+     s_total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_all) / 1000);
++    s_tint = job.tint_on;
+     s_state = kReady;
+     ESP_LOGW(TAG, "character on: %d frames in %u ms, %u bytes compressed, lowest internal block %u bytes", MK_ALL_FRAMES, static_cast<unsigned>(s_total_ms),
+              static_cast<unsigned>(maipai_kitface_frames_bytes()), static_cast<unsigned>(s_internal_big_min));
+@@ -201,6 +205,7 @@
+ void clear_kit_face()
+ {
+     maipai_kitface_clear();
++    s_tint = false;
+     if (s_state != kReady && !s_saved) {
+         s_state = kIdle;
+         s_error[0] = '\0';
+@@ -245,6 +250,7 @@
+                 snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
+                 snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
+                 s_job.save = false;
++                s_job.tint_on = false;   // a tint is not saved: after a restart the angry frame uses the recipe palette
+                 s_job.boot = true;
+                 s_boot_job = true;
+                 st.SetInt("pending", 1);   // cleared only after a face was composed and shown
+@@ -256,8 +262,8 @@
+                 "Show an assembled face from the installed face kit. ids: 13 part ids separated by commas, one for each shelf (eyes, brows, mouth, nose, top, glasses, cheeks, hat, "
+                 "facial, ears, neck, phones, head), 0 for none. palette: 17 colors as six hex digits separated by commas (bg, back, shade, white, iris, pupil, spark, brow, mouth, "
+                 "tongue, teeth, cheek, sig, sig2, nose, glass, circ). The robot composes twelve kit faces in a few seconds and then "
+-                "switches between them with the expression. save keeps it across restarts (only once the face is on the screen). Answers {ok, composing}; poll self.character.status.",
+-                PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true)}),
++                "switches between them with the expression. tint (optional): slot=rrggbb pairs separated by commas, like sig=ff7043,white=ffb199, that replace those palette slots in the angry face only. save keeps it across restarts (only once the face is on the screen). Answers {ok, composing}; poll self.character.status.",
++                PropertyList({Property("ids", kPropertyTypeString), Property("palette", kPropertyTypeString), Property("save", kPropertyTypeBoolean, true), Property("tint", kPropertyTypeString, std::string(""))}),
+                 [](const PropertyList& properties) -> ReturnValue {
+                     const std::string ids = properties["ids"].value<std::string>(), pal = properties["palette"].value<std::string>();
+                     if (ids.size() >= sizeof(s_job.ids) || pal.size() >= sizeof(s_job.pal)) {
+@@ -268,7 +274,12 @@
+                     const char* why = "";
+                     if (mk_parse_recipe(ids.c_str(), pal.c_str(), &probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
+                     if (!ensure_worker()) return std::string(R"({"ok":false,"error":"The robot is low on memory for a task. Restart it and send the recipe again."})");
++                    const std::string tint = properties["tint"].value<std::string>();
++                    mk_tint_t tint_probe;
++                    if (!tint.empty() && mk_parse_tint(tint.c_str(), &tint_probe, &why) != 0) return std::string("{\"ok\":false,\"error\":\"") + why + "\"}";
+                     s_job.recipe = probe;
++                    s_job.tint_on = !tint.empty();
++                    if (s_job.tint_on) s_job.tint = tint_probe;
+                     snprintf(s_job.ids, sizeof(s_job.ids), "%s", ids.c_str());
+                     snprintf(s_job.pal, sizeof(s_job.pal), "%s", pal.c_str());
+                     s_job.save = properties["save"].value<bool>();
+@@ -283,12 +294,12 @@
+                 });
+     mcp.AddTool("self.character.status",
+                 "What the face kit is doing: state (idle, composing, ready, failed), the plain error when failed, the milliseconds each of the first twelve frames took, ready and total frame counts, the kit size, and "
+-                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot}.",
++                "the lowest internal block seen while composing (it must stay above 24,000), total compressed frame storage in frames_bytes, mode (kit or style), the current pose or none, the number of blinks shown, the wanted frame, emotion, blinks due, the latest blink reason, and remaining forced-pose time. Answers {ok, state, mode, pose, blinks, want, emotion, blinks_due, blink_why, held_ms, error, ms, frames_ready, frames_total, total_ms, kit_bytes, frames_bytes, internal_big_min, saved, boot, tint}.",
+                 PropertyList(), [](const PropertyList&) -> ReturnValue {
+                     static const char* const names[] = {"idle", "composing", "ready", "failed"};
+-                    char out[1200];
++                    char out[1280];
+                     snprintf(out, sizeof(out),
+-                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"pose\":\"%s\",\"blinks\":%u,\"want\":\"%s\",\"emotion\":%d,\"blinks_due\":%u,\"blink_why\":\"%s\",\"held_ms\":%u,\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"frames_ready\":%u,\"frames_total\":%u,\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s}",
++                             "{\"ok\":true,\"state\":\"%s\",\"mode\":\"%s\",\"pose\":\"%s\",\"blinks\":%u,\"want\":\"%s\",\"emotion\":%d,\"blinks_due\":%u,\"blink_why\":\"%s\",\"held_ms\":%u,\"error\":\"%s\",\"ms\":[%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u],\"frames_ready\":%u,\"frames_total\":%u,\"total_ms\":%u,\"kit_bytes\":%u,\"frames_bytes\":%u,\"internal_big_min\":%u,\"saved\":%s,\"boot\":%s,\"tint\":%s}",
+                              names[s_state.load()], (s_state.load() == kReady || s_saved) ? "kit" : "style",
+                              maipai_kitface_shown_frame() >= 0 ? MK_ALL_FRAME_NAME[maipai_kitface_shown_frame()] : "none",
+                              maipai_kitface_blinks(), maipai_kitface_want_frame() >= 0 ? MK_ALL_FRAME_NAME[maipai_kitface_want_frame()] : "none",
+@@ -297,7 +308,7 @@
+                              static_cast<unsigned>(s_ms[4]), static_cast<unsigned>(s_ms[5]), static_cast<unsigned>(s_ms[6]), static_cast<unsigned>(s_ms[7]),
+                              static_cast<unsigned>(s_ms[8]), static_cast<unsigned>(s_ms[9]), static_cast<unsigned>(s_ms[10]), static_cast<unsigned>(s_ms[11]),
+                              static_cast<unsigned>(s_frames_ready.load()), static_cast<unsigned>(MK_ALL_FRAMES), static_cast<unsigned>(s_total_ms), static_cast<unsigned>(s_kit_bytes), static_cast<unsigned>(maipai_kitface_frames_bytes()),
+-                             static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false");
++                             static_cast<unsigned>(s_internal_big_min), s_saved ? "true" : "false", s_boot_job ? "true" : "false", s_tint ? "true" : "false");
+                     return std::string(out);
+                 });
+ #if CONFIG_MAIPAI_DEV_CAPTURE
+diff --git a/firmware/main/hal/maipai_kit_core.h b/firmware/main/hal/maipai_kit_core.h
+--- a/firmware/main/hal/maipai_kit_core.h
++++ b/firmware/main/hal/maipai_kit_core.h
+@@ -147,21 +147,101 @@
+ }
+ 
+ 
+-/* Draw one kit face frame, keeping the same backdrop and part handling as mk_render_frame. */
+-static inline int mk_render_frame_all(const mpp_pack_t* pk, const mk_recipe_t* r, int frame, uint16_t* canvas)
++/* Patch SF192: the pose of the mirrored copy (the right one on the screen) of each pair shelf. Equal to mk_frame_poses unless the emotion table names an eyes_b or a brow_b
++ * (a wink: the right eye closed, the left open). Frames below 12 and out of range frames are the same as mk_frame_poses. */
++static inline void mk_frame_poses_b(int frame, uint8_t poses_b[MPP_SHELVES])
+ {
++    mk_frame_poses(frame, poses_b);
++    if (frame < MK_BASE_FRAMES || frame >= MK_ALL_FRAMES) return;
++    const mem_frame_t* entry = &MEM_FRAMES[frame - MK_BASE_FRAMES];
++    poses_b[MPP_SH_EYES] = entry->eyes_b;
++    poses_b[MPP_SH_BROWS] = entry->brow_b;
++}
++
++/* The one tinted palette variant of patch SF192 (the angry frame): slots of the recipe's palette replaced by name. The unit never needs the palette's name; the host sends the
++ * slots. slot_set bit n is set when slot n (the order of the 17 palette slots) is replaced by rgb[n]. */
++typedef struct { uint32_t slot_set; uint16_t rgb[MPP_COLORS]; } mk_tint_t;
++static const char* const MK_SLOT_NAME[MPP_COLORS] = {"bg", "back", "shade", "white", "iris", "pupil", "spark", "brow", "mouth", "tongue", "teeth", "cheek", "sig", "sig2", "nose", "glass", "circ"};
++
++/* Reads "name=rrggbb,name=rrggbb" (slot names in lower case as in MK_SLOT_NAME, six hex digits each, a slot at most once). Returns 0, or -1 with a plain sentence in *why. */
++static inline int mk_parse_tint(const char* text, mk_tint_t* t, const char** why)
++{
++    memset(t, 0, sizeof(*t));
++    if (text == NULL || *text == '\0') { *why = "The tint is empty. Send slot=rrggbb pairs separated by commas, like sig=ff7043,white=ffb199, or leave the tint out."; return -1; }
++    const char* p = text;
++    while (*p != '\0') {
++        const char* name = p;
++        while (*p != '=' && *p != ',' && *p != '\0') p++;
++        const unsigned len = (unsigned)(p - name);
++        int slot = -1;
++        for (int i = 0; i < MPP_COLORS && *p == '='; i++) if (strlen(MK_SLOT_NAME[i]) == len && strncmp(MK_SLOT_NAME[i], name, len) == 0) slot = i;
++        if (*p != '=' || slot < 0) { *why = "A tint slot name is not one the palette has. Use bg, back, shade, white, iris, pupil, spark, brow, mouth, tongue, teeth, cheek, sig, sig2, nose, glass or circ in lower case, written slot=rrggbb."; return -1; }
++        if (t->slot_set & (1u << slot)) { *why = "A tint slot is named twice. Name each slot once."; return -1; }
++        p++;
++        unsigned v = 0, digits = 0;
++        while ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f') || (*p >= 'A' && *p <= 'F')) {
++            v = v * 16 + (unsigned)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
++            digits++; p++;
++            if (digits > 6) break;
++        }
++        if (digits != 6) { *why = "A tint color is not six hex digits. Write each pair like sig=ff7043, separated by commas."; return -1; }
++        t->slot_set |= 1u << slot;
++        t->rgb[slot] = mk_rgb565(v);
++        if (*p == ',') { p++; if (*p == '\0') { *why = "The tint ends with a comma. Remove it or add another slot=rrggbb pair."; return -1; } }
++        else if (*p != '\0') { *why = "A tint color is not six hex digits. Write each pair like sig=ff7043, separated by commas."; return -1; }
++    }
++    *why = "";
++    return 0;
++}
++
++/* The recipe with the tint's slots replaced. */
++static inline void mk_apply_tint(const mk_recipe_t* r, const mk_tint_t* t, mk_recipe_t* out)
++{
++    *out = *r;
++    for (int i = 0; i < MPP_COLORS; i++) if (t->slot_set & (1u << i)) out->pal[i] = t->rgb[i];
++}
++
++/* The tint variant id of a frame (0 none; 1 is the first variant of the emotion table, angry). */
++static inline int mk_frame_variant(int frame) { return (frame >= MK_BASE_FRAMES && frame < MK_ALL_FRAMES) ? MEM_FRAMES[frame - MK_BASE_FRAMES].variant : 0; }
++
++/* The slot colors the snapshot gives a variant (its glow tint), as a tint: what the playground shows when the host sends none. */
++static inline void mk_variant_defaults(int variant, mk_tint_t* t)
++{
++    memset(t, 0, sizeof(*t));
++    for (unsigned i = 0; i < MEM_VARIANT_SLOT_COUNT; i++) {
++        if (MEM_VARIANT_SLOTS[i].variant != variant) continue;
++        t->slot_set |= 1u << MEM_VARIANT_SLOTS[i].slot;
++        t->rgb[MEM_VARIANT_SLOTS[i].slot] = mk_rgb565(MEM_VARIANT_SLOTS[i].rgb);
++    }
++}
++
++/* Draw one kit face frame, keeping the same backdrop and part handling as mk_render_frame. A frame whose variant is 1 (angry) composes with the tint's slots when
++ * a tint is given (NULL: the recipe palette unchanged). The wink, the lone brow shift and tilt of the emotion table are applied here (compose time only). */
++static inline int mk_render_frame_tint(const mpp_pack_t* pk, const mk_recipe_t* r0, int frame, uint16_t* canvas, const mk_tint_t* tint)
++{
+     if (frame < 0 || frame >= MK_ALL_FRAMES) return -1;
++    mk_recipe_t tinted;
++    const mk_recipe_t* r = r0;
++    if (tint != NULL && mk_frame_variant(frame) == 1) { mk_apply_tint(r0, tint, &tinted); r = &tinted; }
+     for (int i = 0; i < MPP_FACE_W * MPP_FACE_H; i++) canvas[i] = r->pal[0];
+     for (int y = MK_BAND_Y; y < MPP_FACE_H; y++) {
+         for (int x = 0; x < MPP_FACE_W; x++) canvas[y * MPP_FACE_W + x] = mpp_blend(canvas[y * MPP_FACE_W + x], r->pal[2], 50);
+     }
+-    uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES];
++    uint8_t ids[MPP_SHELVES], poses[MPP_SHELVES], poses_b[MPP_SHELVES];
+     memcpy(ids, r->ids, MPP_SHELVES);
+     mpp_part_t probe;
+     if (ids[MPP_SH_PROPS] != 0 && !mpp_find(pk, MPP_SH_PROPS, ids[MPP_SH_PROPS], &probe)) ids[MPP_SH_PROPS] = 0;
+     mk_frame_poses(frame, poses);
++    mk_frame_poses_b(frame, poses_b);
++    int dy8 = 0, tilt = 0;
++    if (frame >= MK_BASE_FRAMES) { dy8 = MEM_FRAMES[frame - MK_BASE_FRAMES].brow_dy; tilt = MEM_FRAMES[frame - MK_BASE_FRAMES].brow_tilt; }
+     mpp_canvas_t cv = {canvas, MPP_FACE_W, MPP_FACE_W, MPP_FACE_H};
+-    return mpp_compose(pk, ids, poses, NULL, mk_group_pct(r), &cv, r->pal);
++    return mpp_compose_b(pk, ids, poses, poses_b, dy8, tilt, NULL, mk_group_pct(r), &cv, r->pal);
+ }
+ 
++static inline int mk_render_frame_all(const mpp_pack_t* pk, const mk_recipe_t* r, int frame, uint16_t* canvas)
++{
++    return mk_render_frame_tint(pk, r, frame, canvas, NULL);
++}
++
+ #endif /* MAIPAI_KIT_CORE_H */
+diff --git a/firmware/main/hal/maipai_parts_core.h b/firmware/main/hal/maipai_parts_core.h
+--- a/firmware/main/hal/maipai_parts_core.h
++++ b/firmware/main/hal/maipai_parts_core.h
+@@ -229,9 +229,11 @@
+     int dx, dy, scale_pct, lid, mirror;   /* offset in pixels, scale in percent (100) about the box center, lid 0 to 255 cut from the top, mirror flips x in the box */
+     int group_pct, group_x, group_y;      /* a further scale in percent (100) about a face point: the headed faces draw every layer after the head at 92 percent about 160,120 */
+     int skip_single;                      /* set by the pair drawing for the mirrored copy: shapes flagged SINGLE are left out */
++    int dy8, rot10, rot_ax, rot_ay;       /* patch SF192, the second copy of a pair only: moved down dy8 eighths of a pixel, and turned rot10 tenths of a degree (clockwise, -450 to 450)
++                                           * about the anchor point (rot_ax, rot_ay) in face pixels; 0 and 0 draw exactly as before */
+ } mpp_xf_t;
+ 
+-static inline void mpp_xf_default(mpp_xf_t* x) { x->dx = 0; x->dy = 0; x->scale_pct = 100; x->lid = 0; x->mirror = 0; x->group_pct = 100; x->group_x = 160; x->group_y = 120; x->skip_single = 0; }
++static inline void mpp_xf_default(mpp_xf_t* x) { x->dx = 0; x->dy = 0; x->scale_pct = 100; x->lid = 0; x->mirror = 0; x->group_pct = 100; x->group_x = 160; x->group_y = 120; x->skip_single = 0; x->dy8 = 0; x->rot10 = 0; x->rot_ax = 0; x->rot_ay = 0; }
+ 
+ static inline uint16_t mpp_blend(uint16_t dst, uint16_t src, unsigned pct)   /* src over dst, pct of src, RGB565 */
+ {
+@@ -332,7 +334,30 @@
+         return half8 == 0 ? mpp_in_polygon(X, Y, flat, nflat) : mpp_near_polyline(X, Y, flat, nflat, closed, half8);
+     default:
+         return 0;
++    }
++}
++
++/* Sine of a whole degree 0 to 90 times 1024 (the rotation of patch SF192 needs no float). */
++static const int16_t MPP_SIN1024[91] = {0, 18, 36, 54, 71, 89, 107, 125, 143, 160, 178, 195, 213, 230, 248, 265, 282, 299, 316, 333, 350, 367, 384, 400, 416, 433, 449, 465, 481, 496,
++    512, 527, 543, 558, 573, 587, 602, 616, 630, 644, 658, 672, 685, 698, 711, 724, 737, 749, 761, 773, 784, 796, 807, 818, 828, 839, 849, 859, 868, 878,
++    887, 896, 904, 912, 920, 928, 935, 943, 949, 956, 962, 968, 974, 979, 984, 989, 994, 998, 1002, 1005, 1008, 1011, 1014, 1016, 1018, 1020, 1022, 1023, 1023, 1024,
++    1024};
++
++/* sin and cos of a angle in tenths of a degree (-900 to 900) times 1024, linear between the whole degrees. */
++static inline void mpp_sincos10(int t10, int* sn, int* cs)
++{
++    const int neg = t10 < 0;
++    int a = neg ? -t10 : t10;
++    if (a > 900) a = 900;
++    int s_ = 0, c_ = 0;
++    for (int k = 0; k < 2; k++) {
++        const int v = k == 0 ? a : 900 - a;
++        const int d = v / 10, f = v % 10;
++        const int r = d >= 90 ? MPP_SIN1024[90] : MPP_SIN1024[d] + ((MPP_SIN1024[d + 1] - MPP_SIN1024[d]) * f) / 10;
++        if (k == 0) s_ = r; else c_ = r;
+     }
++    *sn = neg ? -s_ : s_;
++    *cs = c_;
+ }
+ 
+ /* Draws one pose of a part into the canvas with the center of its box at (cx, cy) in face pixels (the anchor point plus the part's offset is the
+@@ -385,6 +410,26 @@
+                     const mpp_i64 X = cx8 + ((px - w8 / 2) * sc) / 100, Y = cy8 + ((py - h8 / 2) * sc) / 100;
+                     pts[i].x = (int32_t)(gx8 + ((X - gx8) * gp) / 100);
+                     pts[i].y = (int32_t)(gy8 + ((Y - gy8) * gp) / 100);
++                }
++            }
++            if (xf->rot10 != 0 || xf->dy8 != 0) {   /* patch SF192: the second brow alone. Every point turns about the anchor, an ellipse by its center (its radii stay), a box by its
++                                                     * center (it stays axis aligned); then the whole shape moves down dy8 eighths */
++                int sn = 0, cs = 1024;
++                const int rot = xf->rot10 < -450 ? -450 : xf->rot10 > 450 ? 450 : xf->rot10;
++                if (rot != 0) mpp_sincos10(rot, &sn, &cs);
++                const mpp_i64 ax = gx8 + ((8 * (mpp_i64)xf->rot_ax - gx8) * gp) / 100, ay = gy8 + ((8 * (mpp_i64)xf->rot_ay - gy8) * gp) / 100;
++                for (unsigned i = 0; i < np; i++) {
++                    const int is_size = (kind == MPP_ELLIPSE && i == 1) || (kind == MPP_RBOX && i >= 1);
++                    if (is_size) continue;
++                    mpp_i64 x = pts[i].x, y = pts[i].y, hw = 0, hh = 0;
++                    if (kind == MPP_RBOX && i == 0) { hw = pts[1].x / 2; hh = pts[1].y / 2; x += hw; y += hh; }
++                    if (rot != 0) {
++                        const mpp_i64 rx = x - ax, ry = y - ay;
++                        x = ax + mpp_round_div(rx * cs - ry * sn, 1024);
++                        y = ay + mpp_round_div(rx * sn + ry * cs, 1024);
++                    }
++                    pts[i].x = (int32_t)(x - hw);
++                    pts[i].y = (int32_t)(y - hh + xf->dy8);
+                 }
+             }
+             unsigned nflat = 0;
+@@ -423,7 +468,9 @@
+ 
+ /* Draws a part where its anchor says: the center of its box is at the anchor plus its offset. A PAIR is also drawn mirrored at the next anchor to the right
+  * (eye_l and eye_r, brow_l and brow_r, ear_l and ear_r), without its SINGLE shapes. `xf` carries the runtime numbers (the same for both of a pair). */
+-static inline int mpp_render_part(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++/* Patch SF192: the mirrored copy (the right one on the screen) of a PAIR may show another pose (pose_b, -1 = the same as pose) and, alone, be moved down by
++ * dy8 eighths of a pixel and turned by rot10 tenths of a degree about its own anchor. A part that is not a pair ignores all three. */
++static inline int mpp_render_part_b(const mpp_part_t* part, int pose, int pose_b, int dy8, int rot10, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
+ {
+     if (part == NULL || part->anchor >= MPP_ANCHORS) return -1;
+     int n = mpp_render_at(part, pose, cv, MPP_ANCHOR_XY[part->anchor][0] + part->ox, MPP_ANCHOR_XY[part->anchor][1] + part->oy, xf, pal);
+@@ -432,10 +479,18 @@
+         m.mirror = !xf->mirror;
+         m.skip_single = 1;
+         const int a = part->anchor + 1;
+-        mpp_render_at(part, pose, cv, MPP_ANCHOR_XY[a][0] - part->ox, MPP_ANCHOR_XY[a][1] + part->oy, &m, pal);
++        m.dy8 = dy8;
++        m.rot10 = rot10;
++        m.rot_ax = MPP_ANCHOR_XY[a][0];
++        m.rot_ay = MPP_ANCHOR_XY[a][1];
++        mpp_render_at(part, pose_b >= 0 ? pose_b : pose, cv, MPP_ANCHOR_XY[a][0] - part->ox, MPP_ANCHOR_XY[a][1] + part->oy, &m, pal);
+     }
+     return n;
+ }
++static inline int mpp_render_part(const mpp_part_t* part, int pose, const mpp_canvas_t* cv, const mpp_xf_t* xf, const uint16_t pal[MPP_COLORS])
++{
++    return mpp_render_part_b(part, pose, -1, 0, 0, cv, xf, pal);
++}
+ 
+ /* The layers, back to front (the playground's order): the head, the ears, the headphone band (behind the top piece), the top piece, the mood props, the
+  * cheeks, the eyes, the glasses, the brows, the nose, the facial hair, the mouth, the hat, the neck piece and the headphone cups (in front). The phones shelf
+@@ -448,8 +503,10 @@
+ /* Draws a whole face: ids[14] names one part per shelf (0 is none; shelf 13 is the props), poses[14] (the state for the props) and xfs[14] are per shelf (xfs
+  * may be NULL for the defaults). The layers are drawn in MPP_LAYER_SHELF order. group_pct is the further scale (100 = none; the headed faces use 92) about the
+  * face center for every layer after the head. A part that is not in the pack stops the draw and answers -(shelf + 1); otherwise the number of layers drawn. */
+-static inline int mpp_compose(const mpp_pack_t* pk, const uint8_t ids[MPP_SHELVES], const uint8_t poses[MPP_SHELVES], const mpp_xf_t* xfs, int group_pct,
+-                              const mpp_canvas_t* cv, const uint16_t pal[MPP_COLORS])
++/* Patch SF192: poses_b (NULL = the same as poses) is the pose of the mirrored copy of each pair shelf (a wink: eyes pose 5 on the right, pose 1 on the left); brow_dy8 and
++ * brow_rot10 move and turn the mirrored copy of the brows alone (0 and 0 draw as before). mpp_compose below is this with all three off, so every old caller is unchanged. */
++static inline int mpp_compose_b(const mpp_pack_t* pk, const uint8_t ids[MPP_SHELVES], const uint8_t poses[MPP_SHELVES], const uint8_t poses_b[MPP_SHELVES], int brow_dy8,
++                                int brow_rot10, const mpp_xf_t* xfs, int group_pct, const mpp_canvas_t* cv, const uint16_t pal[MPP_COLORS])
+ {
+     int drawn = 0;
+     for (unsigned l = 0; l < MPP_LAYERS; l++) {
+@@ -461,10 +518,17 @@
+         if (xfs) xf = xfs[shelf]; else mpp_xf_default(&xf);
+         if (l > 0) xf.group_pct = group_pct;
+         const int pose = shelf == MPP_SH_PHONES ? (l == 2 ? 0 : 1) : (poses ? poses[shelf] : 0);
+-        if (mpp_render_part(&part, pose, cv, &xf, pal) < 0) return -(int)(shelf + 1);
++        const int pose_b = (poses_b != NULL && shelf != MPP_SH_PHONES) ? poses_b[shelf] : -1;
++        const int dy8 = shelf == MPP_SH_BROWS ? brow_dy8 : 0, rot10 = shelf == MPP_SH_BROWS ? brow_rot10 : 0;
++        if (mpp_render_part_b(&part, pose, pose_b, dy8, rot10, cv, &xf, pal) < 0) return -(int)(shelf + 1);
+         drawn++;
+     }
+     return drawn;
+ }
++static inline int mpp_compose(const mpp_pack_t* pk, const uint8_t ids[MPP_SHELVES], const uint8_t poses[MPP_SHELVES], const mpp_xf_t* xfs, int group_pct,
++                              const mpp_canvas_t* cv, const uint16_t pal[MPP_COLORS])
++{
++    return mpp_compose_b(pk, ids, poses, NULL, 0, 0, xfs, group_pct, cv, pal);
++}
+ 
+ #endif /* MAIPAI_PARTS_CORE_H */

@@ -1,0 +1,177 @@
+# Intent: The provisioning record (SF139) grows so ONE generated NVS image makes a robot that boots fully set up and already paired. New optional keys: pairkey (blob, 32 bytes, the link key K the host made: written to mp_link/k with enc 0, so the robot sends its link proof on the very first connection; there is no separate proven flag, holding K is the proof state), mode (u8, brain route 0 Home, 1 own servers, 2 set one up for me, 3 hosted: written the way the first-run flow writes it), face_style, face_color, face_bg (text, accepted through the same face setters and saved as the face settings), finish (u8, 1: the installer asked every first-run question, so the first-run screens do not run; needs name, lang and mode). Checks run before anything is written; any wrong field means nothing is applied, one plain serial line, and the hotspot opens. After applying, the pairing key, travel key and passwords are erased from the record (they now live where the firmware reads them). The record is never sent anywhere: nothing in the firmware reads mp_prov over the network.
+# Placement: unit (first-run; one record shared with the host-side installer)
+# Upstream: portal/maipai_prov_core.h and maipai_provision.cc of SF139 (MIT); new main/hal/maipai_provision_face.cc
+# Check after a flash: flash an image from scripts/make-provisioning-image.py at 0x9000: the robot boots with the face and name chosen, joins Wi-Fi with no hotspot, shows no first-run screens, and its hello carries link_proof true and the host accepts the proof with the same K; serial shows "Setup record applied" and never a key, password or address of a secret; mp_prov then holds no pairkey, tskey or pass keys; Settings > Reset clears the record and everything it wrote.
+# Kconfig: none (inside the existing CONFIG_MAIPAI_WIFI_PORTAL build).
+
+diff --git a/firmware/portal/maipai_prov_core.h b/firmware/portal/maipai_prov_core.h
+--- a/firmware/portal/maipai_prov_core.h
++++ b/firmware/portal/maipai_prov_core.h
+@@ -34,6 +34,13 @@ typedef struct {
+     int lang;                             /* -1 = none, 0 = en, 1 = es (key "lang" holds "en" or "es") */
+     char hub[48];                         /* key "hub": the hub's private address, optional; needs "tskey" */
+     char tskey[96];                       /* key "tskey": the travel key, optional; needs "hub" */
++    uint8_t has_key;                      /* key "pairkey" (blob): 0 absent, 1 present (32 bytes), 2 present but not 32 bytes */
++    uint8_t pairkey[32];                  /* the link key K the host generated: the robot boots paired */
++    int mode;                             /* key "mode" (u8): -1 none, else the brain route 0 Home, 1 own servers, 2 set one up for me, 3 hosted */
++    uint8_t finish;                       /* key "finish" (u8): 1 = the installer collected every first-run answer, so the first-run screens do not run */
++    char face_style[24];                  /* keys "face_style", "face_color", "face_bg": the face, as the face settings accept them */
++    char face_color[16];
++    char face_bg[16];
+ } mpv_rec_t;
+ 
+ enum { MPV_OK = 0, MPV_NONE, MPV_DONE, MPV_BAD };
+@@ -43,6 +50,17 @@ static inline void mpv_init(mpv_rec_t* r)
+     memset(r, 0, sizeof(*r));
+     r->name = -1;
+     r->lang = MPV_LANG_NONE;
++    r->mode = -1;
++}
++
++/* Face words: letters, digits, "_", "-" and "#". The face settings make the final call (maipai_provision_face). */
++static inline int mpv_face_word_ok(const char* s)
++{
++    for (; *s; s++) {
++        char c = *s;
++        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '#')) return 0;
++    }
++    return 1;
+ }
+ 
+ /* Reads "en" or "es" (any case). Returns 0, 1, or -1 when it is neither. */
+@@ -92,6 +110,16 @@ static inline int mpv_check(const mpv_rec_t* r, char* host_url, size_t host_cap,
+         MPV_FAIL("Setup record language is not en or es. Fix it and write the record again.");
+     if ((r->hub[0] != 0) != (r->tskey[0] != 0))
+         MPV_FAIL("Setup record has a hub address or a travel key but not both. Give both, or neither.");
++    if (r->has_key == 2)
++        MPV_FAIL("Setup record pairing key is not 32 bytes. Write the record again with the 32 byte key the host made.");
++    if (r->mode < -1 || r->mode > 3)
++        MPV_FAIL("Setup record brain route %d is not 0 to 3 (0 Home, 1 own servers, 2 set one up for me, 3 hosted).", r->mode);
++    if (!mpv_face_word_ok(r->face_style) || !mpv_face_word_ok(r->face_color) || !mpv_face_word_ok(r->face_bg))
++        MPV_FAIL("Setup record face words may hold only letters, digits, _, - and #. Fix them and write the record again.");
++    if (r->finish > 1)
++        MPV_FAIL("Setup record finish must be 0 or 1.");
++    if (r->finish == 1 && (r->name < 0 || r->lang < 0 || r->mode < 0))
++        MPV_FAIL("Setup record says the first-run questions are answered, but the name, language or brain route is missing. Give all three, or leave finish out.");
+     return MPV_OK;
+ #undef MPV_FAIL
+ }
+diff --git a/firmware/portal/maipai_provision.cc b/firmware/portal/maipai_provision.cc
+--- a/firmware/portal/maipai_provision.cc
++++ b/firmware/portal/maipai_provision.cc
+@@ -14,6 +14,9 @@
+ 
+ #define TAG "MaiPaiProv"
+ 
++// Patch SF142: the face words go through the face settings (main/hal/maipai_provision_face.cc). apply 0 only checks.
++extern "C" int maipai_provision_face(const char* style, const char* color, const char* bg, int apply);
++
+ extern "C" int maipai_portal_tailnet_check(const char* key, const char* peer) __attribute__((weak));
+ extern "C" int maipai_portal_tailnet_save(const char* key, const char* peer) __attribute__((weak));
+ 
+@@ -58,11 +61,26 @@ extern "C" void maipai_provision_apply(void)
+         if (lang[0] && r->lang < 0) r->lang = 9;  // not en or es: the check refuses it
+         get_str(h, "hub", r->hub, sizeof(r->hub));
+         get_str(h, "tskey", r->tskey, sizeof(r->tskey));
++        size_t kn = 0;
++        if (nvs_get_blob(h, "pairkey", nullptr, &kn) == ESP_OK) {
++            r->has_key = 2;
++            if (kn == sizeof(r->pairkey) && nvs_get_blob(h, "pairkey", r->pairkey, &kn) == ESP_OK) r->has_key = 1;
++        }
++        uint8_t u = 0;
++        if (nvs_get_u8(h, "mode", &u) == ESP_OK) r->mode = u;
++        nvs_get_u8(h, "finish", &r->finish);
++        get_str(h, "face_style", r->face_style, sizeof(r->face_style));
++        get_str(h, "face_color", r->face_color, sizeof(r->face_color));
++        get_str(h, "face_bg", r->face_bg, sizeof(r->face_bg));
+     }
+     char url[MPV_HOST_MAX + 16], err[200];
+     int rc = mpv_check(r, url, sizeof(url), err, sizeof(err));
+     if (rc == MPV_BAD) {
+         ESP_LOGE(TAG, "%s The robot opens its setup hotspot instead.", err);
++    } else if (rc == MPV_OK && (r->face_style[0] || r->face_color[0] || r->face_bg[0]) &&
++               maipai_provision_face(r->face_style, r->face_color, r->face_bg, 0) != 0) {
++        ESP_LOGE(TAG, "The face in the setup record is not one the robot knows (style, color or background). Fix the words and write the record again. The robot opens its setup hotspot instead.");
++        rc = MPV_BAD;
+     } else if (rc == MPV_OK) {
+         // The travel key first: if it cannot be kept, nothing else is written (the same order the setup page uses).
+         bool travel = r->hub[0] && r->tskey[0];
+@@ -87,11 +105,45 @@ extern "C" void maipai_provision_apply(void)
+             nvs_commit(w);
+             nvs_close(w);
+         }
++        if (r->has_key == 1 && nvs_open("mp_link", NVS_READWRITE, &w) == ESP_OK) {
++            // The robot boots paired: with the key in place it proves itself on the first connection (docs/design/link-proof.md).
++            // The link stays plain until the encrypted link is switched on, as after a normal pairing (enc 0).
++            nvs_set_blob(w, "k", r->pairkey, sizeof(r->pairkey));
++            nvs_set_u8(w, "enc", 0);
++            nvs_commit(w);
++            nvs_close(w);
++        }
++        if (r->mode >= 0) {
++            if (nvs_open("mp_brain", NVS_READWRITE, &w) == ESP_OK) {
++                nvs_set_str(w, "route", r->mode == 3 ? "hosted" : "custom");  // the same rule the first-run flow uses
++                nvs_commit(w);
++                nvs_close(w);
++            }
++            if (nvs_open("mp_firstrun", NVS_READWRITE, &w) == ESP_OK) {
++                nvs_set_i32(w, "mode", r->mode);
++                nvs_commit(w);
++                nvs_close(w);
++            }
++        }
++        if (r->face_style[0] || r->face_color[0] || r->face_bg[0]) maipai_provision_face(r->face_style, r->face_color, r->face_bg, 1);
++        if (r->finish == 1 && nvs_open("mp_firstrun", NVS_READWRITE, &w) == ESP_OK) {
++            nvs_set_i32(w, "done", 1);  // the first-run screens do not run: the installer asked every question
++            nvs_commit(w);
++            nvs_close(w);
++        }
+         nvs_set_u8(h, "done", 1);
++        // The secrets now live where the firmware reads them; the second copy in the record is erased.
++        nvs_erase_key(h, "pairkey");
++        nvs_erase_key(h, "tskey");
++        for (int i = 0; i < MPV_MAX_NETS; i++) {
++            char key[8];
++            snprintf(key, sizeof(key), "pass%d", i);
++            nvs_erase_key(h, key);
++        }
+         nvs_commit(h);
+         ESP_LOGI(TAG, "Setup record applied: %d network(s)%s%s. The robot joins Wi-Fi without the hotspot.", r->nets, url[0] ? ", host " : "", url);
+     }
+-    memset(r, 0, sizeof(*r));  // passwords and the travel key do not stay in memory
++    memset(r, 0, sizeof(*r));  // passwords, the pairing key and the travel key do not stay in memory
+     delete r;
+     nvs_close(h);
+ }
+diff --git a/firmware/main/hal/maipai_provision_face.cc b/firmware/main/hal/maipai_provision_face.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_provision_face.cc
+@@ -0,0 +1,27 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The face part of the provisioning record (patch SF142): the style, color and screen color words go through the
++ * same setters the face settings use (maipai_face_core.h), then are saved as the face blob. apply 0 only checks the words.
++ */
++#include <cstring>
++#include <esp_log.h>
++#include <nvs.h>
++#include "maipai_face_core.h"
++
++extern "C" int maipai_provision_face(const char* style, const char* color, const char* bg, int apply)
++{
++    mf_config_t c;
++    mf_default(&c);
++    if (style && style[0] && mf_set_style_name(&c, style) != MF_OK) return -1;
++    if (color && color[0] && mf_set_colour(&c, color) != MF_OK) return -1;
++    if (bg && bg[0] && mf_set_background(&c, bg) != MF_OK) return -1;
++    if (!apply) return 0;
++    uint8_t buf[MF_BLOB_MAX];
++    const size_t n = mf_save(&c, buf, sizeof(buf));
++    nvs_handle_t h;
++    if (n == 0 || nvs_open("mp_face", NVS_READWRITE, &h) != ESP_OK) return -1;
++    const bool ok = nvs_set_blob(h, "v1", buf, n) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok ? 0 : -1;
++}

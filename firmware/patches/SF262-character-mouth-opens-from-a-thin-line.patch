@@ -1,0 +1,29 @@
+# Intent: the open mouth picture of a character face (the layer view) no longer pops when a word starts or ends (owner brief 2026-12-01: every mouth shown must animate smoothly). The open picture used to take over from the closed one at 0.52 of its height; it now takes over as a thin line (0.18 tall at the swap, 0.27 to 0.43 on the first frames) and opens along an ease (open amount to the power 1.5) to 1.05 tall at a loud voice, so the swap reads as the mouth opening. Big eyes keeps its drawn stroke mouth; the tall eyes and the picture faces have no mouth by design.
+# Placement: unit (pure motion core; the host only picks the face)
+# Upstream: none (MaiPai own code).
+# Check after a flash: on a character face with a mouth, speak a sentence: the mouth opens from a line and closes to a line with no pop between the closed and the open picture.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_kitmotion_core.h b/firmware/main/hal/maipai_kitmotion_core.h
+index 746690a..84e0326 100644
+--- a/firmware/main/hal/maipai_kitmotion_core.h
++++ b/firmware/main/hal/maipai_kitmotion_core.h
+@@ -156,6 +156,8 @@ static inline uint32_t mkm_rand(mkm_state_t* s)
+ static inline uint32_t mkm_range(mkm_state_t* s, uint32_t lo, uint32_t hi) { return lo + mkm_rand(s) % (hi - lo + 1u); }
+ static inline float mkm_unit(mkm_state_t* s) { return ((float)(mkm_rand(s) % 2001u) - 1000.0f) / 1000.0f; }   /* -1 to 1 */
+ 
++#define MKM_MOUTH_THIN 0.18f   /* patch SF262: how tall the open mouth picture is when it has only just opened (was MKA_MOUTH_SCALE_Y_MIN, 0.45, which popped from the closed mouth) */
++
+ static inline float mkm_k(int part)
+ {
+     switch (part) {
+@@ -739,7 +741,8 @@ static inline void mkm_step_live(mkm_state_t* s, uint32_t dt_ms, const mkm_targe
+     float mo_sy = 1.0f - MKA_POSE_SPRING_MOUTH_SQUASH * kp, mo_sx = 1.0f + MKA_POSE_SPRING_MOUTH_WIDEN * kp;
+     if (s->mouth_on) {   /* the open mouth sprite, grown from the open amount */
+         const float f = s->mouth_open > 1.0f ? 1.0f : s->mouth_open;
+-        mo_sy *= MKA_MOUTH_SCALE_Y_MIN + (MKA_MOUTH_SCALE_Y_MAX - MKA_MOUTH_SCALE_Y_MIN) * f;
++        const float g = f * sqrtf(f);   /* thin while barely open, full at a loud voice */
++        mo_sy *= MKM_MOUTH_THIN + (MKA_MOUTH_SCALE_Y_MAX - MKM_MOUTH_THIN) * g;   /* patch SF262: from a thin line, so the picture swap at the start and end of a word is not a pop */
+         mo_sx *= MKA_MOUTH_SCALE_X_MIN + (MKA_MOUTH_SCALE_X_MAX - MKA_MOUTH_SCALE_X_MIN) * f;
+     } else if (tg->yawn) {
+         const float y = mkm_yawn_open(t);

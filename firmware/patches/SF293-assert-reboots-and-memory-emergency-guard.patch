@@ -1,0 +1,294 @@
+# Intent: A fault becomes a record and a reboot, never a dead robot (design: docs/design/memory-and-cpu-budget.md section 3(e), build step 2). (1) A failed screen library check (LV_ASSERT_HANDLER) stores the file, line and task in RTC memory and calls abort(), so the core dump on flash names it; before, the check spun for ever and the unit needed a power cycle (bench 2026-12-01). (2) A failed allocation stores its size, capabilities and calling function. (3) The memory emergency rule (owner decision 2026-12-02): internal RAM under 6,000 bytes for 3 seconds in a row with no screen open restarts the unit once; at most 2 emergency restarts in 30 minutes (the run time is kept across restarts), after that it stays up, refuses and says why in the log. (4) The screen task joins the task watchdog and is fed by a 250 ms screen timer; with patch SF291 a blocked or spinning screen task reboots the unit after 10 s. (5) The next boot prints what was recorded, and every 60 s one line shows the screen heap and internal RAM. Plain rule code in maipai_guard_core.h with host tests. No safety, lock, cue, limiter or head-motion code.
+# Placement: unit
+# Upstream: firmware/main/hal/maipai_guard.cc, maipai_guard.h, maipai_guard_core.h, maipai_lv_assert.h (ours), firmware/main/CMakeLists.txt, firmware/main/hal/board/stackchan_display.cc
+# Check after a flash: the log shows "guard on" at boot and a "screen heap in PSRAM used=" line every 60 s; with every page opened in turn the unit never restarts by itself; a forced check failure reboots the unit and the next boot logs the file and line.
+# Kconfig: none
+
+diff --git a/firmware/main/hal/maipai_guard_core.h b/firmware/main/hal/maipai_guard_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_guard_core.h
+@@ -0,0 +1,62 @@
++/* Patch SF293: the memory emergency rule, as plain C with no hardware calls and no allocation.
++ * Rule (owner decision 2026-12-02): when internal RAM stays under 6,000 bytes for 3 seconds in a row while no screen is open, the unit restarts itself once; it never loops:
++ * at most 2 emergency restarts in 30 minutes, then it stays up, refuses and records the reason. The clock is seconds the unit has run in total, kept across restarts. */
++#ifndef MAIPAI_GUARD_CORE_H
++#define MAIPAI_GUARD_CORE_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#define MGD_FLOOR_BYTES 6000u
++#define MGD_LOW_SECONDS 3u
++#define MGD_MAX_RESTARTS 2u
++#define MGD_WINDOW_S 1800u
++
++typedef struct {
++    uint32_t low_s; /* seconds in a row under the floor with no screen open */
++} mgd_watch_t;
++
++typedef struct {
++    uint32_t at_s[MGD_MAX_RESTARTS]; /* total run seconds at each emergency restart, oldest first; 0 is empty */
++} mgd_hist_t;
++
++typedef enum { MGD_NONE = 0, MGD_RESTART = 1, MGD_REFUSE = 2 } mgd_act_t;
++
++static inline uint32_t mgd_recent(const mgd_hist_t* h, uint32_t now_s)
++{
++    uint32_t n = 0;
++    for (uint32_t i = 0; i < MGD_MAX_RESTARTS; i++) {
++        if (h->at_s[i] != 0 && now_s >= h->at_s[i] && now_s - h->at_s[i] < MGD_WINDOW_S) n++;
++    }
++    return n;
++}
++
++/* Call once a second. MGD_RESTART: record it with mgd_note_restart, then restart. MGD_REFUSE: too many restarts lately, stay up. */
++static inline mgd_act_t mgd_step(mgd_watch_t* w, const mgd_hist_t* h, uint32_t free_internal, bool screen_open, uint32_t now_s)
++{
++    if (screen_open || free_internal >= MGD_FLOOR_BYTES) {
++        w->low_s = 0;
++        return MGD_NONE;
++    }
++    if (w->low_s < 1000000u) w->low_s++;
++    if (w->low_s < MGD_LOW_SECONDS) return MGD_NONE;
++    return mgd_recent(h, now_s) >= MGD_MAX_RESTARTS ? MGD_REFUSE : MGD_RESTART;
++}
++
++static inline void mgd_note_restart(mgd_hist_t* h, uint32_t now_s)
++{
++    for (uint32_t i = 0; i + 1 < MGD_MAX_RESTARTS; i++) h->at_s[i] = h->at_s[i + 1];
++    h->at_s[MGD_MAX_RESTARTS - 1] = now_s == 0 ? 1 : now_s;
++}
++
++/* The file name of an assert, without the folders (the record has room for 23 characters). */
++static inline const char* mgd_basename(const char* path)
++{
++    const char* base = path;
++    for (const char* p = path; *p != '\0'; p++) {
++        if (*p == '/' || *p == '\\') base = p + 1;
++    }
++    return base;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_guard.h b/firmware/main/hal/maipai_guard.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_guard.h
+@@ -0,0 +1,5 @@
++// Patch SF293: the unit's last line of defence against a freeze: an assert record, the memory emergency rule and the screen task on the watchdog.
++#pragma once
++
++// Call once after the screen library and the display exist. Starts a 1 second timer and a 250 ms screen timer; prints what the last boot recorded.
++void maipai_guard_start();
+diff --git a/firmware/main/hal/maipai_guard.cc b/firmware/main/hal/maipai_guard.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_guard.cc
+@@ -0,0 +1,147 @@
++// Patch SF293: assert record, memory emergency rule and the screen task on the watchdog. See maipai_guard_core.h for the rule and docs/design/memory-and-cpu-budget.md section 3(e).
++#include "maipai_guard.h"
++
++#include <esp_attr.h>
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <esp_rom_sys.h>
++#include <esp_system.h>
++#include <esp_task_wdt.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <lvgl.h>
++#include <string.h>
++
++#include "maipai_guard_core.h"
++#include "maipai_pages.h"
++
++extern "C" {
++size_t maipai_lv_mem_used(void);
++size_t maipai_lv_mem_peak(void);
++unsigned maipai_lv_mem_fallbacks(void);
++unsigned maipai_lv_mem_failures(void);
++}
++
++namespace {
++const char* const TAG = "MAIPAI-GUARD";
++constexpr uint32_t kMagic = 0x4d475244;  // "MGRD"
++
++// Survives a software restart and a panic (not a power cycle). Only fixed-size plain data, written by tasks that must not allocate.
++struct Record {
++    uint32_t magic;
++    uint32_t last_s;       // total run seconds when the 1 second timer last ran
++    mgd_hist_t hist;       // emergency restarts
++    char assert_file[24];  // the last failed screen library check, as file and line
++    int32_t assert_line;
++    char assert_task[16];
++    uint32_t nomem_size;   // the last allocation that failed: size, capabilities and the calling function
++    uint32_t nomem_caps;
++    char nomem_fn[24];
++    uint32_t emergency;    // 1 when the last restart was ours
++};
++RTC_NOINIT_ATTR Record s_rec;
++
++mgd_watch_t s_watch;
++uint32_t s_base_s = 0;  // total run seconds before this boot
++bool s_refusing = false;
++uint32_t s_tick = 0;
++esp_timer_handle_t s_timer = nullptr;
++
++uint32_t now_s() { return s_base_s + static_cast<uint32_t>(esp_timer_get_time() / 1000000); }
++
++void copy(char* to, size_t cap, const char* from)
++{
++    size_t i = 0;
++    for (; from != nullptr && from[i] != '\0' && i + 1 < cap; i++) to[i] = from[i];
++    to[i] = '\0';
++}
++
++void on_no_memory(size_t size, uint32_t caps, const char* function_name)
++{
++    s_rec.nomem_size = static_cast<uint32_t>(size);  // no allocation and no lock here: this runs inside the allocator
++    s_rec.nomem_caps = caps;
++    copy(s_rec.nomem_fn, sizeof(s_rec.nomem_fn), function_name);
++}
++
++void tick(void*)
++{
++    s_rec.last_s = now_s();
++    const uint32_t free_internal = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
++    const bool screen = maipai_pages_open();  // true while a page or the sheet is on screen
++    const mgd_act_t act = mgd_step(&s_watch, &s_rec.hist, free_internal, screen, now_s());
++    if (act == MGD_RESTART) {
++        mgd_note_restart(&s_rec.hist, now_s());
++        s_rec.emergency = 1;
++        ESP_LOGE(TAG, "internal RAM %u bytes for %u s with no screen open: restarting once (restart %u of %u in 30 min)", static_cast<unsigned>(free_internal),
++                 static_cast<unsigned>(s_watch.low_s), static_cast<unsigned>(mgd_recent(&s_rec.hist, now_s())), static_cast<unsigned>(MGD_MAX_RESTARTS));
++        esp_restart();
++    }
++    if (act == MGD_REFUSE && !s_refusing) {
++        s_refusing = true;
++        ESP_LOGE(TAG, "internal RAM %u bytes and %u emergency restarts in the last 30 min: staying up. Close screens or restart the robot by hand.",
++                 static_cast<unsigned>(free_internal), static_cast<unsigned>(MGD_MAX_RESTARTS));
++    }
++    if (act == MGD_NONE) s_refusing = false;
++    if (++s_tick % 60 == 0) {
++        ESP_LOGW(TAG, "screen heap in PSRAM used=%u peak=%u fallbacks=%u failures=%u; internal free=%u lowest=%u largest=%u", static_cast<unsigned>(maipai_lv_mem_used()),
++                 static_cast<unsigned>(maipai_lv_mem_peak()), maipai_lv_mem_fallbacks(), maipai_lv_mem_failures(), static_cast<unsigned>(free_internal),
++                 static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
++                 static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
++    }
++}
++
++// Runs on the screen task every 250 ms. If that task blocks or spins for 10 s the task watchdog reboots the unit with a record (patch SF291 makes it panic).
++void beat(lv_timer_t*)
++{
++    static bool added = false;
++    if (!added) {
++        added = esp_task_wdt_add(nullptr) == ESP_OK;
++    }
++    if (added) esp_task_wdt_reset();
++}
++
++void report_last_boot()
++{
++    if (s_rec.assert_line != 0) {
++        ESP_LOGW(TAG, "last boot ended on a screen library check: %s line %d in task %s", s_rec.assert_file, static_cast<int>(s_rec.assert_line), s_rec.assert_task);
++        s_rec.assert_line = 0;
++    }
++    if (s_rec.nomem_size != 0) {
++        ESP_LOGW(TAG, "last allocation that failed: %u bytes, caps 0x%x, in %s", static_cast<unsigned>(s_rec.nomem_size), static_cast<unsigned>(s_rec.nomem_caps), s_rec.nomem_fn);
++        s_rec.nomem_size = 0;
++    }
++    if (s_rec.emergency != 0) {
++        ESP_LOGW(TAG, "last restart was the memory emergency rule (%u in the last 30 min)", static_cast<unsigned>(mgd_recent(&s_rec.hist, now_s())));
++        s_rec.emergency = 0;
++    }
++}
++}  // namespace
++
++extern "C" void maipai_lv_assert_fail(const char* file, int line)
++{
++    s_rec.magic = kMagic;
++    copy(s_rec.assert_file, sizeof(s_rec.assert_file), mgd_basename(file));
++    s_rec.assert_line = line;
++    copy(s_rec.assert_task, sizeof(s_rec.assert_task), pcTaskGetName(nullptr));
++    esp_rom_printf("\nMAIPAI-GUARD: screen library check failed at %s line %d in task %s: rebooting\n", s_rec.assert_file, line, s_rec.assert_task);
++    abort();
++}
++
++void maipai_guard_start()
++{
++    if (s_timer != nullptr) return;
++    if (s_rec.magic != kMagic) {  // first boot after a power cycle: nothing recorded
++        memset(&s_rec, 0, sizeof(s_rec));
++        s_rec.magic = kMagic;
++    }
++    s_base_s = s_rec.last_s;  // the run time of the earlier boots, so the 30 minute window survives a restart
++    s_watch = mgd_watch_t{};
++    report_last_boot();
++    heap_caps_register_failed_alloc_callback(on_no_memory);
++    const esp_timer_create_args_t args = {.callback = tick, .arg = nullptr, .dispatch_method = ESP_TIMER_TASK, .name = "mai_guard", .skip_unhandled_events = true};
++    if (esp_timer_create(&args, &s_timer) == ESP_OK) esp_timer_start_periodic(s_timer, 1000000);
++    lv_timer_create(beat, 250, nullptr);  // the caller holds the screen lock
++    ESP_LOGW(TAG, "guard on: floor %u bytes for %u s with no screen, at most %u emergency restarts in 30 min, screen task on the watchdog", static_cast<unsigned>(MGD_FLOOR_BYTES),
++             static_cast<unsigned>(MGD_LOW_SECONDS), static_cast<unsigned>(MGD_MAX_RESTARTS));
++}
+diff --git a/firmware/main/hal/maipai_lv_assert.h b/firmware/main/hal/maipai_lv_assert.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_lv_assert.h
+@@ -0,0 +1,16 @@
++/* Patch SF293: a failed screen library check reboots the unit with a record instead of spinning for ever (bench 2026-12-01: the display task looped in a null check until a
++ * power cycle). The build force-includes this header into the screen library and into main (main/CMakeLists.txt), before the library's own configuration, so the library keeps this definition. */
++#ifndef MAIPAI_LV_ASSERT_H
++#define MAIPAI_LV_ASSERT_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++void maipai_lv_assert_fail(const char* file, int line);
++#ifdef __cplusplus
++}
++#endif
++
++#define LV_ASSERT_HANDLER maipai_lv_assert_fail(__FILE__, __LINE__);
++
++#endif
+diff --git a/firmware/main/CMakeLists.txt b/firmware/main/CMakeLists.txt
+--- a/firmware/main/CMakeLists.txt
++++ b/firmware/main/CMakeLists.txt
+@@ -663,3 +663,12 @@
+ else()
+     message(STATUS "Games: off")
+ endif()
++
++# Patch SF293: the screen library expands LV_ASSERT_HANDLER where a check fails; the header that defines it is force-included into the library and into this component.
++idf_component_get_property(MAIPAI_LVGL_LIB lvgl__lvgl COMPONENT_LIB)
++if(TARGET ${MAIPAI_LVGL_LIB})
++    target_compile_options(${MAIPAI_LVGL_LIB} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-include;${CMAKE_CURRENT_LIST_DIR}/hal/maipai_lv_assert.h>")
++    target_compile_options(${COMPONENT_LIB} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-include;${CMAKE_CURRENT_LIST_DIR}/hal/maipai_lv_assert.h>")
++else()
++    message(FATAL_ERROR "the screen library component lvgl__lvgl was not found: the assert header of patch SF293 cannot be added")
++endif()
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -35,6 +35,7 @@
+ #include <settings.h>
+ #include <lvgl.h>
+ #include <lvgl_theme.h>
++#include "../maipai_guard.h"  // patch SF293
+ #include <stackchan/stackchan.h>
+ #include <stackchan/avatar/skins/default/default.h>
+ #include <assets/lang_config.h>
+@@ -299,6 +300,10 @@
+     };
+ 
+     display_ = lvgl_port_add_disp(&display_cfg);
++    if (display_ != nullptr && lvgl_port_lock(0)) {  // patch SF293: the guard starts once the display exists
++        maipai_guard_start();
++        lvgl_port_unlock();
++    }
+     if (display_ == nullptr) {
+         ESP_LOGE(TAG, "Failed to add display");
+         return;
