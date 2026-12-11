@@ -1,0 +1,935 @@
+{
+ "functions": {
+  "mh_decide": {
+   "args": [
+    "o",
+    "i",
+    "i",
+    "i",
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "hourly",
+   "ret": "i"
+  },
+  "mh_quiet_now": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "hourly",
+   "ret": "i"
+  },
+  "mh_word": {
+   "args": [
+    "i"
+   ],
+   "header": "hourly",
+   "ret": "s"
+  },
+  "mlg_should_end": {
+   "args": [
+    "u",
+    "u",
+    "u",
+    "u"
+   ],
+   "header": "listen_guard",
+   "ret": "i"
+  },
+  "mlk_activity": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_auto_ok": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_auto_saved_ok": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_check": {
+   "args": [
+    "s"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_clear": {
+   "args": [
+    "s"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_clear_entry": {
+   "args": [],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_code_valid": {
+   "args": [
+    "s"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_idle_due": {
+   "args": [
+    "u",
+    "i",
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_init": {
+   "args": [],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_key": {
+   "args": [
+    "i",
+    "u"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_key_char": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_key_restore": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_key_save": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_key_x": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_key_y": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_keypad_tick": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_load": {
+   "args": [
+    "s",
+    "s",
+    "i",
+    "i",
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_lock_now": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_screen_touch": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_set_auto": {
+   "args": [
+    "i"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_set_auto_checked": {
+   "args": [
+    "i",
+    "s"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_text": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "lock",
+   "ret": "s"
+  },
+  "mlk_tool_note": {
+   "args": [
+    "u",
+    "i"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_tool_open": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mlk_tool_restore": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_tool_save": {
+   "args": [
+    "u"
+   ],
+   "header": "lock",
+   "ret": "v"
+  },
+  "mlk_unhex": {
+   "args": [
+    "s",
+    "o",
+    "u"
+   ],
+   "header": "lock",
+   "ret": "i"
+  },
+  "mml_angle": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_band_for": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_band_for_tilt": {
+   "args": [
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_band_name": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "s"
+  },
+  "mml_dance_max": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_dances_ok": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_init": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "v"
+  },
+  "mml_level_ref": {
+   "args": [
+    "f",
+    "f",
+    "f",
+    "f"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_orient": {
+   "args": [
+    "u"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_orient_feed": {
+   "args": [
+    "u",
+    "f",
+    "f",
+    "f",
+    "f"
+   ],
+   "header": "motion_limit",
+   "ret": "v"
+  },
+  "mml_orient_hold": {
+   "args": [
+    "u"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_orient_limit": {
+   "args": [
+    "i",
+    "o",
+    "o",
+    "o"
+   ],
+   "header": "motion_limit",
+   "ret": "v"
+  },
+  "mml_orient_name": {
+   "args": [
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "s"
+  },
+  "mml_scale": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_source_limits": {
+   "args": [
+    "o",
+    "o",
+    "o"
+   ],
+   "header": "motion_limit",
+   "ret": "v"
+  },
+  "mml_speed_cap": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_speed_pct": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_state": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_state_name": {
+   "args": [],
+   "header": "motion_limit",
+   "ret": "s"
+  },
+  "mml_state_name_of": {
+   "args": [
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "s"
+  },
+  "mml_step": {
+   "args": [
+    "u",
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "motion_limit",
+   "ret": "v"
+  },
+  "mml_stiffness": {
+   "args": [
+    "f"
+   ],
+   "header": "motion_limit",
+   "ret": "f"
+  },
+  "mml_tilt_deg": {
+   "args": [
+    "f",
+    "f",
+    "f",
+    "f",
+    "o"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mml_tilt_deg_ref": {
+   "args": [
+    "f",
+    "f",
+    "f",
+    "f",
+    "f",
+    "o"
+   ],
+   "header": "motion_limit",
+   "ret": "i"
+  },
+  "mq_down": {
+   "args": [
+    "u"
+   ],
+   "header": "link_quiet",
+   "ret": "v"
+  },
+  "mq_init": {
+   "args": [],
+   "header": "link_quiet",
+   "ret": "v"
+  },
+  "mq_poll": {
+   "args": [
+    "u",
+    "i"
+   ],
+   "header": "link_quiet",
+   "ret": "i"
+  },
+  "mq_up": {
+   "args": [],
+   "header": "link_quiet",
+   "ret": "i"
+  },
+  "mr_action": {
+   "args": [
+    "s",
+    "u",
+    "o"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_gate": {
+   "args": [
+    "s",
+    "u",
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_gate_call": {
+   "args": [
+    "s",
+    "s",
+    "u",
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_grant_open": {
+   "args": [
+    "i",
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_init": {
+   "args": [],
+   "header": "remote",
+   "ret": "v"
+  },
+  "mr_kind_by_name": {
+   "args": [
+    "s"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_kind_needs_host": {
+   "args": [
+    "i"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_log": {
+   "args": [
+    "u",
+    "i",
+    "i",
+    "s",
+    "i"
+   ],
+   "header": "remote",
+   "ret": "v"
+  },
+  "mr_say": {
+   "args": [
+    "s",
+    "u",
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_say_poll": {
+   "args": [
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_session": {
+   "args": [
+    "i",
+    "s",
+    "u"
+   ],
+   "header": "remote",
+   "ret": "v"
+  },
+  "mr_session_on": {
+   "args": [
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_set_host": {
+   "args": [
+    "u"
+   ],
+   "header": "remote",
+   "ret": "v"
+  },
+  "mr_set_window": {
+   "args": [
+    "i"
+   ],
+   "header": "remote",
+   "ret": "v"
+  },
+  "mr_stop": {
+   "args": [],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mr_tap": {
+   "args": [
+    "u"
+   ],
+   "header": "remote",
+   "ret": "i"
+  },
+  "mrc_after_connection": {
+   "args": [
+    "u",
+    "u"
+   ],
+   "header": "reconnect",
+   "ret": "u"
+  },
+  "mrc_cap": {
+   "args": [
+    "u"
+   ],
+   "header": "reconnect",
+   "ret": "u"
+  },
+  "mrc_grow": {
+   "args": [
+    "u",
+    "u"
+   ],
+   "header": "reconnect",
+   "ret": "u"
+  },
+  "mrc_notice_due": {
+   "args": [
+    "u",
+    "u"
+   ],
+   "header": "reconnect",
+   "ret": "i"
+  },
+  "mrc_wait": {
+   "args": [
+    "u",
+    "u",
+    "u"
+   ],
+   "header": "reconnect",
+   "ret": "u"
+  },
+  "ms_decide": {
+   "args": [
+    "i",
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_group_for_link": {
+   "args": [
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_in_schedule": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_in_window": {
+   "args": [
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_is_night": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_is_night_ex": {
+   "args": [
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_link_down": {
+   "args": [
+    "u"
+   ],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_link_hello_failed": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_link_init": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_link_mark_offline": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_link_state": {
+   "args": [
+    "u",
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_night_ok": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_phrases_init": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_phrases_limited": {
+   "args": [
+    "u"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_policy_default": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_power_init": {
+   "args": [],
+   "header": "sounds",
+   "ret": "v"
+  },
+  "ms_power_update": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_reason_word": {
+   "args": [
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "s"
+  },
+  "ms_safety": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_sound_from_name": {
+   "args": [
+    "s"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "ms_sound_is_asset": {
+   "args": [
+    "i"
+   ],
+   "header": "sounds",
+   "ret": "i"
+  },
+  "mtc_action_for": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_action_on_release": {
+   "args": [],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_action_while_down": {
+   "args": [
+    "u"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_begin": {
+   "args": [
+    "i",
+    "i",
+    "u"
+   ],
+   "header": "touch",
+   "ret": "v"
+  },
+  "mtc_classify": {
+   "args": [],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_hint": {
+   "args": [
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "s"
+  },
+  "mtc_hint_for": {
+   "args": [
+    "i",
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "s"
+  },
+  "mtc_in_start_region": {
+   "args": [],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_is_still": {
+   "args": [],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_move": {
+   "args": [
+    "i",
+    "i",
+    "u"
+   ],
+   "header": "touch",
+   "ret": "v"
+  },
+  "mtc_region_at": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_region_listens": {
+   "args": [
+    "i"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_toggle_ok": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "mtc_toggle_ok_for": {
+   "args": [
+    "i",
+    "i",
+    "i"
+   ],
+   "header": "touch",
+   "ret": "i"
+  },
+  "muc_boot": {
+   "args": [
+    "i",
+    "i",
+    "o"
+   ],
+   "header": "update",
+   "ret": "i"
+  },
+  "muc_step": {
+   "args": [
+    "u",
+    "i",
+    "i",
+    "i",
+    "o"
+   ],
+   "header": "update",
+   "ret": "i"
+  },
+  "muh_check_image": {
+   "args": [],
+   "header": "updatehdr",
+   "ret": "i"
+  },
+  "muh_floor": {
+   "args": [
+    "i",
+    "i"
+   ],
+   "header": "updatehdr",
+   "ret": "u"
+  },
+  "muh_sha_begin": {
+   "args": [],
+   "header": "updatehdr",
+   "ret": "v"
+  }
+ },
+ "skipped": {
+  "lk_ct_equal": "parameter const uint8_t* a",
+  "lk_pbkdf2": "parameter const uint8_t* pw",
+  "lk_sha_block": "parameter uint32_t h*",
+  "lk_sha_finish": "parameter const uint32_t start*",
+  "lk_sha_init": "parameter uint32_t h*",
+  "lk_wipe": "parameter void* p",
+  "mlk_derive": "parameter const uint8_t salt*",
+  "mlk_hex": "parameter const uint8_t* in",
+  "mlk_reply_json": "parameter char* out",
+  "mlk_set": "parameter const uint8_t salt*",
+  "mlk_status_json": "parameter char* out",
+  "mr_parse_speaking": "parameter mr_speak_t* out",
+  "mr_recent": "returns const mr_entry_t*",
+  "ms_link_up": "returns ms_link_return_t",
+  "ms_phrase_file": "parameter char* out",
+  "ms_phrase_pick": "returns ms_phrase_t",
+  "muh_le32": "parameter const uint8_t* p",
+  "muh_parse": "parameter const uint8_t* hdr",
+  "muh_sha_end": "parameter uint8_t out*",
+  "muh_sha_update": "parameter const uint8_t* data"
+ },
+ "structs": [
+  "mlk_key_saved_t",
+  "mlk_t",
+  "mlk_tool_saved_t",
+  "mml_t",
+  "mq_link_t",
+  "mr_t",
+  "ms_link_t",
+  "ms_phrases_t",
+  "ms_policy_t",
+  "ms_power_t",
+  "mtc_trace_t",
+  "muc_trial_t",
+  "muh_hdr_t",
+  "muh_sha_t"
+ ]
+}

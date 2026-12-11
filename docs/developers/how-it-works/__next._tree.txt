@@ -1,0 +1,4 @@
+:HL["/stackchan/_next/static/chunks/2oyauuceu15_8.css","style"]
+:HL["/stackchan/brand/logo-light.png","image"]
+:HL["/stackchan/brand/logo-dark.png","image"]
+0:{"tree":{"name":"","param":null,"prefetchHints":4176,"slots":{"children":{"name":"docs","param":null,"prefetchHints":4128,"slots":{"children":{"name":"slug","param":{"type":"oc","key":"developers/how-it-works","siblings":[]},"prefetchHints":4160,"slots":{"children":{"name":"__PAGE__","param":null,"prefetchHints":4256,"slots":null}}}}}}},"staleTime":300,"buildId":"c6gKEsOWJmRFSj8ey1Mz1"}
