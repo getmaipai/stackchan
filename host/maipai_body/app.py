@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from maipai_bot_host import service_threads
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_bot_host.expression.suppression import SuppressionContext
 from maipai_bot_host.hal.errors import BodyLost, NotPermitted
 from maipai_bot_host.hal.seam import (
@@ -67,6 +68,7 @@ from maipai_bot_host.link.supervisor import LinkSupervisor
 from maipai_bot_host.link.timesync import ClockSync, system_clock_setter
 from maipai_bot_host.presence.entries import presence_entries_from
 from maipai_bot_host.presence.motor_health import MotorHealth
+from maipai_bot_host.presence.thermal import ThermalMonitor
 from maipai_bot_host.settings_keys import power_warn_at, rest_thresholds
 from maipai_bot_host.speech.capture import AudioCapture
 from maipai_bot_host.speech.follow_up import FollowUpPolicy, PeopleDirectory
@@ -95,6 +97,9 @@ from maipai_bot_host.vision.embed import ensure_embedder
 from maipai_bot_host.vision.gallery import FaceGallery
 from maipai_bot_host.vision.models import SFACE
 
+from maipai_body import (
+    expression as _expression,  # noqa: F401  (registers the renderers and the expression hooks the engine reads)
+)
 from maipai_body import wake_look as wake_look_mod
 from maipai_body.bodies.stackchan.companion import DIAGNOSTIC_KINDS
 from maipai_body.bodies.stackchan.head_search import (
@@ -120,9 +125,7 @@ from maipai_body.bodies.stackchan.person_tracker import (
     choose_person,
 )
 from maipai_body.bodies.stackchan.profile import CENTER_PITCH_DEG as CENTER_PITCH_DEG_WAKE
-from maipai_body.expression.engine import ExpressionEngine
 from maipai_body.presence.night import NightController
-from maipai_bot_host.presence.thermal import ThermalMonitor
 
 UNIT_LINK_ENCRYPTED = False  # StackChan currently connects to this service over plain ws.
 
@@ -132,6 +135,7 @@ try:
         # Reachy SDK, and a development checkout that has it must behave the same way.
         raise ImportError("hosted body: the Reachy SDK is not used")
     import reachy_mini
+    from maipai_bot_host.run_loop import ConversationLoop
     from maipai_bot_host.vision.watch import VisionWatch
     from reachy_mini import ReachyMini, ReachyMiniApp
 
@@ -139,7 +143,6 @@ try:
     from maipai_body.bodies.reachy_mini.eyes_client import EyesClient
     from maipai_body.bodies.reachy_mini.motors import DaemonMotorBus, MotorGate
     from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-    from maipai_bot_host.run_loop import ConversationLoop
 
     _reachy_imported = True
 except ImportError:
@@ -173,6 +176,7 @@ except ImportError:
 
 if _reachy_imported:
     from maipai_bot_host.run_loop import ConversationLoop
+
     from maipai_body.vision.detect import FiveLandmarkDetector
 else:
     ConversationLoop = None
@@ -198,7 +202,7 @@ def _reaction_kind(event) -> str:
 
 def _stackchan_selected(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this Bot process is configured to serve a StackChan body."""
-    from maipai_body.bodies.registry import selected
+    from maipai_bot_host.bodies.registry import selected
 
     return selected(environ).id == "stackchan"
 
@@ -231,16 +235,18 @@ class StackChanBehavior:
     def __init__(
         self, robot, *, vision_bridge=None, idle_interval_s: float = 8.0, baseline_path=None
     ) -> None:
+        from maipai_bot_host.expression.engine import ExpressionEngine
+
         from maipai_body.bodies.stackchan.gaze import GazeState
         from maipai_body.bodies.stackchan.presence_watch import CameraStats, GreetingPolicy
         from maipai_body.bodies.stackchan.profile import STACKCHAN_PROFILE
-        from maipai_body.expression.engine import ExpressionEngine
 
         self.robot = robot
         self._holder = "stackchan-runtime"
         self._lock = threading.RLock()
         self._active = threading.Event()
         self._phase = "idle"
+        self.turn_state: str | None = None
         self._listen_hint_until = 0.0  # a listen just opened (see note_listen_start)
         self._closed = threading.Event()
         self._presence_stop: threading.Event | None = None
@@ -259,6 +265,7 @@ class StackChanBehavior:
         # robot.idle.level from the settings frame (still, calm, lively). Still until the hub says
         # otherwise: a fresh or lost-settings unit never wanders (owner request 2026-10-20).
         self.idle_level = "still"
+        self.gaze_interest = False  # robot.gaze_interest (HUM-95): no idle wandering at an empty room
         # Owner settings "Look toward the speaker" and "Look for faces" (both off until chosen):
         # the head turns toward a face or body at listen start, glances up after someone speaks,
         # and searches for faces on its own only when these are on (a person's spoken "find me"
@@ -287,6 +294,8 @@ class StackChanBehavior:
         self._head_deg: tuple[float, float] | None = None  # yaw, pitch off center in degrees when the last move said so
         self._rest_hold_head = False  # a wake from rest at listen start: the head pose waits until the turn leaves listening
         self._hold_until = float("-inf")
+        self._hand_still_until = float("-inf")  # HUM-95: an open palm holds the head still until then
+        self.hand_waves = 0
         # Touch, swipe and shake events from the unit (patch 021) wake a drowsy or sleeping robot.
         # Set by the service wiring; None means no unit events are available.
         self.event_poll: Callable[[], list] | None = None
@@ -426,6 +435,9 @@ class StackChanBehavior:
         # the counters of the unit's camera stream (all set by the service wiring).
         self.watch_level: Callable[[], str] = lambda: "identify"
         self.greeting_mode = "gesture"
+        # When the last greeting face was shown (monotonic seconds), None until then: the announce
+        # nod rides along with the words while this is still fresh.
+        self._greeted_at: float | None = None
         self.camera_counters: Callable[[], tuple[int, int]] = lambda: (0, 0)
         self._camera_stats = CameraStats(lambda: self.camera_counters())
         self._greeting = GreetingPolicy()
@@ -450,7 +462,7 @@ class StackChanBehavior:
         # Why the head is where it is, for "what are you looking at?" (gaze.py).
         self.gaze = GazeState(
             asleep=lambda: self._rest.stage != "awake" or self.night_active(),
-            wandering=lambda: not self.idle_still(),
+            wandering=lambda: not self.idle_still() and not self.gaze_interest,
         )
         from maipai_body.bodies.stackchan.home_pose import HomePose
 
@@ -458,11 +470,12 @@ class StackChanBehavior:
         from maipai_body.bodies.stackchan.head_gate import HeadMotionGate
 
         self.head_gate = HeadMotionGate(
-            must_be_still=lambda: self.idle_still(),
+            must_be_still=lambda: self.idle_still() or self.hand_holding(),
             resting=lambda: self._rest.stage != "awake",
             busy=lambda: self.head_busy(),
-            still_reason=lambda: self.idle_still_reason(),
+            still_reason=lambda: "an open palm asked it to hold still" if self.hand_holding() else self.idle_still_reason(),
             motion_hold=lambda: self._motion_hold_reason(),
+            never_move=lambda: self.fallen_reason(),
             listening=lambda: self._is_listening(),
             moving=lambda: self.robot._driver("head").move_running(),
             in_turn=lambda: self._active.is_set(),
@@ -564,6 +577,7 @@ class StackChanBehavior:
         # the turn is listening (it logged a wake pose allowed at listen start before this).
         # "listening" leaves room for a pet's face; thinking and speaking own the face and voice.
         self._phase = {"listening": "listening", "settle": "idle"}.get(state, "busy")
+        self.turn_state = state  # for the state frame Home reads (link/state_frame.py)
         was_resting = self._rest.stage != "awake"  # the turn wakes it just below; a wake from sleep does not look around
         if state != "listening":
             self.stop_wake_look()  # the reply began, the turn ended or a stop word came: the pan ends where it is
@@ -1449,6 +1463,152 @@ class StackChanBehavior:
             if stop.wait((move_s + pause_s) * scale):
                 return
 
+    # ---- hand gestures (HUM-95, hand_watch.py) -------------------------------------------------------------------------
+
+    def hand_holding(self) -> bool:
+        """True while an open palm keeps the head still."""
+        return time.monotonic() < self._hand_still_until
+
+    def hand_eligible(self) -> bool:
+        """Whether a camera frame may go to Home for hand reading: awake, no turn, camera on, and a person in view."""
+        vision = self._vision
+        if (
+            vision is None
+            or self._active.is_set()
+            or self._rest.stage != "awake"
+            or self.night_active()
+            or self.watch_level() == "off"
+        ):
+            return False
+        look = vision.latest_look(max_age_s=2.0)
+        if look is not None and look[1] > 0:
+            return True
+        people = getattr(vision, "people", None)
+        return bool(people(max_age_s=2.0)) if callable(people) else False
+
+    def hand_wave(self) -> None:
+        """A wave: greet back with the happy face for a moment, and a nod when the head may move. Never a spoken line."""
+        if self._rest.stage != "awake" or self._active.is_set() or self.night_active():
+            return
+        from maipai_body.bodies.stackchan.meeting_faces import MeetingFaces
+
+        logger.info("StackChan saw a wave and greets back")
+        self.hand_waves += 1
+        MeetingFaces(lambda face: self.show_face(face, while_listening=True)).on_meeting("returned_after_long")
+        if not self.idle_still() and not self.hand_holding():
+            self.render_primitive("nod")
+
+    def hand_hold_still(self, seconds: float = 10.0) -> None:
+        """An open palm: stop looking about and keep the head still for a while."""
+        logger.info("StackChan saw an open palm and holds still for %.0f s", seconds)
+        self._hand_still_until = time.monotonic() + seconds
+        self.stop_wake_look("an open palm")
+        glance = getattr(self._vision, "shared_look", None)
+        if glance is not None:
+            glance.stop()
+        if self._search.active:
+            self._end_search(time.monotonic(), "an open palm")
+
+    # ---- shared look (HUM-84, shared_look_glance.py) -------------------------------------------------------------------
+
+    def shared_look_block(self) -> str:
+        """Why the head must not glance where a person looks ("" when free)."""
+        if self._active.is_set():
+            return "a turn is running"
+        return self._wake_look_local_block()
+
+    def stare_wake_block(self) -> str:
+        """Why a held look must not open the microphone now ("" when free)."""
+        if self._active.is_set():
+            return "a turn is running"
+        if self.privacy.muted:
+            return "the microphone is muted"
+        if self.watch_level() == "off" or self.privacy.vision_off:
+            return "the camera is off"
+        if self.night_active():
+            return "night"
+        return ""
+
+    def room_survey_block(self) -> str:
+        """Why the robot may not look around the room for Home now ("" when free)."""
+        if self._vision is None or self.vision_poster is None:
+            return "no camera or no hub"
+        if self.watch_level() == "off" or self.privacy.vision_off:
+            return "the camera is off"
+        if self._active.is_set():
+            return "a turn is running"
+        if self._rest.stage != "awake" or self.night_active():
+            return "asleep or night"
+        if self._search.active:
+            return "looking for a face"
+        return self._wake_look_local_block()
+
+    def room_survey_move(self, yaw_left_deg: float, pitch_deg: float) -> None:
+        """One slow head turn of the room survey, through the head gate. Raises when the head may not move."""
+        yaw_deg = -yaw_left_deg  # the shared plan counts yaw to the robot's left; this body counts it to the right
+        seconds = max(1.2, abs(yaw_deg - self._tracker.pose[0]) / 30.0)
+        if not self.shared_look_turn(yaw_deg, pitch_deg, seconds):
+            raise RuntimeError("the head gate did not allow the move")
+
+    def room_survey_grab(self) -> bytes | None:
+        """One fresh camera picture for the survey, or None. The frame is not kept."""
+        if self._vision is None or self.watch_level() == "off" or self.privacy.vision_off:
+            return None
+        return self._vision.fresh_jpeg()
+
+    def home_cue_turn(self, yaw_deg: float, pitch_deg: float, seconds: float) -> bool:
+        """One small head move for a cue Home raised in a turn, through the head gate and the lease. True when it moved."""
+        from maipai_body.bodies.stackchan.profile import CENTER_PITCH_DEG, HEAD_YAW_LIMIT_DEG
+
+        if not self.head_gate.allow("response:home-cue", response=True):
+            return False
+        yaw_deg = max(-HEAD_YAW_LIMIT_DEG, min(HEAD_YAW_LIMIT_DEG, yaw_deg))
+        pose = HeadPose(yaw=math.radians(yaw_deg), pitch=math.radians(CENTER_PITCH_DEG + pitch_deg))
+        try:
+            held = self._with_lease(lambda: self.robot.head.set(pose=pose, duration_s=seconds, speed=wake_look_mod.SPEED))
+        except Exception:
+            self._warn_limited("search", "StackChan could not play a cue from Home")
+            return False
+        if not held:
+            return False
+        self._note_own_move()
+        return True
+
+    def shared_look_pose(self) -> tuple[float, float]:
+        """Where the head points now, (yaw, pitch up) in degrees, as the person tracker remembers it."""
+        yaw, pitch = self._tracker.pose
+        return float(yaw), float(pitch)
+
+    def shared_look_turn(self, yaw_deg: float, pitch_deg: float, seconds: float) -> bool:
+        """One smooth head turn for the shared look, through the head gate and the lease. True when the head moved."""
+        from maipai_body.bodies.stackchan.profile import CENTER_PITCH_DEG, HEAD_YAW_LIMIT_DEG
+
+        if not self.head_gate.allow("ambient:shared-look", paced=True):
+            return False
+        yaw_deg = max(-HEAD_YAW_LIMIT_DEG, min(HEAD_YAW_LIMIT_DEG, yaw_deg))
+        pose = HeadPose(yaw=math.radians(yaw_deg), pitch=math.radians(CENTER_PITCH_DEG + pitch_deg))
+        try:
+            held = self._with_lease(lambda: self.robot.head.set(pose=pose, duration_s=seconds, speed=wake_look_mod.SPEED))
+        except Exception:
+            self._warn_limited("search", "StackChan shared look move failed")
+            return False
+        if not held:
+            return False
+        self._note_own_move()
+        self._tracker.note_pose(yaw_deg, pitch_deg)
+        return True
+
+    def shared_look_picture(self, bearing_deg: float) -> None:
+        """Send Home one picture of where the person was looking, tagged with the direction. The frame is not kept."""
+        from maipai_body.bodies.stackchan.shared_look_glance import bearing_param
+
+        poster, vision = self.vision_poster, self._vision
+        if poster is None or vision is None or self.watch_level() == "off":
+            return
+        jpeg = vision.fresh_jpeg()
+        if jpeg:
+            poster.post(jpeg, purpose="shared_look", bearing_deg=bearing_param(bearing_deg))
+
     def _glance_up_for_speaker(self, pitch_deg: float = SPEAKER_PITCH_DEG) -> bool:
         """Someone spoke and no face is in view: a brisk, smooth glance up now (the camera is
         paused while the unit listens, so the face is looked for after the reply). The caller
@@ -1609,6 +1769,7 @@ class StackChanBehavior:
             or self.night_active()
             or self.watch_level() == "off"
             or now - self._last_look < LOOK_INTERVAL_S
+            or bool(getattr(getattr(self._vision, "shared_look", None), "busy", False))  # the glance owns the head
         ):
             return False
         self._last_look = now
@@ -1620,6 +1781,9 @@ class StackChanBehavior:
         target = self._vision.track_stream_frame(deadline_s=0.4, may_move=self._may_follow)
         if self._followed and target.detected:
             self._note_own_move()  # the head followed the face: the picture moved with it
+        look_back = getattr(self._vision, "look_back", None)
+        if look_back is not None and look_back.take_nod():
+            self.render_primitive("nod")
         latest = getattr(self._vision, "latest_look", None)
         newest = latest(max_age_s=2.0) if latest is not None else None
         people = getattr(self._vision, "people", None)
@@ -1813,15 +1977,45 @@ class StackChanBehavior:
         MeetingFaces(lambda face: self.show_face(face, while_listening=True)).on_meeting(
             "returned_after_long"
         )
+        if self.greeting_mode == "spoken":
+            self._greeted_at = time.monotonic()
+            return
         if not self.idle_still():
             self.render_primitive("nod")
+
+    def greeted_at(self) -> float | None:
+        """Monotonic seconds when the last greeting face was shown, or None if there was none."""
+        return self._greeted_at
 
     def reaction_blocked(self) -> bool:
         """True while the robot is thinking or speaking: a touch reaction is not shown then."""
         return self._active.is_set() and self._phase != "listening"
 
+    def fallen_reason(self) -> str:
+        """Why the unit lies or hangs wrong (fallen, upside down, on its side, not upright), else "".
+
+        Reads the host's own orientation (the shared handling report, head tilt already taken out, so the
+        robot's own head moves never read as a fall) and the unit's own reading."""
+        orientation = self.orientation
+        if orientation is not None:
+            named = {"upside_down": "upside down", "left_side": "on its side", "right_side": "on its side"}
+            if orientation.pose != "upright":
+                return named.get(orientation.pose, "fallen")
+            if getattr(orientation, "fallen", False):
+                return "fallen"
+        limit = self.motion_limit
+        try:
+            return "not upright" if limit is not None and limit.state().not_upright else ""
+        except Exception:
+            return ""
+
     def _motion_hold_reason(self) -> str:
         """Why no move may be asked now (held or carried, or the battery hold), else "". The unit refuses such moves itself."""
+        down = self.fallen_reason()
+        if down:
+            return down
+        if getattr(self.orientation, "holding", False):
+            return "held"
         limit = self.motion_limit
         if limit is None:
             return ""
@@ -2048,6 +2242,9 @@ class StackChanBehavior:
             self._end_search(now, "a touch")
         if any(getattr(e, "kind", None) in HEAD_KINDS for e in events):
             self.stop_wake_look("a touch")
+            glance = getattr(self._vision, "shared_look", None)
+            if glance is not None:
+                glance.stop()
         for event in events:
             if getattr(event, "kind", None) in _LOGGED_UNIT_EVENTS:
                 extra = getattr(event, "extra", None) or {}
@@ -2304,6 +2501,10 @@ def _start_stackchan_night(
             # as still until the default itself changes. "lively" is always a choice.
             behavior.idle_level = _effective_idle_level(idle)
             behavior.on_idle_level()
+        interest = values.get("robot.gaze_interest")
+        if isinstance(interest, bool):
+            behavior.gaze_interest = interest
+            behavior.on_idle_level()
         if "robot.vision" in values and behavior.vision_poster is not None:
             behavior.vision_poster.set_mode(values.get("robot.vision"))
         behavior.dance_settings.apply(values)
@@ -2345,6 +2546,11 @@ def _start_stackchan_night(
     return night
 
 
+def _turn_active(behavior: Any) -> bool:
+    active = getattr(behavior, "_active", None)
+    return bool(active is not None and active.is_set())
+
+
 def _unit_not_upright(behavior: Any) -> bool:
     limit = getattr(behavior, "motion_limit", None)
     try:
@@ -2367,6 +2573,7 @@ def _wire_power(voice, behavior: StackChanBehavior, night, stop_event) -> Any:
         voice.robot.client.set_idle_motion,
         night_active=lambda: night.night,
         configured_level=lambda: behavior.idle_level,
+        gaze_interest=lambda: behavior.gaze_interest,
     )
     behavior.on_idle_level = power.refresh
     behavior.resync_idle = power.on_reconnect  # the page wrote the unit's flag: the host's own rule re-asserts it
@@ -2508,6 +2715,9 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
     def _head_blocked() -> str | None:
         if voice.robot.robot.estop_engaged:
             return "the emergency stop is latched"
+        fallen = behavior.fallen_reason()
+        if fallen:
+            return f"it is {fallen} and holds its head still"
         if behavior.privacy.head_blocked() is not None:
             return "it is in full quiet and holds its head still"
         # A spoken head command is the owner asking for the move, so charging no longer
@@ -2754,6 +2964,19 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
         ),
     )
     bridge.vision_ask = behavior.vision_ask
+    # Home's silent body cues (notice, offer, relax) arrive on the turn stream; the body makes two small head moves of them.
+    from maipai_body.bodies.stackchan.home_cue_moves import HomeCueMoves
+
+    home_cues = HomeCueMoves(pose_deg=behavior.shared_look_pose, turn=behavior.home_cue_turn)
+    behavior.home_cues = home_cues
+    bridge.body_cue = home_cues.play
+    # The lines Home recorded in the companion's voice: read from the data folder when Home cannot be reached
+    # (the sync that fills the folder starts with the hub check-in, _start_robot_checkin).
+    from maipai_bot_host.speech.recorded_set import RecordedSet
+
+    from maipai_body.bodies.stackchan import home_lines as home_lines_mod
+
+    bridge.home_lines = RecordedSet(_data_dir() / home_lines_mod.FOLDER)
     bridge.listen_hint = behavior.note_listen_start
     from maipai_body.bodies.stackchan.talk_games import TalkGames
 
@@ -2770,9 +2993,13 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
     bridge.lock_control = LockVoice(lambda: getattr(getattr(voice, "polish", None), "lock", None))
     bridge.muted_reason = behavior.privacy.muted_reason
     bridge.on_error_line = sounds.on_error_line
+    bridge.nod = lambda: behavior.render_primitive("nod") if not behavior.idle_still() else None
     behavior.announce = bridge.speak_reaction
     voice.audio_handler = bridge.on_audio
     voice.turn_handler = bridge.listen
+    from maipai_body.bodies.stackchan.follow_reactions import wire_follow_reactions
+
+    wire_follow_reactions(voice, behavior, night, bridge, _hub_credentials_reader(link, ""), stop_event)
     behavior.listen_ended_hook = bridge.on_unit_listen_ended
     behavior.unit_aec_hook = bridge.note_unit_aec
     from maipai_body.bodies.stackchan.reactions import Reactions
@@ -3001,9 +3228,9 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
 def _wire_shortcuts(polish: Any, behavior: Any) -> None:
     """The Shortcuts page (firmware patch SC01): a press on the first unit and on every other unit reaches the same lookup; Home Assistant toggles only while the package is on."""
     from maipai_bot_host import child_gate
-    from maipai_packages.home_assistant.shortcut import ShortcutToggle
 
     from maipai_body.config import load_config
+    from maipai_packages.home_assistant.shortcut import ShortcutToggle
 
     toggle = ShortcutToggle(load_config, child_gate.any_present)
     polish.shortcuts.ha_enabled = toggle.enabled
@@ -3150,6 +3377,8 @@ def _wire_timers_and_announcements(
         say=say,
         night=lambda: bool(behavior.night_active()),
         clock=time.monotonic,
+        nod=lambda: behavior.render_primitive("nod") if not behavior.idle_still() else None,
+        greeted_at=behavior.greeted_at,
     )
     timers = TimerService(
         voice.robot.client._call,
@@ -3341,7 +3570,6 @@ def _face_service(voice):
     """One FaceService for this host: the unit's face tools through the live voice link.
 
     A unit that is not connected counts as lost (the setting is saved and sent on reconnect)."""
-    from maipai_bot_host.hal.errors import BodyLost
 
     from maipai_body.faces import FaceService
 
@@ -3355,7 +3583,6 @@ def _unit_extras(voice, pairing=None):
     """One UnitExtras for this host: word reactions, clock and zone, network test and unit
     details, through the live voice link. A unit that is not connected counts as lost (the
     choice is saved and sent on reconnect)."""
-    from maipai_bot_host.hal.errors import BodyLost
 
     from maipai_body.unit_extras import UnitExtras
 
@@ -3407,7 +3634,6 @@ def _local_synth(config):
 
 def _unit_call(voice):
     """The unit tool call every settings-page service shares: a unit that is not connected counts as lost."""
-    from maipai_bot_host.hal.errors import BodyLost
 
     def call(name, arguments, *, device_id=None, timeout=4.0):
         return _device_tool_reply(voice, name, arguments, device_id, timeout)
@@ -3450,7 +3676,6 @@ def _unit_remote(voice):
 def _picture_service(voice):
     """One PictureService for this host: the owner's picture faces, sent through the live voice link.
     A unit that is not connected counts as lost (the pictures are saved and sent on connect)."""
-    from maipai_bot_host.hal.errors import BodyLost
 
     from maipai_body.picture_faces import PictureService
 
@@ -3501,13 +3726,11 @@ def _turn_sink(behavior, light, faces=None, devices=None):
         next_state = funnel.get(state)
         if next_state is not None:
             try:
-                from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT as _LIGHT_UNIT
 
                 units_light = getattr(behavior, "unit_behaviors", None)
                 ((units_light.light_for(unit_now) if units_light is not None else None) or light).update(funnel=next_state)
             except Exception:  # a light never fails the turn
                 logger.warning("StackChan funnel light failed", exc_info=True)
-        from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT as _TURN_UNIT
 
         units_of = getattr(behavior, "unit_behaviors", None)
         owner = units_of.behavior_for(unit_now) if units_of is not None else None
@@ -3768,13 +3991,13 @@ def _build_stackchan_body(host: str, link: LinkLifecycle | None) -> StackChanBod
     vision = None
     try:
         from maipai_bot_host.vision.models import YOLOX_NANO
+        from maipai_bot_host.vision.yunet import LazyFaceDetector
 
         from maipai_body.bodies.stackchan.vision_bridge import StackChanVisionBridge
 
         # The pinned YuNet model comes from Home like every other model; until it has been synced
         # the detector finds nothing and says so once every ten minutes.
         from maipai_body.vision.look_fast import LazyLookDetector
-        from maipai_body.vision.yunet import LazyFaceDetector
 
         face_detector = LazyFaceDetector(lambda: _load_yunet_model(link))
         threading.Thread(target=face_detector.warm, name="stackchan-yunet-warm", daemon=True).start()
@@ -3803,6 +4026,41 @@ def _build_stackchan_body(host: str, link: LinkLifecycle | None) -> StackChanBod
     behavior = StackChanBehavior(
         voice.robot.robot, vision_bridge=vision, baseline_path=_data_dir() / "scene_baseline.json"
     )
+    if vision is not None:
+        # HUM-96: look back at a person facing the robot and nod once, only with robot.gaze_interest on.
+        from maipai_body.bodies.stackchan.look_back import LookBack
+
+        vision.look_back = LookBack(
+            enabled=lambda: behavior.gaze_interest,
+            blocked=lambda: behavior.night_active() or behavior.idle_still(),
+        )
+    if vision is not None:
+        # HUM-84: glance where a person keeps looking, only with robot.follow_gaze on (the shared runner decides).
+        from maipai_body.bodies.stackchan.shared_look_glance import SharedLookGlance
+
+        vision.shared_look = SharedLookGlance(
+            pose_deg=behavior.shared_look_pose,
+            blocked=behavior.shared_look_block,
+            turn=behavior.shared_look_turn,
+            picture=behavior.shared_look_picture,
+        )
+        behavior.settings_listeners.append(vision.shared_look.apply_settings)
+        # Look to wake: a held look opens the unit's microphone, only with robot.wake.stare on (the shared runner decides).
+        from maipai_body.bodies.stackchan.stare_wake_unit import StareWakeUnit
+
+        vision.stare_wake = StareWakeUnit(voice.robot.client._call, blocked=behavior.stare_wake_block)
+        behavior.settings_listeners.append(vision.stare_wake.apply_settings)
+        voice.session_listeners.append(lambda _device_id: vision.stare_wake.unit_connected())
+        # HUM-72: smile back. Built only when an expression model is pinned; until then this is None and costs nothing.
+        from maipai_body.bodies.stackchan import smile_back
+
+        vision.smile = smile_back.build(
+            lambda: behavior.show_face("happy", while_listening=True),
+            held=lambda: bool(behavior.pose_held()),
+            asleep=lambda: behavior._rest.stage != "awake" or behavior.night_active(),
+        )
+        if vision.smile is not None:
+            behavior.settings_listeners.append(vision.smile.apply_settings)
     behavior.camera_counters = lambda: (
         avatar.camera_frames_received,
         avatar.camera_bytes_received,
@@ -3855,6 +4113,22 @@ async def _serve_stackchan_channels(
         # Home's own refusals decide whether any is sent.
         behavior.vision_poster = VisionPoster(_hub_credentials_reader(link, ""))
         behavior.lux = lambda: getattr(voice.robot.client, "last_lux", None)
+        if vision is not None and getattr(camera_driver, "avatar_server", None) is not None:
+            # HUM-95: a wave greets back and an open palm holds still, only with robot.hand_gestures on. Home reads the hand
+            # points; a frame goes out only while a person is in view.
+            from maipai_body.bodies.stackchan.hand_watch import HOLD_STILL_S, HandWatch
+
+            avatar_server = camera_driver.avatar_server
+            hands = HandWatch(
+                grab=lambda: avatar_server.newest_camera_frame(camera_driver.device_id) if camera_driver.device_id else None,
+                credentials=_hub_credentials_reader(link, ""),
+                eligible=behavior.hand_eligible,
+                on_wave=behavior.hand_wave,
+                on_palm=lambda: behavior.hand_hold_still(HOLD_STILL_S),
+                keep_frames=avatar_server.set_keep_newest_frame,
+            )
+            behavior.settings_listeners.append(hands.apply_settings)
+            hands.start(stop_event)
         _start_robot_checkin(voice, behavior, link, stop_event)
     timers = _wire_timers_and_announcements(voice, behavior, stop_event, privacy)
     sounds = _wire_sounds(voice, behavior, stop_event)
@@ -4352,9 +4626,8 @@ def _start_settings_page(voice, pairing, units, behavior, faces=None, link_secur
         )
     supervisor = _RUNTIME.get("supervisor")
     if supervisor is not None:
-        from maipai_bot_host.supervisor import Worker
-
         from maipai_bot_host.health import build_health
+        from maipai_bot_host.supervisor import Worker
 
         started = _RUNTIME.get("started") or time.time()
         backend.health = lambda: faces.add_health(build_health(supervisor, connected=list(voice._sessions), paired=pairing.paired_devices(), started=started, away=getattr(behavior, "away_notices", None) or {})) if faces is not None else build_health(supervisor, connected=list(voice._sessions), paired=pairing.paired_devices(), started=started, away=getattr(behavior, "away_notices", None) or {})
@@ -5226,9 +5499,10 @@ def _wire_orientation(voice: Any, behavior: Any, bridge: Any, night: Any, power:
         rotate=rotate,
         hold_motion=power.set_orientation_hold,
         quiet=lambda: ("night mode is on" if night.night else "") or ("asleep" if asleep() else ""),
-        busy=behavior.reaction_blocked,
+        busy=lambda: behavior.reaction_blocked() or _turn_active(behavior),  # never a line over a Home turn, listening included
         resting=lambda: behavior._rest.stage != "awake",
         head_pitch_deg=lambda: behavior._tracker.pose[1],
+        head_yaw_deg=lambda: behavior._tracker.pose[0],
         head_moved_ago=behavior.head_moved_ago,
         missed=getattr(getattr(behavior, "missed_log", None), "note", None),
         on_set_down=getattr(behavior, "search_after_set_down", None),
@@ -5236,10 +5510,15 @@ def _wire_orientation(voice: Any, behavior: Any, bridge: Any, night: Any, power:
     behavior.orientation = orientation
     night.sensors_blocked = orientation.sensors_untrusted
     # The unit's own reading of its orientation (firmware ML01) counts as "not upright" too, so host and unit agree.
-    behavior.pose_held = lambda: orientation.pose != "upright" or _unit_not_upright(behavior)
+    behavior.pose_held = lambda: (
+        orientation.pose != "upright" or orientation.fallen or orientation.holding or _unit_not_upright(behavior)
+    )
 
     def tick() -> None:
         orientation.tick()
+        survey = getattr(behavior, "room_survey", None)  # set with the hub check-in (_start_robot_checkin)
+        if survey is not None:
+            survey.tick()
 
     behavior.orientation_tick = tick
 
@@ -5294,9 +5573,8 @@ def _start_wake_word_maker(backend) -> None:
         return
     from pathlib import Path
 
-    from maipai_packages.wake_word_maker import WakeStore, WakeWordMaker
-
     from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
+    from maipai_packages.wake_word_maker import WakeStore, WakeWordMaker
 
     folder = Path(cfg.folder) if cfg.folder else default_pairing_path().parent / "wakeword"
     backend.wakeword = WakeWordMaker(WakeStore(folder))
@@ -5312,10 +5590,9 @@ def _start_interpreter(backend) -> None:
         return
     if not config.packages.interpreter.enabled:
         return
-    from maipai_packages.interpreter import configure
-
     from maipai_body.bodies.stackchan import captions
     from maipai_body.config import example_config_path
+    from maipai_packages.interpreter import configure
 
     backend.interpreter = configure(config, captions, example_config_path)  # the same object the brain's handler reads
 
@@ -5354,9 +5631,8 @@ def _start_language_coach(backend, voice=None) -> None:
         return
     from pathlib import Path
 
-    from maipai_packages.language_coach import Coach
-
     from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
+    from maipai_packages.language_coach import Coach
 
     stock, ask = False, None
     try:
@@ -5378,10 +5654,9 @@ def _start_language_coach(backend, voice=None) -> None:
     backend.language_coach = Coach(folder, ask, stock=stock)
     bridge = getattr(voice, "gate_bridge", None)
     if bridge is not None:  # the spoken request ("walk me through basic phrases"); with the package off the bridge keeps None and the words go to the model
-        from maipai_packages.language_coach.voice import CoachVoice
-
         from maipai_body.bodies.stackchan import captions
         from maipai_body.unit_extras import fold
+        from maipai_packages.language_coach.voice import CoachVoice
 
         bridge.coach_voice = CoachVoice(backend.language_coach, fold=fold, captions=captions)
 
@@ -5399,10 +5674,9 @@ def _start_pantry(backend, voice=None) -> None:
         return
     from pathlib import Path
 
+    from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
     from maipai_packages.pantry import Pantry
     from maipai_packages.pantry.model import chat_function
-
-    from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
 
     folder = Path(cfg.folder) if cfg.folder else default_pairing_path().parent / "pantry"
     try:
@@ -5419,10 +5693,9 @@ def _start_pantry(backend, voice=None) -> None:
     if game_bridge is not None:
         game_bridge.talk_fallback = PantryTalk(backend.pantry.library, adult_humor=lambda: bool(cfg.adult_humor))
     # Every five minutes, for each connected unit: take its heard list, send denials, and refill what the rule says (docs/design/content-pantry.md section 5).
+    from maipai_body.asset_transport import AssetTransport
     from maipai_packages.pantry.sync import read_unit_state, run_unit
     from maipai_packages.pantry.unit_link import ToolUnitLink
-
-    from maipai_body.asset_transport import AssetTransport
 
     call_unit = lambda unit, tool, args: voice.robot.client.for_unit(unit)._call(tool, args)  # noqa: E731
     transport = AssetTransport(call_unit)
@@ -5459,6 +5732,8 @@ def _start_coding_companion(backend, voice) -> None:
         return
     if not cfg.enabled:
         return
+    from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
+    from maipai_body.command_bus import Command
     from maipai_packages.coding_companion import shared_status
     from maipai_packages.coding_companion.server import (
         AgentAuth,
@@ -5466,9 +5741,6 @@ def _start_coding_companion(backend, voice) -> None:
         default_token_path,
         make_presenter,
     )
-
-    from maipai_body.bodies.stackchan.xiaozhi.pairing import default_pairing_path
-    from maipai_body.command_bus import Command
 
     shared_status().show_request_text = cfg.show_request_text
     try:
@@ -5634,6 +5906,15 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
                 wifi_saved = wifi_cache[1]
                 wifi_saved_at = wifi_list.saved_at
                 wifi_last = wifi_list.last
+        mood = None
+        # Only when the unit just answered its status: a session that does not answer (a broken or hostile peer) must not
+        # get a second tool call per check-in, each waiting out its own timeout.
+        if device_id is not None and status:
+            try:
+                mood = care.poll()
+            except Exception:
+                logger.debug("robot check-in could not read the unit's care mood", exc_info=True)
+            unit_notes.poll()  # asleep by itself, and why it made a sound; it never raises
         payload = build_payload(
             device_id=device_id,
             address=address,
@@ -5650,6 +5931,7 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
             link_encrypted=UNIT_LINK_ENCRYPTED,
             wifi_saved_at=wifi_saved_at,
             wifi_last=wifi_last,
+            mood=mood,
         )
         # Log how the link looks to Home when it changes (a class, never an address).
         line = link_class_line(payload, facts.snapshot())
@@ -5664,10 +5946,109 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
     if _no_hub_configured():
         logger.info("no hub URL is set: the hub check-in is off (the unit's facts stay local)")
         return
+    # The care mood: Home's rule goes to the unit and the unit's mood goes back with its reason. Only with a hub: collect() below
+    # reads it on each check-in.
+    from maipai_body.bodies.stackchan.care_mood_unit import CareMoodUnit
+
+    care = CareMoodUnit(voice.robot.client._call, _data_dir() / "care-mood.json")
+    behavior.settings_listeners.append(care.apply_settings)
+    voice.session_listeners.append(lambda _device_id: care.unit_connected())
+    # What the unit says about itself: asleep by its own quiet time, and why it made a sound (firmware patches SL01, SR01).
+    from maipai_body.bodies.stackchan.unit_notes import UnitNotes
+
+    unit_notes = UnitNotes(voice.robot.client._call)
+    voice.session_listeners.append(lambda _device_id: unit_notes.unit_connected())
+    # The last check-in is kept so the pulse can read signal and path without asking the unit again.
+    last_checkin: list[dict[str, Any] | None] = [None]
+
+    def collect_and_keep() -> dict[str, Any]:
+        last_checkin[0] = collect()
+        return last_checkin[0]
+
     reporter = RobotCheckin(
-        _hub_credentials_reader(link, ""), stop_event, collect, facts, connected
+        _hub_credentials_reader(link, ""), stop_event, collect_and_keep, facts, connected
     )
     service_threads.start(reporter.run, name="robot-checkin", stop=stop_event)
+    # The shared robot state frame (activity, power, health, mood) next to the check-in, so Home answers a battery or mood
+    # question the same way for every bot. Sent every 15 s by the shared reporter.
+    from maipai_body.link.state_frame import build_frame
+
+    def state_frame() -> dict[str, Any]:
+        mood = None
+        try:
+            mood = care.record()
+        except Exception:
+            logger.debug("the state frame could not read the care mood", exc_info=True)
+        return build_frame(
+            connected=bool(voice._sessions),
+            resting=behavior._rest.stage != "awake" or unit_notes.asleep,
+            in_turn=behavior._active.is_set(),
+            turn_state=behavior.turn_state,
+            muted=bool(getattr(getattr(behavior, "privacy", None), "muted", False)),
+            tracking=bool(behavior._tracker.following),
+            watch_level=behavior.watch_level(),
+            mood=mood,
+            app_version=_app_version(),
+        )
+
+    # The room survey for Home's place memory: after a set down, a few slow looks with one picture each.
+    from maipai_body.bodies.stackchan.profile import HEAD_YAW_LIMIT_DEG
+    from maipai_body.bodies.stackchan.room_survey_run import RoomSurveyRun
+
+    behavior.room_survey = RoomSurveyRun(
+        held=lambda: bool(behavior.pose_held()),
+        blocked=behavior.room_survey_block,
+        move=behavior.room_survey_move,
+        grab=behavior.room_survey_grab,
+        credentials=_hub_credentials_reader(link, ""),
+        pose_deg=behavior.shared_look_pose,
+        limit_deg=float(HEAD_YAW_LIMIT_DEG),
+    )
+    from maipai_body.bodies.stackchan.home_lines import FOLDER, HomeLinesSync
+
+    lines_sync = HomeLinesSync(_data_dir() / FOLDER, _hub_credentials_reader(link, ""))
+    service_threads.start(lambda: lines_sync.run(stop_event), name="stackchan-home-lines", stop=stop_event)
+    state_reporter = StateReporter(_hub_credentials_reader(link, ""), stop_event, state_frame, threading.Event())
+    service_threads.start(state_reporter.run, name="robot-state-reporter", stop=stop_event)
+    # The shared pulse (maipai_bot_host.pulse): one small record, full on a change and a keepalive otherwise, so Home can
+    # say when this robot was last seen and why it went quiet. This robot only fills the seams.
+    from maipai_bot_host import capabilities
+
+    if capabilities.supports("pulse"):
+        from maipai_bot_host import health_record, power_panel
+        from maipai_bot_host import pulse as shared_pulse
+
+        from maipai_body.bodies.stackchan import motion_limit as motion_limit_names
+        from maipai_body.link import pulse_seams
+
+        def motion_conditions() -> list[str] | None:
+            limit = getattr(behavior, "motion_limit", None)
+            # last(), never state(): the pulse reads its seams every two seconds and must not ask the unit each time.
+            return list(motion_limit_names.conditions(limit.last())) if limit is not None else None
+
+        def tilted() -> bool:
+            limit = getattr(behavior, "motion_limit", None)
+            return bool(limit is not None and limit.last().not_upright)
+
+        robot_pulse = shared_pulse.Pulse(
+            pulse_seams.build(
+                power_reading=power_panel.reading,
+                health_record=health_record.record,
+                last_checkin=lambda: last_checkin[0],
+                pose=lambda: getattr(behavior.orientation, "pose", None),
+                holding=lambda: bool(getattr(behavior.orientation, "holding", False)),
+                fallen=lambda: bool(getattr(behavior.orientation, "fallen", False)),
+                not_upright=tilted,
+                connected=lambda: bool(voice._sessions),
+                resting=lambda: behavior._rest.stage != "awake" or unit_notes.asleep,
+                in_turn=lambda: behavior._active.is_set(),
+                conditions=motion_conditions,
+            ),
+            version=_app_version(),
+        )
+        pulse_sender = shared_pulse.PulseSender(robot_pulse, shared_pulse.poster(_hub_credentials_reader(link, "")), stop_event)
+        voice.session_listeners.append(lambda _device_id: robot_pulse.reconnected())
+        service_threads.start(pulse_sender.run, name="robot-pulse", stop=stop_event)
 
 
 def _hub_credentials_reader(link: LinkLifecycle, base_url: str) -> Callable[[], tuple[str, str]]:

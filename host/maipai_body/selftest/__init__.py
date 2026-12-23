@@ -1,24 +1,9 @@
-"""BOT-SELF-TEST-01: simple per-part checks anyone can run, one pass or fail
-per part with a plain "what to do" when it fails. Nothing is kept."""
+"""BOT-SELF-TEST-01, this robot's part: its seven checks and their context.
 
-from maipai_bot_host.selftest.core import (
-    Check,
-    CheckResult,
-    Status,
-    format_report,
-    overall_ok,
-    run_selftest,
-)
+The runner, the report and ``checks()`` are shared (``maipai_bot_host.selftest``); this package only holds what reads the StackChan.
+``maipai_body/__init__.py`` registers ``stackchan_wiring.registered_checks`` with ``seams.set_selftest_checks``.
+"""
 
 from maipai_body.selftest.stackchan import StackChanSelfTestContext, stackchan_checks
 
-__all__ = [
-    "Check",
-    "CheckResult",
-    "Status",
-    "StackChanSelfTestContext",
-    "format_report",
-    "overall_ok",
-    "run_selftest",
-    "stackchan_checks",
-]
+__all__ = ["StackChanSelfTestContext", "stackchan_checks"]

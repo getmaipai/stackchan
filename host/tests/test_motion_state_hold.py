@@ -157,7 +157,7 @@ def test_motion_state_is_updated_before_freefall_callback(monkeypatch):
     original = bench.loop._on_freefall
 
     def observe(falling):
-        seen.append((falling, bench.loop.motion_state, bench.loop._motion.holding))
+        seen.append((falling, bench.loop.motion_state, bench.loop._handling._machine.holding))
         original(falling)
 
     monkeypatch.setattr(bench.loop, "_on_freefall", observe)

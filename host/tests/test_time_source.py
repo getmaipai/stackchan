@@ -311,7 +311,7 @@ def test_the_test_needs_no_robot_and_asks_the_saved_choice_when_none_is_sent(tmp
 
 def test_the_page_has_the_time_view_and_the_system_row() -> None:
     from maipai_body import settings_ui_p_time as pt
-    from maipai_body.settings_ui_shell import FRONT, js
+    from maipai_body.settings_ui_table import FRONT, js
 
     page = js()
     assert "DETAIL['system/time']=" in pt.JS and "DETAIL['system/time']=" in page

@@ -111,7 +111,7 @@ def test_a_lost_speech_stream_moves_the_machine_too():
         offline=offline,
     )
 
-    def broken(capture):
+    def broken(capture, **_kwargs):
         raise requests.ConnectionError("stt socket reset")
 
     loop._stt.run = broken

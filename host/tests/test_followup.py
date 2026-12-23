@@ -76,7 +76,8 @@ def test_the_stream_reopens_without_a_wake_and_skips_the_heard_cue():
         _stop(stop, thread)
     assert parts["stt"].patience_calls[:3] == [None, 8, 8]
     heard = [p for p, _ in parts["engine"].handled if p.name == "HEARD"]
-    assert len(heard) == 1  # one wake, one HEARD, however many follow-ups
+    # One wake HEARD; each follow-up window marks its own cue (HUM-91).
+    assert len(heard) - parts["engine"].follow_up_cues == 1
 
 
 def test_no_window_means_one_turn_per_wake():

@@ -22,7 +22,7 @@ SIMULATOR_ONLY = frozenset({
 # Host half only: the call is made, the firmware has no definition yet, the call fails as "old firmware"
 # and the feature must say so plainly. Each leaves this list when a firmware patch defines it.
 HOST_HALF_ONLY = frozenset({
-    "self.audio.alert", "self.audio.listen", "self.audio.speak",
+    "self.audio.alert", "self.audio.speak",
     "self.face.sleep_z", "self.face.song_title",
     "self.music.capture_clip", "self.music.drop_clip", "self.music.read_clip",
     "self.screen.get_ambient_light", "self.screen.set_face_background", "self.screen.set_rotation",

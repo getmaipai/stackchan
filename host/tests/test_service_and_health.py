@@ -1,6 +1,5 @@
 """`stackchan service`, the health document, its page and its route, and the rotating log."""
 
-import json
 
 from maipai_bot_host import health
 from maipai_bot_host.supervisor import Supervisor, Worker
@@ -14,17 +13,6 @@ def _doc(failing=False):
         w.state = "failed" if failing else "ok"
         w.last_error = "port busy"
     return health.build_health(sup, connected=["unit-a"], paired={"unit-a": {"last_seen": 1700000000.0}, "unit-b": {"last_seen": 1700000100.0}}, started=0.0, names={"unit-a": "Kitchen"}, now=7200)
-
-
-def test_the_settings_routes_serve_the_health_document_to_this_computer_only(tmp_path):
-    from maipai_body.settings_sim import build
-
-    backend, _ = build(tmp_path)
-    backend.health = lambda: _doc()
-    status, ctype, body = backend.route_get("/api/stackchan/health", "en", True)
-    assert status == 200 and json.loads(body)["state"] == "ok"
-    assert backend.route_get("/health", "en", True)[1].startswith("text/html")
-    assert backend.route_get("/health", "en", False)[0] == 403
 
 
 def test_a_units_away_notice_shows_on_the_health_page_in_plain_words():

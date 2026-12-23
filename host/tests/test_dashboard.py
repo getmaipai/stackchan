@@ -82,10 +82,8 @@ def _wait_for_state(server: DashboardServer) -> dict:
 
 def test_the_page_and_its_assets_are_served(served):
     server, _ = served
-    status, headers, body = _request(server, "GET", "/")
-    assert status == 200
-    assert headers["content-type"].startswith("text/html")
-    assert b"dashboard.js" in body and b"dashboard.css" in body
+    status, headers, _ = _request(server, "GET", "/")
+    assert status == 302 and headers["location"] == "/settings/home"
     assert _request(server, "GET", "/static/dashboard.js")[0] == 200
     assert _request(server, "GET", "/static/dashboard.css")[0] == 200
 

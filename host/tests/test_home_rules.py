@@ -21,7 +21,7 @@ import pytest
 
 from maipai_body import settings_ui_p_usb as usb
 from maipai_body import settings_ui_p_home as home
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import DEN, FOUND, KITCHEN, build
@@ -382,6 +382,6 @@ def test_chrome_pair_now_in_get_started_opens_the_six_digit_wizard_on_home(tmp_p
     try:
         page.click("#view .step button.pri")
         page.wait_for("document.querySelector('dialog[open].wz input[inputmode=numeric]')")
-        assert page.eval("location.hash") == "#home"
+        assert page.eval("location.pathname") == "/settings/home"
     finally:
         _close(server, page)

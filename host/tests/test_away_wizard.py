@@ -210,7 +210,7 @@ def test_show_me_how_leaves_the_wizard_and_goes_to_home(tmp_path: Path) -> None:
         _open(page)
         click_text(page, "Show me how", "dialog[open] .lk")
         page.wait_for("!document.querySelector('dialog[open]')")
-        page.wait_for("location.hash==='#home'")
+        page.wait_for("location.pathname==='/settings/home'")
 
 
 def test_a_paired_robot_has_no_pair_step(tmp_path: Path) -> None:
@@ -549,7 +549,7 @@ def test_the_key_screen_is_locked_when_the_robot_lost_its_pairing_and_the_fix_go
         assert page.eval("document.querySelectorAll('dialog[open] input[type=password]').length") == 0 and page.eval("document.querySelector('dialog[open] [data-primary]').disabled") is True
         click_text(page, "Show me how", "dialog[open] .lk")
         page.wait_for("!document.querySelector('dialog[open]')")
-        page.wait_for("location.hash==='#home'")
+        page.wait_for("location.pathname==='/settings/home'")
 
 
 def test_an_offline_robot_shows_the_online_lock_and_try_again(tmp_path: Path) -> None:
@@ -631,7 +631,7 @@ def test_the_old_page_parts_are_gone_from_the_script() -> None:
 
 
 def test_the_new_words_have_no_em_dash_and_no_banned_word() -> None:
-    from maipai_body.settings_ui_shell import BANNED
+    from maipai_body.settings_ui_table import BANNED
 
     assert "\u2014" not in JS
     visible = " ".join(re.findall(r"T\('([^']+)'\)", JS))

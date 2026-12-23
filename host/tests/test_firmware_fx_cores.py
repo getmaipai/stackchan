@@ -56,7 +56,7 @@ def cores(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return work / "firmware" / "main" / "hal"
 
 
-@pytest.mark.parametrize("source", ["prefs_core_test.c", "fx_core_test.c", "overlay_core_test.c", "banner_core_test.c", "subs_core_test.c", "hearspeak_core_test.c"])
+@pytest.mark.parametrize("source", ["prefs_core_test.c", "fx_core_test.c", "overlay_core_test.c", "banner_core_test.c", "subs_core_test.c", "hearspeak_core_test.c", "media_tap_core_test.c"])
 def test_the_c_cores_pass_their_tests(cores: Path, source: str, tmp_path: Path) -> None:
     if shutil.which("cc") is None:
         pytest.skip("no C compiler on this machine")

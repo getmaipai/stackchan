@@ -1,6 +1,6 @@
 {
  "source": "firmware/patches (AddTool lines)",
- "count": 210,
+ "count": 216,
  "tools": {
   "self.adoption.finish": "SF147-three-setup-screens.patch",
   "self.assets.abort": "SF90-asset-store-on-the-unit.patch",
@@ -11,6 +11,8 @@
   "self.assets.remove": "SF90-asset-store-on-the-unit.patch",
   "self.assets.swap": "SF90-asset-store-on-the-unit.patch",
   "self.audio.hourly_chime": "T02-hourly-chime-quiet-hours.patch",
+  "self.audio.last_sounds": "SR01-sound-reasons-and-full-once.patch",
+  "self.audio.listen": "LW01-host-opens-the-microphone.patch",
   "self.audio.notify": "117-audio-notify-tool.patch",
   "self.audio.offline_phrase": "V02-offline-phrases.patch",
   "self.audio.play_sound": "116-sound-policy-tools.patch",
@@ -116,7 +118,9 @@
   "self.look.detect_track": "FD04-face-track-control-loop-and-seek-hook.patch",
   "self.look.release": "S14-seek-task-tools-and-setting.patch",
   "self.look.status": "S14-seek-task-tools-and-setting.patch",
+  "self.media.listen": "MT01-idle-mic-lease.patch",
   "self.mood.get": "M01-mood-from-care.patch",
+  "self.mood.rule": "M02-mood-rule-from-hub.patch",
   "self.mood.test": "M01-mood-from-care.patch",
   "self.motion.calibrate_level": "ML01-movement-limiter-at-the-servo-layer.patch",
   "self.motion.force": "ML01-movement-limiter-at-the-servo-layer.patch",
@@ -167,6 +171,8 @@
   "self.remote.say": "TB05-visible-remote-control.patch",
   "self.remote.say_status": "TB05-visible-remote-control.patch",
   "self.remote.session": "TB05-visible-remote-control.patch",
+  "self.rest.get": "SL01-sleep-face-on-the-unit.patch",
+  "self.rest.set": "SL01-sleep-face-on-the-unit.patch",
   "self.robot.create_reminder": "base firmware (schema/base-tools.json)",
   "self.robot.dance": "020-dance-mcp-tools.patch",
   "self.robot.dance_list": "V04-dance-extras.patch",
@@ -251,6 +257,10 @@
   "self.audio.hourly_chime": {
    "enabled": "integer",
    "test": "boolean"
+  },
+  "self.audio.last_sounds": {},
+  "self.audio.listen": {
+   "duration_seconds": "integer"
   },
   "self.audio.notify": {
    "text": "string",
@@ -592,7 +602,16 @@
    "owner": "string"
   },
   "self.look.status": {},
+  "self.media.listen": {
+   "seconds": "integer"
+  },
   "self.mood.get": {},
+  "self.mood.rule": {
+   "on": "integer",
+   "days": "integer",
+   "below_plain": "integer",
+   "talk": "integer"
+  },
   "self.mood.test": {
    "care": "integer"
   },
@@ -748,6 +767,10 @@
   "self.remote.session": {
    "active": "boolean",
    "label": "string"
+  },
+  "self.rest.get": {},
+  "self.rest.set": {
+   "after_s": "integer"
   },
   "self.robot.create_reminder": {
    "duration_seconds": "integer",

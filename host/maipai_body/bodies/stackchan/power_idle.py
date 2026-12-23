@@ -48,11 +48,13 @@ class PowerIdle:
         *,
         night_active: Callable[[], bool] = lambda: False,
         configured_level: Callable[[], str] = lambda: "calm",
+        gaze_interest: Callable[[], bool] = lambda: False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._set_idle_motion = set_idle_motion
         self._night_active = night_active
         self._configured_level = configured_level
+        self._gaze_interest = gaze_interest
         self._clock = clock
         self._charging = False
         self._last_ok: float | None = None  # when the unit last answered a battery read
@@ -67,6 +69,11 @@ class PowerIdle:
     def charging(self) -> bool:
         """True once a charging reading has been told to us."""
         return self._charging
+
+    @property
+    def wander_off(self) -> bool:
+        """True while idle wandering must stay off: ``still``, or HUM-95's robot.gaze_interest (look only at detected things)."""
+        return self.still or bool(self._gaze_interest())
 
     @property
     def still(self) -> bool:
@@ -123,7 +130,7 @@ class PowerIdle:
 
     def refresh(self) -> None:
         """Re-evaluate the wanted idle-motion value and write it if it changed."""
-        wanted = not self.still
+        wanted = not self.wander_off
         # Nothing written yet (or the unit just reconnected) means its flag is unknown: write it.
         if self._applied is None or wanted != self._applied:
             self._write(wanted)

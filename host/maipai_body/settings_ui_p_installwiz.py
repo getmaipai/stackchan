@@ -2,7 +2,7 @@
 # Placement: host dashboard (the full-screen install wizard: setup before the flash, then the install itself)
 """The install is the setup: one full-screen wizard that asks everything first, then writes a robot that boots already set up (docs/design/install-wizard.md).
 
-``installWizard({mode, robot, port, chip_id})`` opens the shared wizard (settings_ui_wizard.py ``wizard``, ``full: true``). ``mode`` is ``new`` (Adopt a robot this computer does not know),
+``installWizard({mode, robot, port, chip_id})`` opens the shared wizard (maipai_bot_host/settings_ui/wizard.py ``wizard``, ``full: true``). ``mode`` is ``new`` (Adopt a robot this computer does not know),
 ``rebuild`` (a known robot: the saved record is written again, only the Wi-Fi password is asked unless this computer remembers it) or ``scratch`` (a known robot, every step with empty
 fields, the old pairing erased after a confirm). The steps: 1 Choose and style your robot (a character with its own face, a color, and the name, which follows the character until it is typed), 2 Home Wi-Fi, 3 the shared brain steps
 and a read-only line with this computer's address, 4 Away from home (optional Tailscale key), 5 Before you start (the privacy screen the robot would have shown), 6 Review (a card with an

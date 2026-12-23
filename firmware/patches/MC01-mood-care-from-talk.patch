@@ -1,0 +1,405 @@
+# Intent: a conversation counts as care (owner, 2026-12-23: "it has a sad face, which makes no sense since we talked to it the other day"). Until now only a head pet raised care, so a robot that was talked to every day still turned sad after a week. Now the unit listening and then answering counts like a pet, with its own limits (4 points, at most 6 counted a day, one every 5 minutes), ends the count of days with no care, and the record says which care was counted last (pet or talk). The rule has a fourth value, talk (on unless told otherwise), so the hub can turn it off.
+# Placement: unit (the care record and the face live here, so it holds with the host and the hub off; the hub owns the setting and the host passes it on)
+# Upstream: none (only files this series added: firmware/main/hal/maipai_mood.cc, maipai_mood_core.h)
+# Check after a flash: self.mood.get answers talks_today and last_care; wake the robot, ask one question, wait for the answer: talks_today is 1, last_care is "talk", days_since_care is 0 and a sad resting face turns plain; self.mood.rule talk=0 answers talk 0 and still does after a reset; a version 1 record from before the flash keeps its care and pets.
+# Kconfig: MAIPAI_MOOD (unchanged; off removes this with the rest of the mood).
+# Memory cost: the saved record grows from 8 to 10 bytes and the rule from 4 to 5; internal RAM 12 bytes in the existing state; no task, no timer, no heap (it rides the one-second mood tick).
+
+diff --git a/firmware/main/hal/maipai_mood.cc b/firmware/main/hal/maipai_mood.cc
+index 70c3b9c..e9fd9e7 100644
+--- a/firmware/main/hal/maipai_mood.cc
++++ b/firmware/main/hal/maipai_mood.cc
+@@ -7,6 +7,9 @@
+  *
+  * Patch M02: the look comes from a rule that can be pushed (self.mood.rule) and is saved beside the record, so the
+  * days before the sad face are a setting, not a number fixed in the firmware.
++ *
++ * Patch MC01: a conversation counts as care. The once-a-second tick watches for the unit listening and then
++ * answering; the record says which care was counted last (self.mood.get: last_care, talks_today).
+  */
+ #include "maipai_mood.h"
+ #include "maipai_lines.h"
+@@ -56,7 +59,7 @@ void load_locked()
+     nvs_handle_t h;
+     bool good = false;
+     if (nvs_open(kNamespace, NVS_READONLY, &h) == ESP_OK) {
+-        good = nvs_get_blob(h, "rec", rec, &len) == ESP_OK && len == sizeof(rec) && mm_load(&s_mood, rec) == 1;
++        good = nvs_get_blob(h, "rec", rec, &len) == ESP_OK && mm_load(&s_mood, rec, static_cast<int>(len)) == 1;
+         nvs_close(h);
+     }
+     if (!good) {
+@@ -66,8 +69,8 @@ void load_locked()
+     size_t rule_len             = sizeof(rule);
+     bool rule_good              = false;
+     if (nvs_open(kNamespace, NVS_READONLY, &h) == ESP_OK) {
+-        rule_good = nvs_get_blob(h, "rule", rule, &rule_len) == ESP_OK && rule_len == sizeof(rule) &&
+-                    mm_rule_load(&s_rule, rule) == 1;
++        rule_good = nvs_get_blob(h, "rule", rule, &rule_len) == ESP_OK &&
++                    mm_rule_load(&s_rule, rule, static_cast<int>(rule_len)) == 1;
+         nvs_close(h);
+     }
+     if (!rule_good) {
+@@ -135,9 +138,9 @@ uint32_t today()
+ void announce_level(const mm_t& m)
+ {
+     const mm_level_t shown = shown_locked();
+-    char extra[72];
+-    snprintf(extra, sizeof(extra), "\"level\":\"%s\",\"care\":%d,\"days_since_care\":%d", mm_word(shown), m.care,
+-             m.days_no_care);
++    char extra[104];
++    snprintf(extra, sizeof(extra), "\"level\":\"%s\",\"care\":%d,\"days_since_care\":%d,\"last_care\":\"%s\"",
++             mm_word(shown), m.care, m.days_no_care, mm_kind_word(m.last_kind));
+     device_events_push("mood", extra);
+     ESP_LOGW(TAG, "mood is now %s (care %d, %d days with no pet)", mm_word(shown), m.care, m.days_no_care);
+     s_face_dirty = true;
+@@ -172,6 +175,16 @@ void maipai_mood_tick()
+         std::lock_guard<std::mutex> lock(s_mutex);
+         load_locked();
+         const mm_level_t before = shown_locked();
++        // Patch MC01: listening and then answering is a conversation, and a conversation is care.
++        const DeviceState dev = Application::GetInstance().GetDeviceState();
++        const uint32_t now    = static_cast<uint32_t>(now_ms());
++        if (mm_heard_step(&s_mood, dev == kDeviceStateListening, dev == kDeviceStateSpeaking, now) != 0 &&
++            !s_test_hold && s_rule.talk != 0 && mm_talk(&s_mood, now) != 0) {
++            ESP_LOGW(TAG, "a conversation counted as care (%d today, care %d)", s_mood.talks_today, s_mood.care);
++            if (shown_locked() != before) {
++                announce_level(s_mood);
++            }
++        }
+         if (!s_test_hold && mm_new_day(&s_mood, today()) != 0) {
+             save_locked(true);  // a day change is always written
+             if (shown_locked() != before) {
+@@ -191,18 +204,20 @@ void maipai_mood_register_tools()
+ {
+     McpServer::GetInstance().AddTool(
+         "self.mood.get",
+-        "How well cared for the robot feels: care 0 to 100 (head pets raise it, days without one lower it), its level "
+-        "(low, ok or high), the pets counted today, the saved day, the days in a row with no pet and the look the rule "
+-        "puts on the resting face (sad, plain or happy). Answers {ok,care,level,pets_today,day,test,days_since_care,face}.",
++        "How well cared for the robot feels: care 0 to 100 (head pets and conversations raise it, days without either "
++        "lower it), its level (low, ok or high), the pets and the conversations counted today, the saved day, the days "
++        "in a row with no care, the care counted last (pet, talk or none) and the look the rule puts on the resting "
++        "face (sad, plain or happy). Answers {ok,care,level,pets_today,talks_today,last_care,day,test,days_since_care,face}.",
+         PropertyList(), [](const PropertyList&) -> ReturnValue {
+             std::lock_guard<std::mutex> lock(s_mutex);
+             load_locked();
+             const mm_level_t shown = shown_locked();
+-            char buf[192];
++            char buf[240];
+             snprintf(buf, sizeof(buf),
+-                     "{\"ok\":true,\"care\":%d,\"level\":\"%s\",\"pets_today\":%d,\"day\":%u,\"test\":%s,"
+-                     "\"days_since_care\":%d,\"face\":\"%s\"}",
+-                     s_mood.care, mm_word(s_mood.level), s_mood.pets_today, (unsigned)s_mood.day,
++                     "{\"ok\":true,\"care\":%d,\"level\":\"%s\",\"pets_today\":%d,\"talks_today\":%d,"
++                     "\"last_care\":\"%s\",\"day\":%u,\"test\":%s,\"days_since_care\":%d,\"face\":\"%s\"}",
++                     s_mood.care, mm_word(s_mood.level), s_mood.pets_today, s_mood.talks_today,
++                     mm_kind_word(s_mood.last_kind), (unsigned)s_mood.day,
+                      s_test_hold ? "true" : "false", s_mood.days_no_care,
+                      shown == MM_HIGH ? "happy" : (shown == MM_LOW ? "sad" : "plain"));
+             return std::string(buf);
+@@ -242,22 +257,26 @@ void maipai_mood_register_tools()
+         "Read or set the rule that turns care into the resting face. on: 1 the mood shows, 0 the face stays plain, -1 "
+         "keeps the saved value. days: days with no pet before the sad face, 1 to 60, 0 keeps the saved value. "
+         "below_plain: 1 lets low care show the sad face before those days have passed, 0 keeps the plain face until "
+-        "then, -1 keeps the saved value. Saved across restarts. Answers {ok,on,days,below_plain,days_since_care,face}.",
++        "then, -1 keeps the saved value. talk: 1 a conversation counts as care, 0 only a head pet does, -1 keeps the "
++        "saved value. Saved across restarts. Answers {ok,on,days,below_plain,talk,days_since_care,face}.",
+         PropertyList({Property("on", kPropertyTypeInteger, -1, -1, 1),
+                       Property("days", kPropertyTypeInteger, 0, 0, MM_RULE_DAYS_MAX),
+-                      Property("below_plain", kPropertyTypeInteger, -1, -1, 1)}),
++                      Property("below_plain", kPropertyTypeInteger, -1, -1, 1),
++                      Property("talk", kPropertyTypeInteger, -1, -1, 1)}),
+         [](const PropertyList& properties) -> ReturnValue {
+             std::lock_guard<std::mutex> lock(s_mutex);
+             load_locked();
+             const mm_level_t before = shown_locked();
+             const mm_rule_t old     = s_rule;
+             if (mm_rule_set(&s_rule, properties["on"].value<int>(), properties["days"].value<int>(),
+-                            properties["below_plain"].value<int>()) == 0) {
+-                return std::string("{\"ok\":false,\"error\":\"That rule is out of range. Use on 0 or 1, days 1 to 60 "
+-                                   "and below_plain 0 or 1.\"}");
++                            properties["below_plain"].value<int>()) == 0 ||
++                mm_rule_set_talk(&s_rule, properties["talk"].value<int>()) == 0) {
++                s_rule = old;
++                return std::string("{\"ok\":false,\"error\":\"That rule is out of range. Use on 0 or 1, days 1 to 60, "
++                                   "below_plain 0 or 1 and talk 0 or 1.\"}");
+             }
+             const bool changed = old.on != s_rule.on || old.sad_after_days != s_rule.sad_after_days ||
+-                                 old.below_plain != s_rule.below_plain;
++                                 old.below_plain != s_rule.below_plain || old.talk != s_rule.talk;
+             if (changed && !save_rule_locked()) {
+                 ESP_LOGW(TAG, "could not save the mood rule; it holds until the next restart");
+             }
+@@ -265,10 +284,11 @@ void maipai_mood_register_tools()
+             if (shown != before) {
+                 announce_level(s_mood);
+             }
+-            char buf[160];
++            char buf[176];
+             snprintf(buf, sizeof(buf),
+-                     "{\"ok\":true,\"on\":%d,\"days\":%d,\"below_plain\":%d,\"days_since_care\":%d,\"face\":\"%s\"}",
+-                     s_rule.on, s_rule.sad_after_days, s_rule.below_plain, s_mood.days_no_care,
++                     "{\"ok\":true,\"on\":%d,\"days\":%d,\"below_plain\":%d,\"talk\":%d,\"days_since_care\":%d,"
++                     "\"face\":\"%s\"}",
++                     s_rule.on, s_rule.sad_after_days, s_rule.below_plain, s_rule.talk, s_mood.days_no_care,
+                      shown == MM_HIGH ? "happy" : (shown == MM_LOW ? "sad" : "plain"));
+             return std::string(buf);
+         });
+diff --git a/firmware/main/hal/maipai_mood_core.h b/firmware/main/hal/maipai_mood_core.h
+index 4d8b3c5..3eac5a5 100644
+--- a/firmware/main/hal/maipai_mood_core.h
++++ b/firmware/main/hal/maipai_mood_core.h
+@@ -15,6 +15,12 @@
+  * being fixed here: on or off, the days with no pet before the sad face (1 to 60, 7 unless told otherwise) and whether
+  * low care may show the sad face before those days have passed (no unless told otherwise). With the usual rule a
+  * neglected unit rests with the plain face, turns sad after 7 days with no pet, and the first pet clears it.
++ *
++ * A conversation is care too (patch MC01): when the unit listened and then answered, that counts like a pet, with its
++ * own limits (at most 6 counted a day and one every 5 minutes), and it ends the count of days with no care. The rule
++ * has a fourth value for it (on unless told otherwise). The record says which kind of care was counted last, so the
++ * unit can answer "why are you sad" or "what cheered you up". The record grew to 10 bytes (version 2); a version 1
++ * record is still read, and the old 4-byte rule too.
+  */
+ #ifndef MAIPAI_MOOD_CORE_H
+ #define MAIPAI_MOOD_CORE_H
+@@ -31,14 +37,23 @@
+ #define MM_HIGH_OFF 67
+ #define MM_LOW_ON 30
+ #define MM_LOW_OFF 33
+-#define MM_REC_BYTES 8
++#define MM_TALK_POINTS 4
++#define MM_TALKS_PER_DAY 6
++#define MM_TALK_GAP_MS 300000
++#define MM_HEARD_WINDOW_MS 90000 /* an answer this long after the listening ended still belongs to it */
++#define MM_REC_BYTES 10
++#define MM_REC_BYTES_V1 8
+ #define MM_MAGIC 0x4D
+-#define MM_VERSION 1
++#define MM_VERSION 2
++#define MM_CARE_NONE 0
++#define MM_CARE_PET 1
++#define MM_CARE_TALK 2
+ #define MM_DAYS_MAX 250
+ #define MM_RULE_DAYS_DEFAULT 7
+ #define MM_RULE_DAYS_MIN 1
+ #define MM_RULE_DAYS_MAX 60
+-#define MM_RULE_BYTES 4
++#define MM_RULE_BYTES 5
++#define MM_RULE_BYTES_V1 4
+ #define MM_RULE_MAGIC 0x52
+ 
+ typedef enum { MM_LOW = 0, MM_OK, MM_HIGH } mm_level_t;
+@@ -50,7 +65,13 @@ typedef struct {
+     uint32_t last_pet_ms; /* when the last pet was seen (counted or not) */
+     uint8_t has_pet;      /* last_pet_ms is valid */
+     uint8_t dirty;        /* the record changed and is not saved yet */
+-    uint8_t days_no_care; /* whole days in a row with no counted pet (0 to MM_DAYS_MAX) */
++    uint8_t days_no_care; /* whole days in a row with no counted care (0 to MM_DAYS_MAX) */
++    uint8_t talks_today;  /* conversations counted on `day` */
++    uint8_t last_kind;    /* the care counted last: MM_CARE_NONE, MM_CARE_PET or MM_CARE_TALK */
++    uint32_t last_talk_ms; /* when the last conversation was seen (counted or not) */
++    uint8_t has_talk;     /* last_talk_ms is valid */
++    uint32_t heard_ms;    /* when the unit last listened */
++    uint8_t heard;        /* it listened and has not answered yet */
+     mm_level_t level;
+ } mm_t;
+ 
+@@ -59,6 +80,7 @@ typedef struct {
+     uint8_t on;             /* 0: the mood is off and the face stays plain */
+     uint8_t sad_after_days; /* days with no pet before the sad face (MM_RULE_DAYS_MIN to MM_RULE_DAYS_MAX) */
+     uint8_t below_plain;    /* 1: low care may show the sad face before those days have passed */
++    uint8_t talk;           /* 1: a conversation counts as care (patch MC01) */
+ } mm_rule_t;
+ 
+ static inline void mm_rule_init(mm_rule_t* r)
+@@ -66,6 +88,17 @@ static inline void mm_rule_init(mm_rule_t* r)
+     r->on = 1;
+     r->sad_after_days = MM_RULE_DAYS_DEFAULT;
+     r->below_plain = 0;
++    r->talk = 1;
++}
++
++/* Whether a conversation counts as care: 0 or 1, or -1 to keep the value. Returns 1 when the value was accepted. */
++static inline int mm_rule_set_talk(mm_rule_t* r, int talk)
++{
++    if (talk < -1 || talk > 1) {
++        return 0;
++    }
++    if (talk >= 0) r->talk = (uint8_t)talk;
++    return 1;
+ }
+ 
+ /* Change the rule. `on` and `below_plain` take 0 or 1, or -1 to keep the value; `days` takes MM_RULE_DAYS_MIN to
+@@ -88,18 +121,22 @@ static inline void mm_rule_store(const mm_rule_t* r, uint8_t* b)
+     b[1] = r->on ? 1 : 0;
+     b[2] = r->sad_after_days;
+     b[3] = r->below_plain ? 1 : 0;
++    b[4] = r->talk ? 1 : 0;
+ }
+ 
+-/* Returns 1 when the saved rule was good and is now in `r`; otherwise `r` holds the start values and 0 comes back. */
+-static inline int mm_rule_load(mm_rule_t* r, const uint8_t* b)
++/* Returns 1 when the saved rule of `len` bytes was good and is now in `r`; otherwise `r` holds the start values and 0
++ * comes back. A 4-byte rule from before patch MC01 is read too: conversations then count, as for a new unit. */
++static inline int mm_rule_load(mm_rule_t* r, const uint8_t* b, int len)
+ {
+     mm_rule_init(r);
+-    if (b == 0 || b[0] != MM_RULE_MAGIC || b[1] > 1 || b[3] > 1 || b[2] < MM_RULE_DAYS_MIN || b[2] > MM_RULE_DAYS_MAX) {
++    if (b == 0 || (len != MM_RULE_BYTES && len != MM_RULE_BYTES_V1) || b[0] != MM_RULE_MAGIC || b[1] > 1 || b[3] > 1 ||
++        b[2] < MM_RULE_DAYS_MIN || b[2] > MM_RULE_DAYS_MAX || (len == MM_RULE_BYTES && b[4] > 1)) {
+         return 0;
+     }
+     r->on = b[1];
+     r->sad_after_days = b[2];
+     r->below_plain = b[3];
++    if (len == MM_RULE_BYTES) r->talk = b[4];
+     return 1;
+ }
+ 
+@@ -150,6 +187,12 @@ static inline void mm_init(mm_t* m)
+     m->has_pet = 0;
+     m->dirty = 0;
+     m->days_no_care = 0;
++    m->talks_today = 0;
++    m->last_kind = MM_CARE_NONE;
++    m->last_talk_ms = 0;
++    m->has_talk = 0;
++    m->heard_ms = 0;
++    m->heard = 0;
+     m->level = MM_OK;
+ }
+ 
+@@ -169,10 +212,11 @@ static inline mm_level_t mm_ruled_level(const mm_t* m, const mm_rule_t* r)
+     return m->level;
+ }
+ 
+-static inline uint8_t mm_checksum(const uint8_t* r)
++/* The checksum of a record of `bytes` bytes (its last byte holds it). */
++static inline uint8_t mm_checksum(const uint8_t* r, int bytes)
+ {
+     unsigned sum = 0;
+-    for (int i = 0; i < MM_REC_BYTES - 1; i++) sum += r[i];
++    for (int i = 0; i < bytes - 1; i++) sum += r[i];
+     return (uint8_t)((sum & 0xFF) ^ 0xA5);
+ }
+ 
+@@ -185,15 +229,29 @@ static inline void mm_store(const mm_t* m, uint8_t* r)
+     r[4] = (uint8_t)(m->day & 0xFF);
+     r[5] = (uint8_t)((m->day >> 8) & 0xFF);
+     r[6] = m->days_no_care;
+-    r[7] = mm_checksum(r);
++    r[7] = m->talks_today;
++    r[8] = m->last_kind;
++    r[9] = mm_checksum(r, MM_REC_BYTES);
+ }
+ 
+-/* Returns 1 when the record was good and is now in `m`; otherwise `m` is the start state and 0 comes back. */
+-static inline int mm_load(mm_t* m, const uint8_t* r)
++/* Returns 1 when the record of `len` bytes was good and is now in `m`; otherwise `m` is the start state and 0 comes
++ * back. An 8-byte version 1 record (before patch MC01) is read too: it has no conversations and no last kind. */
++static inline int mm_load(mm_t* m, const uint8_t* r, int len)
+ {
+     mm_init(m);
+-    if (r == 0 || r[0] != MM_MAGIC || r[1] != MM_VERSION || r[7] != mm_checksum(r) || r[2] > 100 ||
+-        r[3] > MM_PETS_PER_DAY || r[6] > MM_DAYS_MAX) {
++    if (r == 0 || (len != MM_REC_BYTES && len != MM_REC_BYTES_V1)) {
++        return 0; /* the length first: nothing is read from a record that is too short */
++    }
++    if (r[0] != MM_MAGIC || r[2] > 100 || r[3] > MM_PETS_PER_DAY || r[6] > MM_DAYS_MAX) {
++        return 0;
++    }
++    if (len == MM_REC_BYTES_V1 && r[1] == 1) {
++        if (r[7] != mm_checksum(r, MM_REC_BYTES_V1)) return 0;
++    } else if (len == MM_REC_BYTES && r[1] == MM_VERSION) {
++        if (r[9] != mm_checksum(r, MM_REC_BYTES) || r[7] > MM_TALKS_PER_DAY || r[8] > MM_CARE_TALK) return 0;
++        m->talks_today = r[7];
++        m->last_kind = r[8];
++    } else {
+         return 0;
+     }
+     m->care = r[2];
+@@ -218,6 +276,7 @@ static inline int mm_pet(mm_t* m, uint32_t now_ms)
+     }
+     m->pets_today++;
+     m->days_no_care = 0; /* the first counted pet ends the count of days without one */
++    m->last_kind = MM_CARE_PET;
+     const int care = m->care + MM_PET_POINTS;
+     m->care = (uint8_t)(care > 100 ? 100 : care);
+     m->dirty = 1;
+@@ -225,6 +284,53 @@ static inline int mm_pet(mm_t* m, uint32_t now_ms)
+     return 1;
+ }
+ 
++/* A conversation at `now_ms`. Returns 1 when it counted. */
++static inline int mm_talk(mm_t* m, uint32_t now_ms)
++{
++    const int spaced = !m->has_talk || (uint32_t)(now_ms - m->last_talk_ms) >= MM_TALK_GAP_MS;
++    if (!spaced) {
++        return 0;
++    }
++    m->last_talk_ms = now_ms;
++    m->has_talk = 1;
++    if (m->talks_today >= MM_TALKS_PER_DAY) {
++        return 0;
++    }
++    m->talks_today++;
++    m->days_no_care = 0; /* talking with it is care: the count of days without any ends */
++    m->last_kind = MM_CARE_TALK;
++    const int care = m->care + MM_TALK_POINTS;
++    m->care = (uint8_t)(care > 100 ? 100 : care);
++    m->dirty = 1;
++    mm_refresh_level(m);
++    return 1;
++}
++
++/* Once a second with what the unit is doing. A conversation is the unit listening and then answering within
++ * MM_HEARD_WINDOW_MS; a spoken line with no listening before it (an alarm, an announcement) is not one. Returns 1
++ * when a conversation was just seen; the caller then asks mm_talk whether it counts. */
++static inline int mm_heard_step(mm_t* m, int listening, int speaking, uint32_t now_ms)
++{
++    if (listening) {
++        m->heard = 1;
++        m->heard_ms = now_ms;
++        return 0;
++    }
++    if (m->heard && (uint32_t)(now_ms - m->heard_ms) > MM_HEARD_WINDOW_MS) {
++        m->heard = 0;
++    }
++    if (speaking && m->heard) {
++        m->heard = 0;
++        return 1;
++    }
++    return 0;
++}
++
++static inline const char* mm_kind_word(int kind)
++{
++    return kind == MM_CARE_PET ? "pet" : (kind == MM_CARE_TALK ? "talk" : "none");
++}
++
+ /* The calendar day is now `day` (0 means the clock is not set: nothing happens). Returns 1 when the record changed. */
+ static inline int mm_new_day(mm_t* m, uint32_t day)
+ {
+@@ -233,12 +339,13 @@ static inline int mm_new_day(mm_t* m, uint32_t day)
+     }
+     if (m->day == 0 || day < m->day) { /* first clock reading, or the clock moved back: just take the day */
+         m->day = day;
++        m->talks_today = 0;
+         m->pets_today = 0;
+         m->dirty = 1;
+         return 1;
+     }
+     uint32_t missed = day - m->day - 1; /* whole days in between with no care */
+-    if (m->pets_today == 0) {
++    if (m->pets_today == 0 && m->talks_today == 0) {
+         missed += 1; /* the day that just ended had none either */
+     }
+     const uint32_t days = (uint32_t)m->days_no_care + missed;
+@@ -250,6 +357,7 @@ static inline int mm_new_day(mm_t* m, uint32_t day)
+     m->care = (uint8_t)(m->care > loss ? m->care - loss : 0);
+     m->day = day;
+     m->pets_today = 0;
++    m->talks_today = 0;
+     m->dirty = 1;
+     mm_refresh_level(m);
+     return 1;

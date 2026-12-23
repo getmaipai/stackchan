@@ -131,6 +131,7 @@ bool maipai_lock_locked() { return false; }
 #endif
 #if CONFIG_MAIPAI_GAMES
 bool maipai_games_active() { return false; }
+bool maipai_media_tap_live() { return false; }  // patch MT01: the virtual unit has no microphone
 #endif
 #endif
 using namespace stackchan::avatar;

@@ -98,3 +98,22 @@ The gate stopped at `security-scan`, and only on the secrets scan of the history
 
 The stages after the gate were run on their own, without the gate, with the test key: the release built, the manifest, the image signature and the update header verified, the signed host wheel and the evidence bundle were written, and `SHA256SUMS` and its minisign signature were made and verified (`release: ok`, 5 seconds). The two checks that only a real release makes still refuse, as they should: `pinned-key-check.py` (the list in `flasher/trusted-keys.json` is empty until the owner's key is pinned) and `plain-link-proof-check.py` (`PLAIN_LINK_PROOF` stays False until the bench agrees). Nothing else is broken.
 
+## A release MaiPai Home can run (0.3.1, 2026-12-23)
+
+Home starts the robot's program from a release it downloads by itself, so a release carries four more files than the host update needs:
+
+| File | What it is |
+|---|---|
+| `bot-darwin-arm64.tar.gz` | the host program as one bundle: a standalone Python, the locked packages, the host wheel and the launcher `bot/bin/maipai-bot-host` |
+| `stackchan-firmware-X.Y.Z.tar.gz` | `flash-manifest.json` and exactly the image files it names |
+| `SHA256SUMS` | one list for both readers: `hash  ./name` lines from `release.sh`, plain `hash  name` lines for the bundle and the firmware archive |
+| `SHA256SUMS.sig.json` | the release key's signature over the hash of that list, the form Home checks against the keys it pins |
+
+The order:
+
+1. `bash scripts/release.sh ...` with the real keys writes the release folder (the gate runs first).
+2. `bash scripts/build-hub-bundle.sh vX.Y.Z darwin-arm64 <folder>/maipai_bot-X.Y.Z-py3-none-any.whl <folder>` adds the bundle. It downloads the standalone Python pinned in the script and refuses another hash.
+3. `MAIPAI_BOT_BUNDLE_OUT_DIR=<folder> bash scripts/build-stackchan-firmware-asset.sh vX.Y.Z <folder>` adds the firmware archive.
+4. `bash scripts/sign-release-sums.sh --signing-key PATH --minisign-key PATH <folder>` checks every file against the list, then signs the list both ways and rebuilds the evidence archive.
+
+Only the Mac bundle is built, because `host/uv.lock` resolves for macOS. Home's pin names the release, each file's hash and size, and the release public key. Tests: `host/tests/test_release_home_assets.py`.

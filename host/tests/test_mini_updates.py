@@ -360,7 +360,9 @@ def test_the_view_and_the_routes_carry_the_update_state(tmp_path, monkeypatch):
 # -- the Home chip and the AI page block in a real browser --------------------------------------------------------------------------------
 
 def test_the_home_hero_script_has_the_chip_and_its_four_dots() -> None:
-    from maipai_body import settings_ui_p_aipaths as aipaths
+    from tests import engine_js
+
+    aipaths = engine_js.module("aipaths")
     from maipai_body import settings_ui_p_home as home
 
     assert "miniChip(c.x.b)" in home.JS and "AIP.focus='updates'" in home.JS and "/api/stackchan/brain/mini-ai" in home.JS
@@ -393,7 +395,7 @@ def test_chrome_the_home_chip_shows_the_tier_and_one_dot_per_state_and_opens_the
     try:
         with page:
             def chip():
-                page.goto(f"http://127.0.0.1:{server.port}/settings#home")
+                page.goto(f"http://127.0.0.1:{server.port}/settings/home")
                 page.wait_for("!!document.querySelector('.mchip')")
                 return page.eval("JSON.stringify({s:document.querySelector('.mchip').dataset.state,t:document.querySelector('.mchip').innerText.replace(/\\n/g,' '),dot:getComputedStyle(document.querySelector('.mchip .dotl')).backgroundColor})")
 
@@ -411,7 +413,7 @@ def test_chrome_the_home_chip_shows_the_tier_and_one_dot_per_state_and_opens_the
             page.click(".mchip")
             page.wait_for("!!document.getElementById('aipupdates')")
             page.wait_for("document.activeElement&&document.activeElement.id==='aipupdates'")
-            assert page.eval("location.hash") == "#ai" and 0 <= page.eval("document.getElementById('aipupdates').getBoundingClientRect().top") < 844
+            assert page.eval("location.pathname") == "/settings/ai" and 0 <= page.eval("document.getElementById('aipupdates').getBoundingClientRect().top") < 844
             assert "The download stopped at 40%. Your current AI still works. Try again." in page.eval("document.getElementById('aipupdates').innerText")
     finally:
         server.stop()
@@ -421,14 +423,14 @@ def test_chrome_the_updates_block_updates_from_the_button_and_says_nothing_to_do
     setup, by_url, server, page = _chrome_page(tmp_path, monkeypatch)
     try:
         with page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#ai")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/ai")
             page.wait_for("!!document.getElementById('aipupdates')")
             assert "Everything is up to date." in page.eval("document.getElementById('aipupdates').innerText") and page.eval("!document.querySelector('.aipupone')")
             page.click(".aipcheck")
             page.wait_for("document.getElementById('aipupdates').innerText.includes('has nothing newer')")
             assert "Updates come with host updates; this host's catalog has nothing newer." in page.eval("document.getElementById('aipupdates').innerText")
             _new_model(monkeypatch, by_url)
-            page.goto(f"http://127.0.0.1:{server.port}/settings#ai")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/ai")
             page.wait_for("!!document.querySelector('.aipupone[data-part=model]')")
             assert page.eval("!document.querySelector('.aipupall')")  # one part: no Update all
             old = (setup.installer.folder / "model" / "m.gguf").read_bytes()
@@ -445,7 +447,9 @@ def _new_sentences():
     """Every sentence the Updates block, the Home chip and the status words can show."""
     import re
 
-    from maipai_body import settings_ui_p_aipaths as aipaths
+    from tests import engine_js
+
+    aipaths = engine_js.module("aipaths")
     from maipai_body import settings_ui_p_home as home
     from maipai_bot_host.brain_setup import installer
 

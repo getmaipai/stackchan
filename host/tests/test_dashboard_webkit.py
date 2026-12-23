@@ -49,7 +49,9 @@ def test_the_phone_keeps_the_bottom_bar_fixed_and_scrolls_the_pane_above_it():
 
 
 def test_the_main_pane_takes_the_keyboard_without_a_click():
-    shell = (ROOT / "host" / "maipai_body" / "settings_ui_shell.py").read_text(encoding="utf-8")
+    from maipai_bot_host.settings_ui import shell as engine  # the shell script is the framework's
+
+    shell = engine.JS
     assert "tabindex:-1" in shell and ".focus({preventScroll:true})" in shell.replace(" ", "")
     assert "window.scrollTo" not in shell, "the page no longer scrolls: scroll the main pane instead"
 

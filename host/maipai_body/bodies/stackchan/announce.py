@@ -37,6 +37,7 @@ logger = logging.getLogger("maipai_body.bodies.stackchan.announce")
 TEXT_MAX = 200
 SPEAK_FOR_S = 12.0  # keep trying to say it while a turn is busy, then give up
 CARD_SECONDS = 1  # the reminder fires this many seconds after it is created
+GREET_NOD_WINDOW_S = 30.0  # a nod goes with the words while the greeting face is still fresh
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -63,11 +64,15 @@ class Announcer:
         clock: Callable[[], float],
         missed: Callable[[str, str, float], object] = lambda _kind, _text, _at: None,
         in_view: Callable[[], bool | None] = lambda: None,
+        nod: Callable[[], object] = lambda: None,
+        greeted_at: Callable[[], float | None] = lambda: None,
     ) -> None:
         # ``missed(kind, text, at)`` is the "what did I miss" hook (repeat.py); ``in_view`` is True
         # or False when the robot knows whether anyone is in front of it, None when it does not.
         self._missed = missed
         self._in_view = in_view
+        self._nod = nod
+        self._greeted_at = greeted_at
         self._show = show
         self._say = say
         self._night = night
@@ -156,6 +161,12 @@ class Announcer:
                 nobody = False
             if nobody:
                 self._tell_missed(text)  # said aloud, but nobody was there to hear it
+            shown = self._greeted_at()
+            if shown is not None and self._clock() - shown <= GREET_NOD_WINDOW_S:
+                try:
+                    self._nod()
+                except Exception:
+                    logger.warning("the greeting nod could not be shown", exc_info=True)
 
     def _tell_missed(self, text: str) -> None:
         try:

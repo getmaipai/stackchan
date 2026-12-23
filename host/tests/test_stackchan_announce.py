@@ -98,3 +98,41 @@ def test_unreachable_unit_is_refused_with_a_plain_error_and_nothing_is_said():
     assert "Check that it is on" in reply["error"]
     announcer.tick()
     assert said == []
+
+
+def test_the_nod_goes_with_the_words_when_a_greeting_was_just_shown():
+    nods: list[int] = []
+    said: list[str] = []
+    state = {"now": 100.0, "greeted": 90.0}
+    announcer = Announcer(
+        show=lambda text: True,
+        say=lambda text: said.append(text) or True,
+        clock=lambda: state["now"],
+        nod=lambda: nods.append(1),
+        greeted_at=lambda: state["greeted"],
+    )
+    announcer.handle({"text": "Hello there"})
+    announcer.tick()
+    assert said == ["Hello there"] and nods == [1]
+    announcer.handle({"text": "Again"})
+    announcer.tick()
+    assert nods == [1, 1]  # still inside the 30 seconds of that greeting
+
+
+def test_no_nod_when_the_greeting_is_old_or_there_was_none():
+    nods: list[int] = []
+    state = {"now": 100.0, "greeted": 60.0}
+    announcer = Announcer(
+        show=lambda text: True,
+        say=lambda text: True,
+        clock=lambda: state["now"],
+        nod=lambda: nods.append(1),
+        greeted_at=lambda: state["greeted"],
+    )
+    announcer.handle({"text": "Dinner is ready"})
+    announcer.tick()
+    assert nods == []  # 40 seconds after the greeting
+    state["greeted"] = None
+    announcer.handle({"text": "Dinner is ready"})
+    announcer.tick()
+    assert nods == []

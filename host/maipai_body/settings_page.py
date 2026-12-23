@@ -8,7 +8,6 @@ The dashboard server routes /settings and /api/stackchan/settings* to it, local 
 from __future__ import annotations
 
 import base64
-import html
 import json
 import os
 import re
@@ -39,8 +38,9 @@ from maipai_body import unit_device as device_mod
 from maipai_body import unit_extras as extras_mod
 from maipai_body import unit_remote as remote_mod
 from maipai_body.bodies.stackchan import updater
+from maipai_bot_host import identity
 from maipai_bot_host.i18n import catalog, normalize, t
-from maipai_body.picture_faces_page import pictures_js
+from maipai_bot_host.settings_backend import HTML, JSON, TOKEN_ACCESS, BackendDeps, SettingsBackendBase, StreamingRoute
 from maipai_body.unit_polish import Polish
 from maipai_body.unit_settings import SettingsError, UnitSettingsStore
 
@@ -51,11 +51,6 @@ MOVED_PAGE = (
     "<body style='font:16px system-ui;margin:2rem auto;max-width:32rem;padding:0 16px'><p>Moved: use the 3D playground.</p>"
     "<p><a href='http://127.0.0.1:8780/'>http://127.0.0.1:8780/</a></p></body>"
 )
-
-class StreamingRoute:
-    def __init__(self, status: int, content_type: str, chunks: Any) -> None:
-        self.status, self.content_type, self.chunks = status, content_type, chunks
-
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """The preview fetch follows no redirect: anything but a direct PNG answer is a refusal."""
@@ -75,11 +70,26 @@ def _remote_forced_off() -> bool:
         return False
 
 
-TOKEN_ACCESS = "token"  # a settings-token login: the settings pages, not the controls that stay on the host computer
+def _deps(backend: SettingsBackend) -> BackendDeps:
+    """What this bot hands the shared backend: its config reader, its voice picker (with the voice link) and the folder of its pictures."""
+    from maipai_body import config as config_mod  # looked up on every call: a test may patch the reader or the path
+
+    def picker(llm: Callable[[], Any | None]) -> Any:
+        from maipai_bot_host.voice_picker import VoicePicker
+
+        return VoicePicker(llm=llm, voice_link=lambda: backend.pair_exchange)
+
+    return BackendDeps(
+        load_config=lambda: config_mod.load_config(),
+        load_config_at=lambda path: config_mod.load_config(path),
+        config_path=lambda: config_mod.example_config_path(),
+        voice_picker_factory=picker,
+        assets_dir=Path(__file__).parent / "assets",
+    )
 
 
-class SettingsBackend:
-    token_access = TOKEN_ACCESS  # what the shared server passes as "admin" for a settings-token login
+class SettingsBackend(SettingsBackendBase):
+    ASSET_KINDS = {**SettingsBackendBase.ASSET_KINDS, "firstrun": {".svg": "image/svg+xml; charset=utf-8", ".png": "image/png"}}  # brand: the org's PNGs; firstrun: drawn for this project (each folder's PROVENANCE.md says where its files come from)
 
     def __init__(
         self,
@@ -103,11 +113,9 @@ class SettingsBackend:
         activity: activity_mod.RemoteActivity | None = None,
         link: Any = None,
     ) -> None:
+        super().__init__(_deps(self), host_address=host_address, language=language)
         self.installed: Any = None  # installed_set.InstalledSets: the 'On my robot' page (set by the host)
         self.installed_units: Callable[[], list[dict[str, Any]]] = lambda: []
-        self.health: Callable[[], dict[str, Any]] | None = None  # the host's health document (health.py); set by the host
-        self._voice_picker: Any = None
-        self.brain_setup: Any = None  # brain_setup.controller.BrainSetup: the Brain page (set by the host)
         self.pair_code: Callable[[], str] | None = None  # mints a pairing code (set by the host)
         self.pair_exchange: Any = None  # the voice server (pairing, waiting_exchanges, approve_exchange); set by the host
         self._online_seen: dict[str, float] | None = None  # when this host last saw each unit online (a file beside the unit settings; the pairing record only keeps the pairing time)
@@ -118,20 +126,13 @@ class SettingsBackend:
         self._unit_fact_refreshing: set[str] = set()
         self._unit_fact_events: dict[str, threading.Event] = {}
         self._unit_fact_lock = threading.Lock()
-        self.service_state: Any = None  # () -> {"can_install": bool}, set by the host
-        self.service_handover: Any = None  # () -> {"ok", "message"}: starts the handover to the service
         self.pantry: Any = None  # the content pantry package (set by the host only when switched on)
-        self.language_coach: Any = None  # the language coach package (set by the host only when switched on)
-        self.wakeword: Any = None  # the wake word maker package (set by the host only when switched on)
-        self.interpreter: Any = None  # the interpreter package (set by the host only when switched on)
-        self.phone_link: Callable[[], dict[str, Any]] | None = None  # {"lan", "base", "token"} for the phone login link
         self._link = link  # the encrypted robot link's policy (xiaozhi/link_security.py); no keys leave it
         self.devices, self.store = devices, store or UnitSettingsStore()
         self.live = live or (lambda _device_id: {})
-        self.host_address = host_address
         self.update_source, self.public_key = update_source, public_key
         self._expected_cache: tuple[tuple[str, int, str], str] | None = None
-        self.push, self.preset, self.language = push, preset, normalize(language)
+        self.push, self.preset = push, preset
         self._faces = faces
         self._characters: characters_mod.CharacterService | None = None
         self._extras = extras
@@ -226,27 +227,6 @@ class SettingsBackend:
                 voices=self._speech_voices,
             )
         return self._characters
-
-    @property
-    def voice_picker(self) -> Any:
-        """The Voice page's list, downloads and test sentence (voice_picker.py); built on first use."""
-        if self._voice_picker is None:
-            from maipai_bot_host.voice_picker import VoicePicker
-
-            self._voice_picker = VoicePicker(llm=self._llm_config, voice_link=lambda: self.pair_exchange)
-        return self._voice_picker
-
-    def _llm_config(self) -> Any | None:
-        """[llm] from robot.toml, or None when the file is missing or unreadable (reading never creates a starter file)."""
-        from maipai_body.config import load_config
-
-        path = getattr(self.brain_setup, "config_path", None)
-        if not path or not Path(path).is_file():
-            return None
-        try:
-            return load_config(path).llm
-        except Exception:
-            return None
 
     def _speech_voices(self) -> tuple[dict[str, str], ...]:
         """The voices the speech set-up offers (a server's list or tts_voices in robot.toml); none when the file is missing or unreadable."""
@@ -408,7 +388,7 @@ class SettingsBackend:
             **self.host_lan(),
             "language": normalize(lang or self.language),
             "update_source_set": bool(self.update_source),
-            "host_version": _host_version(),
+            "host_version": self.host_version(),
             "units": units,
         }
 
@@ -1088,71 +1068,64 @@ class SettingsBackend:
             return 200, extras_mod.apply_person(self.faces, unquote(parts[3]), person, lang)
         return 404, {"error": "not found"}
 
-    # -- routes shared by every server that hosts the page ------------------------------------
+    # -- this bot's own routes: the table extends the shared one (settings_backend.SettingsBackendBase) ------------------
+    routes_get = {
+        **SettingsBackendBase.routes_get,
+        "/unit/": "_unit_route_get",
+        "/faces/": "_faces_route_get",
+        "/characters/": "_characters_route_get",
+        "/packs": "_packs_route_get",
+        "/remote-access": "_access_route_get",
+        "/people": "_people_route_get",
+        "/pantry": "_pantry_route_get",
+        "/installed": "_installed_route_get",
+        "/installed/": "_installed_route_get",
+        "~/on-my-robot": "_installed_route_get",
+        "~/about": "_about_get",
+        "/pairings/found": "_pairings_found_get",
+        "/pairings/waiting": "_pairings_waiting_get",
+        "/kit-faces": "_kit_faces_get",
+        "/kitface.png": "_kitface_get",
+        "/install/": "_install_get",
+        "~/install": "_install_page_get",
+        "~/install/": "_install_page_get",
+        "~/virtual": "_virtual_get",
+        "~/assets/firstrun/": "_firstrun_get",
+    }
+    routes_post = {
+        **SettingsBackendBase.routes_post,
+        "/unit/": "_unit_route_post",
+        "/faces/": "_faces_route_post",
+        "/characters/": "_characters_route_post",
+        "/packs/": "_packs_route_post",
+        "/remote-access": "_access_route_post",
+        "/remote-access/": "_access_route_post",
+        "/people": "_people_route_post",
+        "/people/": "_people_route_post",
+        "/pantry/": "_pantry_route_post",
+        "/installed/": "_installed_route_post",
+        "/pairings/code-entry": "_pair_code_entry_post",
+        "/pairings/code": "_pair_code_post",
+        "/install/": "_install_post",
+        "~/install/fetch": "_install_fetch_post",
+        "/settings/": "_settings_post",
+    }
 
-    def _wakeword_post(self, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        """clip | train | install | clear, for the wake word maker package. A message is plain words; nothing is logged."""
-        import base64
-        import binascii
-
-        word = str(body.get("word", ""))
-        try:
-            if action == "clip":
-                try:
-                    wav = base64.b64decode(str(body.get("wav_b64", "")), validate=True)
-                except (binascii.Error, ValueError):
-                    return 400, {"error": "The recording did not arrive whole. Try recording again."}
-                count = self.wakeword.store.add_clip(word, str(body.get("kind", "")), wav)
-                return 200, {"count": count, **self.wakeword.state(word)}
-            if action == "train":
-                return 200, self.wakeword.train(word)
-            if action == "install":
-                return 200, {"installed": self.wakeword.install(word)}
-            if action == "clear":
-                self.wakeword.store.clear(word)
-                return 200, self.wakeword.state(word)
-        except ValueError as error:  # ClipError is a ValueError
-            return 400, {"error": str(error)}
-        return 404, {"error": "not found"}
-
-    def _phone_link_view(self) -> dict[str, Any]:
-        """The address and QR code that log a phone in to this page (host computer only)."""
-        info = self.phone_link() if self.phone_link else {"lan": False}
-        if not info.get("lan"):
-            return {
-                "enabled": False,
-                "note": "The page is for this computer only. To open it from a phone, set lan = true under [settings] in robot.toml and restart the host.",
-            }
-        import io
-
-        import segno
-
-        url = f"{info['base']}/settings?token={info['token']}"
-        out = io.BytesIO()
-        segno.make(url, error="m").save(out, kind="svg", xmldecl=False, nl=False, scale=6, border=2)
-        return {"enabled": True, "url": url, "svg": out.getvalue().decode("ascii")}
-
-    # The picture folders under assets/: the file kinds each one may serve. Only a plain file name of a listed kind in that folder is served (no path, no other folder).
-    ASSET_KINDS = {"brand": {".png": "image/png"}, "firstrun": {".svg": "image/svg+xml; charset=utf-8", ".png": "image/png"}}
-
-    @classmethod
-    def _asset(cls, folder: str, name: str) -> tuple[int, str, bytes]:
-        """One picture of assets/<folder>: the org's brand PNGs (copied unchanged) or the first-run pictures (drawn for this project); each folder's PROVENANCE.md says where its files come from."""
-        from pathlib import Path
-
-        kinds = cls.ASSET_KINDS.get(folder, {})
-        target = Path(__file__).parent / "assets" / folder / name
-        kind = kinds.get(Path(name).suffix) if name and name == Path(name).name and name not in {".", ".."} else None
-        if kind is None or not target.is_file():
-            return 404, "text/plain; charset=utf-8", b"That picture is not here."
-        return 200, kind, target.read_bytes()
-
-    @classmethod
-    def _brand_asset(cls, name: str) -> tuple[int, str, bytes]:
-        return cls._asset("brand", name)
+    def render_page(self, lang: str | None) -> bytes:
+        return render_page(lang)
 
     def route_get(self, path: str, lang: str, local_admin: bool, query: str = "") -> tuple[int, str, bytes] | StreamingRoute | None:
         """(status, content type, body) for a settings GET, or None when it is not a settings path. ``query`` is the raw query string (only the QR route reads it)."""
+        lab = self._lab_get(path, lang, local_admin, query)
+        if lab is not None:
+            return lab
+        answer = super().route_get(path, lang, local_admin, query)
+        if answer is None and path.startswith(identity.current().api_prefix + "/settings"):  # an unknown address under the settings API
+            return self._json(404, {"error": "not found"}) if local_admin else self._local_only(lang)
+        return answer
+
+    def _lab_get(self, path: str, lang: str, local_admin: bool, query: str) -> tuple[int, str, bytes] | StreamingRoute | None:
+        """The lab routes (``MAIPAI_DEV_*`` switches, off by default) and the kit-support answer; they run before the table."""
         ota = re.match(r"^/api/stackchan/unit/([^/]+)/dev/ota/status$", path)
         if ota and os.environ.get("MAIPAI_DEV_UNIT_TOOLS") == "1":
             status, payload = self._dev_ota_status(unquote(ota.group(1)).lower(), local_admin, with_report="report=1" in query.split("&"))
@@ -1168,16 +1141,16 @@ class SettingsBackend:
         if look and os.environ.get("MAIPAI_DEV_UNIT_TOOLS") == "1":  # the lab's read-only look check: what this host recorded against what the robot reports
             status, payload = self._dev_look(unquote(look.group(1)).lower(), local_admin)
             return status, JSON, json.dumps(payload).encode()
-        if path == "/virtual":  # the old lab page is gone; one link to the 3D playground
-            return 200, "text/html; charset=utf-8", MOVED_PAGE.encode()
         if path in {"/api/stackchan/dev/virtual/unit/events", "/api/stackchan/dev/virtual/unit/status"} and os.environ.get("MAIPAI_DEV_VIRTUAL") == "1":
             if local_admin is not True:
                 return 403, JSON, json.dumps({"error": "Open the dashboard on this computer to use this."}).encode()
             unit = getattr(self, "_virtual_unit", None)
             if path.endswith("/status"):
                 return 200, JSON, json.dumps({"running": bool(unit and unit.running), "device_id": unit.device_id if unit else None, "connected": bool(unit and unit.connected.is_set())}).encode()
+
             def stream():
                 import queue
+
                 events = unit.events if unit else queue.Queue()
                 while True:
                     try:
@@ -1185,211 +1158,102 @@ class SettingsBackend:
                         yield b"data: " + json.dumps(event, separators=(",", ":")).encode() + b"\n\n"
                     except queue.Empty:
                         yield b": heartbeat\n\n"
+
             return StreamingRoute(200, "text/event-stream; charset=utf-8", stream())
-        if path == QR:  # the QR code of a short text, for the dashboard (qr.py); no cross-origin header is ever sent, so another page cannot read it
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            from maipai_bot_host import qr
+        return None
 
-            return qr.route(query)
-        if path == KIT_FACES:
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            face_items = kit_faces_mod.faces()
-            face_tabs = kit_faces_mod.tabs_for_page(face_items)
-            return 200, JSON, json.dumps({"faces": face_items, "tabs": face_tabs, "levels": {face["character"]: kit_faces_mod.levels(face["character"]) for face in face_items if face["kind"] == "character"}, "default": kit_faces_mod.default_face()["id"]}).encode()
-        if path == KITFACE:  # the live kit face preview: a proxy of the face server, so the page opens no new origin (kit_faces.py)
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return self._kit_face_get(query)
-        if path == INSTALL_PAGE or path.startswith(INSTALL_PAGE + "/"):  # route 2 of the install wizard: the page for another computer (install_page.py)
-            from maipai_body import install_page
+    def _virtual_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        return 200, HTML, MOVED_PAGE.encode()  # the old lab page is gone; one link to the 3D playground
 
-            return install_page.route(self, path, local_admin)
-        if path.startswith("/assets/brand/"):
-            return self._brand_asset(path[len("/assets/brand/") :])
-        if path.startswith("/assets/firstrun/"):
-            return self._asset("firstrun", unquote(path[len("/assets/firstrun/") :]))
-        if path.startswith(INSTALL):  # the Add a robot wizard's USB install (install_flash.py)
-            return self._install_route("GET", path, {}, local_admin, lang)
-        if path.startswith(FACES):
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return self._faces_get(unquote(path[len(FACES) :]), lang)
-        if path.startswith(CHARACTERS):
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return self._characters_get(path[len(CHARACTERS) :])
-        if path == PACKS:
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(self.polish.packs.library_view()).encode()
-        if path == WAKEWORD or path.startswith(WAKEWORD + "/"):
-            if self.wakeword is None:
-                return 200, JSON, json.dumps({"enabled": False}).encode()
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            word = unquote(path[len(WAKEWORD) + 1 :])
-            try:
-                return 200, JSON, json.dumps(self.wakeword.state(word)).encode()
-            except ValueError as error:
-                return 400, JSON, json.dumps({"error": str(error)}).encode()
-        if path == INTERPRETER:
-            if self.interpreter is None:
-                return 200, JSON, json.dumps({"enabled": False}).encode()
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(self.interpreter.view()).encode()
-        if path == WEB_SEARCH:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            try:
-                from maipai_body.config import load_config
+    def _firstrun_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        return self._asset("firstrun", unquote(path[len("/assets/firstrun/") :]))
 
-                config = load_config()
-                enabled = config.packages.web_search.enabled
-                from maipai_bot_host.brain.local_tools import built_in_model_active
+    def _install_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        return self._install_route("GET", path, {}, admin, lang)  # the Add a robot wizard's USB install (install_flash.py)
 
-                available = built_in_model_active(config)
-            except Exception:
-                enabled = False
-                available = False
-            return 200, JSON, json.dumps({"enabled": True, "active": enabled, "available": available}).encode()
-        if path == VOICES:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(self.voice_picker.view()).encode()
-        if path == SMARTER:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            try:
-                from maipai_bot_host.brain import intent_router
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_bot_host.brain_setup import catalog
-                from maipai_body.config import load_config
+    def _install_page_get(self, path: str, lang: str, admin: Any, query: str) -> Any:
+        from maipai_body import install_page  # route 2 of the install wizard: the page for another computer (install_page.py)
 
-                config = load_config()
-                available = built_in_model_active(config)
-                setup = self.brain_setup
-                installed = setup.installer.embed_present() if setup is not None else intent_router.SERVICE.installed()
-                state = setup.installer.embed_state() if setup is not None else {}
-                downloading = state.get("state") == "downloading"
-                view = {"enabled": True, "active": config.packages.smarter_understanding.enabled, "available": available, "installed": installed,
-                        "download_bytes": catalog.EMBED_MODEL.size, "memory_mb": catalog.EMBED_MEMORY_MB, "downloading": downloading,
-                        "percent": state.get("percent", 0) if downloading else 0, "status": intent_router.SERVICE.status()["state"]}
-            except Exception:
-                view = {"enabled": True, "active": False, "available": False, "installed": False}
-            return 200, JSON, json.dumps(view).encode()
-        if path == RECENT_CHATS:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            try:
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_body.config import load_config
+        return install_page.route(self, path, admin)
 
-                config = load_config()
-                available = built_in_model_active(config)
-                enabled = config.packages.recent_chats.enabled
-            except Exception:
-                available = enabled = False
-            return 200, JSON, json.dumps({"enabled": True, "active": enabled, "available": available}).encode()
-        if path == CHAT_MEMORY:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            try:
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_body.config import load_config
+    def _kit_faces_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        face_items = kit_faces_mod.faces()
+        face_tabs = kit_faces_mod.tabs_for_page(face_items)
+        return 200, JSON, json.dumps({"faces": face_items, "tabs": face_tabs, "levels": {face["character"]: kit_faces_mod.levels(face["character"]) for face in face_items if face["kind"] == "character"}, "default": kit_faces_mod.default_face()["id"]}).encode()
 
-                config = load_config()
-                available = built_in_model_active(config)
-                enabled = config.packages.chat_memory.enabled
-            except Exception:
-                available = enabled = False
-            return 200, JSON, json.dumps({"enabled": True, "active": enabled, "available": available}).encode()
-        if path == LANGUAGE_COACH:
-            coach = getattr(self, "language_coach", None)
-            if coach is None:
-                return 200, JSON, json.dumps({"enabled": False}).encode()
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(coach.view()).encode()
-        if path == PANTRY:
-            pantry = getattr(self, "pantry", None)
-            if pantry is None:
-                return 200, JSON, json.dumps({"enabled": False}).encode()
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(pantry.view()).encode()
-        if (path == INSTALLED_PAGE or path == INSTALLED or path.startswith(INSTALLED + "/")) and self.installed is not None:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            if path == INSTALLED_PAGE:
-                from maipai_body.installed_page import render_installed_page
+    def _kitface_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:  # the live kit face preview: a proxy of the face server, so the page opens no new origin (kit_faces.py)
+            return self._local_only(lang)
+        return self._kit_face_get(query)
 
-                return 200, "text/html; charset=utf-8", render_installed_page()
-            if path == INSTALLED:
-                return 200, JSON, json.dumps({"units": self.installed_units()}).encode()
-            return 200, JSON, json.dumps(self.installed.view(unquote(path[len(INSTALLED) + 1 :]))).encode()
-        if path == ABOUT_PAGE:
-            from maipai_body.legal import about_page
+    def _faces_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        return self._faces_get(unquote(path[len(FACES) :]), lang)
 
-            return 200, "text/html; charset=utf-8", about_page()
-        if path in (HEALTH_PAGE, HEALTH) and self.health is not None:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            from maipai_bot_host import health as health_mod
+    def _characters_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        return self._characters_get(path[len(CHARACTERS) :])
 
-            doc = self.health()
-            state_of = getattr(self, "service_state", None)
-            if state_of is not None:
-                doc = {**doc, "service": state_of()}
-            if path == HEALTH_PAGE:
-                return 200, "text/html; charset=utf-8", health_mod.render_page(doc)
-            return 200, JSON, json.dumps(doc).encode()
-        if path in (BRAIN_PAGE, BRAIN) and self.brain_setup is not None:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            if path == BRAIN_PAGE:
-                from maipai_bot_host.brain_page import render_brain_page
+    def _packs_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        return 200, JSON, json.dumps(self.polish.packs.library_view()).encode()
 
-                return 200, "text/html; charset=utf-8", render_brain_page()
-            return 200, JSON, json.dumps(self.brain_setup.view()).encode()
-        if path == BRAIN + "/mini-ai" and self.brain_setup is not None:  # the Home page chip: light, no speed probe
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(self.brain_setup.mini_ai()).encode()
-        if path == PAIR_FOUND:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps({"found": self.found()}).encode()
-        if path == PAIR_WAITING:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            waiting = self.pair_exchange.waiting_exchanges() if self.pair_exchange else []
-            return 200, JSON, json.dumps({"waiting": waiting}).encode()
-        if path == PHONE_LINK:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return 200, JSON, json.dumps(self._phone_link_view()).encode()
-        if path == ACCESS:
-            if local_admin is not True:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            return self._access_get(lang)
-        if path.startswith(UNIT) or path == PEOPLE:
-            if not local_admin:
-                return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-            if path == PEOPLE:
-                return 200, JSON, json.dumps(self._people_view()).encode()
-            return self._unit_get(unquote(path[len(UNIT) :]), lang)
-        if path != "/settings" and not path.startswith("/api/stackchan/settings"):
+    def _pantry_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        pantry = getattr(self, "pantry", None)
+        if pantry is None:
+            return self._json(200, {"enabled": False})
+        if admin is not True:
+            return self._local_only(lang)
+        return self._json(200, pantry.view())
+
+    def _installed_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes] | None:
+        if self.installed is None:
             return None
-        if not local_admin:
-            return 403, JSON, json.dumps({"error": t(lang, "settings.local_only")}).encode()
-        if path == "/settings":
-            return 200, "text/html; charset=utf-8", render_page(lang)
-        if path == "/api/stackchan/settings":
-            return 200, JSON, json.dumps(self.state(lang)).encode()
-        return 404, JSON, json.dumps({"error": "not found"}).encode()
+        if admin is not True:
+            return self._local_only(lang)
+        if path == INSTALLED_PAGE:
+            from maipai_body.installed_page import render_installed_page
+
+            return 200, HTML, render_installed_page()
+        if path == INSTALLED:
+            return self._json(200, {"units": self.installed_units()})
+        return self._json(200, self.installed.view(unquote(path[len(INSTALLED) + 1 :])))
+
+    def _about_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        from maipai_body.legal import about_page
+
+        return 200, HTML, about_page()
+
+    def _pairings_found_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if admin is not True:
+            return self._local_only(lang)
+        return self._json(200, {"found": self.found()})
+
+    def _pairings_waiting_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if admin is not True:
+            return self._local_only(lang)
+        waiting = self.pair_exchange.waiting_exchanges() if self.pair_exchange else []
+        return self._json(200, {"waiting": waiting})
+
+    def _access_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if admin is not True:
+            return self._local_only(lang)
+        return self._access_get(lang)
+
+    def _people_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        return self._json(200, self._people_view())
+
+    def _unit_route_get(self, path: str, lang: str, admin: Any, query: str) -> tuple[int, str, bytes]:
+        if not admin:
+            return self._local_only(lang)
+        return self._unit_get(unquote(path[len(UNIT) :]), lang)
 
     def _installed_post(self, rest: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """`<unit>/choose` saves Automatic or a custom set that fits and starts sending it; `<unit>/retry` tries again now."""
@@ -1406,63 +1270,6 @@ class SettingsBackend:
             threading.Thread(target=self.installed.reconcile, args=(unit,), name="installed-set-apply", daemon=True).start()
             return 200, {"ok": True}
         return 404, {"error": "not found"}
-
-    def _brain_post(self, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        """The Brain page's buttons: test an address, apply a mode, install, stop and remove the local stack."""
-        setup = self.brain_setup
-        if action == "test":
-            return 200, setup.test(str(body.get("kind", "")), str(body.get("url", "")), str(body.get("model", "")), str(body.get("api_key", "")))
-        if action == "apply":
-            result = setup.apply(str(body.get("mode", "")), body)
-            return (200 if result.get("ok") or result.get("needs_consent") else 400), result  # needs_consent is a question, not an error
-        if action == "install":
-            result = setup.install(str(body.get("choice", "")))
-            return (200 if result.get("ok") else 400), result
-        if action == "upgrade-hearing":
-            result = setup.upgrade_hearing()
-            return (200 if result.get("ok") else 400), result
-        if action == "update":
-            ids = body.get("components")
-            result = setup.update([str(i) for i in ids] if isinstance(ids, list) and ids else None)
-            return (200 if result.get("ok") else 400), result
-        if action == "check-updates":
-            result = setup.check_updates()
-            return (200 if result.get("ok") else 400), result
-        if action == "stop":
-            setup.installer.stop()
-            return 200, {"ok": True}
-        if action == "remove":
-            return 200, setup.remove()
-        return 404, {"error": "not found"}
-
-    def _language_coach_post(self, action: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        """The language coach actions (docs/plan/language-coach-and-interpreter.md, part B): lesson, cards, seen, quiz, grade, progress, more-cards, forget."""
-        from maipai_packages.language_coach import CoachError
-
-        coach = self.language_coach
-        language, person = str(body.get("language") or ""), str(body.get("person") or "")
-        if action not in ("lesson", "cards", "seen", "quiz", "grade", "progress", "more-cards", "forget"):
-            return 404, {"error": "not found"}
-        if not language:
-            return 400, {"error": "Pick a language, then try again."}
-        try:
-            if action == "lesson":
-                return 200, coach.lesson(language, person)
-            if action == "cards":
-                return 200, coach.cards(language, str(body.get("topic") or ""), person)
-            if action == "seen":
-                return 200, {"ok": True, "seen": coach.mark_seen(language, person, body.get("ids") or [])}
-            if action == "quiz":
-                return 200, coach.quiz(language, person, str(body.get("topic") or "") or None)
-            if action == "grade":
-                return 200, coach.grade(language, person, body.get("answers") or [])
-            if action == "progress":
-                return 200, coach.progress(language, person)
-            if action == "more-cards":
-                return 200, {"ok": True, **coach.more_cards(language, str(body.get("topic") or ""))}
-            return 200, {"ok": True, "removed": coach.forget(person, language)}
-        except CoachError as error:
-            return 400, {"error": str(error)}
 
     def _install_route(self, method: str, path: str, body: dict[str, Any], local_admin: bool, lang: str) -> tuple[int, str, bytes]:
         """GET/POST /api/stackchan/install/...: ports, release check, flash job (docs/design/install-wizard.md). Local administrator only."""
@@ -1511,7 +1318,7 @@ class SettingsBackend:
             )
         return service
 
-    DEV_TOOLS = frozenset({"self.pages.status", "self.page.show", "self.page.bench_tap", "self.page.bench_swipe", "self.game.status", "self.game.start", "self.game.stop", "self.game.list", "self.shortcuts.set", "self.character.set", "self.character.status", "self.character.clear", "self.version.get", "self.motion.status", "self.motion.calibrate_level", "self.assets.list", "self.character.pose", "self.system.crash_info", "self.system.reset", "self.system.restart", "self.face.gaze", "self.face.mouth_test", "self.screen.record_begin", "self.screen.record_status", "self.screen.record_piece", "self.screen.record_end", "self.privacy.get", "self.privacy.set", "self.audio.sound_info", "self.audio.offline_phrase", "self.audio.set_sound_policy", "self.audio_speaker.set_volume", "self.screen.set_brightness", "self.logs.read", "self.robot.stop_dance", "self.diag.run", "self.speech.health", "self.avatar.status", "self.face.set"})
+    DEV_TOOLS = frozenset({"self.mood.get", "self.mood.rule", "self.rest.get", "self.rest.set", "self.audio.last_sounds", "self.audio.listen", "self.audio.play_sound", "self.pages.status", "self.page.show", "self.page.bench_tap", "self.page.bench_swipe", "self.game.status", "self.game.start", "self.game.stop", "self.game.list", "self.shortcuts.set", "self.character.set", "self.character.status", "self.character.clear", "self.version.get", "self.motion.status", "self.motion.calibrate_level", "self.assets.list", "self.character.pose", "self.system.crash_info", "self.system.reset", "self.system.restart", "self.face.gaze", "self.face.mouth_test", "self.screen.record_begin", "self.screen.record_status", "self.screen.record_piece", "self.screen.record_end", "self.privacy.get", "self.privacy.set", "self.audio.sound_info", "self.audio.offline_phrase", "self.audio.set_sound_policy", "self.audio_speaker.set_volume", "self.screen.set_brightness", "self.logs.read", "self.robot.stop_dance", "self.diag.run", "self.speech.health", "self.avatar.status", "self.face.set"})
     DEV_TOOL_PREFIXES = ("self.bench.", "self.look.", "self.page.", "self.banner.", "self.dance.")  # the bench and look families (step 26: the gate over the link); only images that carry them answer
 
     def _dev_unit_tools(self, device_id: str, what: str, body: dict[str, Any], local_admin: bool) -> tuple[int, dict[str, Any]]:
@@ -1778,152 +1585,15 @@ class SettingsBackend:
 
         The update route checks the release and changes nothing unless the body says
         ``"confirm": true``."""
+        lab = self._lab_post(path, body, local_admin)
+        if lab is not None:
+            return lab
+        return super().route_post(path, body, local_admin)
+
+    def _lab_post(self, path: str, body: dict[str, Any], local_admin: bool) -> tuple[int, dict[str, Any]] | None:
+        """The lab routes (``MAIPAI_DEV_*`` switches, off by default); they run before the table."""
         if path.startswith("/api/stackchan/dev/virtual/unit/") and os.environ.get("MAIPAI_DEV_VIRTUAL") == "1":
-            if local_admin is not True:
-                return 403, {"error": "Open the dashboard on this computer to use this."}
-            action = path.rsplit("/", 1)[-1]
-            try:
-                if action == "start":
-                    unit = getattr(self, "_virtual_unit", None)
-                    if unit is not None and unit.running:
-                        return 200, {"running": True, "device_id": unit.device_id, "connected": unit.connected.is_set()}
-                    voice = self.pair_exchange
-                    pairing = getattr(voice, "pairing", None)
-                    if pairing is None:
-                        return 503, {"error": "The host voice link is unavailable. Restart the lab host and try again."}
-                    from maipai_body.virtual_unit import DEFAULT_DEVICE_ID, VirtualUnit
-                    device_id = str(body.get("device_id") or DEFAULT_DEVICE_ID)
-                    unit = VirtualUnit(device_id, "127.0.0.1", int(os.environ.get("MAIPAI_XIAOZHI_PORT", "8765")), pairing)
-                    unit.start(); self._virtual_unit = unit
-                    return 200, {"running": True, "device_id": unit.device_id, "connected": False}
-                if action == "stop":
-                    unit = getattr(self, "_virtual_unit", None)
-                    if unit is not None:
-                        unit.stop(); self._virtual_unit = None
-                    return 200, {"running": False, "connected": False}
-                audio = None
-                if action == "uplink":
-                    try:
-                        audio = base64.b64decode(str(body.get("pcm_b64") or ""), validate=True)
-                    except ValueError:
-                        return 400, {"error": "The pcm_b64 value is not valid base64. Encode 16 kHz mono signed 16-bit PCM, then retry."}
-                    if len(audio) > 65536:
-                        return 413, {"error": "That audio chunk is too large. Send at most 64 KB per request."}
-                unit = getattr(self, "_virtual_unit", None)
-                if unit is None or not unit.running:
-                    return 400, {"error": "The virtual unit is not running. Start it, then try again."}
-                if action == "wake":
-                    unit.wake(str(body.get("text") or "Hi, Stack Chan")); return 200, {"ok": True}
-                if action == "uplink":
-                    assert audio is not None
-                    unit.uplink(audio, final=body.get("final") is True); return 200, {"ok": True}
-                return 404, {"error": "That virtual unit action does not exist. Use start, stop, wake or uplink."}
-            except (ValueError, RuntimeError) as error:
-                return 400, {"error": str(error)}
-            except Exception as error:
-                return 502, {"error": f"The virtual unit action failed ({type(error).__name__}). Check the host voice link, then try again."}
-        prefix = "/api/stackchan/settings/"
-        if path == WEB_SEARCH + "/set":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            enabled = body.get("enabled")
-            if type(enabled) is not bool:
-                return 400, {"error": "The Web search switch needs On or Off. Choose a setting and try again."}
-            try:
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_bot_host.brain_setup.modes import set_values
-                from maipai_body.config import example_config_path, load_config
-
-                if not built_in_model_active(load_config()):
-                    return 400, {"error": "Web search works only with the built-in local model. Choose MaiPai Mini AI, then try again."}
-
-                set_values(example_config_path(), "packages.web_search", {"enabled": enabled})
-            except (OSError, ValueError) as error:
-                return 400, {"error": f"Web search was not changed. {error}"}
-            return 200, {"enabled": True, "active": enabled}
-        if path in (VOICES + "/download", VOICES + "/stop", VOICE_TEST):
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            if path == VOICE_TEST:
-                return self.voice_picker.test(body)
-            if path == VOICES + "/stop":
-                return 200, self.voice_picker.stop()
-            return self.voice_picker.download(body.get("id"))
-        if path == SMARTER + "/set":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            enabled = body.get("enabled")
-            if type(enabled) is not bool:
-                return 400, {"error": "The Smarter understanding switch needs On or Off. Choose a setting and try again."}
-            try:
-                from maipai_bot_host.brain import intent_router
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_bot_host.brain_setup.modes import set_values
-                from maipai_body.config import example_config_path, load_config
-
-                if enabled and not built_in_model_active(load_config()):
-                    return 400, {"error": "Smarter understanding works only with the built-in local model. Choose MaiPai Mini AI, then try again."}
-                set_values(example_config_path(), "packages.smarter_understanding", {"enabled": enabled})
-                if not enabled:
-                    intent_router.SERVICE.shutdown()  # off costs no memory: the small model stops now
-            except (OSError, ValueError) as error:
-                return 400, {"error": f"The Smarter understanding setting was not changed. {error}"}
-            return 200, {"enabled": True, "active": enabled}
-        if path == SMARTER + "/download":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            if self.brain_setup is None:
-                return 400, {"error": "MaiPai Mini AI is not set up on this computer. Open the AI page and install it first."}
-            result = self.brain_setup.installer.add_embed_model()
-            return (200 if result.get("ok") else 400), result
-        if path == RECENT_CHATS + "/set":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            enabled = body.get("enabled")
-            if type(enabled) is not bool:
-                return 400, {"error": "The recent chat switch needs On or Off. Choose a setting and try again."}
-            try:
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_bot_host.brain.recent_chats import clear
-                from maipai_bot_host.brain_setup.modes import set_values
-                from maipai_body.config import example_config_path, load_config
-
-                if enabled and not built_in_model_active(load_config()):
-                    return 400, {"error": "Recent chat review works only with the built-in local model. Choose MaiPai Mini AI, then try again."}
-                set_values(example_config_path(), "packages.recent_chats", {"enabled": enabled})
-                if not enabled:
-                    clear()
-            except (OSError, ValueError) as error:
-                return 400, {"error": f"The recent chat setting was not changed. {error}"}
-            return 200, {"enabled": True, "active": enabled}
-        if path == CHAT_MEMORY + "/set":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            enabled = body.get("enabled")
-            if type(enabled) is not bool:
-                return 400, {"error": "The Remember things switch needs On or Off. Choose a setting and try again."}
-            try:
-                from maipai_bot_host.brain.local_tools import built_in_model_active
-                from maipai_bot_host.brain_setup.modes import set_values
-                from maipai_body.config import example_config_path, load_config
-
-                if enabled and not built_in_model_active(load_config()):
-                    return 400, {"error": "Remembering what you say works only with the built-in local model. Choose MaiPai Mini AI, then try again."}
-                set_values(example_config_path(), "packages.chat_memory", {"enabled": enabled})
-            except (OSError, ValueError) as error:
-                return 400, {"error": f"The Remember things setting was not changed. {error}"}
-            return 200, {"enabled": True, "active": enabled}
-        if path == CHAT_MEMORY + "/forget":
-            if local_admin is not True:
-                return 403, {"error": t(self.language, "settings.local_only")}
-            try:
-                from maipai_bot_host.brain.chat_memory_gate import forget_everything
-                from maipai_body.config import load_config
-
-                removed = forget_everything(load_config())
-            except (OSError, ValueError) as error:
-                return 400, {"error": f"Nothing was forgotten. {error} Check the notes folder, then try again."}
-            return 200, {"ok": True, "removed": removed}
+            return self._virtual_post(path, body, local_admin)
         up = re.match(r"^/api/stackchan/unit/([^/]+)/dev/ota/upload$", path)
         if up and os.environ.get("MAIPAI_DEV_UNIT_TOOLS") == "1":  # the signed folder from a machine that is not this computer (docs/design/dev-remote.md)
             return self._dev_ota_upload(unquote(up.group(1)).lower(), body, local_admin)
@@ -1936,117 +1606,169 @@ class SettingsBackend:
         dev = re.match(r"^/api/stackchan/unit/([^/]+)/dev/(asset|tool|capture)$", path)
         if dev and os.environ.get("MAIPAI_DEV_UNIT_TOOLS") == "1":  # a lab switch, off by default
             return self._dev_unit_tools(unquote(dev.group(1)).lower(), dev.group(2), body, local_admin)
-        if path == INSTALL_PAGE + "/fetch":  # the /install page's download button (install_page.fetch_route)
-            from maipai_body import install_page
+        return None
 
-            return install_page.fetch_route(self, body, local_admin)
-        if path.startswith(INSTALL):  # never echoes the Wi-Fi password: see install_flash.py
-            status, _, payload = self._install_route("POST", path, body, local_admin, normalize(str(body.get("lang", "")) or self.language))
-            return status, json.loads(payload)
-        if path == "/api/stackchan/service/keep-running" and getattr(self, "service_handover", None) is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            if body.get("confirm") is not True:
-                return 400, {"error": "Press Confirm to keep the host running. Nothing was changed."}
-            if not (getattr(self, "service_state", lambda: {})() or {}).get("can_install"):
-                return 400, {"error": "The host already runs as a service, or this computer is not supported. Nothing was changed."}
-            return 200, self.service_handover()
-        if path.startswith(INTERPRETER + "/") and self.interpreter is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            if path != INTERPRETER + "/set":
-                return 404, {"error": "not found"}
-            from maipai_packages.interpreter import InterpreterError
+    def _virtual_post(self, path: str, body: dict[str, Any], local_admin: bool) -> tuple[int, dict[str, Any]]:
+        if local_admin is not True:
+            return 403, {"error": "Open the dashboard on this computer to use this."}
+        action = path.rsplit("/", 1)[-1]
+        try:
+            if action == "start":
+                unit = getattr(self, "_virtual_unit", None)
+                if unit is not None and unit.running:
+                    return 200, {"running": True, "device_id": unit.device_id, "connected": unit.connected.is_set()}
+                voice = self.pair_exchange
+                pairing = getattr(voice, "pairing", None)
+                if pairing is None:
+                    return 503, {"error": "The host voice link is unavailable. Restart the lab host and try again."}
+                from maipai_body.virtual_unit import DEFAULT_DEVICE_ID, VirtualUnit
 
-            try:
-                return 200, self.interpreter.set(active=body.get("active"), target=body.get("target"), speak=body.get("speak"))
-            except InterpreterError as error:
-                return 400, {"error": str(error)}
-        if path.startswith(LANGUAGE_COACH + "/") and getattr(self, "language_coach", None) is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            return self._language_coach_post(path[len(LANGUAGE_COACH) + 1 :], body)
-        if path.startswith(PANTRY + "/") and getattr(self, "pantry", None) is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            action, pantry = path[len(PANTRY) + 1 :], self.pantry
-            if action in ("delete", "never-again"):
-                rid = body.get("id")
-                if not isinstance(rid, str) or not rid:
-                    return 400, {"error": "Say which one. Pick a row and try again."}
+                device_id = str(body.get("device_id") or DEFAULT_DEVICE_ID)
+                unit = VirtualUnit(device_id, "127.0.0.1", int(os.environ.get("MAIPAI_XIAOZHI_PORT", "8765")), pairing)
+                unit.start()
+                self._virtual_unit = unit
+                return 200, {"running": True, "device_id": unit.device_id, "connected": False}
+            if action == "stop":
+                unit = getattr(self, "_virtual_unit", None)
+                if unit is not None:
+                    unit.stop()
+                    self._virtual_unit = None
+                return 200, {"running": False, "connected": False}
+            audio = None
+            if action == "uplink":
                 try:
-                    removed = pantry.delete(rid) if action == "delete" else pantry.never_again(rid)
-                except ValueError as error:
-                    return 400, {"error": str(error)}
-                return 200, {"ok": True, "removed": removed, "message": "Done."}
-            if action == "list":  # the filter row: kind, language, a search word, a unit (for heard or not)
-                one = lambda key: str(body.get(key) or "") or None  # noqa: E731
-                return 200, pantry.view(kind=one("kind"), language=one("language"), query=one("q") or "", unit=one("unit"))
-            if action == "refill":
-                kind, language = str(body.get("kind", "")), str(body.get("language", ""))
-                if not kind or not language:
-                    return 400, {"error": "Pick a kind and a language, then press Refill."}
-                return 200, {"ok": True, **pantry.start_refill(kind, language)}
-            if action == "refill-state":
-                return 200, {"ok": True, **pantry.refill_state(str(body.get("kind", "")), str(body.get("language", "")))}
-            return 404, {"error": "not found"}
-        if path.startswith(WAKEWORD + "/"):
-            if self.wakeword is None:
-                return None
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            return self._wakeword_post(path[len(WAKEWORD) + 1 :], body)
-        if path.startswith(INSTALLED + "/") and self.installed is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            return self._installed_post(path[len(INSTALLED) + 1 :], body)
-        if path.startswith(BRAIN + "/") and self.brain_setup is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            return self._brain_post(path[len(BRAIN) + 1 :], body)
-        if path == PAIR_CODE_ENTRY and self.pair_exchange is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            from maipai_body.bodies.stackchan.xiaozhi.link_exchange import ExchangeError
+                    audio = base64.b64decode(str(body.get("pcm_b64") or ""), validate=True)
+                except ValueError:
+                    return 400, {"error": "The pcm_b64 value is not valid base64. Encode 16 kHz mono signed 16-bit PCM, then retry."}
+                if len(audio) > 65536:
+                    return 413, {"error": "That audio chunk is too large. Send at most 64 KB per request."}
+            unit = getattr(self, "_virtual_unit", None)
+            if unit is None or not unit.running:
+                return 400, {"error": "The virtual unit is not running. Start it, then try again."}
+            if action == "wake":
+                unit.wake(str(body.get("text") or "Hi, Stack Chan"))
+                return 200, {"ok": True}
+            if action == "uplink":
+                assert audio is not None
+                unit.uplink(audio, final=body.get("final") is True)
+                return 200, {"ok": True}
+            return 404, {"error": "That virtual unit action does not exist. Use start, stop, wake or uplink."}
+        except (ValueError, RuntimeError) as error:
+            return 400, {"error": str(error)}
+        except Exception as error:
+            return 502, {"error": f"The virtual unit action failed ({type(error).__name__}). Check the host voice link, then try again."}
 
-            try:
-                self.pair_exchange.approve_exchange(
-                    str(body.get("device_id", "")), str(body.get("code", "")).strip(), str(body.get("_source", "")), True
-                )  # only an admin (this host, or a signed-in session) reaches this route; the server sets _source
-            except ExchangeError as error:
-                return 400, {"error": str(error)}
-            return 200, {"ok": True, "message": "Paired. The robot keeps its plain link. Switch on the encrypted link in Safety if you want it."}
-        if path == PAIRING_CODE and self.pair_code is not None:
-            if local_admin is not True:
-                return 403, {"error": t(normalize(str(body.get("lang", "")) or self.language), "settings.local_only")}
-            if self.pair_code is None:
-                return None  # not a page route on this host: the dashboard's own route answers
-            return 200, {"code": self.pair_code(), "minutes": 10}
-        if not path.startswith(prefix) and not path.startswith((FACES, UNIT, PEOPLE, PACKS, ACCESS, CHARACTERS)):
+    def _install_fetch_post(self, path: str, body: dict[str, Any], admin: Any) -> Any:
+        from maipai_body import install_page  # the /install page's download button (install_page.fetch_route)
+
+        return install_page.fetch_route(self, body, admin)
+
+    def _install_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        # never echoes the Wi-Fi password: see install_flash.py
+        status, _, payload = self._install_route("POST", path, body, admin, self._post_lang(body))
+        return status, json.loads(payload)
+
+    def _pantry_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]] | None:
+        if getattr(self, "pantry", None) is None:
             return None
-        lang = normalize(str(body.get("lang", "")) or self.language)
-        if path == ACCESS or path.startswith(ACCESS + "/"):
-            return self._access_post(path[len(ACCESS) + 1 :], body, local_admin is True, lang)
-        if not local_admin:
-            return 403, {"error": t(lang, "settings.local_only")}
-        host_only = path.endswith(("/update", "/pair-start", "/pair-forget")) or "/lock" in path  # starting a pairing is the owner's own act, like typing the digits
-        if host_only and local_admin is not True:
-            return 403, {"error": t(lang, "settings.local_only")}
-        if path.startswith(FACES):
-            return self._faces_post(unquote(path[len(FACES) :]), body, lang)
-        if path.startswith(CHARACTERS):
-            return self._characters_post(path[len(CHARACTERS) :], body)
-        if path.startswith(PACKS + "/"):
-            values = {k: v for k, v in body.items() if k not in {"lang", "confirm"}}
+        if admin is not True:
+            return self._refused(self._post_lang(body))
+        action, pantry = path[len(PANTRY) + 1 :], self.pantry
+        if action in ("delete", "never-again"):
+            rid = body.get("id")
+            if not isinstance(rid, str) or not rid:
+                return 400, {"error": "Say which one. Pick a row and try again."}
             try:
-                return self._packs_post(path[len(PACKS) + 1 :], values, lang)
-            except packs_mod.PackError as error:
+                removed = pantry.delete(rid) if action == "delete" else pantry.never_again(rid)
+            except ValueError as error:
                 return 400, {"error": str(error)}
-        if path.startswith(UNIT):
-            return self._unit_post(unquote(path[len(UNIT) :]), body, lang)
-        if path == PEOPLE or path.startswith(PEOPLE + "/"):
-            return self._unit_post(unquote(path[len("/api/stackchan/") :]), body, lang)
-        rest = path[len(prefix) :]
+            return 200, {"ok": True, "removed": removed, "message": "Done."}
+        if action == "list":  # the filter row: kind, language, a search word, a unit (for heard or not)
+            one = lambda key: str(body.get(key) or "") or None  # noqa: E731
+            return 200, pantry.view(kind=one("kind"), language=one("language"), query=one("q") or "", unit=one("unit"))
+        if action == "refill":
+            kind, language = str(body.get("kind", "")), str(body.get("language", ""))
+            if not kind or not language:
+                return 400, {"error": "Pick a kind and a language, then press Refill."}
+            return 200, {"ok": True, **pantry.start_refill(kind, language)}
+        if action == "refill-state":
+            return 200, {"ok": True, **pantry.refill_state(str(body.get("kind", "")), str(body.get("language", "")))}
+        return 404, {"error": "not found"}
+
+    def _installed_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]] | None:
+        if self.installed is None:
+            return None
+        if admin is not True:
+            return self._refused(self._post_lang(body))
+        return self._installed_post(path[len(INSTALLED) + 1 :], body)
+
+    def _pair_code_entry_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]] | None:
+        if self.pair_exchange is None:
+            return None
+        if admin is not True:
+            return self._refused(self._post_lang(body))
+        from maipai_body.bodies.stackchan.xiaozhi.link_exchange import ExchangeError
+
+        try:
+            self.pair_exchange.approve_exchange(
+                str(body.get("device_id", "")), str(body.get("code", "")).strip(), str(body.get("_source", "")), True
+            )  # only an admin (this host, or a signed-in session) reaches this route; the server sets _source
+        except ExchangeError as error:
+            return 400, {"error": str(error)}
+        return 200, {"ok": True, "message": "Paired. The robot keeps its plain link. Switch on the encrypted link in Safety if you want it."}
+
+    def _pair_code_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]] | None:
+        if self.pair_code is None:
+            return None  # not a page route on this host: the dashboard's own route answers
+        if admin is not True:
+            return self._refused(self._post_lang(body))
+        return 200, {"code": self.pair_code(), "minutes": 10}
+
+    def _unit_gate(self, path: str, body: dict[str, Any], admin: Any) -> tuple[str, tuple[int, dict[str, Any]] | None]:
+        """The body's language and, for a caller who may not use the unit routes, the refusal."""
+        lang = self._post_lang(body)
+        if not admin:
+            return lang, self._refused(lang)
+        host_only = path.endswith(("/update", "/pair-start", "/pair-forget")) or "/lock" in path  # starting a pairing is the owner's own act, like typing the digits
+        if host_only and admin is not True:
+            return lang, self._refused(lang)
+        return lang, None
+
+    def _faces_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        lang, refused = self._unit_gate(path, body, admin)
+        return refused or self._faces_post(unquote(path[len(FACES) :]), body, lang)
+
+    def _characters_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        _, refused = self._unit_gate(path, body, admin)
+        return refused or self._characters_post(path[len(CHARACTERS) :], body)
+
+    def _packs_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        lang, refused = self._unit_gate(path, body, admin)
+        if refused:
+            return refused
+        values = {k: v for k, v in body.items() if k not in {"lang", "confirm"}}
+        try:
+            return self._packs_post(path[len(PACKS) + 1 :], values, lang)
+        except packs_mod.PackError as error:
+            return 400, {"error": str(error)}
+
+    def _unit_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        lang, refused = self._unit_gate(path, body, admin)
+        return refused or self._unit_post(unquote(path[len(UNIT) :]), body, lang)
+
+    def _people_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        lang, refused = self._unit_gate(path, body, admin)
+        return refused or self._unit_post(unquote(self._suffix(path)[1:]), body, lang)
+
+    def _access_route_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        return self._access_post(path[len(ACCESS) + 1 :], body, admin is True, self._post_lang(body))
+
+    def _settings_post(self, path: str, body: dict[str, Any], admin: Any) -> tuple[int, dict[str, Any]]:
+        """The per-unit save (``<api>/settings/<device>``) and its update (``<device>/update``)."""
+        lang, refused = self._unit_gate(path, body, admin)
+        if refused:
+            return refused
+        rest = path[len(identity.current().api_prefix + "/settings/") :]
         try:
             if rest.endswith("/update"):
                 device_id = unquote(rest[: -len("/update")])
@@ -2084,16 +1806,6 @@ def _seen(record: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
 
 
-def _host_version() -> str:
-    try:
-        from importlib.metadata import version
-
-        return version("maipai-bot")
-    except Exception:
-        return ""
-
-
-JSON = "application/json"
 FACES = "/api/stackchan/faces/"
 KIT_FACES = "/api/stackchan/kit-faces"
 INSTALL = "/api/stackchan/install/"
@@ -2102,54 +1814,24 @@ UNIT = "/api/stackchan/unit/"
 PEOPLE = "/api/stackchan/people"
 PACKS = "/api/stackchan/packs"
 ACCESS = "/api/stackchan/remote-access"
-PAIRING_CODE = "/api/stackchan/pairings/code"
-PHONE_LINK = "/api/stackchan/phone-link"
-QR = "/api/stackchan/qr"
 KITFACE = "/api/stackchan/kitface.png"
 KITFACE_THUMBS = Path(__file__).with_name("static") / "faces"
 KITFACE_DOWN = "The face preview is not running. Start it with: python3 scripts/virtual-unit/face_kit_server.py"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PREVIEW_MAX_BYTES = 200 * 1024
 INSTALL_PAGE = "/install"
-PAIR_WAITING = "/api/stackchan/pairings/waiting"
-PAIR_FOUND = "/api/stackchan/pairings/found"
-PAIR_CODE_ENTRY = "/api/stackchan/pairings/code-entry"
-BRAIN = "/api/stackchan/brain"
-BRAIN_PAGE = "/brain"
 INSTALLED = "/api/stackchan/installed"
 INSTALLED_PAGE = "/on-my-robot"
-HEALTH = "/api/stackchan/health"
-HEALTH_PAGE = "/health"
-ABOUT_PAGE = "/about"
-WAKEWORD = "/api/stackchan/wakeword"
 PANTRY = "/api/stackchan/pantry"
-INTERPRETER = "/api/stackchan/interpreter"
-WEB_SEARCH = "/api/stackchan/web-search"
-RECENT_CHATS = "/api/stackchan/recent-chats"
-CHAT_MEMORY = "/api/stackchan/chat-memory"
-SMARTER = "/api/stackchan/smarter-understanding"
-LANGUAGE_COACH = "/api/stackchan/language-coach"
-VOICES = "/api/stackchan/voices"
-VOICE_TEST = "/api/stackchan/voice/test"
 
 
 def render_page(lang: str | None) -> bytes:
-    """The whole page for one language: one HTML document with its own style and script, no outside file."""
-    from maipai_body.settings_ui import CSS, JS, PAGE
+    """The whole page for one language: one HTML document with its own style and script, no outside file (the shared engine draws it from this bot's table)."""
+    from maipai_bot_host import settings_ui
     from maipai_body.settings_ui_nav import card_map
 
     code = normalize(lang)
-    strings = catalog(code)
-    page = (
-        PAGE.replace("__CSS__", CSS)
-        .replace("__JS__", JS.replace("__CARDMAP__", json.dumps(card_map(strings)).replace("</", "<\\/")))
-        .replace("__PICS__", pictures_js(code))
-        .replace("__STRINGS__", json.dumps(strings).replace("</", "<\\/"))
-        .replace("__TITLE__", html.escape(strings["settings.title"]))
-        .replace("__CODE__", code)
-        .replace("__LANG__", code)
-    )
-    from maipai_body.legal import FOOTER_CSS, footer_html
-
-    page = page.replace("</body>", f"<style>{FOOTER_CSS}</style>{footer_html()}</body>", 1)  # the short notice, small, at the foot of every page
+    page = settings_ui.render_page(code).decode("utf-8")
+    # the one part of the script that depends on the language and that the table cannot hold: the card titles of the old panels in the page's own words
+    page = page.replace("__CARDMAP__", json.dumps(card_map(catalog(code))).replace("</", "<\\/"))
     return page.encode("utf-8")

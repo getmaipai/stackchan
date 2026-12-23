@@ -25,7 +25,7 @@ from maipai_bot_host.presence.arbitration import ArbitrationState
 from maipai_body.bodies.reachy_mini.client import _pose_to_matrix
 from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
 from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_body.moves.library import (
     LibraryPin,
     ensure_move,

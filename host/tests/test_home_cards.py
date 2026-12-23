@@ -17,7 +17,7 @@ import pytest
 
 from maipai_body import settings_ui_p_home as home
 from maipai_bot_host import shell_style
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import DEN, KITCHEN, build
 from tests.wizard_kit import NoUsb
@@ -57,7 +57,7 @@ def test_the_default_stand_in_is_unchanged_den_offline_and_the_old_battery(tmp_p
 
 def test_home_is_one_nav_label_one_route_and_its_page_builds_the_hero_and_the_cards() -> None:
     assert shell.FRONT["home"]["title"] is shell_style.HOME_LABEL and shell.PAGES[0] == "home"
-    assert re.search(r"^ home:v=>homePage\(v\),", SOURCE, re.M) and "async function homePage(" in home.JS
+    assert "home:v=>homePage(v)" in SOURCE and "Object.assign(PAGE2," in SOURCE and "async function homePage(" in home.JS
     for name in ("heroCard", "robotCard", "faceThumb"):
         assert f"function {name}(" in home.JS, name
     assert "general:" not in SOURCE.split("const PAGE2=")[1].split("};")[0]
@@ -194,7 +194,7 @@ def test_chrome_tapping_a_small_card_selects_that_robot_and_it_becomes_the_hero(
     server.start()
     try:
         with ChromePage(tmp_path / "profile") as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#home")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/home")
             page.wait_for("document.querySelector('.hero .hn')&&document.querySelector('.rc:not(.add)')")
             assert page.text(".hero .hn") == "Kitchen"
             page.click(".rc:not(.add)")
@@ -224,11 +224,11 @@ def test_chrome_there_is_no_add_card_and_a_quick_action_opens_its_page(tmp_path:
             assert page.eval("document.querySelectorAll('.rc.add').length") == 0
             page.wait_for("document.querySelector('.qa')")
             page.eval("[...document.querySelectorAll('.qa')].find(b=>b.textContent.includes('Remote')).click()")
-            page.wait_for("location.hash==='#control/remote'")
+            page.wait_for("location.pathname==='/settings/control/remote'")
             page.goto(base + "#home")
             page.wait_for("document.querySelector('.qa')")
             page.eval("[...document.querySelectorAll('.qa')].find(b=>b.textContent.includes('Wi-Fi')).click()")
-            page.wait_for("location.hash==='#network/wifi'")
+            page.wait_for("location.pathname==='/settings/network/wifi'")
     finally:
         server.stop()
 

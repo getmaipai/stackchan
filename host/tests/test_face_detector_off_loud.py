@@ -13,7 +13,7 @@ import pytest
 
 from maipai_body.bodies.stackchan.frame_check import FrameCheck
 from maipai_body.bodies.stackchan.presence_watch import CameraStats
-from maipai_body.vision.yunet import LazyFaceDetector
+from maipai_bot_host.vision.yunet import LazyFaceDetector
 
 
 def _missing_model() -> Path:
@@ -22,7 +22,7 @@ def _missing_model() -> Path:
 
 def test_a_missing_model_warns_once_with_the_fix_and_never_raises(caplog):
     detector = LazyFaceDetector(_missing_model, clock=lambda: 0.0, retry_s=60.0)
-    with caplog.at_level(logging.WARNING, logger="maipai_body.vision.yunet"):
+    with caplog.at_level(logging.WARNING, logger="maipai_bot_host.vision.yunet"):
         assert detector.detect(np.zeros((240, 320, 3), np.uint8)) == []
         assert detector.detect(np.zeros((240, 320, 3), np.uint8)) == []
     warnings = [r.getMessage() for r in caplog.records]
@@ -90,7 +90,7 @@ def test_the_real_detector_finds_a_face_in_a_portrait():
 def test_warm_loads_the_model_at_start_and_a_missing_one_is_loud_not_fatal(caplog):
     # Right after a host start the detector must already be ready, not 25 s later on the first frame.
     detector = LazyFaceDetector(_missing_model, clock=lambda: 0.0, retry_s=60.0)
-    with caplog.at_level(logging.WARNING, logger="maipai_body.vision.yunet"):
+    with caplog.at_level(logging.WARNING, logger="maipai_bot_host.vision.yunet"):
         assert detector.warm() is False
     assert len(caplog.records) == 1 and detector.ready is False
     model = os.environ.get("MAIPAI_TEST_YUNET")

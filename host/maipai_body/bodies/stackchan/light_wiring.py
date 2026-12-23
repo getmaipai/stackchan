@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from maipai_bot_host.indicator import looks
 
+from maipai_body.bodies.stackchan import power_source
 from maipai_body.bodies.stackchan.light_service import StackChanLightService
 from maipai_body.bodies.stackchan.ring_indicator import StackChanRingIndicator
 
@@ -164,6 +165,7 @@ class LightPoller:
         ):
             confirmed_charging = self._charging.read(charging)
             self._low.read(percent < self._low_percent and not charging)
+            power_source.note(percent, confirmed_charging, bool(self._low.value))  # the shared power panel reads this
             if self._on_battery is not None:
                 try:
                     self._on_battery(confirmed_charging)

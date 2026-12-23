@@ -23,7 +23,7 @@ Never:
 |---|---|---|---|---|---|
 | Speaker and play queue (`speech.player`) | driver | built | `self.audio.play_sound`, `self.audio.notify`, `self.bench.say_test` | `playback`, `sound_played` | `host/tests/test_stackchan_sounds.py`, `host/tests/test_vu_tools_audio.py` |
 | Volume (`speech.volume`) | service | built | `self.audio_speaker.set_volume` | none | `host/tests/test_stackchan_volume.py`, `host/tests/test_volume_hint.py` |
-| Sound and quiet policy (`speech.policy`) | service | built | `self.audio.set_sound_policy`, `self.audio.sound_info`, `self.audio.quiet_now`, `self.audio.hourly_chime` | none | `host/tests/test_stackchan_sounds.py` |
+| Sound and quiet policy (`speech.policy`) | service | built | `self.audio.set_sound_policy`, `self.audio.last_sounds`, `self.audio.listen`, `self.audio.sound_info`, `self.audio.quiet_now`, `self.audio.hourly_chime` | none | `host/tests/test_stackchan_sounds.py` |
 | Earcon family (`speech.earcons`) | asset | built | none | none | `host/tests/test_render_unit_sounds.py` |
 | Offline phrases and lines (`speech.offline`) | service | built | `self.audio.offline_phrase`, `self.lines.say` | none | `host/tests/test_offline_lines.py`, `host/tests/test_offline_clips.py`, `host/tests/test_offline_clips_unit.py` |
 | Filler sound while thinking (`speech.filler`) | behavior | built | `self.filler.play`, `self.filler.status` | none | `host/tests/test_vu_tools_pages_filler_mood.py` |

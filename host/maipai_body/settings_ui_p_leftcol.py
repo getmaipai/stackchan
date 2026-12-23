@@ -1,6 +1,6 @@
 # ruff: noqa: E501
-# Placement: host dashboard (the left column: robot selector and search field)
-"""The left column of the dashboard, top to bottom: the logo, the robot selector, the search field, the six navigation items, the language dropdown and the sponsor line.
+# Placement: host dashboard (the left column: robot selector)
+"""The robot selector on top of the left column of the dashboard (the shared settings engine draws the rest: logo, search field, the six navigation items, the language dropdown and the sponsor line).
 
 The robot selector is a dropdown button under the logo in the style of macOS System Settings. Closed it shows the selected robot: a small face thumbnail drawn by the page's own
 ``Face`` canvas from the robot's real style and color (``faceThumb`` of settings_ui_p_home.py, one still frame, no picture files), its name, the line "<last five characters of the
@@ -13,45 +13,38 @@ The unadopted rows reuse the watch the Home page already runs: ``api`` is wrappe
 ``LC.found``); the open menu asks by itself only when nobody else has asked in the last second and a half, so there is never a second poll next to Home's. Keyboard: Arrow keys, Home,
 End, Escape (focus returns to the button), Tab closes, and typing a letter jumps to a robot by name.
 
-The search field sits below the selector, full column width, with the magnifier and a Cmd+K or Ctrl+K hint. The results open as a panel that floats over the main pane
-(``#hits``, fixed position, the page under it stays); keyboard Up and Down, Enter, Escape (closes and clears), a click outside closes. A locked result shows its lock and reason as before.
-On a phone the whole block (selector and search) is moved into the top of the main pane, above the content; the bottom bar keeps the six nav items. One set of elements moves, so the
-ids ``pick``, ``menu``, ``q`` and ``hits`` stay unique. The page code that builds it is ``shell()`` in settings_ui_shell.py, which calls ``lcBlock()``."""
+``lcSelector()`` is the engine's ``HOOKS.leftTop``; ``HOOKS.closeMenus`` is ``lcClose(false)``, so opening the search results, Cmd+K and moving the block on a phone close the menu.
+The search field and its results panel are the engine's (``findBlock`` in ``maipai_bot_host/settings_ui/shell.py``)."""
 
 from __future__ import annotations
 
 CSS = """
-.lc{display:flex;flex-direction:column;gap:10px;min-width:0;font-family:var(--font)}
 .lc .rsw{position:relative}
 .rsb{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;min-height:56px;padding:8px 10px;border:0;border-radius:12px;background:var(--grp);color:var(--fg);font:500 15px/1.2 var(--font);text-align:left;cursor:pointer;box-shadow:0 0 0 1px var(--sep) inset}
-.rsb:hover{background:var(--hover)}.rsb:focus-visible,.rso:focus-visible{outline:2px solid var(--ac);outline-offset:2px}.rsb[aria-expanded=true]{box-shadow:0 0 0 2px var(--ac) inset}
+.rsb:hover{background:var(--hover)}
+.rsb:focus-visible,.rso:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.rsb[aria-expanded=true]{box-shadow:0 0 0 2px var(--ac) inset}
 .rsf{flex:none;display:grid;place-items:center;width:40px;height:30px;border-radius:7px;overflow:hidden;background:#000;line-height:0}
 .rsf canvas{display:block;width:100%;height:100%}
-.rsf.none{background:var(--grp2);color:var(--mut)}.rsf.none svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.rsf.none{background:var(--grp2);color:var(--mut)}
+.rsf.none svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .rst{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}
 .rsh{display:flex;align-items:center;gap:8px;min-width:0}
 .rsn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.2 var(--font)}
 .rss{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut);font:400 12px/1.2 var(--font);font-variant-numeric:tabular-nums}
-.rsd{flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.rsd.on{background:var(--ok)}.rsd.new{background:var(--warn)}
+.rsd{flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}
+.rsd.on{background:var(--ok)}
+.rsd.new{background:var(--warn)}
 .rsb .rsc{flex:none;width:14px;height:14px;stroke:var(--mut);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .rsl{position:fixed;z-index:70;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;max-height:min(520px,calc(100vh - var(--my,64px) - 16px));max-height:min(520px,calc(100dvh - var(--my,64px) - 16px));padding:6px;background:var(--grp);border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.28),0 0 0 1px var(--sep);font-family:var(--font)}
 .rsl[hidden]{display:none}
 .rso{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;min-height:48px;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--fg);font:500 15px/1.2 var(--font);text-align:left;cursor:pointer}
-.rso:hover{background:var(--hover)}.rso:focus-visible{outline-offset:-2px;background:var(--hover)}
+.rso:hover{background:var(--hover)}
+.rso:focus-visible{outline-offset:-2px;background:var(--hover)}
 .rso .rsk{flex:none;width:16px;height:16px;stroke:var(--ac);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .rso .rsa{flex:none;padding:5px 9px;border-radius:8px;background:var(--ac);color:var(--on-ac);font:600 12px/1 var(--font)}
-.rso.plug{margin-top:4px;box-shadow:0 -1px 0 var(--sep);border-radius:0 0 10px 10px}.rso.plug .rsn{font-weight:500}
-.lc .find{flex:none;max-width:none}
-.a2 .lc .find input{min-height:36px;border-radius:10px;font:400 15px/1.2 var(--font);padding:0 40px 0 32px}
-.lc .find svg{left:10px;top:9px;width:18px;height:18px}
-.lc .find .kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%);padding:3px 5px;border-radius:5px;background:var(--hover);color:var(--mut);font:500 11px/1 var(--font);pointer-events:none}
-.lc .find input:focus~.kbd,.lc .find input:not(:placeholder-shown)~.kbd{display:none}
-.hits{position:fixed;z-index:70;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;max-height:calc(100vh - var(--hy,64px) - 16px);max-height:calc(100dvh - var(--hy,64px) - 16px);padding:6px 12px;background:var(--bg);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.3),0 0 0 1px var(--sep);font-family:var(--font)}
-.hits[hidden]{display:none}.hits .grp{margin-bottom:12px}.hits .empty2{padding:20px 16px}
-@media (max-width:760px){
- .pane .lc{padding:14px 0 4px}
- .lc .find .kbd{display:none}
-}
+.rso.plug{margin-top:4px;box-shadow:0 -1px 0 var(--sep);border-radius:0 0 10px 10px}
+.rso.plug .rsn{font-weight:500}
 """
 
 _JS = r"""
@@ -107,7 +100,7 @@ function lcList(){const m=document.getElementById('menu');if(!m)return;const sel
 const lcOpts=()=>[...document.querySelectorAll('#menu [role=option]')];
 function lcPlaceMenu(){const b=document.getElementById('pick'),m=document.getElementById('menu');if(!b||!m)return;const r=b.getBoundingClientRect(),w=lcPhone()?r.width:Math.min(Math.max(r.width,300),innerWidth-r.left-12);
  m.style.left=r.left+'px';m.style.top=(r.bottom+6)+'px';m.style.width=w+'px';m.style.setProperty('--my',(r.bottom+6)+'px')}
-function lcOpen(){const b=document.getElementById('pick'),m=document.getElementById('menu');if(!b||!m||LC.open||!LC.ready)return;LC.open=true;lcHitsClose(false);LC.menuSig='';lcList();lcPlaceMenu();m.hidden=false;b.setAttribute('aria-expanded','true');
+function lcOpen(){const b=document.getElementById('pick'),m=document.getElementById('menu');if(!b||!m||LC.open||!LC.ready)return;LC.open=true;hitsClose(false);LC.menuSig='';lcList();lcPlaceMenu();m.hidden=false;b.setAttribute('aria-expanded','true');
  lcAsk();lcFaces(true);const o=lcOpts(),cur=o.find(x=>x.getAttribute('aria-selected')==='true')||o[0];if(cur)cur.focus();LC.timer=setInterval(lcAsk,2000)}
 function lcClose(back){const b=document.getElementById('pick'),m=document.getElementById('menu');if(!LC.open)return;LC.open=false;clearInterval(LC.timer);if(m)m.hidden=true;if(b){b.setAttribute('aria-expanded','false');if(back)b.focus()}}
 function lcToggle(){if(LC.open)lcClose(true);else lcOpen()}
@@ -134,39 +127,15 @@ function lcMenuKey(e){const o=lcOpts(),i=o.indexOf(document.activeElement);
  else if(e.key==='Tab')lcClose(false)
  else if(lcChar(e)){e.preventDefault();lcType(e.key)}}
 function lcButtonKey(e){if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();lcOpen()}else if(lcChar(e)){e.preventDefault();lcOpen();lcType(e.key)}}
-/* search: the results are a panel over the main pane; the page under it stays */
-function lcPlaceHits(){const f=document.querySelector('#lc .find'),p=document.getElementById('hits');if(!f||!p)return;const r=f.getBoundingClientRect(),side=document.querySelector('.side');
- if(lcPhone()||!side||side.offsetParent===null){p.style.left='16px';p.style.width=(innerWidth-32)+'px';p.style.top=(r.bottom+8)+'px';p.style.setProperty('--hy',(r.bottom+8)+'px')}
- else{const l=side.getBoundingClientRect().right+12;p.style.left=l+'px';p.style.width=Math.min(620,innerWidth-l-16)+'px';p.style.top=r.top+'px';p.style.setProperty('--hy',r.top+'px')}}
-function lcHitsOpen(){const p=document.getElementById('hits');if(!p)return;lcClose(false);p.hidden=false;lcPlaceHits()}
-function lcHitsClose(clear){const p=document.getElementById('hits');if(!p)return;SQ='';if(!p.hidden){p.hidden=true;p.replaceChildren()}if(clear){const q=document.getElementById('q');if(q)q.value=''}}
-const lcHitRows=()=>[...document.querySelectorAll('#hits .rw')].map(r=>r.querySelector('button,input,select,[tabindex="0"]')).filter(Boolean);
-function lcSearchKey(e){const p=document.getElementById('hits');
- if(e.key==='Escape'){e.preventDefault();lcHitsClose(true)}
- else if(e.key==='ArrowDown'&&p&&!p.hidden){e.preventDefault();const r=lcHitRows();if(r[0])r[0].focus()}
- else if(e.key==='Enter'&&e.target.value.trim().length>=2){e.preventDefault();const g=document.querySelector('#hits .rw .r.go');if(g)g.click();else{const r=lcHitRows();if(r[0])r[0].focus()}}}
-function lcHitsKey(e){if(e.key==='Escape'){e.preventDefault();lcHitsClose(true);const q=document.getElementById('q');if(q)q.focus();return}
- if((e.key!=='ArrowDown'&&e.key!=='ArrowUp')||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;
- const r=lcHitRows(),i=r.findIndex(x=>x===e.target||x.closest('.rw').contains(e.target));e.preventDefault();
- if(e.key==='ArrowDown'){if(r[i+1])r[i+1].focus()}else if(i>0)r[i-1].focus();else{const q=document.getElementById('q');if(q)q.focus()}}
-function lcFocusSearch(){const q=document.getElementById('q');if(!q||document.querySelector('dialog[open]'))return;const m=document.getElementById('main');if(lcPhone()&&m)m.scrollTo({top:0});lcClose(false);q.focus();q.select()}
-/* the whole block: selector and search; on a phone it moves into the top of the main pane (one set of elements, so the ids stay unique) */
-function lcBlock(){LC.sig='';LC.menuSig='';LC.open=false;clearInterval(LC.timer);
+/* the selector goes on top of the left column (HOOKS.leftTop); the engine draws the search field and its results under it (settings_ui/shell.py findBlock) */
+function lcSelector(){LC.sig='';LC.menuSig='';LC.open=false;clearInterval(LC.timer);
  const btn=h('button',{type:'button',id:'pick',class:'rsb','aria-haspopup':'listbox','aria-expanded':'false','aria-controls':'menu','aria-label':T('Pick your robot'),onclick:lcToggle,onkeydown:lcButtonKey}),
-  menu=h('div',{id:'menu',class:'rsl',role:'listbox','aria-label':T('Pick your robot'),hidden:true,onkeydown:lcMenuKey}),
-  hits=h('div',{id:'hits',class:'hits',role:'region','aria-label':T('Search settings'),hidden:true,onkeydown:lcHitsKey,onclick:e=>{if(e.target.closest('.r.go'))setTimeout(()=>lcHitsClose(true),0)}}),
-  input=h('input',{type:'search',id:'q',name:'q','aria-label':T('Search settings'),'aria-controls':'hits',placeholder:T('Search'),autocomplete:'off',spellcheck:'false',oninput:e=>showHits(e.target.value.trim()),onkeydown:lcSearchKey,onfocus:e=>{const v=e.target.value.trim();if(v.length>=2&&hits.hidden)showHits(v)}});
- return h('div',{class:'lc',id:'lc'},h('div',{class:'rsw'},btn,menu),h('div',{class:'find',role:'search'},SVG(IC.search),input,h('span',{class:'kbd','aria-hidden':'true'},/Mac|iPhone|iPad/.test(navigator.platform||'')?'\u2318K':'Ctrl K')),hits)}
-function lcPlace(){const b=document.getElementById('lc');if(!b)return;let moved=false;
- if(lcPhone()){const col=document.querySelector('#main .col');if(col&&b.parentElement!==col){col.prepend(b);moved=true}}
- else{const side=document.querySelector('.side');if(side&&b.parentElement!==side){const br=side.querySelector('.brand');if(br)br.after(b);else side.prepend(b);moved=true}}
- if(moved){lcClose(false);lcHitsClose(false)}}
+  menu=h('div',{id:'menu',class:'rsl',role:'listbox','aria-label':T('Pick your robot'),hidden:true,onkeydown:lcMenuKey});
+ return h('div',{class:'rsw'},btn,menu)}
 if(!window.__lcInit){window.__lcInit=1;
- document.addEventListener('click',e=>{const t=e.target;if(LC.open&&!t.closest('#menu,#pick'))lcClose(false);const p=document.getElementById('hits');if(p&&!p.hidden&&!t.closest('#hits,#lc .find'))lcHitsClose(false)});
- document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&String(e.key).toLowerCase()==='k'){e.preventDefault();lcFocusSearch()}});
- document.addEventListener('scroll',e=>{if(e.target&&e.target.id==='main'){lcClose(false);const p=document.getElementById('hits');if(p&&!p.hidden)lcPlaceHits()}},true);
- addEventListener('resize',()=>{lcClose(false);const p=document.getElementById('hits');if(p&&!p.hidden)lcPlaceHits()});
- const mq=matchMedia('(max-width:760px)');if(mq.addEventListener)mq.addEventListener('change',lcPlace)}
+ document.addEventListener('click',e=>{if(LC.open&&!e.target.closest('#menu,#pick'))lcClose(false)});
+ document.addEventListener('scroll',e=>{if(e.target&&e.target.id==='main')lcClose(false)},true);
+ addEventListener('resize',()=>lcClose(false))}
 """
 
 JS = _JS

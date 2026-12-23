@@ -5,7 +5,7 @@ The page shows no history because the robot keeps none. Cards that need the host
 
 JS_FAMILY = r"""
 /* ---- home: Family and safety, pairing code, phone code ---- */
-/* the three parent cards, built once for the old Home panel and for the System, Advanced, Family page of the new navigation (settings_ui_shell.py) */
+/* the three parent cards, built once for the old Home panel and for the System, Advanced, Family page of the new navigation (settings_ui_table.py) */
 async function famCards(u){
  const id=u.device_id,ov=await api(unitPath(id,'overview')),o=ov.ok?ov.d:{},lk=await api(unitPath(id,'lock')),L=lk.ok?lk.d:{};
  const word=(on,yes,no)=>on==null?T('fam.unknown'):(on?T(yes):T(no));

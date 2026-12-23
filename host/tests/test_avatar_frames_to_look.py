@@ -133,6 +133,40 @@ class AvatarFramesToLookTests(unittest.IsolatedAsyncioTestCase):
             server.close()
             await server.wait_closed()
 
+    async def test_a_second_reader_gets_the_newest_frame_only_while_it_asked_for_it(self):
+        """HUM-95: the hand gesture feed reads the frame the face watch already took; off, nothing extra is held."""
+        pairing, device_id, client_id, token = await self._pair()
+        avatar = AvatarServer(pairing)
+        avatar.start_camera_on_connect = lambda: True
+        server = await serve(avatar.handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        picture = _jpeg(320, 240, (250, 240, 230))
+        peer = await self._connect_unit(avatar, port, device_id, client_id, token)
+        try:
+            await asyncio.wait_for(peer.recv_frame(), 2.0)
+            await peer.send_camera_frame(picture)
+            await self._await_frames_seen(avatar, 1)
+            self.assertIsNone(avatar.newest_camera_frame(device_id))  # nobody asked: nothing kept
+            avatar.set_keep_newest_frame(True)
+            await peer.send_camera_frame(picture)
+            await self._await_frames_seen(avatar, 2)
+            self.assertEqual(avatar.pop_camera_frame(device_id), picture)  # the face watch takes its frame
+            kept = avatar.newest_camera_frame(device_id)
+            self.assertIsNotNone(kept)
+            self.assertEqual(kept[0], picture)
+            avatar.set_keep_newest_frame(False)
+            self.assertIsNone(avatar.newest_camera_frame(device_id))
+            avatar.set_keep_newest_frame(True)
+            await peer.send_camera_frame(picture)
+            await self._await_frames_seen(avatar, 3)
+            avatar.clear_camera_frame(device_id)  # as at disconnect
+            self.assertIsNone(avatar.newest_camera_frame(device_id))
+        finally:
+            await peer.close()
+            await avatar.wait_for_camera_disconnect(device_id)
+            server.close()
+            await server.wait_closed()
+
     async def test_without_any_frame_the_look_line_says_a_face_in_0(self):
         pairing, device_id, client_id, token = await self._pair()
         avatar = AvatarServer(pairing)

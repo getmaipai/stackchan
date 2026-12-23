@@ -43,13 +43,13 @@ def test_advanced_has_three_short_groups_and_one_fold() -> None:
 
 
 def test_the_support_row_opens_the_sponsor_page_in_a_new_tab() -> None:
-    from maipai_body.settings_ui_shell import js
+    from maipai_body.settings_ui_table import js
 
     assert "https://github.com/sponsors/JesseWebDotCom','_blank','noopener,noreferrer'" in js()
 
 
 def test_about_goes_to_the_about_page_and_reset_needs_the_typed_word() -> None:
-    from maipai_body.settings_ui_shell import js
+    from maipai_body.settings_ui_table import js
 
     assert "location.href='/about'" in js()
     assert "word.value!=='RESET'" in JS and "ask(" in JS and "confirm_word:word.value" in JS

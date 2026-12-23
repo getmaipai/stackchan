@@ -151,7 +151,7 @@ def test_the_link_dropping_before_any_audio_raises_one_cancel():
 
 def test_the_link_dropping_while_listening_settles_the_pose_the_listen_cue_moved():
     loop, parts = _loop_with([], [], turns=1)
-    parts["stt"].run = lambda capture: (_ for _ in ()).throw(SttStreamError("wifi gone"))
+    parts["stt"].run = lambda capture, **_kwargs: (_ for _ in ()).throw(SttStreamError("wifi gone"))
     stop_event, thread = _start(loop)
     try:
         _wait_for_idle_after_turn(loop)

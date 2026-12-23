@@ -16,7 +16,7 @@ import pytest
 
 from maipai_bot_host import i18n, i18n_tier1
 from maipai_body import settings_ui_p_leftcol as lc
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import ATTIC, DEN, FOUND, KITCHEN, build
 from tests.chrome_cdp import CHROME, ChromePage
@@ -31,10 +31,12 @@ USB_CHIP = "aa:bb:cc:dd:ee:77"
 
 
 def test_the_main_pane_has_no_top_bar_and_no_robot_chip_or_search_in_it() -> None:
-    body = shell.JS[shell.JS.index("function shell()") : shell.JS.index("const LOCKNAV")]
+    page_js = shell.js()
+    body = page_js[page_js.index("function shell()") : page_js.index("function applyLocks")]  # the engine's chrome
     assert "class:'bar'" not in body and "id:'pick'" not in body and "id:'menu'" not in body and "id:'q'" not in body
-    assert "lcBlock()" in body and body.index("class:'brand'") < body.index("lcBlock()") < body.index("class:'nv'")
-    assert ".bar .pick" not in shell.CSS and ".bar .menu" not in shell.CSS
+    assert "findBlock()" in body and body.index("class:'brand'") < body.index("findBlock()") < body.index("class:'nv'")
+    assert "HOOKS.leftTop()" in page_js[page_js.index("function findBlock()") :] and "leftTop:()=>lcSelector()" in page_js  # the robot selector goes on top of the search field
+    assert ".bar .pick" not in shell.css() and ".bar .menu" not in shell.css()
 
 
 def test_the_selector_is_a_listbox_button_with_the_right_roles() -> None:
@@ -44,7 +46,7 @@ def test_the_selector_is_a_listbox_button_with_the_right_roles() -> None:
 
 def test_the_selector_follows_the_page_through_the_existing_pick() -> None:
     assert "pick(o.u.device_id)" in lc.JS
-    assert "function pickMenu(){lcToggle()}" in shell.JS and "function drawPick(){applyLocks()}" in shell.JS
+    assert "function pickMenu(){lcToggle()}" in shell.js() and "function drawPick(){applyLocks()}" in shell.js()
 
 
 def test_the_selector_never_opens_the_old_wizards() -> None:
@@ -52,10 +54,10 @@ def test_the_selector_never_opens_the_old_wizards() -> None:
 
 
 def test_the_search_takes_cmd_k_and_the_panel_floats_over_the_pane_without_shifting_the_page() -> None:
-    assert "e.metaKey||e.ctrlKey" in lc.JS and "'k'" in lc.JS
-    css = lc.CSS
+    assert "e.metaKey||e.ctrlKey" in shell.js() and "'k'" in shell.js()  # the search is the engine's
+    css = shell.css()
     assert re.search(r"\.hits\{[^}]*position:fixed", css) and "100dvh" in css
-    assert re.search(r"\.rsl\{[^}]*position:fixed", css)
+    assert re.search(r"\.rsl\{[^}]*position:fixed", lc.CSS)
 
 
 def test_the_column_css_and_js_are_part_of_the_page() -> None:
@@ -155,7 +157,7 @@ def test_chrome_no_robot_says_no_robot_yet_with_a_gray_dot_and_plug_in_a_robot_o
         _open_menu(page)
         assert _options(page) == ["Plug in a robot"]
         page.eval("document.querySelector('#menu [data-kind=plug]').click()")
-        page.wait_for("location.hash==='#home'&&document.querySelector('#menu').hidden")
+        page.wait_for("location.pathname==='/settings/home'&&document.querySelector('#menu').hidden")
     finally:
         _close(server, page)
 
@@ -279,8 +281,8 @@ def test_chrome_the_unadopted_watch_is_not_polled_twice(tmp_path: Path) -> None:
         page.wait_for("document.querySelector('#view .usbcard')")  # Home asked the watch itself
         _open_menu(page)
         assert page.eval("LC.own") == 0, "Home just asked the watch: the selector reuses that answer"
-        page.eval("location.hash='#network'")
-        page.wait_for("!document.querySelector('#view .usbcard')&&location.hash==='#network'")
+        page.eval("nav('network','')")
+        page.wait_for("!document.querySelector('#view .usbcard')&&location.pathname==='/settings/network'")
         _press(page, "Escape")
         page.eval("LC.seen=0")
         _open_menu(page)
@@ -346,7 +348,7 @@ def test_chrome_search_results_open_as_a_panel_over_the_main_pane_and_close_agai
         _press(page, "ArrowDown")
         _press(page, "ArrowUp")
         _press(page, "Enter")
-        page.wait_for("document.querySelector('#hits').hidden&&/^#network/.test(location.hash)")
+        page.wait_for("document.querySelector('#hits').hidden&&/^\\/settings\\/network/.test(location.pathname)")
     finally:
         _close(server, page)
 

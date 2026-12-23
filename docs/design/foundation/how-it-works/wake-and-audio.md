@@ -4,7 +4,7 @@ Made by `scripts/gen-how-it-works.py` from `docs/design/foundation/systems.json`
 
 Area: `wake-and-audio`. Systems: `hear`. Status: partial. Checked against the code of 2026-11-25.
 
-Two microphone slots feed one audio front end on the unit. Slot 0 is the microphone. Slot 1 is the echo reference. The front end runs the echo canceller, a voice detector and the wake word model. When the model hears the wake phrase, the unit's wake handler checks mute and lock, plays the listening cue, and sends `listen detect` with a turn id to the host. The host then hears the person and decides when they stopped. The unit ends a listen by itself only when nobody speaks for 8 seconds, after 60 seconds, or when no audio frame left in 1 second. Mute stops all of it: a muted unit reads nothing from the mic, so the wake engine is not fed.
+Two microphone slots feed one audio front end on the unit. Slot 0 is the microphone. Slot 1 is the echo reference. The front end runs the echo canceller, a voice detector and the wake word model. When the model hears the wake phrase, the unit's wake handler checks mute and lock, plays the listening cue, and sends `listen detect` with a turn id to the host. The host then hears the person and decides when they stopped. The unit ends a listen by itself only when nobody speaks for 8 seconds, after 60 seconds, or when no audio frame left in 1 second. Mute stops all of it: a muted unit reads nothing from the mic, so the wake engine is not fed. Following a television (patch MT01, host `follow_reactions.py`): while the setting `robot.follow_reactions` is on (off by default) and Home says it is listening, the host leases idle microphone audio for 15 seconds at a time. It goes as its own text frame, never to turn handling, is held in memory only, and stops on mute, full quiet, lock, night, a conversation or the robot speaking. The hearing icon is green while it runs.
 
 | Piece | Owner (component id) | Key files | Status | Proof on the unit (read-only) |
 |---|---|---|---|---|
@@ -45,17 +45,17 @@ Two microphone slots feed one audio front end on the unit. Slot 0 is the microph
 
 Everything below is read from the code on each run.
 
-Unit tools (8): `self.bench.firstrun`, `self.bench.firstrun_loop`, `self.bench.mic3_check`, `self.bench.servo_rate`, `self.listen.test`, `self.privacy.get`, `self.privacy.set`, `self.privacy.set_policy`.
+Unit tools (10): `self.audio.listen`, `self.bench.firstrun`, `self.bench.firstrun_loop`, `self.bench.mic3_check`, `self.bench.servo_rate`, `self.listen.test`, `self.media.listen`, `self.privacy.get`, `self.privacy.set`, `self.privacy.set_policy`.
 
 Build switches its patches add (5): `CONFIG_MAIPAI_GAP_TRACE`, `CONFIG_MAIPAI_PLAY_BUFFER`, `CONFIG_MAIPAI_REPLY_PAUSE`, `CONFIG_MAIPAI_TALK_OVER`, `CONFIG_MAIPAI_WIFIDIAG`.
 
 Settings keys (4): `robot.muted`, `robot.quiet`, `robot.vision_off`, `robot.mute.local_unmute`.
 
-Firmware files its patches touch (53; the number is how many patches): `firmware/xiaozhi-esp32/main/application.cc` (13), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (9), `firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc` (8), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc` (6), `firmware/main/Kconfig.projbuild` (5), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.h` (4), `firmware/xiaozhi-esp32/main/audio/audio_service.h` (3), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_camera.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/hal_mcp.cpp` (2), `firmware/main/hal/maipai_bench.cc` (2), `firmware/main/hal/maipai_listen.cc` (2), `firmware/main/hal/maipai_listen.h` (2), `firmware/main/hal/maipai_mic3.cc` (2), `firmware/main/hal/maipai_privacy.cpp` (2), `firmware/main/hal/maipai_wake.cc` (2), `firmware/main/stackchan/motion/servo.cpp` (2), `firmware/xiaozhi-esp32/main/protocols/protocol.cc` (2), `firmware/CMakeLists.txt` (1) and 33 more.
+Firmware files its patches touch (60; the number is how many patches): `firmware/xiaozhi-esp32/main/application.cc` (14), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (10), `firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc` (8), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc` (6), `firmware/main/Kconfig.projbuild` (5), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.h` (4), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_listen.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.h` (3), `firmware/xiaozhi-esp32/main/protocols/protocol.cc` (3), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_camera.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_bench.cc` (2), `firmware/main/hal/maipai_listen.h` (2), `firmware/main/hal/maipai_mic3.cc` (2), `firmware/main/hal/maipai_privacy.cpp` (2), `firmware/main/hal/maipai_wake.cc` (2), `firmware/main/stackchan/motion/servo.cpp` (2), `firmware/xiaozhi-esp32/main/application.h` (2) and 40 more.
 
 ## Patches
 
-32 of 639 patches in apply order.
+34 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -91,3 +91,5 @@ Firmware files its patches touch (53; the number is how many patches): `firmware
 | patch `WM01` | WM01-wake-miss-ring | afe_audio_engine.cc |
 | patch `WM02` | WM02-aec-reference-trace-and-feed-drops | afe_audio_engine.cc |
 | patch `SW01` | SW01-stream-mic-while-speaking | application.cc, application.h |
+| patch `MT01` | MT01-idle-mic-lease | hal_mcp.cpp, maipai_banner.cc, maipai_hearspeak.cc, maipai_media_tap.cc and 7 more |
+| patch `LW01` | LW01-host-opens-the-microphone | maipai_listen.cc, maipai_listen_open_core.h |

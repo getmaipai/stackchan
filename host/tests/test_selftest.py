@@ -1,125 +1,16 @@
-"""BOT-SELF-TEST-01: the per-part self-test runner and the StackChan checks."""
+"""BOT-SELF-TEST-01: the StackChan checks (the runner and its report are tested in commons, maipai_bot_host/tests)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-import pytest
-from maipai_body.selftest import (
-    Check,
-    CheckResult,
-    StackChanSelfTestContext,
-    Status,
-    format_report,
-    overall_ok,
-    run_selftest,
-    stackchan_checks,
-)
+from maipai_bot_host.selftest import CheckResult, Status, format_report, overall_ok, run_selftest
+from maipai_body.selftest import StackChanSelfTestContext, stackchan_checks
 from maipai_bot_host.hal.seam import Palette
 from maipai_bot_host.indicator import looks
 
 FAIL_FIX = "Retry; if it fails again, send this line to the person who set up the robot."
 SKIP_FIX = "This robot cannot run this check."
-
-
-def _check(name: str, run, title: str = "", needs: tuple[str, ...] = ()) -> Check:
-    return Check(name=name, title=title, needs=needs, run=run)
-
-
-def _abc() -> list[Check]:
-    return [
-        _check("a", lambda: (Status.PASS, "a ok", ""), "A"),
-        _check("b", lambda: (Status.FAIL, "b bad", "fix b"), "B"),
-        _check("c", lambda: (Status.SKIP, "no c", "no c here"), "C"),
-    ]
-
-
-def test_runner_runs_in_order_and_records_seconds() -> None:
-    t = [0.0]
-
-    def clock() -> float:
-        t[0] += 1.0
-        return t[0]
-
-    results = run_selftest(_abc(), clock=clock)
-    assert [r.name for r in results] == ["a", "b", "c"]
-    assert [r.status for r in results] == [Status.PASS, Status.FAIL, Status.SKIP]
-    assert [r.title for r in (_abc()[0], _abc()[1], _abc()[2])] == ["A", "B", "C"]
-    assert results[0].seconds == 1.0
-    assert results[1].fix == "fix b"
-    assert results[2].detail == "no c"
-
-
-def test_only_filters_by_name() -> None:
-    results = run_selftest(_abc(), only={"b"})
-    assert [r.name for r in results] == ["b"]
-
-
-def test_only_unknown_name_raises_value_error_listing_valid() -> None:
-    with pytest.raises(ValueError, match="zzz") as excinfo:
-        run_selftest(_abc(), only={"zzz"})
-    message = str(excinfo.value)
-    assert "a" in message and "b" in message and "c" in message
-
-
-def test_exception_becomes_fail_and_later_checks_still_run() -> None:
-    def boom() -> tuple[Status, str, str]:
-        raise RuntimeError("boom")
-
-    checks = [
-        _check("a", boom),
-        _check("b", lambda: (Status.PASS, "b ok", "")),
-    ]
-    results = run_selftest(checks)
-    assert results[0].status is Status.FAIL
-    assert results[0].detail == "RuntimeError: boom"
-    assert results[0].fix == FAIL_FIX
-    assert results[1].status is Status.PASS
-
-
-def test_run_none_is_skip() -> None:
-    results = run_selftest([Check(name="a", title="A", needs=(), run=None)])
-    assert results[0].status is Status.SKIP
-    assert results[0].fix == ""
-
-
-def test_format_report_layout_and_summary() -> None:
-    results = [
-        CheckResult(name="led", status=Status.PASS, detail="Showed 5 looks", fix="", seconds=1.0),
-        CheckResult(
-            name="movement",
-            status=Status.FAIL,
-            detail="did not move",
-            fix="Check the power cable.",
-            seconds=2.0,
-        ),
-        CheckResult(
-            name="camera",
-            status=Status.SKIP,
-            detail="no camera",
-            fix=SKIP_FIX,
-            seconds=0.0,
-        ),
-    ]
-    lines = format_report(results).splitlines()
-    assert lines == [
-        "PASS  led        Showed 5 looks",
-        "FAIL  movement   did not move",
-        "    fix: Check the power cable.",
-        "SKIP  camera     no camera",
-        f"    fix: {SKIP_FIX}",
-        "1 passed, 1 failed, 1 skipped",
-    ]
-
-
-def test_overall_ok() -> None:
-    assert overall_ok(
-        [
-            CheckResult(name="a", status=Status.PASS, detail=""),
-            CheckResult(name="b", status=Status.SKIP, detail=""),
-        ]
-    )
-    assert not overall_ok([CheckResult(name="a", status=Status.FAIL, detail="")])
 
 
 PHOTO = b"\xff\xd8secret-bytes-xyz"

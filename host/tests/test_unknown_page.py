@@ -38,7 +38,7 @@ def get(server, path, accept="application/json"):
 
 def test_root_redirects_to_settings(server):
     status, headers, _ = get(server, "/", "text/html")
-    assert status == 302 and headers["Location"] == "/settings"
+    assert status == 302 and headers["Location"] == "/settings/home"
 
 
 def test_unknown_page_for_a_browser_is_a_plain_page_with_a_link(server):

@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from maipai_body import settings_ui_p_interpreter
+from tests import engine_js
 from maipai_bot_host import i18n
 from maipai_body.settings_page import render_page
 from maipai_body.settings_sim import build
 
-JS = settings_ui_p_interpreter.JS
+JS = engine_js.module("interpreter").JS
 API = "/api/stackchan/interpreter"
 
 
@@ -160,7 +160,7 @@ def test_the_page_uses_only_the_two_routes() -> None:
 
 
 def test_no_em_dash_and_no_banned_word_on_the_labels() -> None:
-    from maipai_body.settings_ui_shell import BANNED
+    from maipai_body.settings_ui_table import BANNED
 
     assert chr(0x2014) not in JS
     for word in BANNED:

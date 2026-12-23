@@ -133,9 +133,10 @@ static void run(const uint8_t* d, size_t n)
     free(b);
 #elif defined(TARGET_MOOD)
     mm_t m;
-    uint8_t* b = (uint8_t*)calloc(1, MM_REC_BYTES);   /* a fixed 8 byte record */
-    memcpy(b, d, n < MM_REC_BYTES ? n : MM_REC_BYTES);
-    mm_load(&m, b);
+    mm_rule_t r;
+    uint8_t* b = exact(d, n);   /* any length: the loaders take the 8 and 10 byte records and the 4 and 5 byte rules, nothing else */
+    mm_load(&m, b, n);
+    mm_rule_load(&r, b, n);
     free(b);
 #elif defined(TARGET_TAILNET)
     char* s = cstring(d, n);

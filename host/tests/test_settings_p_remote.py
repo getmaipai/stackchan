@@ -99,7 +99,7 @@ def test_the_page_makes_the_old_calls_and_no_new_endpoint() -> None:
 
 
 def test_the_visible_labels_avoid_the_banned_words() -> None:
-    from maipai_body.settings_ui_shell import BANNED
+    from maipai_body.settings_ui_table import BANNED
 
     for key in ("control/remote", "system/access"):
         body = _body(key)

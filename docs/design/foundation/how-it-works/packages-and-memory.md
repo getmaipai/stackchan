@@ -43,15 +43,15 @@ Optional features come in two kinds. Host packages sit in `host/maipai_packages/
 
 Everything below is read from the code on each run.
 
-Unit tools (17): `self.assets.abort`, `self.assets.commit`, `self.assets.data`, `self.assets.install`, `self.assets.list`, `self.assets.remove`, `self.assets.swap`, `self.pack.begin`, `self.pack.commit`, `self.pack.data`, `self.pack.remove`, `self.pack.status`, `self.pantry.deny`, `self.pantry.heard`, `self.pantry.status`, `self.prefs.get`, `self.prefs.set`.
+Unit tools (20): `self.assets.abort`, `self.assets.commit`, `self.assets.data`, `self.assets.install`, `self.assets.list`, `self.assets.remove`, `self.assets.swap`, `self.mood.rule`, `self.pack.begin`, `self.pack.commit`, `self.pack.data`, `self.pack.remove`, `self.pack.status`, `self.pantry.deny`, `self.pantry.heard`, `self.pantry.status`, `self.prefs.get`, `self.prefs.set`, `self.rest.get`, `self.rest.set`.
 
-Build switches its patches add (6): `CONFIG_MAIPAI_ASSET_STORE`, `CONFIG_MAIPAI_ASSET_STORE_START`, `CONFIG_MAIPAI_FX`, `CONFIG_MAIPAI_MEMORY_LINE`, `CONFIG_MAIPAI_OPUS_STACK_PSRAM`, `CONFIG_MAIPAI_TOOLS_IN_PSRAM`.
+Build switches its patches add (7): `CONFIG_MAIPAI_ASSET_STORE`, `CONFIG_MAIPAI_ASSET_STORE_START`, `CONFIG_MAIPAI_FX`, `CONFIG_MAIPAI_MEMORY_LINE`, `CONFIG_MAIPAI_OPUS_STACK_PSRAM`, `CONFIG_MAIPAI_REST`, `CONFIG_MAIPAI_TOOLS_IN_PSRAM`.
 
-Firmware files its patches touch (40; the number is how many patches): `firmware/main/Kconfig.projbuild` (6), `firmware/main/hal/maipai_assets.cc` (6), `firmware/main/hal/maipai_assets_core.h` (4), `firmware/main/hal/hal.cpp` (3), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_packs.cc` (3), `firmware/main/hal/maipai_pantry.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (3), `firmware/main/hal/maipai_assets.h` (2), `firmware/main/hal/maipai_heapmark.cc` (2), `firmware/main/hal/maipai_pack_core.h` (2), `firmware/main/hal/maipai_packcache_core.h` (2), `firmware/main/hal/maipai_packs.h` (2), `firmware/main/hal/maipai_pantry_core.h` (2), `firmware/sdkconfig.core.defaults` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/CMakeLists.txt` (1), `firmware/main/CMakeLists.txt` (1), `firmware/main/apps/app_avatar/app_avatar.cpp` (1), `firmware/main/hal/board/stackchan_display.cc` (1) and 20 more.
+Firmware files its patches touch (50; the number is how many patches): `firmware/main/Kconfig.projbuild` (7), `firmware/main/hal/maipai_assets.cc` (6), `firmware/main/hal/maipai_assets_core.h` (4), `firmware/main/hal/hal.cpp` (3), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_packs.cc` (3), `firmware/main/hal/maipai_pantry.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (3), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_assets.h` (2), `firmware/main/hal/maipai_heapmark.cc` (2), `firmware/main/hal/maipai_mood.cc` (2), `firmware/main/hal/maipai_pack_core.h` (2), `firmware/main/hal/maipai_packcache_core.h` (2), `firmware/main/hal/maipai_packs.h` (2), `firmware/main/hal/maipai_pantry_core.h` (2), `firmware/sdkconfig.core.defaults` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/CMakeLists.txt` (1), `firmware/main/CMakeLists.txt` (1) and 30 more.
 
 ## Patches
 
-27 of 639 patches in apply order.
+29 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -82,3 +82,5 @@ Firmware files its patches touch (40; the number is how many patches): `firmware
 | patch `SF234` | SF234-heap-marks-websocket | websocket_protocol.cc |
 | patch `SF237` | SF237-task-stack-marks | maipai_heapmark.cc |
 | patch `DT01` | DT01-keep-c-streams-and-locale-out-of-the-image | CMakeLists.txt, app_avatar.cpp, afe_audio_engine.cc |
+| patch `M02` | M02-mood-rule-from-hub | maipai_mood.cc, maipai_mood.h, maipai_mood_core.h |
+| patch `SL01` | SL01-sleep-face-on-the-unit | Kconfig.projbuild, hal_bridge.h, stackchan.cc, stackchan_display.cc and 6 more |

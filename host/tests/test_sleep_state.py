@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient, ManualClock
 from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_body.expression.motion_worker import MotionLayer, MotionTarget, MotionWorker
 from maipai_body.expression.reachy_mini_renderer import build_steps
 from maipai_bot_host.expression.suppression import SuppressionContext

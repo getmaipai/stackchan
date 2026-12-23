@@ -20,9 +20,9 @@ from maipai_body.settings_page import TOKEN_ACCESS
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import DEN, KITCHEN, SimExchange, build
 from maipai_body.settings_ui_p_network import JS as NETWORK_JS
-from maipai_body.settings_ui_shell import FRONT, resolve_route
-from maipai_body.settings_ui_wizard import JS as WIZARD_JS
-from maipai_body.settings_ui_shell import js as shell_js
+from maipai_body.settings_ui_table import FRONT, resolve_route
+from maipai_body.settings_ui_unit import JS as WIZARD_JS  # the pairing step and the pairing wizard are this bot's own, next to the shared dialogs
+from maipai_body.settings_ui_table import js as shell_js
 from maipai_body.unit_extras import UnitExtras
 
 PAIRING = "/api/stackchan/unit/{}/pairing"

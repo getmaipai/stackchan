@@ -31,7 +31,7 @@ class FakeStt:
     def __init__(self, base, cookie):
         pass
 
-    def run(self, capture):
+    def run(self, capture, **_kwargs):
         return SttStreamResult(kind="final", text="hello")
 
 
@@ -369,3 +369,52 @@ def test_short_first_clause_stays_whole_and_later_sentences_do_not_split_at_comm
         "Sure, I can tell you a joke about robots.",
         "Then, a second one, longer than that, ok.",
     ]
+
+
+# --- the shared turn clock ------------------------------------------------------------------
+
+
+def _clock_setup(calls):
+    def setup(bridge):
+        bridge.expression_sink = lambda state, mood=None: calls.append(state)
+        bridge._side = SimpleNamespace(submit=lambda fn, *a, **k: fn(*a, **k), shutdown=lambda **k: None)
+
+    return setup
+
+
+def test_a_slow_reply_gets_the_shared_turn_clock_thinking_cue_and_a_wait_line(monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setitem(turn_module.turn_clock.THINK_AT_S, "ready", (0.4, 30.0))
+    calls: list[str] = []
+
+    def stream(bridge):
+        time.sleep(0.8)
+        yield from deltas("Late. Reply.")
+
+    run_bridge(monkeypatch, stream, filler_after_s=60, setup=_clock_setup(calls))
+    assert calls.count("thinking") == 2  # the turn's own cue, then the clock's one
+    assert "turn clock: waited" in caplog.text and "1 thinking cues, answered" in caplog.text
+    assert Tts.spoken == ["Late.", "Reply."]
+
+
+def test_a_reply_that_never_starts_relaxes_the_robot_and_still_plays_late(monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(turn_module.turn_clock, "GIVE_UP_S", 0.4)
+    calls: list[str] = []
+
+    def stream(bridge):
+        time.sleep(0.9)
+        yield from deltas("Very late.")
+
+    run_bridge(monkeypatch, stream, filler_after_s=60, setup=_clock_setup(calls))
+    assert "settle" in calls and calls.index("settle") < calls.index("speaking")
+    assert "gave up" in caplog.text
+    assert Tts.spoken == ["Very late."]
+
+
+def test_a_fast_reply_gets_no_clock_cue(monkeypatch, caplog):
+    caplog.set_level("INFO")
+    calls: list[str] = []
+    run_bridge(monkeypatch, lambda b: deltas("Quick. Reply."), setup=_clock_setup(calls))
+    assert calls.count("thinking") == 1
+    assert "0 thinking cues, answered" in caplog.text

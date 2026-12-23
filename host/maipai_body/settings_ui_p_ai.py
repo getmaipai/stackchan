@@ -1,8 +1,8 @@
 # ruff: noqa: E501
-# Placement: host dashboard (AI, the sixth left-nav item: the front page rows live in settings_ui_shell.py, Interpreter and Language coach in their own files)
+# Placement: host dashboard (AI, the sixth left-nav item: the front page rows live in settings_ui_table.py, Interpreter and Language coach in their own files)
 """The AI section's Speech detail page (``#ai/speech``): the listening and speaking engines and the Voice and listening page of Personalize.
 
-The AI page itself (the four paths and their details) is settings_ui_p_aipaths.py. The engines' addresses are set in the Your own model panel there; a row here opens it.
+The AI page itself (the four paths and their details) is maipai_bot_host/settings_ui/p_aipaths.py. The engines' addresses are set in the Your own model panel there; a row here opens it.
 The way the robot talks stays in Personalize."""
 
 JS = r"""

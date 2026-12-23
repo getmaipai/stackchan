@@ -21,7 +21,7 @@ import av
 import numpy as np
 import numpy.typing as npt
 
-from maipai_bot_host import reply_tags, reply_variants
+from maipai_bot_host import reply_tags, reply_variants, turn_clock
 from maipai_body.bodies.stackchan import barge, captions
 from maipai_body.bodies.stackchan.error_line import ErrorLineBreaker
 from maipai_body.mouth_cues import UNIT_MAX_MS, fit_to_unit
@@ -96,6 +96,8 @@ MIN_SPEECH_S = 0.5
 FILLER_AFTER_S = 1.2  # no first sentence by now: show the thinking cue again, once
 # Fresh speech-to-text streams opened after a dropped socket before the turn gives up.
 STT_RECONNECTS = 2
+HOLD_NODS = 3          # HUM-35: nods per utterance on thinking pauses
+HOLD_NOD_GAP_S = 4.0
 FRAME_S = 0.06
 MOUTH_CUE_HOLD_S = 0.25  # the most the first audio waits for its sentence to finish, so the mouth can follow host cues
 # Decode and speaker delay after the last frame's play time, before the stop.
@@ -1057,6 +1059,8 @@ class StackChanTurnBridge:
     busy_at = BUSY_AT
     _inflight_lock = threading.Lock()
 
+    nod = None                 # HUM-35: set by the app; a nod through the head gate
+
     def __init__(
         self,
         server,
@@ -1118,6 +1122,10 @@ class StackChanTurnBridge:
         self.repeat_control = repeat_control
         # (kind) -> True when Home described a fresh picture for this question; set by the app.
         self.vision_ask: Callable[[str], bool] | None = None
+        # (cue) -> why it did not play, or None: Home's silent body cue on the turn stream (home_cue_moves.py); set by the app.
+        self.body_cue: Callable[[object], object] | None = None
+        # The lines Home recorded in the companion's voice (a RecordedSet; home_lines.py keeps it fresh); set by the app.
+        self.home_lines: object | None = None
         # Why the robot may not hear or say anything ("muted" or "full quiet"), else None.
         self.muted_reason: Callable[[], str | None] = lambda: None
         # Kind words and loving replies earn the heart (reactions.py); both may be None.
@@ -1642,6 +1650,21 @@ class StackChanTurnBridge:
             "first_audio_ms": self._first_audio_ms,
         }
 
+    def nod_on_hold(self, loop):
+        """HUM-35: the person paused mid-thought, so nod while listening: at least 4 s apart, at most 3 per utterance.
+
+        Returns the speech client's ``on_hold`` callback; it is called on the client's thread."""
+        nodded: list[float] = []
+
+        def on_hold() -> None:
+            now = self._clock()
+            if self.nod is None or len(nodded) >= HOLD_NODS or (nodded and now - nodded[-1] < HOLD_NOD_GAP_S):
+                return
+            nodded.append(now)
+            loop.call_soon_threadsafe(self.nod)
+
+        return on_hold
+
     async def _recognize(self, base, cookie, capture, started_at, *, on_early=None, on_early_cancel=None):
         """Speech to text, listening on while the wake patience lasts.
 
@@ -1654,17 +1677,18 @@ class StackChanTurnBridge:
         deadline = started_at + window
         first = True
         retries = 0
+        on_hold = self.nod_on_hold(asyncio.get_running_loop())
         while True:
             stt = self.backend.stt(base, cookie)
             self._set_live(True)
             try:
                 if first and followup:
-                    result = await asyncio.to_thread(stt.run, capture, patience_s=window, **self._early_kwargs(stt, on_early, on_early_cancel))
+                    result = await asyncio.to_thread(stt.run, capture, patience_s=window, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
                 elif first:
-                    result = await asyncio.to_thread(stt.run, capture, **self._early_kwargs(stt, on_early, on_early_cancel))
+                    result = await asyncio.to_thread(stt.run, capture, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
                 else:
                     remaining = max(0.5, deadline - self._clock())
-                    result = await asyncio.to_thread(stt.run, capture, patience_s=remaining, **self._early_kwargs(stt, on_early, on_early_cancel))
+                    result = await asyncio.to_thread(stt.run, capture, patience_s=remaining, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
             except SttStreamError:
                 # A stalled or dropped socket on this Wi-Fi is not the end of the turn: the capture
                 # still holds the audio, so open a new stream while the window has time left.
@@ -1700,17 +1724,18 @@ class StackChanTurnBridge:
             )
 
     @staticmethod
-    def _early_kwargs(stt, on_early, on_early_cancel) -> dict:
-        if on_early is None and on_early_cancel is None:
-            return {}
+    def _early_kwargs(stt, on_early, on_early_cancel, on_hold=None) -> dict:
         import inspect
         try:
             parameters = inspect.signature(stt.run).parameters
         except (TypeError, ValueError):
             return {}
-        if "on_early" not in parameters or "on_early_cancel" not in parameters:
-            return {}
-        return {"on_early": on_early, "on_early_cancel": on_early_cancel}
+        kwargs = {}
+        if on_hold is not None and "on_hold" in parameters:
+            kwargs["on_hold"] = on_hold
+        if (on_early is not None or on_early_cancel is not None) and {"on_early", "on_early_cancel"} <= set(parameters):
+            kwargs.update(on_early=on_early, on_early_cancel=on_early_cancel)
+        return kwargs
 
     def _log_uplink_level(self, session_id: str, capture) -> None:
         """One line per turn: how loud the microphone was, to tell "too quiet" from "not heard"."""
@@ -1781,6 +1806,16 @@ class StackChanTurnBridge:
             except Exception:
                 LOG.debug("StackChan listen hint failed", exc_info=True)
         self._side.submit(contextvars.copy_context().run, self._run_expression_sink, state, mood)
+
+    @staticmethod
+    def _log_wait(wait: turn_clock.Wait) -> None:
+        LOG.info(
+            "StackChan voice: turn clock: waited %.1f s for the reply (first sound %s, %d thinking cues, %s)",
+            wait.total_s,
+            "none" if wait.first_sound_s is None else f"{wait.first_sound_s:.1f} s",
+            wait.thought,
+            "gave up" if wait.gave_up else "answered",
+        )
 
     def _run_expression_sink(self, state: str, mood: str | None) -> None:
         try:
@@ -2603,6 +2638,21 @@ class StackChanTurnBridge:
         marks: dict[str, float] = {}
         info: dict = {"turn_id": None}
 
+        # The shared turn clock (every bot the same): a thinking cue at 2 s and 8 s with no first sound, a quiet end at 25 s,
+        # and one log line per wait. This body's part is the cue itself: the thinking face and the small head move.
+        def wait_think(_n: int) -> None:
+            if not getattr(playback, "_held", False):
+                self._emit_expression("thinking")
+
+        def wait_give_up() -> None:
+            if not getattr(playback, "_held", False):
+                self._emit_expression("settle")  # relax; an answer that comes later still plays
+
+        wait_clock = turn_clock.TurnClock(
+            wait_think, wait_give_up, self._log_wait, clock=self._clock, give_up_s=turn_clock.GIVE_UP_S
+        )
+        wait_clock.start()
+
         def put(item) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, item)
 
@@ -2648,6 +2698,13 @@ class StackChanTurnBridge:
                         # A stop must end the hub's generation too, not only our playback.
                         cancel_hub_turn()
                         break
+                    cue_from_home = getattr(event, "body_cue", None)
+                    if cue_from_home is not None and self.body_cue is not None:
+                        try:
+                            self.body_cue(cue_from_home)
+                        except Exception:  # a cue is decoration: it never costs the reply
+                            LOG.debug("Home's body cue could not be played", exc_info=True)
+                        continue
                     if emotion_on and getattr(getattr(event, "cue", None), "expressed_emotion", None):
                         put(("mood", event))
                     delta = getattr(event, "delta_text", None)
@@ -2751,6 +2808,7 @@ class StackChanTurnBridge:
 
                 def first_audio() -> None:
                     marks["first_audio"] = self._clock()
+                    loop.call_soon_threadsafe(wait_clock.first_sound, marks["first_audio"])
                     LOG.info(
                         "StackChan voice: first audio %.2f s after the request",
                         marks["first_audio"] - chat_started,
@@ -2805,6 +2863,7 @@ class StackChanTurnBridge:
 
             def first_ack_audio() -> None:
                 marks.setdefault("first_audio", self._clock())
+                loop.call_soon_threadsafe(wait_clock.first_sound, marks["first_audio"])
                 self._emit_expression("speaking")
 
             try:
@@ -2845,6 +2904,7 @@ class StackChanTurnBridge:
                     if cancel_event.is_set():
                         cancel_hub_turn()
                         return
+                    wait_clock.tick()
                     if (
                         not ack_spoken
                         and SPOKEN_ACK  # owner, 2026-12-07: no spoken fillers
@@ -2910,6 +2970,7 @@ class StackChanTurnBridge:
                     finished = True
             await reader
         finally:
+            wait_clock.end()
             if not finished:
                 cancel_event.set()  # this turn was canceled: let the reader thread stop too
         if cancel_event.is_set():
@@ -3276,8 +3337,30 @@ class StackChanTurnBridge:
             LOG.warning("StackChan voice: the canned fallback line could not play", exc_info=True)
             return False
 
+    def _home_line(self, playback, cls: str) -> bool:
+        """Say one of the lines Home recorded in the companion's voice. False when no set is installed or it could not play."""
+        lines = self.home_lines
+        if lines is None:
+            return False
+        try:
+            text = lines.say(playback, cls)
+            if text is None:
+                return False
+            try:
+                self._caption(playback, text)
+            except Exception:
+                LOG.debug("StackChan recorded line caption skipped", exc_info=True)
+            playback.stop()
+            playback.end()
+            return True
+        except Exception:
+            LOG.warning("StackChan could not play a line recorded by Home; it says its built-in line instead", exc_info=True)
+            return False
+
     def _offline_line(self, playback) -> None:
         if not self._breaker.allow():  # a canned error line: same loop breaker as the apology
+            return
+        if self._home_line(playback, "unreachable"):
             return
         try:
             from pathlib import Path

@@ -381,7 +381,7 @@ def test_the_spanish_page_words_cover_every_english_key():
 def test_the_security_section_is_in_the_page_and_the_code_stays_out_of_urls_storage_and_the_console():
     js = settings_ui.JS
     assert "BUILDERS.security" in js and "'security'" in js and "lockCard" in js
-    mine = js[js.index("security: the passcode lock") : js.index("/* ---- the new shell")]  # the old section only; the new lock page is checked below
+    mine = js[js.index("security: the passcode lock") :]  # the old panels only (the shell is the framework's now); the new lock page is checked below
     assert (
         "type:'password'" in mine
         and "inputmode:'numeric'" in mine

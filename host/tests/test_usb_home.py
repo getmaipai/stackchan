@@ -18,8 +18,11 @@ import pytest
 from maipai_bot_host import i18n, i18n_tier1, i18n_welcome
 from maipai_body import settings_ui_p_home as home
 from maipai_body import settings_ui_p_usb as usb
-from maipai_body import settings_ui_shell as shell
-from maipai_body import settings_ui_wizard as wz
+from maipai_bot_host import shell_style
+from maipai_bot_host.settings_ui import shell as engine_shell
+from maipai_body import settings_ui_unit as unit
+from maipai_body import settings_ui_table as shell
+from maipai_bot_host.settings_ui import wizard as wz
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import build
 from tests.chrome_cdp import CHROME, ChromePage
@@ -48,7 +51,7 @@ def test_the_old_entry_points_are_gone_from_the_page_code() -> None:
 
 
 def test_recovery_is_hidden_from_the_nav_and_the_search_and_holds_the_old_paths() -> None:
-    assert "recovery" not in [n[0] for n in shell.NAV] and "recovery" not in shell.FRONT
+    assert "recovery" not in [n[0] for n in shell_style.NAV] and "recovery" not in shell.FRONT
     assert shell.resolve_route("recovery")["page"] == "recovery" and shell.resolve_route("nothing")["page"] == "home"
     assert "HIDDEN" in shell.RESOLVE_JS and "recovery:" in SOURCE and "function recoveryPage(" in usb.JS
     page = usb.JS[usb.JS.index("function recoveryPage(") :]
@@ -66,10 +69,10 @@ def test_the_watch_polls_every_second_and_stops_when_home_is_left() -> None:
 
 def test_the_lock_text_says_plug_in_your_first_robot() -> None:
     assert "Plug in your first robot first." in shell.JS and "Add your first robot first." not in shell.JS
-    assert shell.JS.count("if(navLocked(n[0])){toast(T('Plug in your first robot to unlock this'));return}") == 2
-    assert "toast(T('Plug in your first robot to unlock this'));location.replace('#home')" in shell.JS
+    assert "if(HOOKS.locked(n[0],'')){toast(HOOKS.lockText());return}" in shell.JS and "lockText:()=>T('Plug in your first robot to unlock this')" in shell.JS
+    assert "if(HOOKS.locked(page,detail)){toast(HOOKS.lockText());location.replace(SECT+HOME);return}" in shell.JS
     assert "robot:['Plug in your first robot first.','Plug in a robot']" in wz.JS
-    assert "lockFor('robot',()=>nav('home')" in shell.JS
+    assert "lockOf:e=>lockFor('robot',()=>nav(HOME,''),{label:e.label})" in shell.JS
 
 
 def test_the_home_notice_says_not_adopted_yet() -> None:
@@ -81,7 +84,7 @@ def test_the_reset_sentence_is_one_constant() -> None:
 
 
 def test_every_new_sentence_is_translated_in_all_thirteen_languages() -> None:
-    asked = {k.replace("\\'", "'") for k in re.findall(r"T\('((?:[^'\\]|\\.)*)'\)", usb.JS + home.JS + shell.JS)} | {RESET}
+    asked = {k.replace("\\'", "'") for k in re.findall(r"T\('((?:[^'\\]|\\.)*)'\)", usb.JS + home.JS + engine_shell.JS + unit.JS)} | {RESET}
     new = {k for k in asked if k in i18n_welcome.KEYS}
     for key in ("Waiting for your robot...", "Adopt", "Rebuild", "New robot found", "Found {name}", "Plug in your first robot first.", "Plug in your first robot to unlock this", HEAD, UNAVAILABLE, RESET, "Not adopted yet. Plug it in with the USB cable.", "This USB device is not a @@bot@@."):
         assert key in new or key in i18n_welcome.KEYS, key
@@ -156,7 +159,7 @@ def _open(tmp_path: Path, fake: FakeInstall, *, size: tuple[int, int] = (1100, 9
     server = SettingsServer(backend, "127.0.0.1", 0)
     server.start()
     page = ChromePage(tmp_path / "profile", size, before=ERRORS)
-    page.goto(f"http://127.0.0.1:{server.port}/settings#home")
+    page.goto(f"http://127.0.0.1:{server.port}/settings/home")
     page.wait_for("document.querySelector('#view').dataset.home==='ready'")
     return server, page
 
@@ -208,7 +211,7 @@ def test_chrome_polling_runs_once_a_second_while_home_is_shown_and_stops_when_it
             page.eval("new Promise(r=>setTimeout(r,100))")
         assert fake.count("watch") >= 4
         page.eval("nav('network','pair')")
-        page.wait_for("location.hash==='#network/pair'")
+        page.wait_for("location.pathname==='/settings/network/pair'")
         page.eval("new Promise(r=>setTimeout(r,400))")
         stopped = fake.count("watch")
         page.eval("new Promise(r=>setTimeout(r,700))")
@@ -384,9 +387,9 @@ def test_chrome_recovery_lists_the_old_paths_and_is_not_in_the_menu(tmp_path: Pa
     server, page = _open(tmp_path, fake)
     try:
         assert "Recovery" not in _text(page, ".side") and "Recovery" not in _text(page, ".bottom")
-        page.eval("location.hash='#recovery'")
+        page.eval("nav('recovery','')")
         page.wait_for("!!document.querySelector('#view .recovery')")
-        assert page.eval("location.hash") == "#recovery"
+        assert page.eval("location.pathname") == "/settings/recovery"
         assert page.eval("document.querySelector('#view .recovery a[href=\"/install\"]')!==null")
         page.click("#view .recovery .rhot")
         page.wait_for("!!document.querySelector('dialog[open] .wzs')")  # the old hotspot Add wizard still opens from here

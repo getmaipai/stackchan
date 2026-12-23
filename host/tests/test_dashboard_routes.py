@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host import shell_style
 from maipai_bot_host.dashboard_shell import ACTIVE, apply
 from maipai_bot_host.shell_style import NAV
@@ -36,7 +36,7 @@ def test_the_navigation_is_exactly_six_items_in_this_order() -> None:
     assert shell_style.HOME_LABEL == "Home" and NAV[0][1] is shell_style.HOME_LABEL and shell.FRONT["home"]["title"] is shell_style.HOME_LABEL
     assert list(shell.FRONT) == PAGES
     for ident, _label, path, _icon in NAV:
-        assert path == f"/settings#{ident}"
+        assert path == ("/" if ident == "home" else f"/settings/{ident}")
 
 
 def test_every_label_is_one_word_so_the_phone_bar_fits_at_375_px() -> None:
@@ -119,7 +119,7 @@ def test_no_route_key_shadows_a_page_that_exists() -> None:
 def test_the_page_script_resolves_every_old_route_the_same_way_python_does() -> None:
     cases = FIXTURE["front"] + FIXTURE["detail"] + FIXTURE["hashes"] + ["more/zzz", "zzz", "zzz/yyy", "recovery"]
     code = (
-        f"const NAV2={json.dumps([list(n) for n in NAV])};const HIDDEN={json.dumps(list(shell.HIDDEN_PAGES))};const ROUTES={json.dumps(shell.ROUTES)};{shell.RESOLVE_JS}"
+        f"const HOME='home';const NAV2={json.dumps([list(n) for n in NAV])};const HIDDEN={json.dumps(list(shell.HIDDEN_PAGES))};const ROUTES={json.dumps(shell.ROUTES)};{shell.RESOLVE_JS}"
         f"const out={{}};for(const c of {json.dumps(cases)}){{const[a,b]=c.split('/');out[c]=resolveRoute(a,b||'')}}console.log(JSON.stringify(out))"
     )
     run = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True)
@@ -188,7 +188,7 @@ def test_the_first_group_of_control_is_privacy_and_safety_and_system_holds_the_a
 
 def test_a_search_result_is_a_row_with_its_page_path_under_it_and_remote_offers_two() -> None:
     assert "rpath" in SOURCE and "PATHS" in SOURCE
-    paths = json.loads(re.search(r"PATHS=(\{.*?\});", SOURCE, re.S).group(1))
+    paths = json.loads(re.search(r"PATHS=(\{.*?\}),BRAND=", SOURCE, re.S).group(1))
     for page in PAGES:
         assert paths[page] == [dict((n[0], n[1]) for n in NAV)[page]]
     assert paths["advanced"] == ["System", "Advanced"]
@@ -201,8 +201,8 @@ def test_the_phone_layout_holds_six_items_in_one_row() -> None:
 
     html = bottom_html("control")
     assert html.count("<a ") == 6 and html.count('aria-current=page') == 1
-    assert "justify-content:space-around" in CSS and "min-width:56px" in CSS
-    assert "min-width:56px" in CSS and "font:500 11px" in CSS
+    assert "justify-content:space-around" in CSS and "min-width:46px" in CSS  # seven items fit a 375 px bar (bot-host 0.28.2)
+    assert "font:500 11px" in CSS
 
 
 def test_every_old_characters_sub_route_redirects_to_a_personalize_place() -> None:
@@ -265,8 +265,10 @@ def test_the_get_started_step_says_personalize_your_robot() -> None:
 
 def test_personalize_is_dimmed_and_inert_while_the_robot_is_offline() -> None:
     """An offline robot cannot take Personalize changes: every group is inert and dimmed, with the one reason above them (checked in the simulator by hand too)."""
-    src = Path(shell.__file__).read_text()
-    assert "function offlineGrey(v,page)" in src
-    assert "offlineGrey(v,page)}}catch" in src, "render must call it after the page is drawn"
+    from maipai_bot_host.settings_ui import shell as engine
+
+    src = shell.js()
+    assert "function offlineGrey(v,page)" in src and "after:(v,page)=>offlineGrey(v,page)" in src
+    assert "HOOKS.after(v,page)}catch" in engine.JS.replace("finally{if(ld)ld.remove()}", "").replace(" ", "") or "HOOKS.after(v,page)" in engine.JS, "render must call the hook after the page is drawn"
     assert "!UNIT||UNIT.online" in src and "setAttribute('inert','')" in src and "T('rem.offline')" in src
-    assert ".offg{opacity:.45}" in src
+    assert ".offg{opacity:.45}" in shell.css()

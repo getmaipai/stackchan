@@ -8,12 +8,14 @@ What is proven on a real robot and what is proven only on a computer is on [the 
 
 ### Added
 
+- Follow what I react to (paired with MaiPai Home, off by default): while a television plays and nobody is talking to the robot, it can send short speech clips to Home. It stops when muted, in full quiet, locked or at night.
 - Voice: a wake word, follow-up questions, a persona text, speech speed and pitch, spoken stop, mute and volume commands, and offline phrases.
 - Characters: six ready-made characters (face, way of talking and voice together) that you can copy and change. Fourteen face styles, eleven of them installed on demand.
 - Optional host packages: an interpreter that shows a spoken sentence translated as captions, and a language coach with lessons, flash cards and a quiz (phrases not yet checked by a native speaker).
 - Faces: face styles, eye colors, weather and mood overlays, a clock face, night mode, captions, and your own picture faces.
 - Swipe pages and a control sheet on the robot's screen, with a lock by passcode.
 - Timers, named timers, alarms and snooze.
+- Fall handling: when the robot is knocked over and stays down, its head stops moving by itself and it calls for help once (not in night mode). Not yet tried on a real unit.
 - Reactions to pickup, shake, tilt and petting, a pet mood that follows care, dance on request, and seven games with saved best scores.
 - Privacy controls: mute, camera off and full quiet by tapping the face, and cues that cannot be hidden when the robot listens or watches.
 - Six languages, switched at run time: English, Spanish, French, German, Portuguese and Italian.

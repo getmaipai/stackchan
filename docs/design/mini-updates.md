@@ -1,6 +1,6 @@
 # MaiPai Mini AI updates
 
-Placement: host dashboard (`settings_ui_p_aipaths.py`, `settings_ui_p_home.py`) plus `commons/bot-host/src/maipai_bot_host/brain_setup` (catalog, installed record). Body half; no firmware. Verdict: REBUILD small, one commit per step. Owner request, 2026-12-07: the local AI should show updates and let the person install them, and the state should be visible on the robot's front page.
+Placement: host dashboard (`maipai_bot_host/settings_ui/p_aipaths.py` (the framework), `settings_ui_p_home.py`) plus `commons/bot-host/src/maipai_bot_host/brain_setup` (catalog, installed record). Body half; no firmware. Verdict: REBUILD small, one commit per step. Owner request, 2026-12-07: the local AI should show updates and let the person install them, and the state should be visible on the robot's front page.
 
 ## What it does
 

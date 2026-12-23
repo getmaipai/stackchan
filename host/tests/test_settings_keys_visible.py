@@ -6,7 +6,7 @@ from pathlib import Path
 
 from maipai_bot_host import settings_keys
 from maipai_body import unit_prefs
-from maipai_body.settings_ui_shell import js
+from maipai_body.settings_ui_table import js
 
 HIDDEN = json.loads((Path(unit_prefs.__file__).parent / "settings_keys_hidden.json").read_text(encoding="utf-8"))
 HIDDEN.pop("_about")

@@ -30,6 +30,8 @@ def properties(added_text: str) -> dict[str, dict[str, str]]:
 # These are the tools host/maipai_body/remote_trust.py stamps (gated_kind), with the arguments TC01 adds. The virtual unit then accepts the host's token and source.
 REMOTE_GATE_ARGS = {"source": "string", "token": "integer"}
 REMOTE_GATED = {"self.robot.set_head_angles": {"cue_kind": "string"}, "self.robot.dance": {}, "self.game.start": {}, "self.audio.play_sound": {}, "self.listen.test": {}, "self.camera.take_photo": {}}
+# Patch MC01 adds the talk value to the rule tool the same way (the AddTool line of patch M02 is not in its hunk).
+WIDENED_IN_PLACE = {"self.mood.rule": {"talk": "integer"}}
 
 
 def extract_args() -> dict[str, dict[str, str]]:
@@ -72,6 +74,9 @@ def extract() -> dict[str, str]:
     for name, props in base.items():
         result[name] = "base firmware (schema/base-tools.json)"
         _ARGS[name] = props
+    for name, extra in WIDENED_IN_PLACE.items():
+        if name in result:
+            _ARGS[name] = {**_ARGS.get(name, {}), **extra}
     for name, extra in REMOTE_GATED.items():
         if name in result:
             _ARGS[name] = {**_ARGS.get(name, {}), **REMOTE_GATE_ARGS, **extra}

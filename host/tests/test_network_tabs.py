@@ -20,7 +20,7 @@ from maipai_body.settings_page import render_page
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import DEN, DEN_LINK_KEY, KITCHEN, SIM_LINK_KEY, build
 from maipai_body.settings_ui_p_network import JS as NETWORK_JS
-from maipai_body.settings_ui_shell import js as shell_js
+from maipai_body.settings_ui_table import js as shell_js
 
 GET = "/api/stackchan/unit/{}/travel"
 SEAL = "/api/stackchan/unit/{}/travel-seal"
@@ -148,7 +148,7 @@ def test_the_chosen_tab_is_remembered_in_the_browser_and_falls_back_to_wifi() ->
 
 
 def test_old_away_links_open_the_away_tab() -> None:
-    from maipai_body.settings_ui_shell import ROUTES, resolve_route
+    from maipai_body.settings_ui_table import ROUTES, resolve_route
 
     assert ROUTES["more/network-away"] == "network/wifi:away" and resolve_route("more", "network-away")["tab"] == "away"
     assert "location.replace('#network/wifi')" in _fn(shell_js(), "function goNet(")  # swap the address, so the Back button does not return to the old link
@@ -157,11 +157,11 @@ def test_old_away_links_open_the_away_tab() -> None:
 
 def test_every_entry_point_names_its_tab() -> None:
     src = shell_js()
-    from maipai_body.settings_ui_shell import GET_STARTED
+    from maipai_body.settings_ui_table import GET_STARTED
 
     steps = {s["id"]: s["to"] for s in GET_STARTED}
     assert steps["wifi"] == "network/wifi" and steps["away"] == "network/wifi:away"  # Get started: one click to each tab
-    assert "if(tab)setNetTab(tab)" in _fn(src, "const routeTo=")
+    assert "if(tab)HOOKS.tab(tab)" in _fn(src, "const routeTo=") and "tab:t=>setNetTab(t)" in src  # the engine names the tab, this bot's hook sets it
     assert re.search(r"id:'away',[^\n]*goNet\('away'\)", src)
     assert re.search(r"id:'wifi',[^\n]*goNet\('wifi'\)", src)
 

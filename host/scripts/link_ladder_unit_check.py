@@ -29,7 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from maipai_body.bodies.reachy_mini.client import ReachyMiniClient  # noqa: E402
 from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE  # noqa: E402
-from maipai_body.expression.engine import ExpressionEngine  # noqa: E402
+from maipai_bot_host.expression.engine import ExpressionEngine  # noqa: E402
+from maipai_body import expression as _expression  # noqa: E402,F401  (registers the expression hooks the engine reads)
 from maipai_bot_host.expression.suppression import SuppressionContext  # noqa: E402
 from maipai_bot_host.link.rung0 import Rung0Cues, Rung0Settings  # noqa: E402
 from maipai_bot_host.link.state_machine import LinkStateMachine  # noqa: E402

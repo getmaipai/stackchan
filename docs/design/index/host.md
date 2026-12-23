@@ -7,8 +7,8 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/robot.example.toml` (139): Select "llm" to run without Home, or "home" to use the Home adapter.
 - `host/bench/replay_endpoint.py` (126): Replay recorded turns through the real LocalSttClient end-of-turn logic on a virtual clock (no robot, no wall 
 - `host/bench/script-20.json` (107): no header
-- `host/maipai_body/__init__.py` (71): MaiPai Bot's Python body: everything that touches hardware, one profile per supported body.
-- `host/maipai_body/app.py` (6088): MaiPai Bot's Reachy Mini app: the daemon's one running app.
+- `host/maipai_body/__init__.py` (83): MaiPai Bot's Python body: everything that touches hardware, one profile per supported body.
+- `host/maipai_body/app.py` (6469): MaiPai Bot's Reachy Mini app: the daemon's one running app.
 - `host/maipai_body/asset*` (2 files, .py): Signing helpers for signed assets: ``verify_pair`` (Ed25519 over the 128 byte header, which holds the SHA-256  (first: `asset_signing.py`)
 - `host/maipai_body/assets.py` (125): Signed, ranged, cacheable asset delivery (docs/plan/offload-to-host.md, candidate 1): the unit asks for a pack
 - `host/maipai_body/banner*` (2 files, .json, .py): The banner row of the settings page preview (patch N01): the unit's banner geometry and rules in JavaScript. (first: `banner_shapes.py`)
@@ -31,7 +31,7 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/game_scores.py` (115): Best scores per person, kept on the host.
 - `host/maipai_body/host_address.py` (151): This computer's address for the robot: the LAN IPv4 and the voice-server port, found without sending a packet.
 - `host/maipai_body/hub_host.py` (131): Host launcher for a self-contained MaiPai Bot hub sidecar.
-- `host/maipai_body/i18n*` (2 files, .json, .py): no header (first: `i18n_overlay.json`)
+- `host/maipai_body/i18n_overlay.json` (119): no header
 - `host/maipai_body/improv_scan.py` (210): Ask the robot itself for the Wi-Fi networks around it, over the USB cable (Improv serial, version 1). Firmware
 - `host/maipai_body/install*` (3 files, .py): This computer flashes the robot over USB: list the ports, check the signed release, write it with esptool. (first: `install_flash.py`)
 - `host/maipai_body/installed*` (3 files, .py): The dashboard page 'On my robot': per robot, what is installed, what the robot can hold, and an Automatic defa (first: `installed_page.py`)
@@ -52,11 +52,12 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/remote*` (2 files, .py): Nobody acts on the robot without the robot showing it. (first: `remote_activity.py`)
 - `host/maipai_body/scenes.py` (181): Scenes: one named preset that sets the whole look (docs/design/history/llm-display-control-2026-11-17.md secti
 - `host/maipai_body/screen*` (2 files, .py): Dev-only screen capture from a paired StackChan. (first: `screen_capture.py`)
-- `host/maipai_body/settings*` (40 files, .json, .py): What only StackChan adds to the shared settings server (maipai_bot_host.settings_server). (first: `settings_hooks.py`)
+- `host/maipai_body/settings*` (34 files, .json, .py): What only StackChan adds to the shared settings server (maipai_bot_host.settings_server). (first: `settings_hooks.py`)
 - `host/maipai_body/shortcuts.py` (332): The Shortcuts page, host side (firmware patch SC01): a Stream Deck style grid on the robot's right swipe page.
 - `host/maipai_body/sntp_probe.py` (126): The server name rule and the SNTP test for the time source setting (docs/user/time.md).
 - `host/maipai_body/spec_pin.py` (22): Shared commons spec source pin consumed by runtime and repository tooling.
 - `host/maipai_body/speech_health_push.py` (117): Tells each robot whether its speech engines work, so its top row can cross out the hearing or speaking icon (f
+- `host/maipai_body/stackchan_dashboard.py` (253): What StackChan adds to the shared dashboard server (``maipai_bot_host.dashboard``): its pairing routes and pag
 - `host/maipai_body/swipe_pages.py` (357): Swipe pages and the control sheet, host side (firmware patches P10 to P13).
 - `host/maipai_body/tailnet_seal.py` (186): Seal a Tailscale key with the pairing key K and send it to the unit (wire shape v1, firmware track).
 - `host/maipai_body/unit*` (12 files, .py): Touch and reaction handling for every connected unit after the first (decision 16, docs/plan/per-unit-behavior (first: `unit_behaviors.py`)
@@ -70,7 +71,7 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/assets/firstrun/hero-blink.css` (13): Blink for the hero picture. Stack the three screen frames over hero-body-light.svg (or -dark) and play this.
 - `host/maipai_body/assets/install/PROVENANCE.md` (47): Install-flow artwork provenance
 - `host/maipai_body/bodies/__init__.py` (1): One profile per supported body, each behind the HAL seam in ``maipai_bot_host.hal``.
-- `host/maipai_body/bodies/registry.py` (37): Which body this process serves, chosen by `MAIPAI_BODY` from one table.
+- `host/maipai_body/bodies/table.py` (19): This bot's body table: the rows ``maipai_bot_host.bodies.registry.selected`` chooses from, by `MAIPAI_BODY`.
 - `host/maipai_body/bodies/fake/__init__.py` (5): Configurable replay body for robot-object tests.
 - `host/maipai_body/bodies/fake/fake.py` (146): Configurable fake body that records commands and replays state frames.
 - `host/maipai_body/bodies/fake/profile.py` (40): The replay body's synthetic limits and default capability subset.
@@ -84,10 +85,10 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/bodies/reachy_mini/fixtures/faces/face*` (3 files, .npy): no header (first: `face_center.npy`)
 - `host/maipai_body/bodies/reachy_mini/fixtures/faces/generate.py` (51): Draws the synthetic frames in this directory. Deterministic: same output every run.
 - `host/maipai_body/bodies/reachy_mini/fixtures/faces/no_face.npy` (2): no header
-- `host/maipai_body/bodies/stackchan/` (package, 73 files): StackChan body profile and xiaozhi adapters.. Modules: activity, adapter, alarm_commands, ambient_vision, announce, avatar_frames, barge, brightness, captions, companion, dance, dance_ladder, dance_phrases, dance_wiring, ...
+- `host/maipai_body/bodies/stackchan/` (package, 85 files): StackChan body profile and xiaozhi adapters.. Modules: activity, adapter, alarm_commands, ambient_vision, announce, avatar_frames, barge, brightness, captions, care_mood_unit, companion, dance, dance_ladder, dance_phrases, ...
 - `host/maipai_body/bodies/stackchan/avatar/__init__.py` (5): M5 StackChan avatar-channel protocol server.
 - `host/maipai_body/bodies/stackchan/avatar/codec.py` (34): Binary frame codec from M5Stack StackChan's hal_ws_avatar.cpp (MIT).
-- `host/maipai_body/bodies/stackchan/avatar/server.py` (552): Authenticated M5 StackChan avatar WebSocket channel.
+- `host/maipai_body/bodies/stackchan/avatar/server.py` (571): Authenticated M5 StackChan avatar WebSocket channel.
 - `host/maipai_body/bodies/stackchan/firmware/README.md` (98): StackChan firmware
 - `host/maipai_body/bodies/stackchan/firmware/bump.sh` (54): no header
 - `host/maipai_body/bodies/stackchan/firmware/flash_manifest.py` (269): Build and verify signed StackChan flash manifests.
@@ -116,17 +117,18 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/characters/cosmo.json` (15): no header
 - `host/maipai_body/characters/daisy.json` (15): no header
 - `host/maipai_body/characters/ember.json` (15): no header
-- `host/maipai_body/dashboard/__init__.py` (12): EXPR-05: a body-agnostic web dashboard.
-- `host/maipai_body/dashboard/__main__.py` (73): ``python -m maipai_body.dashboard``: serve a body's dashboard.
-- `host/maipai_body/dashboard/server.py` (498): The dashboard's stdlib HTTP server: a page, a JSON API, and a server-sent-event feed.
-- `host/maipai_body/expression/__init__.py` (21): The expression package: the primitive vocabulary, rendered on a body's HAL seam.
-- `host/maipai_body/expression/engine.py` (389): The expression engine: one cue in, one primitive rendered or withheld.
+- `host/maipai_body/dashboard/__init__.py` (20): EXPR-05: the body-agnostic web dashboard, this bot's part.
+- `host/maipai_body/dashboard/__main__.py` (4): no header
+- `host/maipai_body/dashboard/server.py` (37): The dashboard server of this bot: the shared one (``maipai_bot_host.dashboard.server``) that keeps its pairing
+- `host/maipai_body/expression/__init__.py` (49): The expression package: the primitive vocabulary, rendered on a body's HAL seam.
 - `host/maipai_body/expression/envelope.py` (91): The calibrated envelope: fractions of the profile's declared axis limits.
 - `host/maipai_body/expression/motion_worker.py` (632): S-EXPR-01R's one 50 Hz writer and bounded per-axis motion mixer.
 - `host/maipai_body/expression/reachy_mini_renderer.py` (337): RM-02: the primitive table's Reachy Mini column (``dev.md`` section 5).
 - `host/maipai_body/expression/rest.py` (103): Rest: drowsy, asleep and waking routines so an idle StackChan never sits
 - `host/maipai_body/link/__init__.py` (1): StackChan's own link modules; the shared ones live in maipai_bot_host.link.
-- `host/maipai_body/link/checkin.py` (314): Tell the hub which robot is connected and what it runs: firmware, address, memory, last seen.
+- `host/maipai_body/link/checkin.py` (319): Tell the hub which robot is connected and what it runs: firmware, address, memory, last seen.
+- `host/maipai_body/link/pulse_seams.py` (92): What StackChan can say about itself for the shared pulse (spec RobotPulse).
+- `host/maipai_body/link/state_frame.py` (64): The robot state frame this body sends to Home (``PUT /api/devices/me/state``), in the shape of the shared Robo
 - `host/maipai_body/measure/` (package, 16 files): Bench measurement tooling for the design's section 12 rows (M-R1 to M-R5).. Modules: battery, bench, cue_motion, kws, link_loss, loop_bench, motion, netcapture, report, run_header, stamps, stand_in_hub, turn_driver, wake_doa, ...
 - `host/maipai_body/moves/` (package, 12 files): MOVES-01: the recorded moves package (design record section 11).. Modules: allowlist, library, pinning, player, react, recorded_move, recorder, service, store, teach
 - `host/maipai_body/presence/__init__.py` (1): StackChan's own presence modules; the shared ones live in maipai_bot_host.presence.
@@ -134,17 +136,16 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_body/presence/night.py` (456): FACE-NIGHT-01: quiet hours and measured-light hysteresis for StackChan.
 - `host/maipai_body/robot/__init__.py` (1): StackChan's own robot modules; the shared ones live in maipai_bot_host.robot.
 - `host/maipai_body/robot/display.py` (100): Body-neutral routing of content to surfaces (BOT-SC-SCREEN-01).
-- `host/maipai_body/selftest/__init__.py` (24): BOT-SELF-TEST-01: simple per-part checks anyone can run, one pass or fail
+- `host/maipai_body/selftest/__init__.py` (9): BOT-SELF-TEST-01, this robot's part: its seven checks and their context.
 - `host/maipai_body/selftest/__main__.py` (4): no header
 - `host/maipai_body/selftest/stackchan.py` (181): BOT-SELF-TEST-01: the StackChan's seven part checks, one per part.
-- `host/maipai_body/selftest/stackchan_wiring.py` (128): BOT-SELF-TEST-01: the StackChan self-test context built from the live service parts.
+- `host/maipai_body/selftest/stackchan_wiring.py` (136): BOT-SELF-TEST-01: the StackChan self-test context built from the live service parts.
 - `host/maipai_body/static/dashboard*` (3 files, .css, .html, .js): bg: #f6f7f9; --panel: #fff; --ink: #1c2330; --muted: #5d6675; --line: #d5dae2; (first: `dashboard.css`)
 - `host/maipai_body/static/index.html` (94): no header
-- `host/maipai_body/static/systems.json` (2648): no header
+- `host/maipai_body/static/systems.json` (2654): no header
 - `host/maipai_body/vision/detect.py` (94): Five-point face landmarks for alignment.
 - `host/maipai_body/vision/jpeg.py` (23): JPEG decoding for the camera frames the unit streams, with the bundled PyAV (no OpenCV).
 - `host/maipai_body/vision/look_fast.py` (341): The robot's own fast pass of Look: YOLOX-nano names the household things in one picture.
-- `host/maipai_body/vision/yunet.py` (264): Face detection with the pinned YuNet model on ONNX Runtime, without the Reachy SDK or OpenCV.
 - `host/maipai_packages/__init__.py` (2): Optional local packages. Each one is off by default and costs nothing while off: nothing here is
 - `host/maipai_packages/specs.py` (72): One PackageSpec per optional package in this folder, registered with the shared package registry (maipai_bot_h
 - `host/maipai_packages/coding_companion/__init__.py` (11): The coding companion: the robot shows what a coding agent on this computer is doing.
@@ -196,7 +197,8 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/maipai_packages/web_search/search.py` (453): Web search handler. Sources in order: Wikipedia API (plain facts), Google or Bing News RSS (recent news), then
 - `host/personas/cooking.en.txt` (9): no header
 - `host/personas/cooking.es.txt` (9): no header
-- `host/scripts/link_ladder_unit_check.py` (108): LINK-STATE-01: run the offline ladder's body cues on the real unit.
+- `host/scripts/bench/echo_bench.py` (113): FIX-31: score StackChan's echo canceling from a recorded trace.
+- `host/scripts/link_ladder_unit_check.py` (109): LINK-STATE-01: run the offline ladder's body cues on the real unit.
 - `host/scripts/make_kws_fixtures.py` (106): Rung 1 fixtures: SYNTHESIZED speech for the keyword spotter's tests. Not recordings.
 - `host/scripts/measure*` (11 files, .py): M-R2's simulator rows: cue to first state-feed delta, amplitude, peak velocity, (first: `measure_expr01.py`)
 - `host/scripts/pin_moves_library.py` (74): Pin Pollen's emotions and dances libraries: write ``moves/pins.json`` from the live datasets.
@@ -206,7 +208,7 @@ Modules and subpackages of `host/`, one line per file (families of five or more 
 - `host/scripts/stackchan*` (3 files, .py): Bench control page for one paired StackChan: LED, head, face, speech and volume. (first: `stackchan_control.py`)
 - `host/scripts/teach_move_live.py` (63): MOVES-02 on a physical unit: teach a move by hand, name it, replay it.
 - `host/scripts/trip_relay.py` (956): Trip relay v2 for the StackChan: runs on the owner's laptop, exposes nothing to the internet.
-- `host/spec-vendor/EXTRAS.txt` (3): Files vendored from a newer tag than STAMP.md names: path<space>tag<space>commons-path. scripts/spec-drift-che
+- `host/spec-vendor/EXTRAS.txt` (4): Files vendored from a newer tag than STAMP.md names: path<space>tag<space>commons-path. scripts/spec-drift-che
 - `host/spec-vendor/MANIFEST.sha256` (391): no header
 - `host/spec-vendor/STAMP.md` (4): no header
 - `host/spec-vendor/indicator-standard.md` (47): Ring indicator standard

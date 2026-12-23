@@ -18,7 +18,7 @@ import pytest
 from maipai_bot_host import i18n, i18n_addrobot, i18n_tier1
 from maipai_body import settings_ui_p_addrobot as addrobot
 from maipai_body import settings_ui_p_home as home
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_body.bodies.stackchan.xiaozhi.link_exchange import ExchangeError
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import KITCHEN, SIM_HOST, build

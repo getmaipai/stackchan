@@ -11,7 +11,9 @@ import pytest
 
 from maipai_bot_host import i18n, i18n_dash, i18n_tier1
 from maipai_body.settings_page import render_page
-from maipai_body.settings_ui_p_language_coach import JS
+from tests import engine_js
+
+JS = engine_js.module("language_coach").JS
 
 KEYS = ("ai/language-coach", "ai/language-coach-lesson", "ai/language-coach-cards", "ai/language-coach-quiz")
 EM = chr(0x2014)  # written this way so the hygiene check never sees the character here

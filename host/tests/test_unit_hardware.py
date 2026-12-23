@@ -128,7 +128,7 @@ def test_link_state_rung_0_cues_move_the_real_head_and_fold_the_antennas_away(un
     """LINK-STATE-01 rung 0 on the real body: link lost settles and breathes,
     the away pose folds both antennas back, a redeem stirs. Injected clock, so
     it takes seconds, not minutes. Needs the unit; skipped everywhere else."""
-    from maipai_body.expression.engine import ExpressionEngine
+    from maipai_bot_host.expression.engine import ExpressionEngine
     from maipai_bot_host.expression.suppression import SuppressionContext
     from maipai_bot_host.link.rung0 import Rung0Cues, Rung0Settings
     from maipai_bot_host.link.state_machine import LinkStateMachine

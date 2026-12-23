@@ -197,7 +197,7 @@ def test_run_loop_marks_the_stt_stream_as_sending_to_the_hub():
     loop._capture_scope = Scope
     original = parts["stt"].run
 
-    def run(capture):
+    def run(capture, **_kwargs):
         seen.append(depth["n"] == 1)
         return original(capture)
 

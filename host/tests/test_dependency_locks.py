@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from maipai_body import settings_ui_wizard
+from maipai_bot_host.settings_ui import wizard as settings_ui_wizard
 from maipai_bot_host import i18n, i18n_tier1
 from maipai_body.settings_sim import DEN, KITCHEN
 from tests.chrome_cdp import CHROME, ChromePage
@@ -90,7 +90,9 @@ def check(lock: dict[str, str], needs: str, label: str, spec: tuple[str, str]) -
 
 
 def test_every_new_need_is_in_the_one_table_with_its_sentence_and_button() -> None:
-    js = settings_ui_wizard.JS
+    from maipai_body import settings_ui_unit
+
+    js = settings_ui_wizard.JS + settings_ui_unit.JS  # the shared table and this bot's own needs
     for name, (message, fix) in NEW_DEPS.items():
         assert f"{name}:['{message}','{fix}']" in js, name
     assert "online:['Needs the robot online.','Try again']" in js
@@ -179,7 +181,7 @@ def test_the_wake_phrase_field_is_locked_without_a_trained_model_and_the_fix_goe
         check(lock, "wakemodel", "Wake phrase", NEW_DEPS["wakemodel"])
         assert page.eval("!document.querySelector('#view input[aria-label=\"Wake phrase\"]')")
         press_fix(page, "wakemodel")
-        page.wait_for("location.hash==='#personalize/wakeword'")
+        page.wait_for("location.pathname==='/settings/personalize/wakeword'")
 
 
 @chrome
@@ -321,11 +323,11 @@ def test_the_time_source_row_is_locked_on_old_firmware_and_live_on_new(tmp_path:
         lock = wait_lock(page, "timesrc")
         check(lock, "timesrc", "Time source", NEW_DEPS["timesrc"])
         press_fix(page, "timesrc")
-        page.wait_for("location.hash==='#system/updates'")
+        page.wait_for("location.pathname==='/settings/system/updates'")
     with dash(tmp_path / "b", "system/advanced", time_source=True) as (page, _u, _b):
         wait_live(page, "[...document.querySelectorAll('#view .r')].some(r=>r.textContent.includes('Time source'))")
         page.eval("[...document.querySelectorAll('#view .r')].find(r=>r.textContent.includes('Time source')).click()")
-        page.wait_for("location.hash==='#system/time'")
+        page.wait_for("location.pathname==='/settings/system/time'")
 
 
 # ---- the brain row and the encrypted link ------------------------------------------------------------------
@@ -368,7 +370,7 @@ def test_the_encrypted_link_is_locked_on_an_unpaired_robot_and_not_on_a_paired_o
         check(lock, "adopted", "Encrypted link", NEW_DEPS["adopted"])
         assert page.eval("!document.querySelector('#view .sw,#view [role=switch],#view input[type=checkbox]')")
         press_fix(page, "adopted")
-        page.wait_for("location.hash==='#home'")
+        page.wait_for("location.pathname==='/settings/home'")
     with dash(tmp_path / "kitchen", "system/link", den_online=True) as (page, _u, _b):
         page.wait_for("document.querySelector('#view .empty2,#view .r')")
         assert page.eval("!document.querySelector('#view .r.lk')")
@@ -383,10 +385,11 @@ def test_the_files_name_each_row_they_changed() -> None:
         "settings_ui_p_system.py": "lockFor('adopted'",
         "settings_ui_p_lock.py": "robotLock(",
         "settings_ui_p_personalize.py": "lockFor('brain'",
-        "settings_ui_p_interpreter.py": "pkgLock('interppkg'",
-        "settings_ui_p_language_coach.py": "pkgLock('coachpkg'",
     }.items():
         assert needle in (root / name).read_text(encoding="utf-8"), (name, needle)
+    from tests import engine_js
+
+    assert "pkgLock('interppkg'" in engine_js.module("interpreter").JS and "pkgLock('coachpkg'" in engine_js.module("language_coach").JS  # their pages moved to the framework
     import maipai_bot_host
 
     # the lock words come from the shared bot-host package since the shell adoption

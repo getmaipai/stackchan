@@ -61,7 +61,7 @@ class _Stt:
     def __init__(self, clock, result, advance_s=0.4):
         self._clock, self._result, self._advance = clock, result, advance_s
 
-    def run(self, capture):
+    def run(self, capture, **_kwargs):
         capture.end_of_audio_at = self._clock.now
         self._clock.now += self._advance
         return self._result

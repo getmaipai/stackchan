@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from maipai_body import settings_ui_p_home as home
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import KITCHEN, build
 from tests.chrome_cdp import CHROME, ChromePage

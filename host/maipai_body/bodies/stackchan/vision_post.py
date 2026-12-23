@@ -177,6 +177,7 @@ class VisionPoster:
         people: int | None = None,
         light: str | None = None,
         timeout: float | None = None,
+        bearing_deg: int | None = None,
     ) -> PostResult:
         result: PostResult
         status: int | None = None
@@ -200,6 +201,8 @@ class VisionPoster:
                     params["people"] = min(20, max(0, people))
                 if light in {"dark", "dim", "bright"}:
                     params["light"] = light
+                if bearing_deg is not None:  # a shared_look picture: where the person was looking, positive left
+                    params["bearing_deg"] = bearing_deg
                 response = self._session.post(
                     f"{base_url}{VISION_PATH}",
                     params=params,

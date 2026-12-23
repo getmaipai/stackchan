@@ -63,7 +63,9 @@ Ask "what do you see" and MaiPai Home will list the people and objects in view. 
 ## Face follow, wave and mirror
 
 - **Turn toward faces.** Set it on the settings page. The default is always. The camera cue shows while the robot looks for faces. It does not search while carried, locked or at night.
-- **Wave and mirror.** <span class="planned-tag">Planned</span> These features are coming.
+- **Wave and open palm.** <span class="home-tag">Needs MaiPai Home</span> Wave at the robot and it greets you with a happy face and a nod. Hold up an open palm and the head stays still for 10 seconds. A gesture never does anything else. In Home's settings, open the robot's card and turn on **Respond to hand gestures**. While it is on and a person is in view, pictures go to your Home hub to find the hand. Nothing is saved.
+- **Look where you look.** <span class="home-tag">Needs MaiPai Home</span> Keep looking to one side and the robot glances that way, then back at you. On the robot's card in Home's settings, turn on **Look where people look**. The head stays still at night, during quiet hours and while the robot is set to stay still.
+- **Mirror.** <span class="planned-tag">Planned</span> This feature is coming.
 
 ## Names and alerts
 

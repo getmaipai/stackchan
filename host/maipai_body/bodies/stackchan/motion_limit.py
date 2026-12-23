@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from maipai_bot_host.hal.errors import NotSupported
+from maipai_bot_host.motion_governor import CONDITIONS
 
 logger = logging.getLogger("maipai_body.bodies.stackchan.motion_limit")
 
@@ -75,6 +76,44 @@ class MotionState:
 
 FREE = MotionState()
 
+# Every word the unit's limiter can say (firmware patch ML01: mml_state_name, the orientation names and mml_band_name).
+# A test reads the patch and fails when the firmware says a word this list does not have.
+STATES = ("free", "usb_limited", "battery_limited", "carried", "orientation_limited")
+ORIENTATIONS = ("upright", "tilted", "side", "inverted", "unknown")
+BATTERY_BANDS = ("none", "mild", "limited", "minimal", "hold")
+# Limits with no shared name stay body-only reasons: a USB cable, and an orientation reading that is missing or stale.
+BODY_ONLY = {"usb_limited": "on a USB cable", "orientation_unknown": "the orientation reading is missing"}
+
+
+def conditions(state: MotionState) -> dict[str, float]:
+    """The limiter's reading under the shared motion condition names, each with its speed scale from 0 (hold) to 1.
+
+    The names are ``maipai_bot_host.motion_governor.CONDITIONS``, the one list every bot uses, so both bots give the same
+    reason for slow or stopped motors. The unit stays the limiter; this only translates what ``self.motion.status`` says.
+    The scale is the unit's own when that condition is the one limiting now, else the shared default for the name."""
+    scale = max(0.0, min(1.0, state.scale / 100.0))
+    found: dict[str, float] = {}
+    if state.state == "carried":
+        found["held"] = 0.0
+    if state.orientation in ("side", "inverted"):
+        found["fallen"] = 0.0
+    elif state.orientation == "tilted":
+        found["leaning"] = scale if state.state == "orientation_limited" else CONDITIONS["leaning"]
+    if state.battery_band == "hold":
+        found["critical_battery"] = 0.0
+    elif state.battery_band in ("mild", "limited", "minimal"):
+        found["low_battery"] = scale if state.state == "battery_limited" else CONDITIONS["low_battery"]
+    return {name: found[name] for name in CONDITIONS if name in found}
+
+
+def body_only_reason(state: MotionState) -> str:
+    """The limit that has no shared name, in plain words ("" when there is none)."""
+    if state.state == "usb_limited":
+        return BODY_ONLY["usb_limited"]
+    if state.state == "orientation_limited" and state.orientation == "unknown":
+        return BODY_ONLY["orientation_unknown"]
+    return ""
+
 
 def parse_status(raw: object) -> MotionState:
     data = raw
@@ -124,6 +163,10 @@ class MotionLimit:
     def unsupported(self) -> bool:
         return self._unsupported
 
+    def last(self) -> MotionState:
+        """The last reading, without asking the unit: for a reader that runs every few seconds (the pulse)."""
+        return self._state
+
     def state(self, *, fresh: bool = False) -> MotionState:
         now = self._clock()
         if self._unsupported or (not fresh and now - self._at < STATE_TTL_S):
@@ -142,10 +185,12 @@ class MotionLimit:
         key = f"{self._state.state}/{self._state.orientation}"
         if key != self._last_logged:
             self._last_logged = key
+            shared = conditions(self._state)
             logger.info(
-                "StackChan movement: %s (%s); orientation %s, tilt %d deg, scale %d, dance steps %d",
+                "StackChan movement: %s (%s); conditions %s; orientation %s, tilt %d deg, scale %d, dance steps %d",
                 self._state.state,
                 self._state.why or "no limit",
+                ", ".join(f"{name} {scale:g}" for name, scale in shared.items()) or body_only_reason(self._state) or "none",
                 self._state.orientation,
                 self._state.tilt_deg,
                 self._state.scale,
@@ -168,6 +213,10 @@ class MotionLimit:
         except Exception:
             self._usb_applied = False  # try again at the next reading
             logger.warning("StackChan could not lift the USB limit; it stays limited. Reconnect the unit and retry.", exc_info=True)
+
+    def conditions(self) -> dict[str, float]:
+        """The cached reading under the shared motion condition names (see ``conditions``)."""
+        return conditions(self.state())
 
     def set_usb(self, choice: str) -> bool:
         if choice not in USB_CHOICES:

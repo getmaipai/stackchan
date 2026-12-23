@@ -2,7 +2,7 @@
 
 ### Custom firmware and a host program for your StackChan desk robot. Private and local.
 
-[Documentation](docs/user/index.md) · [Try the playground](https://getmaipai.github.io/stackchan/playground/) · [Install](docs/user/install-the-host.md) · [Releases](https://github.com/getmaipai/stackchan/releases) · [Sponsor](https://github.com/sponsors/getmaipai)
+[Documentation](docs/user/index.md) · [Try the playground](https://getmaipai.github.io/stackchan/playground/) · [Install](docs/user/install-the-host.md) · [Releases](https://github.com/getmaipai/stackchan/releases) · [Sponsor](https://github.com/sponsors/JesseWebDotCom)
 
 ![The virtual StackChan playground: a 3D robot, its screen and the tool panel.](docs/images/hero-playground.gif)
 
@@ -49,7 +49,7 @@ MaiPai for StackChan was built with the help of AI. All code is tested and scann
 
 ## Sponsor
 
-MaiPai is free and open source. Sponsorships pay for the hardware and time it takes to build and test it. [Sponsor on GitHub](https://github.com/sponsors/getmaipai).
+MaiPai is free and open source. Sponsorships pay for the hardware and time it takes to build and test it. [Sponsor on GitHub](https://github.com/sponsors/JesseWebDotCom).
 
 <details>
 <summary>Legal notice</summary>

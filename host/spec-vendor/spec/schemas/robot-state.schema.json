@@ -24,6 +24,9 @@
       "type": "boolean",
       "description": "Whether the robot's clock was last corrected against the hub's. Omission means the producer does not yet report this field."
     },
+    "power": { "$ref": "#/$defs/power" },
+    "health": { "$ref": "#/$defs/health" },
+    "mood": { "$ref": "#/$defs/mood" },
     "on_battery": {
       "type": ["boolean", "null"],
       "description": "Whether the robot is running on battery power. Null means its body cannot tell; Reachy Mini always sends null per section 7 of the design record. Omission means the producer does not yet report this field."
@@ -40,8 +43,13 @@
     },
     "motion": {
       "type": ["string", "null"],
-      "enum": ["resting", "held", null],
-      "description": "Whether the body is resting on a surface or being held, so the hub can show when someone is carrying the robot. Null means the body cannot tell; omission means the producer does not yet report this field. A consumer that meets a value it does not know treats it as unknown, not as an error."
+      "enum": ["resting", "held", "bumped", "lifted", "carried", "set_down", "shaken", "tilted", "tapped", "falling", "rolling", null],
+      "description": "The robot's reported motion state. The list matches the scene motion states (scene-observation MotionValue) plus the older resting and held, and a test keeps the two in step. A consumer that meets a value it does not know treats it as unknown. Omission means the producer does not report motion. Null means the body cannot tell."
+    },
+    "motion_pose": {
+      "type": ["string", "null"],
+      "enum": ["upright", "left_side", "right_side", "upside_down", "face_down", "on_back", null],
+      "description": "The robot's reported pose when known. A consumer that meets a value it does not know treats it as unknown. Null means the pose cannot be determined; omission means the producer does not report it."
     },
     "put_down_count": {
       "type": "integer",
@@ -106,6 +114,80 @@
     "presence": {
       "$ref": "presence-state.schema.json",
       "description": "Optional shared activity state for the web character and robot body. It contains no person identity, turn outcome, or reason."
+    }
+  },
+  "$defs": {
+    "mood": {
+      "title": "RobotMood",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "description": "The care mood a bot reports: how it feels from how it has been cared for, and why. Sent only by a bot that declares the care_mood capability. Home stores it and gives it to the companion, which explains it in its own words.",
+      "properties": {
+        "level": { "type": "string", "enum": ["happy", "plain", "sad"], "description": "The resting mood the bot shows." },
+        "days_since_care": { "type": "integer", "minimum": 0, "description": "Whole days since someone last cared for the bot (a pat on the head). Omitted when the bot does not know." },
+        "reason": { "type": "string", "enum": ["cared_for", "no_care_days", "care_low", "rule_off", "unknown"], "description": "Why the level is what it is, from a closed list: cared_for (cared for lately), no_care_days (the days with no care reached the rule's limit), care_low (care ran low before the limit, only when the rule allows it), rule_off (the mood rule is off), unknown." },
+        "sad_after_days": { "type": "integer", "minimum": 1, "description": "The limit the bot applied: days with no care before sad." }
+      }
+    },
+    "power": {
+      "title": "RobotPower",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state"
+      ],
+      "description": "The one power record of every bot: what its own body measured. A producer that sends it derives on_battery (battery or low: true; plugged: false; unknown: null) and battery_level from it.",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "plugged",
+            "battery",
+            "low",
+            "unknown"
+          ],
+          "description": "plugged in, running on battery, running low, or not known (nothing measured, or the last reading is too old)."
+        },
+        "volts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The measured supply voltage. Omitted when not measured."
+        },
+        "battery_level": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The battery fraction from 0 to 1, the same value as the flat battery_level. Omitted when the body has no way to measure or estimate it."
+        },
+        "warn_volts": { "type": "number", "minimum": 0, "description": "The body's own measured low-battery voltages: at or below this the battery is low." },
+        "urgent_volts": { "type": "number", "minimum": 0, "description": "The body's own measured low-battery voltages: at or below this it needs power now." },
+        "minutes_left": { "type": "number", "minimum": 0, "description": "Measured or estimated whole minutes remaining." },
+        "minutes_left_is_floor": { "type": "boolean", "description": "True when minutes_left is a lower bound because the voltage is above the highest curve point." },
+        "estimated": { "type": "boolean", "description": "True when battery level and minutes are estimated from voltage." },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the body last measured this. Omitted when it has never measured."
+        }
+      }
+    },
+    "health": {
+      "title": "RobotHealth",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "power", "temperatures", "checks"],
+      "properties": {
+        "state": { "type": "string", "enum": ["ok", "warn", "failed", "unknown"] },
+        "power": { "$ref": "#/$defs/power" },
+        "temperatures": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "celsius", "state"], "properties": { "name": { "type": "string" }, "celsius": { "type": "number" }, "state": { "type": "string", "enum": ["ok", "warn", "failed", "unknown"] } } } },
+        "fan": { "type": "object", "additionalProperties": false, "required": ["state"], "properties": { "state": { "type": "string", "enum": ["ok", "warn", "failed", "unknown"] }, "rpm": { "type": "number", "minimum": 0 }, "percent": { "type": "number", "minimum": 0, "maximum": 100 } } },
+        "cpu_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "memory_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "disk_percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "checks": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "state", "message", "advice"], "properties": { "name": { "type": "string" }, "state": { "type": "string", "enum": ["ok", "warn", "failed", "unknown"] }, "message": { "type": "string" }, "advice": { "type": "string" } } } },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
     }
   }
 }

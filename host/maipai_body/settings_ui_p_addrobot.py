@@ -10,16 +10,15 @@ USB first (slice 1, 2026-11-20): the welcome screen ``emptyHome()`` moved to set
 Home opens it any more; the hidden page ``#recovery`` does (docs/dev/recovery-paths.md). The pictures are in ``assets/firstrun/`` (PROVENANCE.md there), served at
 ``/assets/firstrun/<name>.svg``, fetched once and drawn inline by ``artEl`` so the page styles them with its own color tokens.
 
-``addRobot({found, fresh})`` opens the shared wizard (settings_ui_wizard.py ``wizard``, ``full: true``: one question per screen, a progress line, large type, one picture per step)
+``addRobot({found, fresh})`` opens the shared wizard (maipai_bot_host/settings_ui/wizard.py ``wizard``, ``full: true``: one question per screen, a progress line, large type, one picture per step)
 with eight steps: Turn on your robot, Join its Wi-Fi, Open its setup page (a phone with the four fields marked), Type your computer's address (a big Copy button and the exact line),
 Waiting for your robot (a radar that turns into the robot's face; polls ``/api/stackchan/pairings/found`` and the robot list; three checks after 60 seconds), Check the six digits
 (Approve, a countdown ring for tapping Keep; a robot the host already knows uses the shared ``pairNowBox``), Name your robot (the name save route and the Start from picker of the
 Characters page) and Your robot is ready (the robot's face greets in its chosen look). Every error says what went wrong and carries a fix button. The wizard state is ``ADDST``, so a
-closed wizard resumes where it stopped. When no brain is set yet (and the host can say so), the shared brain steps of settings_ui_p_brainwiz.py (``brainSteps``: Choose a brain, the route's own screens, the done line; Choose later skips them) sit between the six digits and the name, so the step count is 10 instead of 8. A robot that is already found (a Found a robot card) opens it at the six digits; ``fresh`` starts over. Placement: host only."""
+closed wizard resumes where it stopped. When no brain is set yet (and the host can say so), the shared brain steps of maipai_bot_host/settings_ui/p_brainwiz.py (``brainSteps``: Choose a brain, the route's own screens, the done line; Choose later skips them) sit between the six digits and the name, so the step count is 10 instead of 8. A robot that is already found (a Found a robot card) opens it at the six digits; ``fresh`` starts over. Placement: host only."""
 
 from __future__ import annotations
 
-from maipai_body import settings_ui_p_brainwiz
 
 JS = r"""
 /* ---- Add a robot (settings_ui_p_addrobot.py) ---- */
@@ -191,4 +190,3 @@ CSS = r"""
  .cring .arc{transition:none}
 }
 """
-CSS += settings_ui_p_brainwiz.CSS  # the choice buttons and fields of the shared brain steps

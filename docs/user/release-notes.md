@@ -8,6 +8,26 @@ audience: user
 
 > Independent project. Not affiliated with or endorsed by M5Stack or the original StackChan creators.
 
+## 0.3.1 (2026-12-23)
+
+This release is the first one MaiPai Home can download and run by itself, so a robot can be added from Home. It also brings what was built since 0.3.0.
+
+### What is new
+
+- **Runs under MaiPai Home.** The release now carries the program as one bundle for a Mac with Apple silicon, plus the firmware set, both in the signed list Home checks before it starts anything. Running the robot with your own AI works as before.
+- **Look to wake.** Hold a look at the robot and it opens its microphone, with no wake word. It is off until you turn it on in Home, and it never fires while the microphone is muted, the camera is off or night mode is on.
+- **Sleeps by itself.** The robot goes to sleep after a quiet while, even with the host off, and wakes on a touch or a look.
+- **A conversation counts as care.** Talking with the robot now lifts its mood the way a pat does.
+- **Why it made a sound.** The robot keeps the reason for each sound it plays by itself, and the host lists them.
+- **Body language.** It looks back at a person facing it, nods when you pause mid-thought and plays the body cues Home sends with a reply.
+- **Safer handling.** The head never moves while the robot is fallen, on its side, upside down or held.
+- **One dashboard.** The settings pages now come from the same shared dashboard as the other MaiPai robots.
+
+### Good to know
+
+- Look to wake has been checked with test faces on one robot, not yet judged with a person in front of it.
+- A robot on a development image keeps its development key. Move it to this release with the cable, as in [Getting started](getting-started.md).
+
 ## 0.3.0 (2026-12-09)
 
 The first release of MaiPai for StackChan: a robot that talks with an AI running on your own computer, with nothing leaving your home unless you point it there. It is one finished release, not a trail of patches. This is the list of what is in it.
@@ -44,7 +64,7 @@ MaiPai for StackChan targets the StackChan robot with the CoreS3 controller. If 
 
 ## Earlier versions
 
-There are none. 0.3.0 is the first release, and there are no earlier tags.
+0.3.0 (2026-12-09) was the first release. Its notes are above.
 
 ## Still need help?
 

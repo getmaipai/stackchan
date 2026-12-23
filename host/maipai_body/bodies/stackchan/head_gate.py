@@ -48,7 +48,11 @@ class HeadMotionGate:
         moving: Callable[[], bool] = lambda: False,
         in_turn: Callable[[], bool] = lambda: False,
         at_center: Callable[[], bool] = lambda: False,
+        never_move: Callable[[], str] = lambda: "",
     ) -> None:
+        # Why the unit must not move at all, even back to center or by hand ("fallen", "upside down", "on its
+        # side", "not upright"), else "". StackChan has no torque-off command: refusing the move is the only protection.
+        self._never_move = never_move
         # Owner rule 2026-11-22: the gate itself knows "are we listening" (servo noise reaches the microphone) and
         # "is a head move already running". ``in_turn`` marks a turn on (moves are answers to a person).
         self._listening = listening
@@ -98,6 +102,10 @@ class HeadMotionGate:
     def _decide(
         self, source: str, *, response: bool, essential: bool, check_moving: bool
     ) -> tuple[bool, str]:
+        down = self._never_move()
+        if down:
+            # A unit that lies wrong stays as it lies: a return to center would swing it too.
+            return False, f"not upright ({down})"
         listening = self._listening()
         if essential:
             # A return to center passes even while the unit is held (a refused settle left the head looking up).
@@ -145,6 +153,12 @@ class HeadMotionGate:
     def guard(self, verb: str = "set") -> str | None:
         """The backstop the head driver asks for EVERY head command, whoever sends it. Returns why the move is
         refused, or None when it may go. A caller that was just allowed by ``allow`` is not asked or counted again."""
+        down = self._never_move()
+        if down:  # before the manual and cleared passes: whoever asks, a fallen unit does not move
+            self.denied += 1
+            self.last_reason = f"not upright ({down})"
+            self._log(f"direct:{verb}", False, self.last_reason)
+            return self.last_reason
         if getattr(self._local, "manual", False):
             return None
         cleared = getattr(self._local, "cleared", None)

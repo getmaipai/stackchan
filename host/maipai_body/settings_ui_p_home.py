@@ -9,13 +9,13 @@ offline), its name, an online dot, the battery, the version line, the Get starte
 it holds no pairing key, and quick actions (``ACTIONS``). The other robots are small cards (a face thumbnail, the name, the dot and the battery); a tap selects that robot
 and it becomes the hero. Get started lists only the required steps and goes away when they are done; then a quiet line says to plug the next robot in with the USB-C cable. The data is
 what the page already reads (the robot list ``UNITS``, the overview and the face view of each robot) plus the found list. A phone gets the hero on top and the small cards
-in a row that wraps, and a compact dashboard language control at the very top (settings_ui_p_dashlang.py)."""
+in a row that wraps, and a compact dashboard language control at the very top (maipai_bot_host/settings_ui/p_dashlang.py)."""
 
 from __future__ import annotations
 
 import json
 
-# The quick actions of the hero: label (an i18n key), icon (settings_ui_shell IC), route. Wi-Fi and Remote control are the two the owner named; the third is the
+# The quick actions of the hero: label (an i18n key), icon (the engine's IC table, maipai_bot_host/settings_ui/shell.py), route. Wi-Fi and Remote control are the two the owner named; the third is the
 # Personalize page because the dashboard has no Talk page of its own (talking to the robot is a row of Remote control).
 ACTIONS = [
     {"label": "Wi-Fi", "icon": "wifi", "to": "network/wifi"},
@@ -103,7 +103,7 @@ const HOMEACT=__ACTIONS__;
 function faceThumb(u,v,w,live,look){v=v||{};const cv=h('canvas',{width:w,height:Math.round(w*3/4),role:'img','aria-label':T('preview')+': '+u.name});
   const f=new Face(cv,{recipe:(look&&look.recipe)||'bigeyes',captions:false,lang:v.lang||LANG,live:!!live});
   if(!live)f.drawOnce();return cv}
-/* the Mini AI chip (settings_ui_p_aipaths.py has the Updates block it opens): the tier name and one dot; green is current, amber an update, blue with the percent while it downloads, red a failed update. It shows only while MaiPai Mini AI is installed on this computer. */
+/* the Mini AI chip (maipai_bot_host/settings_ui/p_aipaths.py has the Updates block it opens): the tier name and one dot; green is current, amber an update, blue with the percent while it downloads, red a failed update. It shows only while MaiPai Mini AI is installed on this computer. */
 function miniChipEl(k){const txt=k.state==='downloading'?T('Updating')+' '+(k.percent||0)+'%':T(k.text);
   const el=h('button',{type:'button',class:'mchip '+k.state,'data-state':k.state,'aria-label':T('Mini AI')+': '+T(k.label)+', '+txt,onclick:()=>{AIP.sel='setup';AIP.focus='updates';nav('ai','')}},h('span',{class:'dotl'}),h('span',{class:'mcl'},T('Mini AI')+' \u00b7 '+T(k.label)),h('span',{class:'mct'},txt));
   if(k.state==='downloading')setTimeout(async()=>{if(!el.isConnected)return;const r=await api('/api/stackchan/brain/mini-ai'),n=r.ok&&r.d&&r.d.chip;if(n&&n.show&&el.isConnected)el.replaceWith(miniChipEl(n))},2000);

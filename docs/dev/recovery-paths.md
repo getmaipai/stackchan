@@ -10,7 +10,7 @@ The two older ways are not in the menu, not on Home and not in the search. Their
 
 ## How the page is hidden
 
-- `HIDDEN_PAGES = ("recovery",)` in `settings_ui_shell.py`. `resolveRoute` (in the page and in `resolve_route`) accepts these names, so the address bar keeps `#recovery`. Any other unknown name still lands on Home.
+- `HIDDEN_PAGES = ("recovery",)` in `settings_ui_table.py`. `resolveRoute` (in the page and in `resolve_route`) accepts these names, so the address bar keeps `#recovery`. Any other unknown name still lands on Home.
 - It is not in `NAV`, `FRONT` or the search table `SET`, so no menu entry, bottom bar item or search hit leads to it.
 - `recoveryPage` is in `settings_ui_p_usb.py`. It has a back button to Home. It is not locked while no robot exists.
 - Nothing links to it from the page. Say the address in a support answer.

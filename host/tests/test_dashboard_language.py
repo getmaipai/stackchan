@@ -17,11 +17,13 @@ import pytest
 from maipai_bot_host import dashboard_languages as dl
 from maipai_bot_host import shell_style
 from maipai_bot_host import i18n, i18n_dash, i18n_tier1
-from maipai_body import settings_ui, settings_ui_p_home
-from maipai_body import settings_ui_p_dashlang as pick
+from maipai_body import settings_ui_p_home
+from tests import engine_js
+
+pick = engine_js.module("dashlang")
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import DEN, KITCHEN, build
-from maipai_body.settings_ui_shell import LANGUAGE_HINT, js as shell_js
+from maipai_body.settings_ui_table import LANGUAGE_HINT, js as shell_js
 
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or next((p for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",) if Path(p).exists()), None)
 needs_chrome = pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
@@ -106,22 +108,30 @@ def test_the_picker_needs_no_network_and_no_picture_file_and_is_named_for_assist
 
 def test_the_page_changes_language_without_a_reload_by_loading_the_string_table() -> None:
     js = shell_js()
-    assert "let S=" in settings_ui.PAGE and "S=t;" in pick.JS
+    from maipai_bot_host.settings_ui import kit
+
+    assert "let S=" in kit.PAGE and "S=t;" in pick.JS
     body = pick.JS[pick.JS.index("async function setDashLang(") :]
     assert "fetch('/settings?lang='" in body or "'/settings?lang='" in body
     assert "location.reload" not in body and "location.href" not in body
     assert "relang()" in body
-    relang = pick.JS[pick.JS.index("function relang(") : pick.JS.index("async function setDashLang(")]
-    assert "shell()" in relang and "render()" in relang and "drawPick()" in relang
-    assert "let LANG" in settings_ui.JS
+    relang = js[js.index("function relang(") : js.index("/* pages */")]  # the engine draws the chrome again; the bot's hook redraws its selector and its old panels
+    assert "shell()" in relang and "render()" in relang and "HOOKS.relang()" in relang
+    from maipai_body import settings_ui_unit
+
+    assert "relang:()=>{" in settings_ui_unit.JS and "drawPick()" in settings_ui_unit.JS[settings_ui_unit.JS.index("relang:()=>{") :]
+    assert "let LANG" in js
 
 
 def test_the_picker_sits_in_the_left_nav_above_the_sponsor_line_and_on_the_home_page_for_a_phone() -> None:
     js = shell_js()
     side = js[js.index("const side=h('nav'") : js.index("const bottom=h('nav'")]
-    assert side.index("dashLangPicker(") < side.index("Support this project")
+    assert side.index("dashLangPicker(") < side.index("sponsorLine()") and "Support this project" in js
     assert "dashLangPicker(" in settings_ui_p_home.JS
-    assert "@media(max-width:760px)" in pick.CSS.replace(" ", "") and ".dltop" in pick.CSS
+    from maipai_bot_host import shell_style
+
+    # the phone layout of the picker is part of the one shared left column now (shell_style), not a style of the picker module
+    assert "@media (max-width:760px)" in shell_style.CSS and ".dlw" in shell_style.CSS
 
 
 # ---- the helpers, run in node ----
@@ -234,7 +244,7 @@ def test_chrome_picking_a_language_changes_the_screen_at_once_without_a_reload_a
 
     server, _units = _served(tmp_path)
     try:
-        url = f"http://127.0.0.1:{server.port}/settings#home"
+        url = f"http://127.0.0.1:{server.port}/settings/home"
         with ChromePage(tmp_path / "profile") as page:
             page.goto(url)
             page.wait_for("document.querySelector('.hero .hn')")
@@ -287,7 +297,7 @@ def test_chrome_a_browser_that_refuses_localstorage_still_shows_the_page_and_swi
     try:
         blocked = "Object.defineProperty(window,'localStorage',{get(){throw new Error('storage is blocked')}})"
         with ChromePage(tmp_path / "profile", before=blocked) as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#home")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/home")
             page.wait_for("document.querySelector('.hero .hn')")
             page.click(".side .dl")
             page.click(".side .dlm button[lang=it]")
@@ -303,7 +313,7 @@ def test_chrome_the_tier_one_picker_row_has_the_draft_tag_and_a_switch_to_it_loa
     server, _units = _served(tmp_path)
     try:
         with ChromePage(tmp_path / "profile") as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#personalize")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/personalize")
             page.wait_for("document.querySelector('.gt')")
             page.click(".side .dl")
             assert "Draft" in page.text(".side .dlm button[lang=nl]") and "Draft" not in page.text(".side .dlm button[lang=es]")

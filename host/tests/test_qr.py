@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from maipai_bot_host.settings_server import SettingsServer
 
-from maipai_body import settings_ui
+from maipai_body import settings_ui_table
 from maipai_body.settings_sim import build
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
@@ -65,6 +65,6 @@ def test_the_route_works_through_the_real_server_and_sends_no_cors_header(tmp_pa
 def test_the_dashboard_helper_is_found_and_exported():
     from maipai_bot_host import settings_ui_p_qr
 
-    assert "function qrEl(" in settings_ui.JS and "/api/stackchan/qr?text=" in settings_ui_p_qr.js()
+    assert "function qrEl(" in settings_ui_table.js() and "/api/stackchan/qr?text=" in settings_ui_p_qr.js()
     css = settings_ui_p_qr.CSS
     assert ".qr{" in css and "padding" in css and "background:#fff" in css and "color:#000" in css  # dark squares on a light card, readable in dark mode

@@ -387,3 +387,18 @@ def test_a_unit_that_is_not_upright_holds_still_and_moves_again_when_upright():
     power.set_orientation_hold(False)
     assert power.still is False
     assert motion.writes == [True, False, True]
+
+
+def test_gaze_interest_keeps_idle_wandering_off_but_not_the_greeting_nod():
+    """HUM-95: with robot.gaze_interest on the unit never wanders at an empty room; `still` (nods, greetings) is unchanged."""
+    motion = Motion()
+    on = [False]
+    power = PowerIdle(motion, configured_level=lambda: "lively", gaze_interest=lambda: on[0])
+    power.on_battery_status(False)
+    assert motion.writes == [True] and not power.wander_off
+    on[0] = True
+    power.refresh()
+    assert power.wander_off and not power.still and motion.writes == [True, False]
+    on[0] = False
+    power.refresh()
+    assert not power.wander_off and motion.writes == [True, False, True]

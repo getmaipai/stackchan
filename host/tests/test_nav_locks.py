@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from maipai_body import settings_ui_shell
+from maipai_body import settings_ui_table as settings_ui_shell
 from tests.test_dashboard_webkit import _webkit_python
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,16 +30,18 @@ def test_a_locked_item_is_disabled_for_screen_readers_and_the_keyboard_with_a_lo
 
 
 def test_clicking_a_locked_item_says_why_and_does_not_navigate():
-    assert JS.count("if(navLocked(n[0])){toast(T('Plug in your first robot to unlock this'));return}") == 2  # the side nav and the phone bar
+    assert "if(HOOKS.locked(n[0],'')){toast(HOOKS.lockText());return}" in JS and JS.count("onclick:navClick(n)") == 2  # the side nav and the phone bar
+    assert "lockText:()=>T('Plug in your first robot to unlock this')" in JS
 
 
 def test_reaching_a_locked_page_by_address_goes_home_with_a_line():
-    assert "LOCKNAV.has(page)&&!UNITS.length&&!(page==='network'&&detail==='pair')" in JS and "location.replace('#home')" in JS
+    assert "locked:(page,detail)=>LOCKNAV.has(page)&&!UNITS.length&&!(page==='network'&&detail==='pair')" in JS
+    assert "if(HOOKS.locked(page,detail)){toast(HOOKS.lockText());location.replace(SECT+HOME);return}" in JS
 
 
 def test_search_shows_locked_items_with_the_reason_and_the_fix():
-    assert "lockedRow(lockFor('robot',()=>nav('home'),{label:e.label}))" in JS
-    from maipai_body import settings_ui_wizard
+    assert "HOOKS.locked(e.page,'')?lockedRow(HOOKS.lockOf(e))" in JS and "lockOf:e=>lockFor('robot',()=>nav(HOME,''),{label:e.label})" in JS
+    from maipai_bot_host.settings_ui import wizard as settings_ui_wizard
 
     assert "robot:['Plug in your first robot first.','Plug in a robot']" in settings_ui_wizard.JS
 

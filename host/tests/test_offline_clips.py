@@ -64,12 +64,12 @@ def test_pairing_alphabet_is_the_32_characters_the_hub_issues():
     assert len(set(oc.PAIRING_ALPHABET)) == 32
 
 
-def test_shipped_manifest_has_checksum_placeholders_not_invented_hashes():
+def test_shipped_manifest_is_rendered_and_stamped():
     manifest = oc.load_manifest()
-    assert all(c.sha256 == "" for c in manifest.clips)
-    # The license was checked on 2026-11-13 (CC-BY-4.0, credit in NOTICE and the user guide).
-    assert manifest.voice.license_checked
-    assert manifest.voice.license == "CC-BY-4.0" and "CC-BY-4.0" in manifest.voice.credit
+    # bot-host 0.49.0 ships the bundle rendered: every clip carries its checksum.
+    assert all(len(c.sha256) == 64 and set(c.sha256) <= set("0123456789abcdef") for c in manifest.clips)
+    # The voice and its license record belong to the shared package; this repo only checks that a credit line exists.
+    assert manifest.voice.credit
 
 
 def test_manifest_rejects_a_duplicate_clip_id(tmp_path):
@@ -138,9 +138,15 @@ def test_bundle_verify_reports_every_missing_and_corrupt_clip(tmp_path):
 
 
 def test_bundle_refuses_an_unstamped_manifest(tmp_path):
-    directory, _ = _install(tmp_path, oc.load_manifest())
+    shipped = oc.load_manifest()
+    directory, _ = _install(tmp_path, shipped)
+    unstamped = oc.Manifest(
+        voice=shipped.voice,
+        sample_rate=shipped.sample_rate,
+        clips=tuple(oc.Clip(c.id, c.text, c.file, "") for c in shipped.clips),
+    )
     with pytest.raises(oc.ClipsUnavailable, match="not been rendered"):
-        oc.ClipBundle(directory, oc.load_manifest()).verify()
+        oc.ClipBundle(directory, unstamped).verify()
 
 
 def test_bundle_load_returns_float32_samples_and_the_rate(tmp_path):

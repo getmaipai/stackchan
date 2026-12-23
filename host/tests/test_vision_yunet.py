@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from maipai_body.vision.jpeg import decode_jpeg
-from maipai_body.vision.yunet import Face, LazyFaceDetector, YuNetDetector, _nms
+from maipai_bot_host.vision.yunet import Face, LazyFaceDetector, YuNetDetector, _nms
 
 MODEL = Path(
     os.environ.get(
@@ -158,7 +158,7 @@ def test_host_start_warmup_runs_the_first_detector_frame_before_camera_frames(mo
             seen_shapes.append(frame.shape)
             return []
 
-    monkeypatch.setattr("maipai_body.vision.yunet.YuNetDetector", Detector)
+    monkeypatch.setattr("maipai_bot_host.vision.yunet.YuNetDetector", Detector)
     lazy = LazyFaceDetector(lambda: Path("model.onnx"))
 
     assert lazy.warm() and lazy.ready

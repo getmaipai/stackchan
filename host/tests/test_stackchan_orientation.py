@@ -266,7 +266,7 @@ def test_face_watching_imports_without_the_reachy_sdk_or_huggingface_hub():
         "for m in ('reachy_mini', 'huggingface_hub', 'huggingface_hub.errors', 'cv2'):\n"
         "    sys.modules[m] = None\n"
         "import maipai_body.bodies.stackchan.vision_bridge\n"
-        "from maipai_body.vision.yunet import LazyFaceDetector\n"
+        "from maipai_bot_host.vision.yunet import LazyFaceDetector\n"
     )
     result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -320,39 +320,56 @@ class HeadHarness(Harness):
         self.reactions._head_moved_ago = lambda: self.moved_ago
 
 
-def test_a_steep_head_tilt_never_reads_as_the_body_on_its_back():
-    from maipai_body.bodies.stackchan.orientation import compensated_axis
+def settle(h, seconds=1.5):
+    """An event with the unit's pull goes through the shared handling monitor, which holds a posture
+    for half a second before it counts; the app's one-second tick carries it over that."""
+    changed = False
+    end = h.now + seconds
+    while h.now < end:
+        h.now += 0.5
+        before = h.reactions.pose
+        h.reactions.tick()
+        changed = changed or h.reactions.pose != before
+    return changed
 
-    assert compensated_axis(HEAD_UP_READING, 60.0) == "+y"
-    assert compensated_axis(HEAD_UP_READING, 22.0) == "+y"
-    assert compensated_axis(HEAD_UP_READING, 0.0) == "+z"  # no tilt known: the unit's word stands
+
+def test_a_steep_head_tilt_never_reads_as_the_body_on_its_back():
+    # the shared monitor takes the head's tilt out (tests/test_stackchan_handling.py covers the maths)
     h = HeadHarness(pitch=60.0, moved_ago=None)
-    assert h.reactions.on_event(HEAD_UP_READING) is False
+    h.reactions.on_event(HEAD_UP_READING)
+    settle(h)
     assert h.reactions.pose == "upright" and h.lines == [] and h.faces == []
 
 
 def test_a_real_on_back_reading_with_the_head_level_still_triggers():
     h = HeadHarness(pitch=0.0, moved_ago=None)
-    assert h.reactions.on_event(REAL_ON_BACK) is True
+    h.reactions.on_event(REAL_ON_BACK)
+    assert settle(h) is True
     assert h.reactions.pose == "on_back" and len(h.lines) == 1
 
 
 def test_changes_are_ignored_for_four_seconds_after_a_head_move_and_while_tilted_up():
     h = HeadHarness(pitch=0.0, moved_ago=1.0)
-    assert h.reactions.on_event(REAL_ON_BACK) is False  # the head just moved
+    h.reactions.on_event(REAL_ON_BACK)
+    assert settle(h) is False  # the head just moved
     h.moved_ago = 5.0
-    h.pitch = 30.0
-    assert h.reactions.on_event(REAL_ON_BACK) is False  # still tilted up past 25
     h.pitch = 0.0
-    assert h.reactions.on_event(REAL_ON_BACK) is True
+    assert settle(h) is True  # the tick re-reads the unit's last pull once the head has settled
+    h2 = HeadHarness(pitch=30.0, moved_ago=None)
+    h2.reactions.on_event(REAL_ON_BACK)
+    assert settle(h2) is False  # still tilted up past 25
+    h2.pitch = 0.0
+    assert settle(h2) is True
 
 
 def test_no_orientation_line_within_ten_seconds_of_a_head_move():
     h = HeadHarness(pitch=0.0, moved_ago=6.0)  # past the settle time, inside the line quiet time
-    assert h.reactions.on_event(REAL_ON_BACK) is True
+    h.reactions.on_event(REAL_ON_BACK)
+    assert settle(h) is True
     assert h.lines == []  # the pose changed, the face follows, but nothing is said
     h2 = HeadHarness(pitch=0.0, moved_ago=11.0)
-    assert h2.reactions.on_event(REAL_ON_BACK) is True and len(h2.lines) == 1
+    h2.reactions.on_event(REAL_ON_BACK)
+    assert settle(h2) is True and len(h2.lines) == 1
 
 
 def test_upright_reading_from_the_log_with_the_head_down_stays_upright():

@@ -48,7 +48,7 @@ You see the robot's face. Click the screen to tap it. Drag to swipe. Swipe up fr
 
 ## What it is not
 
-It is a simulation, so sounds, speed and servo strength are close to the real robot but not exact. Controlling one of your real robots from the playground (Live mode) is planned and not shipped.
+It is a simulation, so sounds, speed and servo strength are close to the real robot but not exact. The browser version draws the same screens as the computer version, with 12 known differences out of 459 checks: five dance frames, four shortcut-page frames, the games wall frame, the loud-song dance and the memory walk, so those can look slightly different there. Controlling one of your real robots from the playground (Live mode) is planned and not shipped.
 
 ## If it does not start
 

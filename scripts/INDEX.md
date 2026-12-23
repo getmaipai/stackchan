@@ -14,6 +14,7 @@ One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). R
 - `scripts/bench-trains/`: folder; JSON train definitions for bench runs (scripts/bench-train.py reads them).
 - `scripts/boundary-check.sh`: keep Home-grade feature code out of this repo (docs/design/repo-boundaries.md). Zero model tokens.
 - `scripts/build-clean-host-env.sh`: make the clean host environment (.runs/e2e-venv, a fresh install of host/ as the README's pipx step does) that the security scan and the exp
+- `scripts/build-hub-bundle.sh`: pack the host program as the bundle MaiPai Home downloads and starts: bot-<platform>.tar.gz holding a standalone Python,
 - `scripts/build-stackchan-firmware-asset.sh`: package a built firmware release folder into the release asset for a tag (usage: <release-tag> <firmware-release-dir>).
 - `scripts/camera-sweep-table.py`: turn the answers of self.bench.camera_probe (one JSON object per line, as the bench collected them) into the one table of docs/dev/camera-qu
 - `scripts/captions-check.py`: every image in README.md, docs/user, docs/playground and docs/dev has a visible caption: a standalone image is followed by an italic line, a
@@ -22,7 +23,7 @@ One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). R
 - `scripts/check.sh`: repo gate. Hygiene check over every tracked file; add tests here as they exist.
 - `scripts/choices-check.py`: Every key of robot.toml needs a row in docs/dev/settings-justification.md (owner decision 20, docs/dev/choices-rule.md).
 - `scripts/cloud-label-check.sh`: keep "Cloud" off brain-option labels (one shared rule for every bot). Zero model tokens.
-- `scripts/dashboard-words-check.py`: the dashboard's front pages stay calm (owner request 2026-11-19, five pages and the Mac and iOS style rows added 2026-11-19): at most 7 rows
+- `scripts/dashboard-words-check.py`: the dashboard's front pages stay calm (owner request 2026-11-19): at most 7 rows per front page (a grouped page, Personalize, at most 3 grou
 - `scripts/dev-dashboard.sh`: run the host settings dashboard against seeded demo data (two stand-in units, no hardware, no real data) so it can be looked at.
 - `scripts/dev-ota-sign.py`: Sign an app-only firmware image for a dev over-the-air update (docs/design/dev-ota.md).
 - `scripts/dev-ota.sh`: update a dev robot over the air (no USB reset): sign the app image with the dev key, push it to the lab host's dev OTA route, poll until the
@@ -188,6 +189,7 @@ One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). R
 - `scripts/sheet-line-safe.py`: Breaks the base64 pictures inside a generated review sheet into short lines, so the line-based word scan of scripts/hygiene-check.sh cannot 
 - `scripts/sheet-split.py`: Splits one big generated review sheet into small self-contained parts (each about 300 KB once picture data is made line-safe), so a preview
 - `scripts/sign-kit-assets.py`: Sign face kit packs: <out>/<name>.mab, .mah and .mah.sig (host/maipai_body/kit_assets.py).
+- `scripts/sign-release-sums.sh`: sign the final SHA256SUMS of a staged release both ways: SHA256SUMS.sig.json for MaiPai Home (an Ed25519 signature over
 - `scripts/skip_report.py`: Reads pytest junit files and prints the last line every test run must end with: how many virtual-unit, renderer and golden tests were skippe
 - `scripts/soak-watch.sh`: watch the lab host log for a soak: counts panics, other boots, wake_seen lines and listens that ended with no audio, writes one summary file
 - `scripts/sounds-demo.py`: A page to listen to the robot's sounds: the game sounds (the unit's own tone clips and the sketches) and the offline mumble in six languages

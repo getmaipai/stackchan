@@ -49,7 +49,7 @@ Firmware files its patches touch (46; the number is how many patches): `firmware
 
 ## Patches
 
-19 of 639 patches in apply order.
+19 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|

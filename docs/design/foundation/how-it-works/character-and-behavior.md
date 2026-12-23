@@ -42,11 +42,11 @@ Build switches its patches add (4): `CONFIG_MAIPAI_MOOD`, `CONFIG_MAIPAI_OFFLINE
 
 Settings keys (4): `robot.rest.drowsy_after_s`, `robot.rest.asleep_after_s`, `robot.rest.night_drowsy_after_s`, `robot.rest.night_asleep_after_s`.
 
-Firmware files its patches touch (51; the number is how many patches): `firmware/main/hal/maipai_firstrun.cc` (7), `firmware/main/Kconfig.projbuild` (5), `firmware/main/hal/maipai_firstrun_core.h` (5), `firmware/main/hal/board/stackchan_display.cc` (3), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_daily.cc` (3), `firmware/main/hal/maipai_firstrun_wire.cc` (3), `firmware/main/hal/maipai_sounds.cc` (3), `firmware/main/CMakeLists.txt` (2), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_display.h` (2), `firmware/main/hal/maipai_face.cc` (2), `firmware/main/hal/maipai_firstrun.h` (2), `firmware/main/hal/maipai_lines.cc` (2), `firmware/main/hal/maipai_mood.cc` (2), `firmware/xiaozhi-esp32/main/application.cc` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/main/hal/hal.cpp` (1), `firmware/main/hal/maipai_face.h` (1), `firmware/main/hal/maipai_face_clock_core.h` (1) and 31 more.
+Firmware files its patches touch (51; the number is how many patches): `firmware/main/hal/maipai_firstrun.cc` (7), `firmware/main/Kconfig.projbuild` (5), `firmware/main/hal/maipai_firstrun_core.h` (5), `firmware/main/hal/board/stackchan_display.cc` (3), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_daily.cc` (3), `firmware/main/hal/maipai_firstrun_wire.cc` (3), `firmware/main/hal/maipai_mood.cc` (3), `firmware/main/hal/maipai_sounds.cc` (3), `firmware/main/CMakeLists.txt` (2), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_display.h` (2), `firmware/main/hal/maipai_face.cc` (2), `firmware/main/hal/maipai_firstrun.h` (2), `firmware/main/hal/maipai_lines.cc` (2), `firmware/main/hal/maipai_mood_core.h` (2), `firmware/xiaozhi-esp32/main/application.cc` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/main/hal/hal.cpp` (1), `firmware/main/hal/maipai_face.h` (1) and 31 more.
 
 ## Patches
 
-21 of 639 patches in apply order.
+22 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -71,3 +71,4 @@ Firmware files its patches touch (51; the number is how many patches): `firmware
 | patch `SF114` | SF114-offline-lines-reader | stackchan_display.cc, hal_mcp.cpp, maipai_daily.cc, maipai_lines.cc and 7 more |
 | patch `SF127` | SF127-offline-lines-state-and-reason | maipai_lines.cc |
 | patch `BH01` | BH01-reaction-table-core | maipai_reaction_core.h |
+| patch `MC01` | MC01-mood-care-from-talk | maipai_mood.cc, maipai_mood_core.h |

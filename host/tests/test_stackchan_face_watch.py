@@ -333,3 +333,30 @@ def test_the_camera_line_counts_looks_with_movement():
     line = stats.report(60.0)
     assert line is not None
     assert line.endswith("; movement in 2 looks (at most 31% of the picture)")
+
+
+def test_spoken_greeting_mode_shows_the_face_and_leaves_the_nod_to_the_words():
+    behavior, _device = _behavior(_Vision(True))
+    try:
+        nods = []
+        behavior.render_primitive = lambda primitive: nods.append(primitive) or True
+        behavior.idle_still = lambda: False
+        behavior.greeting_mode = "spoken"
+        behavior.greet()
+        assert nods == []
+        assert behavior.greeted_at() is not None  # the announce nod looks at this
+    finally:
+        behavior.close()
+
+
+def test_gesture_greeting_mode_still_nods_as_before():
+    behavior, _device = _behavior(_Vision(True))
+    try:
+        nods = []
+        behavior.render_primitive = lambda primitive: nods.append(primitive) or True
+        behavior.idle_still = lambda: False
+        behavior.greeting_mode = "gesture"
+        behavior.greet()
+        assert nods == ["nod"]
+    finally:
+        behavior.close()

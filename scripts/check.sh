@@ -9,7 +9,7 @@ bash scripts/fresh-check.sh || exit 1  # a stale checkout fails first (2026-11-2
 
 # Org standards core, pinned by tag. The checkout is found through MAIPAI_STANDARDS_DIR, else the first
 # .github folder beside this repo or beside the main checkout when this is a worktree under .claude/worktrees.
-STD_TAG="std-v0.4.2"
+STD_TAG="std-v0.4.3"
 STANDARDS_REPO="${MAIPAI_STANDARDS_DIR:-}"
 if [ -z "$STANDARDS_REPO" ]; then
   d="$(pwd)"
@@ -38,6 +38,7 @@ fi
 bash scripts/hygiene-check.sh $(git ls-files -co --exclude-standard)
 
 bash scripts/boundary-check.sh
+(cd host && uv run python -m maipai_bot_host.drift_guard maipai_body --allow ../docs/design/shared-code-allow.txt) || exit 1  # no copy of a shared dashboard or settings module (commons docs/dev/shared-dashboard-code.md)
 bash scripts/cloud-label-check.sh
 python3 scripts/gen-systems.py --check || exit 1
 python3 scripts/gen-how-it-works.py --check || exit 1  # the how-it-works map is a fresh run of its generator; every patch, tool and settings key has one owning area; no area names a file that is gone

@@ -20,7 +20,7 @@ from maipai_body import characters_store, install_flash
 from maipai_bot_host import i18n, i18n_installwiz
 from maipai_body import settings_ui_p_installwiz as iw
 from maipai_body import settings_ui_p_usb as usb
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import SIM_HOST, USB_DEMO_CHIP, SimBrain, SimInstall, build
 from tests.chrome_cdp import CHROME, ChromePage

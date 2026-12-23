@@ -7,13 +7,15 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from maipai_bot_host import shell_style
 from maipai_bot_host import i18n
-from maipai_body import settings_ui_shell as shell
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.brain_page import PAGE as BRAIN_PAGE
 from maipai_bot_host.dashboard_shell import ACTIVE, apply
 from maipai_bot_host.settings_server import SettingsServer
@@ -33,7 +35,7 @@ def test_the_nav_has_six_items_and_ai_is_one_constant_used_everywhere() -> None:
     assert shell_style.AI_LABEL == "AI"
     assert shell_style.NAV[2][1] is shell_style.AI_LABEL and shell.FRONT["ai"]["title"] is shell_style.AI_LABEL
     assert shell.PATHS["ai"] == [shell_style.AI_LABEL]
-    assert shell_style.NAV[2][2] == "/settings#ai" and shell_style.NAV[2][3].startswith("M")  # an icon path of its own
+    assert shell_style.NAV[2][2] == "/settings/ai" and shell_style.NAV[2][3].startswith("M")  # an icon path of its own
 
 
 def test_the_ai_label_has_a_word_in_every_language() -> None:
@@ -75,13 +77,13 @@ def test_the_brain_row_shows_the_route_and_the_model_row_opens_its_own_model_sec
     brain = re.search(r"\{id:'brain',page:'ai'.*?(?=\n \{id:|\nSET\.push|\n\];)", SOURCE, re.S)
     model = re.search(r"\{id:'model',page:'ai'.*?(?=\n \{id:|\nSET\.push|\n\];)", SOURCE, re.S)
     assert brain and model
-    assert "location.href='/brain'" in brain.group(0) and "T('Stock')" in brain.group(0) and "T('Your own model')" in brain.group(0) and "T('MaiPai Home AI')" in brain.group(0)
+    assert "location.href='/brain'" in brain.group(0) and "STOCKNAME()" in brain.group(0) and "T('Your own model')" in brain.group(0) and "T('MaiPai Home AI')" in brain.group(0)
     assert "c.x.b.route" in brain.group(0) or "route==='stock'" in brain.group(0)
     assert "AIP.sel='own'" in model.group(0) and "vrow(" in model.group(0) and "T('Not set')" in model.group(0)
 
 
 def test_the_old_brain_address_sends_the_browser_to_the_ai_page() -> None:
-    assert "location.replace('/settings#ai')" in BRAIN_PAGE and 'url=/settings#ai' in BRAIN_PAGE and "<title>Choose your AI</title>" in BRAIN_PAGE
+    assert "location.replace('/settings/ai')" in BRAIN_PAGE and 'url=/settings/ai' in BRAIN_PAGE and "<title>Choose your AI</title>" in BRAIN_PAGE
 
 
 def test_speech_has_its_own_page_that_reuses_the_voice_page() -> None:
@@ -164,20 +166,17 @@ def test_search_finds_the_ai_rows_by_their_plain_words(word: str) -> None:
 def test_search_shows_ai_rows_locked_without_a_robot() -> None:
     # owner decision 2026-11-19: with no robot added everything but Home is locked, AI included; search shows the lock and the reason (test_nav_locks.py)
     assert "const LOCKNAV=new Set(['personalize','ai','network','control','system'])" in SOURCE
-    assert "LOCKNAV.has(e.page)&&!UNITS.length?lockedRow(" in SOURCE
+    assert "locked:(page,detail)=>LOCKNAV.has(page)&&!UNITS.length" in SOURCE  # the bot's hook
+    assert "HOOKS.locked(e.page,'')?lockedRow(HOOKS.lockOf(e))" in SOURCE  # the engine's search
 
 
 # ---- the budget scripts ----
 
 
 def test_the_words_check_reads_six_pages_and_passes() -> None:
-    import importlib.util
-
     root = Path(__file__).resolve().parents[2]
-    spec = importlib.util.spec_from_file_location("dwc", root / "scripts" / "dashboard-words-check.py")
-    check = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(check)
-    assert list(check.FRONT) == PAGES and check.main() == 0
+    run = subprocess.run([sys.executable, str(root / "scripts" / "dashboard-words-check.py")], capture_output=True, text=True, cwd=root)  # the rules are the framework's (settings_ui.budget)
+    assert list(shell.FRONT) == PAGES and run.returncode == 0 and run.stdout.strip() == "dashboard-words: ok", run.stdout
 
 
 def test_the_screenshot_script_has_an_ai_page_and_a_time_page() -> None:
@@ -219,9 +218,9 @@ def test_chrome_the_ai_page_shows_its_rows_with_values_and_old_routes_land_on_it
             assert page.eval("document.querySelectorAll('.side .nv a').length") == 6
             for old, new in (("#system/brain", "#ai"), ("#control/interpreter", "#ai/interpreter"), ("#control/language-coach-quiz", "#ai/language-coach-quiz"), ("#brain", "#ai")):
                 page.goto(base + old)
-                page.wait_for(f"location.hash==={json.dumps(new)}")
+                page.wait_for(f"location.pathname==={json.dumps('/settings/' + new[1:])}")
             page.goto(base + "#ai/speech")
-            page.wait_for("location.hash==='#ai/speech'&&document.querySelector('#view .lt')&&document.querySelectorAll('#view .rows .r').length>=3")
+            page.wait_for("location.pathname==='/settings/ai/speech'&&document.querySelector('#view .lt')&&document.querySelectorAll('#view .rows .r').length>=3")
             assert page.text("#view .lt") == "Speech"
             texts = page.eval("[...document.querySelectorAll('#view .rows .r')].map(r=>r.textContent)")
             assert any("Voice and listening" in t for t in texts) and any("Listening engine" in t for t in texts)
@@ -240,10 +239,10 @@ def test_chrome_six_labels_fit_the_phone_bar_at_375_px_in_every_language(tmp_pat
     try:
         with ChromePage(tmp_path / "profile", size=(375, 800)) as page:
             base = f"http://127.0.0.1:{server.port}/settings"
-            page.goto(base + "#ai")  # the browser keeps the language per address: open the page once, then set it
+            page.goto(base + "/ai")  # the browser keeps the language per address: open the page once, then set it
             for code in i18n.ALL_LANGUAGES:
                 page.eval("localStorage.setItem('dashlang'," + json.dumps(code) + ")")
-                page.goto(base + "#ai")
+                page.goto(base + "/ai")
                 page.wait_for("document.querySelectorAll('.bottom a').length===6")
                 got = page.eval(measure)
                 assert len(got) == 6

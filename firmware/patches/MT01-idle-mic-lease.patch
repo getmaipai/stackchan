@@ -1,0 +1,431 @@
+# Intent: The host may ask, a few seconds at a time, for idle microphone audio (self.media.listen {seconds 0..20}), so Home can follow what a television says when the person turned that on. Off at boot and kept in RAM only; the lease ends by itself, when the link drops, and at once on mute, full quiet, lock or the night window; nothing streams during a conversation, a dance or the unit's own sound. 200 ms chunks of 16 kHz mono go as a text frame of type maipai_media_audio, never as a conversation's binary frame. While the lease runs the hearing icon is green and is not hidden by a page. Buffers are in PSRAM and only exist while the lease runs.
+# Placement: unit (hardware truth: the unit owns the microphone gates)
+# Upstream: firmware/xiaozhi-esp32/main/{application,audio/audio_service,protocols/protocol} (MIT); new hal/maipai_media_tap{,_core}.h and .cc (MIT)
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -7,6 +7,7 @@
+ #include <hal/maipai_marb_core.h>
+ #include "hal.h"
+ #include "device_events.h"
++#include "maipai_media_tap.h"
+ #include "maipai_privacy.h"
+ #include "board/hal_bridge.h"
+ #include "maipai_timers.h"
+@@ -761,6 +762,17 @@
+     mcp_server.AddTool("self.privacy.get", "Returns the mute, vision off and full quiet state of the unit.",
+                        std::vector<Property>{},
+                        [privacy_state](const PropertyList& properties) -> ReturnValue { return privacy_state(); });
++    // Patch MT01: the host's lease on idle microphone audio (a television's words, when the person asked the robot to follow them).
++    mcp_server.AddTool("self.media.listen",
++                       "For the host program only: stream idle microphone audio for this many seconds (at most 20; 0 stops). "
++                       "Refused while muted, in full quiet, locked or at night.",
++                       PropertyList({Property("seconds", kPropertyTypeInteger, 0, 0, 20)}),
++                       [](const PropertyList& properties) -> ReturnValue {
++                           const char* why = maipai_media_tap_lease(properties["seconds"].value<int>());
++                           return std::string("{\"listening\":") + (why == nullptr ? "true" : "false") + ",\"reason\":\"" +
++                                  (why == nullptr ? "" : why) + "\"}";
++                       });
++
+     mcp_server.AddTool("self.privacy.set_policy",
+                        "Whether the unit's own face may turn listening back on (unmute or leave full quiet). When "
+                        "off, only the hub can.",
+diff --git a/firmware/main/hal/maipai_banner.cc b/firmware/main/hal/maipai_banner.cc
+--- a/firmware/main/hal/maipai_banner.cc
++++ b/firmware/main/hal/maipai_banner.cc
+@@ -14,6 +14,7 @@
+ #include "maipai_note.h"
+ #include "maipai_status_core.h"
+ #include <atomic>
++#include "maipai_media_tap.h"
+ 
+ #include <stackchan/avatar/skins/default/default.h>
+ 
+@@ -816,7 +817,7 @@
+     const int hs_on = strip_covered() ? 0 : 1;  // a page, the sheet, a game or a setup screen over the top right corner has its own buttons there: the icons step aside
+     mb_flag(s_b, MB_FLAG_FACE, hs_on, now, 0);
+     mb_flag(s_b, MB_FLAG_CAMERA, hs_on || s_hs_cam == MHS_ACTIVE, now, 0);  // a camera in use is never hidden
+-    mb_flag(s_b, MB_FLAG_HEAR, hs_on, now, 0);
++    mb_flag(s_b, MB_FLAG_HEAR, hs_on || maipai_media_tap_live(), now, 0);  // patch MT01: a microphone streaming is never hidden
+     mb_flag(s_b, MB_FLAG_SPEAK, hs_on, now, 0);
+     mb_flag(s_b, MB_FLAG_BRAIN, hs_on, now, 0);
+     const int fl = mhs_recent(s_cam_flash_at.load(), now, MHS_FLASH_MS);  // patch HS03: the shutter flash, one brighten of the lens ring
+diff --git a/firmware/main/hal/maipai_hearspeak.cc b/firmware/main/hal/maipai_hearspeak.cc
+--- a/firmware/main/hal/maipai_hearspeak.cc
++++ b/firmware/main/hal/maipai_hearspeak.cc
+@@ -12,6 +12,7 @@
+ #include "maipai_hearspeak.h"
+ #include "maipai_banner.h"
+ #include "maipai_dance_session.h"
++#include "maipai_media_tap.h"
+ #include "maipai_privacy.h"
+ #include "maipai_tailnet.h"
+ #include <application.h>
+@@ -34,7 +35,7 @@
+ void fill_inputs(mhs_in_t* in)
+ {
+     const auto state = Application::GetInstance().GetDeviceState();
+-    in->listening = state == kDeviceStateListening;
++    in->listening = state == kDeviceStateListening || maipai_media_tap_live();  // patch MT01: streaming idle audio shows as listening
+     in->speaking = state == kDeviceStateSpeaking;
+     const int bits = maipai_privacy_bits();
+     in->muted = (bits & kPrivMute) != 0;
+diff --git a/firmware/main/hal/maipai_media_tap.cc b/firmware/main/hal/maipai_media_tap.cc
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_media_tap.cc
+@@ -0,0 +1,164 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Idle microphone lease (patch MT01). See maipai_media_tap.h.
++ */
++#include "maipai_media_tap.h"
++#include "maipai_media_tap_core.h"
++#include "maipai_dance_session.h"
++#include "maipai_lock.h"
++#include "maipai_privacy.h"
++#include "maipai_sounds.h"
++#include <application.h>
++#include <esp_heap_caps.h>
++#include <esp_timer.h>
++#include <mbedtls/base64.h>
++#include <atomic>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++namespace {
++constexpr size_t kChunk = 3200;  // 200 ms of 16 kHz mono
++std::mutex s_mu;
++mt_lease_t s_lease;       // guarded by s_mu
++int16_t* s_buf = nullptr;  // PSRAM, only while a lease runs
++size_t s_fill  = 0;
++std::atomic<bool> s_on{false};       // the cheap "is it off" check of the audio task
++std::atomic<bool> s_sending{false};  // one chunk in flight; the rest is dropped
++std::string s_session;               // the link the lease was given on (main task only)
++
++uint32_t now_ms()
++{
++    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
++}
++
++// Everything but the night window, which the main task reads (it takes a settings snapshot).
++mt_gates_t gates(bool night)
++{
++    mt_gates_t g{};
++    g.idle    = Application::GetInstance().GetDeviceState() == kDeviceStateIdle;
++    g.muted   = maipai_muted();
++    g.quiet   = maipai_quiet();
++    g.locked  = maipai_lock_locked();
++    g.night   = night;
++    g.dancing = maipai_dance_session_active();
++    return g;
++}
++
++bool night_now()
++{
++    bool night = false;
++    maipai_sounds_gate("popup", &night);
++    return night;
++}
++
++// Main task. The gates are read again here: a mute or a new conversation may have come after the chunk was recorded.
++void send_chunk(int16_t* chunk)
++{
++    const mt_gates_t g = gates(night_now());
++    bool live;
++    {
++        std::lock_guard<std::mutex> lock(s_mu);
++        live = mt_live(&s_lease, now_ms());
++    }
++    if (live && mt_block(&g) == nullptr && Application::GetInstance().MaipaiSessionId() == s_session) {
++        const size_t bytes = kChunk * sizeof(int16_t);
++        std::string b64(4 * ((bytes + 2) / 3) + 1, '\0');
++        size_t len = 0;
++        if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(&b64[0]), b64.size(), &len,
++                                  reinterpret_cast<const unsigned char*>(chunk), bytes) == 0) {
++            b64.resize(len);
++            Application::GetInstance().MaipaiSendMediaAudio(b64);
++        }
++    } else if (g.muted || g.quiet || g.locked || g.night) {
++        maipai_media_tap_stop();  // the host asks again when it may
++    }
++    heap_caps_free(chunk);
++    s_sending.store(false);
++}
++}  // namespace
++
++const char* maipai_media_tap_lease(int seconds)
++{
++    if (seconds <= 0) {
++        maipai_media_tap_stop();
++        return "off";
++    }
++    const mt_gates_t g = gates(night_now());
++    const char* why    = mt_block(&g);
++    if (why != nullptr && strcmp(why, "busy") != 0) {
++        maipai_media_tap_stop();
++        return why;
++    }
++    s_session = Application::GetInstance().MaipaiSessionId();
++    if (s_session.empty()) {
++        maipai_media_tap_stop();
++        return "no link";
++    }
++    std::lock_guard<std::mutex> lock(s_mu);
++    if (s_buf == nullptr) {
++        s_buf  = static_cast<int16_t*>(heap_caps_malloc(kChunk * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        s_fill = 0;
++        if (s_buf == nullptr) {
++            return "no memory";
++        }
++    }
++    mt_start(&s_lease, now_ms(), seconds);
++    s_on.store(true);
++    return why;  // "busy": the lease is kept, nothing streams until the unit is idle again
++}
++
++void maipai_media_tap_stop()
++{
++    std::lock_guard<std::mutex> lock(s_mu);
++    s_on.store(false);
++    mt_stop(&s_lease);
++    heap_caps_free(s_buf);
++    s_buf  = nullptr;
++    s_fill = 0;
++}
++
++bool maipai_media_tap_live()
++{
++    if (!s_on.load()) {
++        return false;
++    }
++    std::lock_guard<std::mutex> lock(s_mu);
++    return mt_live(&s_lease, now_ms());
++}
++
++void maipai_media_tap_feed(const int16_t* interleaved, size_t frames, int channels, bool own_sound)
++{
++    if (!s_on.load() || channels < 1) {
++        return;  // off (the default): one atomic read
++    }
++    const mt_gates_t g = gates(false);
++    std::unique_lock<std::mutex> lock(s_mu);
++    if (!mt_live(&s_lease, now_ms())) {
++        lock.unlock();
++        maipai_media_tap_stop();
++        return;
++    }
++    if (s_buf == nullptr || own_sound || mt_block(&g) != nullptr) {
++        s_fill = 0;
++        return;
++    }
++    for (size_t i = 0; i < frames; i++) {
++        s_buf[s_fill++] = interleaved[i * channels];
++        if (s_fill < kChunk) {
++            continue;
++        }
++        s_fill = 0;
++        if (s_sending.exchange(true)) {
++            continue;
++        }
++        auto* chunk = static_cast<int16_t*>(heap_caps_malloc(kChunk * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++        if (chunk == nullptr) {
++            s_sending.store(false);
++            continue;
++        }
++        memcpy(chunk, s_buf, kChunk * sizeof(int16_t));
++        Application::GetInstance().Schedule([chunk]() { send_chunk(chunk); });
++    }
++}
+diff --git a/firmware/main/hal/maipai_media_tap.h b/firmware/main/hal/maipai_media_tap.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_media_tap.h
+@@ -0,0 +1,19 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Idle microphone audio for the host, only while it holds a lease (patch MT01). Off at boot, kept in RAM only. The audio goes in a
++ * text frame of its own type ("maipai_media_audio"), never as the binary frames a conversation uses, so it cannot reach turn handling.
++ */
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++
++/* Starts or renews the lease for `seconds` (0 stops). Main task. Returns NULL when streaming, else the reason it is not. */
++const char* maipai_media_tap_lease(int seconds);
++/* Off now, buffers freed. Safe from any task. */
++void maipai_media_tap_stop();
++/* True while the lease runs (for the hearing icon). Safe from any task. */
++bool maipai_media_tap_live();
++/* The audio input task: 16 kHz interleaved samples; channel 0 is the microphone. `own_sound` drops what the unit itself plays. */
++void maipai_media_tap_feed(const int16_t* interleaved, size_t frames, int channels, bool own_sound);
+diff --git a/firmware/main/hal/maipai_media_tap_core.h b/firmware/main/hal/maipai_media_tap_core.h
+new file mode 100644
+--- /dev/null
++++ b/firmware/main/hal/maipai_media_tap_core.h
+@@ -0,0 +1,63 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The idle microphone lease (patch MT01), pure logic. Host test: host/tests/firmware/media_tap_core_test.c.
++ * The host asks for a few seconds at a time; the lease ends by itself, so a host that went away cannot leave the microphone streaming.
++ */
++#ifndef MAIPAI_MEDIA_TAP_CORE_H
++#define MAIPAI_MEDIA_TAP_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define MT_MAX_LEASE_S 20
++
++typedef struct {
++    int on;
++    uint32_t until_ms;
++} mt_lease_t; /* all zero at boot: off */
++
++typedef struct {
++    int idle;    /* no conversation: the device state is Idle */
++    int muted;
++    int quiet;
++    int locked;
++    int night;   /* the night (lights out) window */
++    int dancing;
++} mt_gates_t;
++
++/* NULL when the microphone may stream, else the reason. */
++static inline const char* mt_block(const mt_gates_t* g)
++{
++    if (g->muted) return "muted";
++    if (g->quiet) return "full quiet";
++    if (g->locked) return "locked";
++    if (g->night) return "night";
++    if (g->dancing) return "dancing";
++    if (!g->idle) return "busy";
++    return NULL;
++}
++
++static inline void mt_stop(mt_lease_t* l)
++{
++    l->on = 0;
++    l->until_ms = 0;
++}
++
++static inline void mt_start(mt_lease_t* l, uint32_t now, int seconds)
++{
++    if (seconds <= 0) {
++        mt_stop(l);
++        return;
++    }
++    if (seconds > MT_MAX_LEASE_S) seconds = MT_MAX_LEASE_S;
++    l->on = 1;
++    l->until_ms = now + (uint32_t)seconds * 1000u;
++}
++
++static inline int mt_live(const mt_lease_t* l, uint32_t now)
++{
++    return l->on && (int32_t)(l->until_ms - now) > 0;
++}
++
++#endif /* MAIPAI_MEDIA_TAP_CORE_H */
+diff --git a/firmware/xiaozhi-esp32/main/application.cc b/firmware/xiaozhi-esp32/main/application.cc
+--- a/firmware/xiaozhi-esp32/main/application.cc
++++ b/firmware/xiaozhi-esp32/main/application.cc
+@@ -18,6 +18,7 @@
+ #include <hal/maipai_heal.h>
+ #include <hal/maipai_screen.h>
+ #include <hal/maipai_privacy.h>
++#include <hal/maipai_media_tap.h>
+ #include <hal/maipai_lock.h>
+ #include <hal/maipai_listen_guard.h>
+ #include <hal/maipai_sounds.h>
+@@ -728,6 +729,7 @@
+     protocol_->OnAudioChannelClosed([this, &board]() {
+         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+         audio_service_.SetSpeechOpen(false);
++        maipai_media_tap_stop();  // patch MT01: the lease never outlives the link
+         Schedule([this]() {
+             auto display = Board::GetInstance().GetDisplay();
+             display->SetChatMessage("system", "");
+@@ -1626,6 +1628,17 @@
+     mcp_broadcast_callback_ = std::move(callback);
+ }
+ 
++// Patch MT01: main task only.
++std::string Application::MaipaiSessionId() const {
++    return protocol_ ? protocol_->session_id() : std::string();
++}
++
++void Application::MaipaiSendMediaAudio(const std::string& b64) {
++    if (protocol_) {
++        protocol_->SendMaipaiMediaAudio(b64);
++    }
++}
++
+ void Application::SendMcpMessage(const std::string& payload) {
+     // Always schedule to run in main task for thread safety
+     Schedule([this, payload]() {
+diff --git a/firmware/xiaozhi-esp32/main/application.h b/firmware/xiaozhi-esp32/main/application.h
+--- a/firmware/xiaozhi-esp32/main/application.h
++++ b/firmware/xiaozhi-esp32/main/application.h
+@@ -118,6 +118,9 @@
+     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
+     bool CanEnterSleepMode();
+     void SendMcpMessage(const std::string& payload);
++    // Patch MT01 (main task only): the link's session id, empty with no link, and one chunk of idle audio.
++    std::string MaipaiSessionId() const;
++    void MaipaiSendMediaAudio(const std::string& b64);
+     void RegisterMcpBroadcastCallback(std::function<void(const std::string&)> callback);
+     void SetAecMode(AecMode mode);
+     AecMode GetAecMode() const { return aec_mode_; }
+diff --git a/firmware/xiaozhi-esp32/main/audio/audio_service.cc b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+--- a/firmware/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/firmware/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -17,6 +17,7 @@
+ #include <cstring>
+ #include <hal/maipai_privacy.h>
+ #include <hal/maipai_lock.h>
++#include <hal/maipai_media_tap.h>
+ #include <hal/maipai_lat.h>
+ #include <hal/maipai_heapmark.h>   // patch SF232
+ #include <esp_heap_caps.h>
+@@ -499,6 +500,10 @@
+             int samples = 160;  // 10ms
+             std::vector<int16_t> data;
+             if (ReadAudioData(data, 16000, samples)) {
++                // Patch MT01: the host's idle microphone lease; own speech and tones are never sent.
++                const bool own_sound = !IsPlaybackIdle() || std::chrono::duration_cast<std::chrono::milliseconds>(
++                    std::chrono::steady_clock::now() - last_output_time_).count() < 1500;
++                maipai_media_tap_feed(data.data(), data.size() / codec_->input_channels(), codec_->input_channels(), own_sound);
+                 audio_engine_->Feed(std::move(data));
+                 continue;
+             }
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.cc b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+@@ -109,6 +109,11 @@
+     SendText(message);
+ }
+ 
++// Patch MT01: idle audio as a text frame of its own type, never a conversation's binary frame.
++void Protocol::SendMaipaiMediaAudio(const std::string& b64) {
++    SendText("{\"session_id\":\"" + session_id_ + "\",\"type\":\"maipai_media_audio\",\"rate\":16000,\"data\":\"" + b64 + "\"}");
++}
++
+ bool Protocol::IsTimeout() const {
+ #if CONFIG_STACKCHAN_PERSISTENT_WEBSOCKET
+     return false;
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.h b/firmware/xiaozhi-esp32/main/protocols/protocol.h
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.h
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.h
+@@ -67,6 +67,7 @@
+     virtual void SendStopListening();
+     virtual void SendAbortSpeaking(AbortReason reason);
+     virtual void SendMcpMessage(const std::string& message);
++    void SendMaipaiMediaAudio(const std::string& b64);  // patch MT01
+ 
+ protected:
+     std::function<void(const cJSON* root)> on_incoming_json_;

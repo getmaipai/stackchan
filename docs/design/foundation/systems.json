@@ -2371,7 +2371,8 @@
      "tools": [
       "self.privacy.set",
       "self.privacy.get",
-      "self.privacy.set_policy"
+      "self.privacy.set_policy",
+      "self.media.listen"
      ],
      "settings": [
       "robot.muted",
@@ -2514,6 +2515,8 @@
      ],
      "tools": [
       "self.audio.set_sound_policy",
+      "self.audio.last_sounds",
+      "self.audio.listen",
       "self.audio.sound_info",
       "self.audio.quiet_now",
       "self.audio.hourly_chime"
@@ -3952,7 +3955,10 @@
      "tools": [
       "self.character.pose",
       "self.mood.get",
+      "self.mood.rule",
       "self.mood.test",
+      "self.rest.get",
+      "self.rest.set",
       "self.reaction.get_table",
       "self.reaction.set_table",
       "self.reaction.reset",
@@ -3969,7 +3975,8 @@
      "safety": "physical",
      "switch": "CONFIG_MAIPAI_MOOD",
      "switches": [
-      "CONFIG_MAIPAI_REACT"
+      "CONFIG_MAIPAI_REACT",
+      "CONFIG_MAIPAI_REST"
      ]
     },
     {
@@ -5618,7 +5625,7 @@
    ],
    "status": "partial",
    "checked": "Checked against the code of 2026-11-25.",
-   "notes": "Two microphone slots feed one audio front end on the unit. Slot 0 is the microphone. Slot 1 is the echo reference. The front end runs the echo canceller, a voice detector and the wake word model. When the model hears the wake phrase, the unit's wake handler checks mute and lock, plays the listening cue, and sends `listen detect` with a turn id to the host. The host then hears the person and decides when they stopped. The unit ends a listen by itself only when nobody speaks for 8 seconds, after 60 seconds, or when no audio frame left in 1 second. Mute stops all of it: a muted unit reads nothing from the mic, so the wake engine is not fed.",
+   "notes": "Two microphone slots feed one audio front end on the unit. Slot 0 is the microphone. Slot 1 is the echo reference. The front end runs the echo canceller, a voice detector and the wake word model. When the model hears the wake phrase, the unit's wake handler checks mute and lock, plays the listening cue, and sends `listen detect` with a turn id to the host. The host then hears the person and decides when they stopped. The unit ends a listen by itself only when nobody speaks for 8 seconds, after 60 seconds, or when no audio frame left in 1 second. Mute stops all of it: a muted unit reads nothing from the mic, so the wake engine is not fed. Following a television (patch MT01, host `follow_reactions.py`): while the setting `robot.follow_reactions` is on (off by default) and Home says it is listening, the host leases idle microphone audio for 15 seconds at a time. It goes as its own text frame, never to turn handling, is held in memory only, and stops on mute, full quiet, lock, night, a conversation or the robot speaking. The hearing icon is green while it runs.",
    "pieces": [
     {
      "piece": "Mic capture: ES7210 in 4-slot TDM, slot 0 is the mic (60 dB asked), slot 1 is read as the second channel",
@@ -5734,10 +5741,11 @@
     "WM01",
     "LG01",
     "LG02",
-    "LG03",
+    "LG03", "LW01",
     "L01R",
     "WM02",
-    "SW01"
+    "SW01",
+    "MT01"
    ],
    "reads": [
     {
@@ -7558,7 +7566,7 @@
    "more": [],
    "gaps": [
     "`docs/design/CODEMAP.md` says the dashboard port default is 8052. In `config.py:93` 8052 is the coding companion's port. The page server defaults to 8051 (`host/maipai_body/app.py:4092`).",
-    "`dashboard/server.py` (a separate stdlib server, started by `python -m maipai_body.dashboard`) is not imported by `app.py`; the StackChan pages come from `settings_server.py`. Nothing in `app.py` starts it.",
+    "The dashboard server (a separate stdlib server in the pinned `maipai_bot_host.dashboard`, started by `python -m maipai_body.dashboard`, with this bot's `dashboard_hooks.py`) is not imported by `app.py`; the StackChan pages come from `settings_server.py`. Nothing in `app.py` starts it.",
     "The lab host lets through 26 named tools and 5 name families, not the 10 read tools. Calls such as `self.system.restart` are allowed (`settings_page.py:1324`).",
     "`scripts/fw_link.py` has no command line, although the lane brief calls it the way to read the unit. Use it as a module or use `stackchan logs` and `stackchan look`.",
     "`service_cmd.py` defaults to label `com.maipai.stackchan`; the live job is named `com.maipai.stackchan-host` in `run-host-lab.sh:13`."
@@ -7671,7 +7679,7 @@
     "TA01",
     "TC02",
     "FM04",
-    "M02",
+    "M02", "SL01",
     "M03",
     "M04",
     "M05",
@@ -8110,7 +8118,7 @@
     "UNPROVEN: where the host sends `self.reaction.set_table`. Deciding check: `grep -n \"reaction.set_table\" host/maipai_body/unit_extras.py host/maipai_body/settings_sim.py`."
    ],
    "patches": [
-    "M01",
+    "M01", "MC01",
     "U02",
     "V02",
     "K11",
@@ -8235,7 +8243,7 @@
     "F04",
     "F06",
     "T02",
-    "T04",
+    "T04", "SR01",
     "U03",
     "Y02",
     "Y04",

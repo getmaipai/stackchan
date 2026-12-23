@@ -700,8 +700,9 @@ def test_the_face_route_takes_the_screen_language_apart_from_the_page_language(
 
 
 def test_the_dashboard_forwards_the_new_routes() -> None:
-    text = (ROOT / "host" / "maipai_body" / "dashboard" / "server.py").read_text()
-    assert '"/api/stackchan/unit/"' in text and '"/api/stackchan/people"' in text
+    from maipai_body.stackchan_dashboard import HOOKS
+
+    assert "/api/stackchan/unit/" in HOOKS.settings_prefixes and "/api/stackchan/people" in HOOKS.settings_prefixes
 
 
 @pytest.mark.parametrize("lang", list(i18n.SUPPORTED))

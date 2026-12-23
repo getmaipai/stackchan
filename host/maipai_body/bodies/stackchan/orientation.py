@@ -14,6 +14,8 @@ from collections import deque
 from collections.abc import Callable, Mapping
 
 from maipai_bot_host import seams as _seams
+from maipai_bot_host.hal.seam import ImuReading
+from maipai_bot_host.presence.handling import HandlingMonitor, HandlingReport, Posture
 
 logger = logging.getLogger("maipai_body.bodies.stackchan.orientation")
 
@@ -141,20 +143,44 @@ def pose_for_axis(axis: str | None) -> str | None:
     return AXIS_POSES.get(axis) if isinstance(axis, str) else None
 
 
-def compensated_axis(extra: Mapping[str, object], head_pitch_deg: float) -> str | None:
-    """The body's gravity axis with the head's tilt taken out: the sensor sits in the head, so a
-    head tilted up by ``head_pitch_deg`` turns the (y, z) pull by that angle toward +z. With no
-    readings, or a head at level, the unit's own axis stands."""
-    axis = extra.get("axis")
-    readings = [extra.get(key) for key in ("gx", "gy", "gz")]
-    if abs(head_pitch_deg) < 1.0 or not all(isinstance(r, (int, float)) for r in readings):
-        return axis if isinstance(axis, str) else None
-    gx, gy, gz = (float(r) for r in readings)  # type: ignore[arg-type]
-    angle = math.atan2(gz, gy) - math.radians(head_pitch_deg)
-    length = math.hypot(gy, gz)
-    comp = {"x": gx, "y": length * math.cos(angle), "z": length * math.sin(angle)}
-    name = max(comp, key=lambda k: abs(comp[k]))
-    return ("+" if comp[name] >= 0 else "-") + name
+# MOVE-HANDLE-01: the unit reports its pull in milli-g along its own axes (x: the robot's left, y: up,
+# z: out of the screen; an accelerometer reads +1 g along the axis that points up, measured
+# 2026-10-22). The shared handling module reads x forward, y left, z up, so (gx, gy, gz) -> (gz, gx, gy).
+# Both frames are right-handed (forward x left = up).
+_MILLI_G_TO_M_S2 = 9.80665 / 1000.0
+POSTURE_POSES = {
+    Posture.UPRIGHT: "upright",
+    Posture.ON_LEFT_SIDE: "left_side",
+    Posture.ON_RIGHT_SIDE: "right_side",
+    Posture.UPSIDE_DOWN: "upside_down",
+    Posture.FACE_DOWN: "face_down",
+    Posture.ON_BACK: "on_back",
+}
+HELP_LINES = (
+    "I have fallen and I cannot get up. Please help me.",
+    "Help, I am down and I cannot get back up. Could someone stand me up?",
+    "I tipped over and I am stuck. Please set me upright.",
+)
+
+
+def imu_reading_from_event(extra: Mapping[str, object]) -> ImuReading | None:
+    """The unit's orientation event as a shared-frame reading, or None when it carries no pull."""
+    values = [extra.get(key) for key in ("gx", "gy", "gz")]
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+        return None
+    gx, gy, gz = (float(v) * _MILLI_G_TO_M_S2 for v in values)  # type: ignore[arg-type]
+    return ImuReading(
+        accelerometer=(gz, gx, gy),
+        gyroscope=(0.0, 0.0, 0.0),
+        quaternion=(1.0, 0.0, 0.0, 0.0),
+        temperature_c=0.0,
+    )
+
+
+def handling_head_rpy(pitch_up_deg: float, yaw_deg: float) -> tuple[float, float, float]:
+    """The head's (roll, pitch, yaw) in the shared frame, in radians. The tracker counts pitch up from
+    level and yaw with left negative; the shared frame has pitch positive nose down and yaw positive left."""
+    return (0.0, -math.radians(pitch_up_deg), -math.radians(yaw_deg))
 
 
 class OrientationReactions:
@@ -174,11 +200,18 @@ class OrientationReactions:
         rng: random.Random | None = None,
         head_pitch_deg: Callable[[], float] = lambda: 0.0,
         head_moved_ago: Callable[[], float | None] = lambda: None,
+        head_yaw_deg: Callable[[], float] = lambda: 0.0,
         missed: Callable[[str, str, float], object] | None = None,
         on_set_down: Callable[[], object] | None = None,
     ) -> None:
         self._on_set_down = on_set_down  # MOVE-SCENE-05: the re-check after handling
         self._head_pitch_deg = head_pitch_deg
+        self._head_yaw_deg = head_yaw_deg
+        self._monitor = HandlingMonitor()
+        self._last_reading: ImuReading | None = None
+        self._report = HandlingReport()
+        self._hold = False
+        self._helped = False
         self._head_moved_ago = head_moved_ago
         self._missed = missed  # the "what did I miss" hook (repeat.py)
         self._face = face
@@ -219,16 +252,92 @@ class OrientationReactions:
     def pose(self) -> str:
         return self._pose
 
+    @property
+    def fallen(self) -> bool:
+        return self._report.fallen
+
+    @property
+    def holding(self) -> bool:
+        """Lifted or carried, from the shared handling report."""
+        return self._report.holding
+
     def on_event(self, extra: Mapping[str, object]) -> bool:
-        """Apply a changed orientation and return whether the pose changed."""
+        """Apply a changed orientation and return whether the pose changed.
+
+        An event with the unit's pull goes through the shared handling monitor (posture with its
+        hold time, fall, being held); an event with only an axis uses the calibrated axis table."""
         if not isinstance(extra.get("axis"), str):
+            return False
+        reading = imu_reading_from_event(extra)
+        if reading is not None:
+            self._last_reading = reading
+            return self._apply(self._feed(reading))
+        pose = pose_for_axis(extra["axis"])
+        return pose is not None and self._change_pose(pose)
+
+    def _feed(self, reading: ImuReading) -> HandlingReport:
+        rpy = handling_head_rpy(self._head_pitch_deg(), self._head_yaw_deg())
+        self._report = self._monitor.update(reading, self._clock(), rpy)
+        return self._report
+
+    def _quiet_reading(self) -> ImuReading | None:
+        """No news from the unit means no motion: the last pull as one steady g, with no turning.
+
+        The firmware reports only a changed pose and once a minute, so an old reading must never
+        count as the body still moving."""
+        last = self._last_reading
+        if last is None:
+            return None
+        ax, ay, az = last.accelerometer
+        size = math.sqrt(ax * ax + ay * ay + az * az)
+        if size <= 0.0:
+            return None
+        k = 9.80665 / size
+        return ImuReading(
+            accelerometer=(ax * k, ay * k, az * k),
+            gyroscope=(0.0, 0.0, 0.0),
+            quaternion=last.quaternion,
+            temperature_c=last.temperature_c,
+        )
+
+    def _apply(self, report: HandlingReport) -> bool:
+        pose = POSTURE_POSES[report.posture]
+        changed = pose != self._pose and self._change_pose(pose)
+        self._set_hold(self._wanted_hold())
+        if not report.fallen:
+            self._helped = False
+        elif report.ask_for_help and not self._helped:
+            self._helped = True
+            self._ask_for_help()
+        return changed
+
+    def _wanted_hold(self) -> bool:
+        """Motors off while not upright, fallen, held in a hand or moving fast."""
+        return self._pose != "upright" or not self._report.motors_on
+
+    def _set_hold(self, held: bool) -> None:
+        if held != self._hold:
+            self._hold = held
+            self._hold_motion(held)
+
+    def _ask_for_help(self) -> None:
+        """One call for help per fall, even inside the gaps that thin out the pose lines; not in a quiet spell."""
+        quiet = self._quiet()
+        if quiet:
+            logger.info("StackChan help line skipped: %s", quiet if isinstance(quiet, str) else "quiet")
+            return
+        line = self._rng.choice(HELP_LINES)
+        if self._say(line):
+            self._last_spoken_at = self._clock()
+            logger.info("StackChan help line said: %r", line)
+        else:
+            logger.info("StackChan help line not said: the voice could not start it")
+
+    def _change_pose(self, pose: str) -> bool:
+        if pose == self._pose:
             return False
         pitch = self._head_pitch_deg()
         moved_ago = self._head_moved_ago()
-        axis = compensated_axis(extra, pitch)
-        pose = pose_for_axis(axis)
-        if pose is None or pose == self._pose:
-            return False
         if pitch > HEAD_PITCH_LIMIT_DEG or (moved_ago is not None and moved_ago < HEAD_SETTLE_S):
             logger.info(
                 "StackChan orientation change to %s ignored: the head moved or is tilted up %.0f "
@@ -243,7 +352,8 @@ class OrientationReactions:
         self._changed_at = self._clock()
         logger.info("StackChan orientation: %s", pose)
         self._send_rotation()
-        self._hold_motion(pose != "upright")
+        self._hold = self._wanted_hold()
+        self._hold_motion(self._hold)
         if not self._busy():
             self._send_face()
         self._maybe_say()
@@ -303,7 +413,7 @@ class OrientationReactions:
 
     def reassert(self) -> None:
         """Reapply the known pose controls after a reconnect, without inventing a pose or line."""
-        self._hold_motion(self._pose != "upright")
+        self._hold_motion(self._wanted_hold())
         self._send_rotation()
         if self._pose != "upright":
             self._send_face()
@@ -315,6 +425,9 @@ class OrientationReactions:
 
     def tick(self) -> None:
         """Refresh the pose face while the robot remains away from upright."""
+        quiet_reading = self._quiet_reading()
+        if quiet_reading is not None:
+            self._apply(self._feed(quiet_reading))
         if (
             self._pose == "upside_down"
             and self._clock() - self._last_rotate_at >= ROTATION_REFRESH_S
@@ -329,6 +442,11 @@ class OrientationReactions:
         """Restore the boot pose and clear orientation controls without speech."""
         was_upright = self._pose == "upright"
         self._pose = "upright"
+        self._monitor = HandlingMonitor()
+        self._last_reading = None
+        self._report = HandlingReport()
+        self._hold = False
+        self._helped = False
         if not was_upright:
             self._changed_at = self._clock()
         self._rotate(0)

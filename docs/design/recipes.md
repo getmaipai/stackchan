@@ -3,8 +3,8 @@
 Each block: files in order, what to extend, the check, the convention. Paths from `docs/design/CODEMAP.md`; `host/` paths are under `host/maipai_body/` unless full. Checks are `bash scripts/test-fast.sh -k <name>` for host tests and `bash scripts/check.sh` before landing (judge by exit code).
 
 ## Add a host web endpoint (settings page API)
-1. `settings_page.py`: add a branch in `SettingsBackend.route_get` (returns `(status, content_type, body)`) or `route_post` (returns `(status, json dict)`). Match on `path`; local-admin-only routes check `local_admin is not True` and return 403 with a plain sentence.
-2. Dashboard routes (a different server) go in `dashboard/server.py`.
+1. `settings_page.py`: add a key to `SettingsBackend.routes_get` (the handler returns `(status, content_type, body)`) or `routes_post` (returns `(status, json dict)`) and a method that handles it; a route every bot serves goes into commons `settings_backend.py` instead. The handler gets `path`; local-admin-only routes check `local_admin is not True` and return 403 with a plain sentence.
+2. Dashboard routes (a different server) go in `stackchan_dashboard.py` (`get_route`, `post_route`).
 3. Test: copy the nearest route test in `host/tests/test_stackchan_settings_page.py`. Check: `scripts/test-fast.sh -k settings_page`.
 Convention: every error body says what went wrong and what to do; dev-only routes are gated by an env flag such as `MAIPAI_DEV_UNIT_TOOLS`.
 
@@ -38,7 +38,7 @@ Check: `python3 scripts/virtual-unit/tools_extract.py --check`, then `scripts/te
 - A real failure becomes a regression test first. C core tests: `host/tests/firmware/<name>_core_test.c`.
 
 ## Change the dashboard
-- Page: `static/dashboard.html`, `static/dashboard.js`, `static/dashboard.css`. Data: `dashboard/server.py` and `dashboard/telemetry.py`. Shell and words: `dashboard_shell.py`, `i18n_dash.py`.
+- Page: `static/dashboard.html`, `static/dashboard.js`, `static/dashboard.css`. Data: the shared `maipai_bot_host.dashboard` server and telemetry, with this bot's `stackchan_dashboard.py`. Shell and words: `dashboard_shell.py`, `i18n_dash.py`.
 - Preview with `bash scripts/dev-dashboard.sh`, open it and judge a screenshot. Check: `scripts/test-fast.sh -k dashboard` and `scripts/dashboard-words-check.py` (run by `check.sh`).
 
 ## Add a phrase or a language entry

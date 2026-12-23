@@ -494,7 +494,7 @@ def test_the_switch_route_round_trips_and_refuses_without_the_built_in_model(tmp
 
 
 def test_the_page_script_has_the_switch_and_its_help_in_six_languages():
-    import maipai_body.settings_ui_shell as shell
+    import maipai_body.settings_ui_table as shell
     from maipai_bot_host import i18n
 
     js = shell.js()

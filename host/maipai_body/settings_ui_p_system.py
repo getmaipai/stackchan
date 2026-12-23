@@ -2,25 +2,21 @@
 """The System page in the dashboard look (owner request 2026-11-19). Replaces ``more/system`` (old builder: ``BUILDERS.system``); the page is ``system/advanced`` now. Placement: host dashboard.
 
 Advanced holds three short groups (Packs library, Behavior, Diagnostics; Safety policy: Remote access, Encrypted link, Family; Reset) and, behind More settings, the words on the screen, time zone, clock and host address.
-Updates, About and Support are rows on the System front page (settings_ui_shell.py); the Updates, Reset and Diagnostics pages are below.
+Updates, About and Support are rows on the System front page (settings_ui_table.py); the Updates, Reset and Diagnostics pages are below.
 The old Restart row was a disabled "soon" button (the host has no restart call for a unit), so it is hidden until that call exists
 (docs/dev/settings-justification.md: hide a row that does nothing)."""
 
 JS = r"""
-/* ---- locks the pages share (lane locks): the robot offline, a package off, a brain not chosen; each page calls these and draws lockedRow/gate (settings_ui_wizard.py) ---- */
+/* ---- locks the pages share (lane locks): the robot offline; each page calls these and draws lockedRow/gate (maipai_bot_host/settings_ui/wizard.py) ---- */
 /* Try again: read the robot list again, copy the fresh state onto the open unit, and draw the page again */
 async function rereadUnits(){const r=await api('/api/stackchan/settings');if(r.ok){UNITS=r.d.units||UNITS;const f=UNIT&&UNITS.find(u=>u.device_id===UNIT.device_id);if(f)Object.assign(UNIT,f)}CXD.t=0;render()}
 /* the robot is not online (and, with {wifi:true}, no Wi-Fi was joined); {down:true} adds a robot the host reached but that did not answer. null when the need is met. label is already translated */
 function robotLock(label,o){o=o||{};if(!UNIT)return null;if(UNIT.online&&!o.down)return null;return lockFor(o.wifi&&UNIT.wifi!=='set'&&!UNIT.online?'wifi':'online',rereadUnits,{label})}
-/* a package that is switched off in robot.toml: the fix opens a short how-to */
-function pkgHow(pkg){return sheet({title:T('How to turn it on'),text:T('In robot.toml, set enabled = true under [packages.{name}]. Then restart the host.').replace('{name}',pkg),ok:T('Done'),cancel:T('Cancel')})}
-function pkgLock(need,pkg,label){return lockFor(need,()=>pkgHow(pkg),{label})}
-/* a brain that is not chosen: the fix opens the brain wizard (the Brain page when the wizard is not on this page) */
-function brainGo(){if(typeof brainWizard==='function')brainWizard({after:()=>render()});else location.href='/brain'}
+/* pkgHow, pkgLock and brainGo are in the shared system module (maipai_bot_host/settings_ui/p_system.py) */
 {
 const sysSelect=(label,opts,val,fn)=>{const sel=h('select',{'aria-label':label,style:'border:0;background:none;color:var(--fg);font:inherit;text-align:right;max-width:60%',onchange:async e=>{const old=val;const ok=await fn(e.target.value);if(ok===false)e.target.value=old;else val=e.target.value}});
  for(const o of opts)sel.append(h('option',{value:o.v,selected:o.v===val},o.t));return sel};
-/* Advanced: the rarer settings in three short groups. The front page of System (settings_ui_shell.py) has Updates, Status, On my robot, About, Support and this row. */
+/* Advanced: the rarer settings in three short groups. The front page of System (settings_ui_table.py) has Updates, Status, On my robot, About, Support and this row. */
 DETAIL['system/advanced']=async v=>{add(v,...detailHead(T('Advanced'),'system'));if(!UNIT){add(v,need());return}
  const id=UNIT.device_id;
  const [cv,fv,tm]=await Promise.all([api(unitPath(id,'clock')),faceView(id),api(unitPath(id,'time'))]);

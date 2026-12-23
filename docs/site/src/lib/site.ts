@@ -9,7 +9,7 @@ export const site: SiteConfig = {
   logo: { light: '/brand/logo-light.png', dark: '/brand/logo-dark.png' },
   docsHref: '/docs',
   getStartedHref: '/docs',
-  sponsorHref: 'https://github.com/sponsors/getmaipai',
+  sponsorHref: 'https://github.com/sponsors/JesseWebDotCom',
   legalHref: '/legal',
   aboutHref: '/about',
 };

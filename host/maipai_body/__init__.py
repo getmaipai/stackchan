@@ -9,7 +9,7 @@ _identity.configure(
         api_prefix="/api/stackchan",
         settings_port_env="MAIPAI_STACKCHAN_SETTINGS_PORT",
         settings_port_default=8051,
-        extra_parts={"stackchan-face-heal": ("the face repair check", "face repair")},
+        extra_parts={"stackchan-face-heal": ("the face repair check", "face repair"), "stackchan-home-lines": ("the fetch of the lines Home recorded in the companion's voice", "recorded lines")},
         product_name="StackChan",
         repo="getmaipai/stackchan",  # releases and the update command come from here
         dist_name="maipai-bot",  # the installed distribution (pyproject.toml), read for the host version
@@ -21,6 +21,9 @@ _identity.configure(
             uses_cloud_service=True,
             needs_account=False,
         ),
+        # What this body really does (names: maipai_bot_host.capabilities.KNOWN). Every unit has the camera, the head servos, the
+        # battery tool, the on-unit wake word, the face tap that starts a turn and a mood from care (head pats).
+        capabilities=frozenset({"camera", "care_mood", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}),
         persona_text=lambda: "Keep spoken replies concise and use plain words. The robot name is shown in Settings > Personalize > Name. Never say you are Claude, ChatGPT or any other assistant. Never use the maker name as your own name or wake phrase.",
     )
 )
@@ -45,6 +48,11 @@ _seams.set_setting_keys(lambda: _importlib.import_module("maipai_bot_host.settin
 _seams.set_settings_backend_factory(lambda: _importlib.import_module("maipai_body.settings_hooks").backend())
 _seams.set_settings_body_limit(lambda path: _importlib.import_module("maipai_body.settings_hooks").body_limit(path))
 _seams.set_settings_prepare_body(lambda path, body, ip: _importlib.import_module("maipai_body.settings_hooks").prepare_body(path, body, ip))
+_seams.set_selftest_checks(lambda: _importlib.import_module("maipai_body.selftest.stackchan_wiring").registered_checks())
+# The dashboard server's additions (pairing routes and page, page files, the launcher's body) and this bot's body table.
+_seams.set_dashboard_hooks(_importlib.import_module("maipai_body.stackchan_dashboard").HOOKS)
+_seams.set_left_top(lambda: _importlib.import_module("maipai_body.stackchan_dashboard").left_top_html())  # the robot picker above the search field on every page
+_importlib.import_module("maipai_body.bodies.table")
 _seams.set_repo_root(_RepoPath(__file__).resolve().parents[2])
 # The data folder of the service, update and handover files and the service log.
 _seams.set_data_dir(lambda: _RepoPath(_os.environ.get("MAIPAI_BOT_DATA_DIR") or _RepoPath.home() / ".local/share/maipai-bot"))
@@ -55,11 +63,15 @@ _seams.set_service_env(
 )
 # An empty robot list on the health page says "not paired yet", the way a StackChan is set up.
 _seams.set_health_pair_wording(True)
+_seams.set_power_source(lambda: _importlib.import_module("maipai_body.bodies.stackchan.power_source").read())  # the shared power panel
 
 from maipai_body import legal as _legal
 
 # The short affiliation notice sits at the foot of every wrapped page; the shared dashboard shell reads it through this seam.
 _seams.set_footer(_legal.FOOTER_CSS, _legal.footer_html)
+
+# The settings page engine of the framework draws /settings from this table (read when a page is drawn, so nothing heavy is imported here).
+_seams.set_settings_table(lambda: _importlib.import_module("maipai_body.settings_ui_table").table())
 
 import json as _json
 from pathlib import Path as _Path

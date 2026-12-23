@@ -1,0 +1,528 @@
+# Intent: the unit can say why it made a sound, and "full" is said once per stay on the cable (owner, 2026-12-23: "every once in a while it makes a happy tone, I do not know what that is"). Read from the code: the back-online tone already needs an outage of three minutes (patch T04), the hourly chime is off until a person turns it on, and the one tone that repeats on a unit left on its cable is "charged" (three rising notes), which sounded again after every top-up. Now "charged" sounds once until the cable is pulled, every named sound carries a reason from the place that asked for it, the last eight are kept with what happened (played, or held back and why) and when, the tool self.audio.last_sounds reads them, and a "sound" device event tells the host what played and why.
+# Placement: unit (the sounds play with the host down, so the reasons are kept where they play)
+# Upstream: firmware/main/hal/maipai_sounds.cc, maipai_sounds.h, maipai_sounds_core.h and every caller of maipai_sounds_play (ours); new hal/maipai_soundlog_core.h
+# Check after a flash: self.audio.play_sound {"name":"success","test":true} then self.audio.last_sounds: the first entry is success, why tool, result played; plug the cable in by day: plug_in with why plugged_in; leave it on the cable for a day: "charged" is listed once with why battery_full; self.robot.get_events carries a "sound" event for each sound that played.
+# Kconfig: none.
+# Memory cost: internal RAM 100 bytes static (8 entries of 12 bytes and a counter pair) plus 1 byte in the charger state; flash about 1.5 KB code; no task, no timer, no heap.
+
+diff --git a/firmware/main/hal/board/stackchan_camera.cc b/firmware/main/hal/board/stackchan_camera.cc
+index 2a8e7bc..4abf3a7 100644
+--- a/firmware/main/hal/board/stackchan_camera.cc
++++ b/firmware/main/hal/board/stackchan_camera.cc
+@@ -28,7 +28,7 @@ bool StackChanCamera::Capture()
+     if (mhs_cue_wanted(s_purpose.load(), 1)) {  // patch HS07: a face-finding frame (detect) is not a picture: no icon, no flash, no click, no pink ring
+         hal_bridge::monitor_cue_begin(MC_HOLD_PHOTO_MS);  // patch T05: the camera-on cue, with the shutter tone below
+         maipai_banner_camera_flash();  // patch HS03: the lens ring flashes with the shutter
+-        (void)maipai_sounds_play("shutter");  // patch EC01: our own click, also at night (a privacy cue); the policy and the mute still decide
++        (void)maipai_sounds_play("shutter", MSL_WHY_PHOTO);  // patch EC01: our own click, also at night (a privacy cue); the policy and the mute still decide
+     }
+     return EspVideo::Capture();
+ }
+diff --git a/firmware/main/hal/maipai_daily.cc b/firmware/main/hal/maipai_daily.cc
+index 2469433..f7ad3b1 100644
+--- a/firmware/main/hal/maipai_daily.cc
++++ b/firmware/main/hal/maipai_daily.cc
+@@ -103,7 +103,7 @@ void low_battery_poll()
+         ESP_LOGW(TAG, "battery %d percent: %s", level, mb_event_word(ev));
+         // A chirp at every step; the spoken request is the host's. The unit shows the words so a person who
+         // is not listening still sees them.
+-        maipai_sounds_play("low_battery");
++        maipai_sounds_play("low_battery", MSL_WHY_LOW_BATTERY);
+         (void)maipai_lines_say("battery_low");
+         char words[64];
+         const char* text = mb_text_level(language_is_spanish() ? MB_LANG_ES : MB_LANG_EN, ev, level, words, sizeof(words));
+@@ -182,7 +182,7 @@ mh_result_t hourly_run(bool force_top)
+                                     maipai_sounds_chime_quiet(minute) ? 1 : 0, busy ? 1 : 0, force_top ? 1 : 0);
+     if (r == MH_CHIME) {
+         // The soft "ready" tone, through the sound policy and the hard mute like every other sound.
+-        const bool played = maipai_sounds_play("success");
++        const bool played = maipai_sounds_play("success", MSL_WHY_HOURLY_CHIME);
+         char extra[40];
+         snprintf(extra, sizeof(extra), "\"hour\":%d,\"played\":%d", minute / 60, played ? 1 : 0);
+         device_events_push("chime", extra);
+@@ -240,7 +240,7 @@ void maipai_link_up()
+         back = mq_up(&s_link) != 0;
+     }
+     if (back) {
+-        (void)maipai_sounds_play("success");  // back after a real outage
++        (void)maipai_sounds_play("success", MSL_WHY_BACK_ONLINE);  // back after a real outage
+     }
+     maipai_sounds_link_event(MAIPAI_LINK_UP);  // patch V02: "I'm back" after an outage of over a minute that sounded the tone
+ }
+@@ -260,7 +260,7 @@ static void power_key_poll()
+     }
+     if (blank_since_ms == 0 && hal_bridge::board_power_key_long()) {
+         ESP_LOGW(TAG, "power key held: goodbye, ring dark, screen off before the cut");
+-        (void)maipai_sounds_play("goodbye");
++        (void)maipai_sounds_play("goodbye", MSL_WHY_GOODBYE);
+         hal_bridge::react_face("sleepy", 3000);
+         hal_bridge::leds_cue(0, 0, 0);
+         saved_backlight = hal_bridge::board_get_backlight_brightness();
+diff --git a/firmware/main/hal/maipai_games.cc b/firmware/main/hal/maipai_games.cc
+index 30a13a7..e23795c 100644
+--- a/firmware/main/hal/maipai_games.cc
++++ b/firmware/main/hal/maipai_games.cc
+@@ -464,7 +464,7 @@ void commit_score(Game* g)
+     }
+     if (rank == 0) {
+         show_best(g, true);  // a new best: shown on the game screen, with its own tone
+-        (void)maipai_sounds_play("success");
++        (void)maipai_sounds_play("success", MSL_WHY_GAME);
+         if (mg_celebration_for_rank(rank) > 0) {
+             celebrate(mg_celebration_for_rank(rank));  // the big one, with the success sound
+         }
+@@ -819,7 +819,7 @@ void after_event(Game* g)
+         } else if (r.tone_q[i] >= MGS_TONE_SHIPPED) {
+             sfx_queue(g, r.tone_q[i] - MGS_TONE_SHIPPED, r.sync_region == MG_NO_REGION ? -1 : r.sync_region);
+         } else {
+-            (void)maipai_sounds_play(MG_TONES[r.tone_q[i]]);  // the sound policy and the mute decide; a refusal is silence
++            (void)maipai_sounds_play(MG_TONES[r.tone_q[i]], MSL_WHY_GAME);  // the sound policy and the mute decide; a refusal is silence
+         }
+         g->tones++;
+         s_tones_total++;
+diff --git a/firmware/main/hal/maipai_grid.cc b/firmware/main/hal/maipai_grid.cc
+index ec6946a..9732313 100644
+--- a/firmware/main/hal/maipai_grid.cc
++++ b/firmware/main/hal/maipai_grid.cc
+@@ -227,10 +227,10 @@ void banner(const Grid* g, const char* en, const char* es, uint32_t ms)
+ void cue(int c)
+ {
+     switch (c) {  // the sound policy decides: muted is silent, full quiet is silent too
+-        case GR_CUE_TAP: maipai_sounds_play("popup"); break;
+-        case GR_CUE_UNIT_MOVE: maipai_sounds_play("popup"); break;
++        case GR_CUE_TAP: maipai_sounds_play("popup", MSL_WHY_GAME); break;
++        case GR_CUE_UNIT_MOVE: maipai_sounds_play("popup", MSL_WHY_GAME); break;
+         case GR_CUE_MATCH:
+-        case GR_CUE_WIN: maipai_sounds_play("success"); break;
++        case GR_CUE_WIN: maipai_sounds_play("success", MSL_WHY_GAME); break;
+         case GR_CUE_MISS:
+         case GR_CUE_BAD:
+         case GR_CUE_LOSE:
+diff --git a/firmware/main/hal/maipai_listen.cc b/firmware/main/hal/maipai_listen.cc
+index 82b560e..7f61d66 100644
+--- a/firmware/main/hal/maipai_listen.cc
++++ b/firmware/main/hal/maipai_listen.cc
+@@ -77,7 +77,7 @@ tl_effective_t effective_now(const tl_prefs_t& p)
+ void play_sound(uint8_t which)
+ {
+     if (which == TL_SOUND_CHIME) {
+-        (void)maipai_sounds_play("popup");  // the policy gate is inside
++        (void)maipai_sounds_play("popup", MSL_WHY_LISTENING);  // the policy gate is inside
+     } else if (which == TL_SOUND_MM && s_mm != nullptr) {
+         Application::GetInstance().GetAudioService().PlayPcm(s_mm, s_mm_n, TL_MM_RATE);
+     }
+diff --git a/firmware/main/hal/maipai_pages_unit.cc b/firmware/main/hal/maipai_pages_unit.cc
+index 02681d3..3d5ce8f 100644
+--- a/firmware/main/hal/maipai_pages_unit.cc
++++ b/firmware/main/hal/maipai_pages_unit.cc
+@@ -305,7 +305,7 @@ public:
+     void action(int a) override
+     {
+         switch (a) {
+-            case MPG_A_BEEP: Application::GetInstance().Schedule([]() { maipai_sounds_play("popup"); }); break;
++            case MPG_A_BEEP: Application::GetInstance().Schedule([]() { maipai_sounds_play("popup", MSL_WHY_PAGE); }); break;
+             case MPG_A_DANCE: Application::GetInstance().Schedule([]() { maipai_dance_play("happy"); }); break;
+             case MPG_A_GAME:
+                 if (maipai_games_count() > 0) {
+@@ -324,7 +324,7 @@ public:
+                     const bool es = spanish();
+                     Application::GetInstance().Schedule([es]() {
+                         hal_bridge::react_face("happy", 1800);
+-                        maipai_sounds_play("success");
++                        maipai_sounds_play("success", MSL_WHY_PAGE);
+                         if (hal_bridge::hub_link_up()) {
+                             hal_bridge::notice(es ? "Hola!" : "Hi!", 1800);
+                             device_events_push("page_hello", es ? "\"lang\":\"es\"" : "\"lang\":\"en\"");
+diff --git a/firmware/main/hal/maipai_pickup.cc b/firmware/main/hal/maipai_pickup.cc
+index 807e7df..ef0ce83 100644
+--- a/firmware/main/hal/maipai_pickup.cc
++++ b/firmware/main/hal/maipai_pickup.cc
+@@ -37,7 +37,7 @@ void react(mp_event_t ev)
+     case MP_LIFTED:
+         Application::GetInstance().Schedule([]() { (void)maipai_lines_say("pick_up"); });
+         hal_bridge::react_face("surprised", 1500);
+-        if (level == 2) (void)maipai_sounds_play("popup");
++        if (level == 2) (void)maipai_sounds_play("popup", MSL_WHY_PICKED_UP);
+         break;
+     case MP_CARRIED:
+         hal_bridge::react_face("content", 4000);  // calm, a small smile
+@@ -45,7 +45,7 @@ void react(mp_event_t ev)
+     case MP_SET_DOWN:
+         Application::GetInstance().Schedule([]() { (void)maipai_lines_say("put_down"); });
+         hal_bridge::react_face("happy", 1500);
+-        if (level == 2) (void)maipai_sounds_play("success");
++        if (level == 2) (void)maipai_sounds_play("success", MSL_WHY_SET_DOWN);
+         break;
+     default:
+         break;
+diff --git a/firmware/main/hal/maipai_qa_game.cc b/firmware/main/hal/maipai_qa_game.cc
+index e47275f..427123e 100644
+--- a/firmware/main/hal/maipai_qa_game.cc
++++ b/firmware/main/hal/maipai_qa_game.cc
+@@ -187,7 +187,7 @@ void build_screen(Qa* g)
+ 
+ void sound(bool good)
+ {
+-    maipai_sounds_play(good ? "success" : "popup");  // the sound policy decides: muted is silent
++    maipai_sounds_play(good ? "success" : "popup", MSL_WHY_GAME);  // the sound policy decides: muted is silent
+ }
+ 
+ void send_choice(const Qa* g, int ev)
+diff --git a/firmware/main/hal/maipai_react.cc b/firmware/main/hal/maipai_react.cc
+index 4d72d45..a53364c 100644
+--- a/firmware/main/hal/maipai_react.cc
++++ b/firmware/main/hal/maipai_react.cc
+@@ -133,7 +133,7 @@ void play(const mr_entry_t& e)
+         hal_bridge::react_face(MR_FACES[e.face], MR_HOLD_MS);
+     }
+     if (e.sound != 0) {
+-        maipai_sounds_play(MR_SOUNDS[e.sound]);
++        maipai_sounds_play(MR_SOUNDS[e.sound], MSL_WHY_REACTION);
+     }
+     if (e.dance != 0) {
+         maipai_dance_play(MR_DANCES[e.dance]);
+diff --git a/firmware/main/hal/maipai_remote.cc b/firmware/main/hal/maipai_remote.cc
+index bbee001..1097ec2 100644
+--- a/firmware/main/hal/maipai_remote.cc
++++ b/firmware/main/hal/maipai_remote.cc
+@@ -253,7 +253,7 @@ void maipai_remote_register_tools()
+                     if (r != MR_OK) return reply_reason(r);
+                     const int k = mr_kind_by_name(kind.c_str());
+                     show_banner(MR_BANNERS[k], static_cast<uint32_t>(properties["seconds"].value<int>()) * 1000u);
+-                    (void)maipai_sounds_play("vibration");  // a short distinct tone, per the sound policy
++                    (void)maipai_sounds_play("vibration", MSL_WHY_REMOTE);  // a short distinct tone, per the sound policy
+                     {
+                         std::lock_guard<std::mutex> lock(s_mu);
+                         mr_log(s_r, ms_now(), k, MR_OK, text.c_str(), 0);
+diff --git a/firmware/main/hal/maipai_snap.cc b/firmware/main/hal/maipai_snap.cc
+index 4eabb98..23bbd0c 100644
+--- a/firmware/main/hal/maipai_snap.cc
++++ b/firmware/main/hal/maipai_snap.cc
+@@ -82,7 +82,7 @@ void maipai_snap_register_tools()
+             if (cam == nullptr) return error_text(MSNAP_E_NO_PICTURE);
+             hal_bridge::monitor_cue_begin(1200);  // the camera-on cue is shown before every read, as for the face finder
+             maipai_banner_camera_flash();         // patch HS03: a snapshot is a photo: the lens ring flashes
+-            (void)maipai_sounds_play("shutter");  // patch EC01: the click, also at night
++            (void)maipai_sounds_play("shutter", MSL_WHY_PHOTO);  // patch EC01: the click, also at night
+             Sink sink;
+             const int g = cam->DetectGrab(sink_fn, &sink);
+             if (g == 1) return error_text(MSNAP_E_BUSY);
+diff --git a/firmware/main/hal/maipai_soundlog_core.h b/firmware/main/hal/maipai_soundlog_core.h
+new file mode 100644
+index 0000000..f3a25cc
+--- /dev/null
++++ b/firmware/main/hal/maipai_soundlog_core.h
+@@ -0,0 +1,108 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Why did the unit make that sound (patch SR01). Plain C99, no firmware headers, so a host test compiles and runs it
++ * (host/tests/firmware/soundlog_core_test.c).
++ *
++ * Every named sound the unit plays or holds back is noted with its reason: the last eight, newest first, each with
++ * the sound, the reason, what happened (played, or why not) and when. The tool self.audio.last_sounds reads it, so a
++ * person who asks "what was that sound" gets an answer. Twelve bytes an entry, 100 bytes in all, no heap.
++ */
++#ifndef MAIPAI_SOUNDLOG_CORE_H
++#define MAIPAI_SOUNDLOG_CORE_H
++
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++#define MSL_N 8
++
++/* Why a sound was asked for. Add new reasons at the end, with their word below. */
++typedef enum {
++    MSL_WHY_UNKNOWN = 0,
++    MSL_WHY_TOOL,           /* a host or a person asked for it by name */
++    MSL_WHY_FIND,           /* find my robot */
++    MSL_WHY_HOURLY_CHIME,   /* the top of the hour, when the chime is turned on */
++    MSL_WHY_BACK_ONLINE,    /* Home is back after an outage of three minutes or more */
++    MSL_WHY_OFFLINE,        /* Home did not answer for ten seconds */
++    MSL_WHY_NEEDS_APPROVAL, /* Home is waiting for a person to approve this unit */
++    MSL_WHY_NEEDS_SETUP,    /* the Wi-Fi setup screen is waiting for a phone */
++    MSL_WHY_PLUGGED_IN,
++    MSL_WHY_UNPLUGGED,
++    MSL_WHY_BATTERY_FULL,
++    MSL_WHY_LOW_BATTERY,
++    MSL_WHY_GOODBYE,        /* the power key: shutting down */
++    MSL_WHY_PHOTO,          /* a picture was taken */
++    MSL_WHY_PICKED_UP,
++    MSL_WHY_SET_DOWN,
++    MSL_WHY_GAME,
++    MSL_WHY_LISTENING,      /* the chime that says it is listening */
++    MSL_WHY_REMOTE,         /* a remote control key */
++    MSL_WHY_REACTION,       /* a reaction a host or a tool asked for */
++    MSL_WHY_PAGE,           /* a button on one of the unit's pages */
++    MSL_WHY_COUNT
++} msl_why_t;
++
++static const char* const MSL_WHY_WORDS[MSL_WHY_COUNT] = {
++    "unknown",     "tool",        "find",         "hourly_chime", "back_online", "offline", "needs_approval",
++    "needs_setup", "plugged_in",  "unplugged",    "battery_full", "low_battery", "goodbye", "photo",
++    "picked_up",   "set_down",    "game",         "listening",    "remote",      "reaction", "page",
++};
++
++static inline const char* msl_why_word(int why)
++{
++    return why >= 0 && why < MSL_WHY_COUNT ? MSL_WHY_WORDS[why] : MSL_WHY_WORDS[MSL_WHY_UNKNOWN];
++}
++
++typedef struct {
++    int8_t snd;      /* the sound's number in the caller's table, -1 for a name it does not know */
++    uint8_t why;     /* an msl_why_t */
++    uint8_t held;    /* 0 played, otherwise the caller's number for why it was held back */
++    uint8_t pad;
++    uint32_t at_s;   /* seconds since the unit started */
++    uint32_t wall_s; /* the clock (seconds since 1970) or 0 when it was not set */
++} msl_entry_t;
++
++typedef struct {
++    msl_entry_t e[MSL_N];
++    uint8_t next;  /* where the next entry goes */
++    uint8_t count; /* entries held, at most MSL_N */
++} msl_t;
++
++static inline void msl_init(msl_t* l) { memset(l, 0, sizeof(*l)); }
++
++static inline void msl_add(msl_t* l, int snd, int why, int held, uint32_t at_s, uint32_t wall_s)
++{
++    msl_entry_t* e = &l->e[l->next];
++    e->snd = (int8_t)(snd < -1 || snd > 126 ? -1 : snd);
++    e->why = (uint8_t)(why >= 0 && why < MSL_WHY_COUNT ? why : MSL_WHY_UNKNOWN);
++    e->held = (uint8_t)(held < 0 || held > 255 ? 255 : held);
++    e->pad = 0;
++    e->at_s = at_s;
++    e->wall_s = wall_s;
++    l->next = (uint8_t)((l->next + 1) % MSL_N);
++    if (l->count < MSL_N) {
++        l->count++;
++    }
++}
++
++/* Entry `i` counted from the newest (0) to the oldest (count - 1), or 0 when there is none. */
++static inline const msl_entry_t* msl_at(const msl_t* l, int i)
++{
++    if (i < 0 || i >= l->count) {
++        return 0;
++    }
++    return &l->e[(l->next + MSL_N - 1 - i) % MSL_N];
++}
++
++/* One entry as JSON. `name` and `result` are the caller's words for the sound and for what happened. Returns the
++ * characters written, or 0 when it did not fit (nothing usable is left in `out` then). */
++static inline int msl_entry_json(const msl_entry_t* e, const char* name, const char* result, uint32_t now_s, char* out,
++                                 size_t size)
++{
++    const int n = snprintf(out, size, "{\"name\":\"%s\",\"why\":\"%s\",\"result\":\"%s\",\"ago_s\":%u,\"at\":%u}", name,
++                           msl_why_word(e->why), result, (unsigned)(now_s - e->at_s), (unsigned)e->wall_s);
++    return n > 0 && (size_t)n < size ? n : 0;
++}
++
++#endif
+diff --git a/firmware/main/hal/maipai_sounds.cc b/firmware/main/hal/maipai_sounds.cc
+index 712a949..44453bc 100644
+--- a/firmware/main/hal/maipai_sounds.cc
++++ b/firmware/main/hal/maipai_sounds.cc
+@@ -28,6 +28,7 @@
+ #include <nvs_flash.h>
+ #include <cstdio>
+ #include <ctime>
++#include "device_events.h"
+ #include <mutex>
+ #include <string>
+ #include <string_view>
+@@ -82,6 +83,23 @@ std::mutex s_mutex;
+ ms_policy_t s_policy;
+ bool s_loaded            = false;
+ uint32_t s_plays_ok      = 0;
++msl_t s_sound_log;  // patch SR01: the last eight sounds and why (under s_mutex)
++
++// Patch SR01: note one sound with its reason and what happened, and tell the host when it played.
++void sound_note(int snd, int why, ms_reason_t held, bool missing)
++{
++    const time_t t = time(nullptr);
++    {
++        std::lock_guard<std::mutex> lock(s_mutex);
++        msl_add(&s_sound_log, snd, why, missing ? 255 : static_cast<int>(held), static_cast<uint32_t>(esp_timer_get_time() / 1000000),
++                t >= 1700000000 ? static_cast<uint32_t>(t) : 0);
++    }
++    if (held == MS_OK && !missing && snd >= 0) {
++        char extra[72];
++        snprintf(extra, sizeof(extra), "\"name\":\"%s\",\"why\":\"%s\"", MS_SOUND_NAMES[snd], msl_why_word(why));
++        device_events_push("sound", extra);
++    }
++}
+ uint32_t s_plays_refused = 0;
+ 
+ // The unit's local minute of the day, or -1 while its clock has never been set.
+@@ -244,7 +262,7 @@ void find_begin(int64_t now_ms)
+     hal_bridge::notice("Here I am!", 2500);
+ }
+ 
+-std::string play_named(const std::string& name, bool urgent, bool test, int find = 0)
++std::string play_named(const std::string& name, bool urgent, bool test, int find = 0, int said_why = MSL_WHY_TOOL)
+ {
+     const int64_t now_ms = esp_timer_get_time() / 1000;
+     if (find == 2) {
+@@ -270,17 +288,24 @@ std::string play_named(const std::string& name, bool urgent, bool test, int find
+         }
+         ms_reason_t reason = ms_decide(&policy, s, urgent ? 1 : 0, night ? 1 : 0, find == 1 ? MS_BYPASS_FIND : (test ? 1 : 0));
+         if (reason != MS_OK) {
+-            std::lock_guard<std::mutex> lock(s_mutex);
+-            s_plays_refused++;
++            {
++                std::lock_guard<std::mutex> lock(s_mutex);
++                s_plays_refused++;
++            }
+             why = ms_reason_word(reason);
++            sound_note(s, said_why, reason, false);
+         } else {
+             std::string_view data = sound_data(s);
+             if (data.empty()) {
+                 why = "missing";
++                sound_note(s, said_why, MS_OK, true);
+             } else {
+                 Application::GetInstance().PlaySound(data);
+-                std::lock_guard<std::mutex> lock(s_mutex);
+-                s_plays_ok++;
++                {
++                    std::lock_guard<std::mutex> lock(s_mutex);
++                    s_plays_ok++;
++                }
++                sound_note(s, said_why, MS_OK, false);
+                 return std::string("{\"ok\":true}");
+             }
+         }
+@@ -431,15 +456,15 @@ std::string phrase_run(int group_override, bool dry, bool tone_if_not_clip)
+ 
+ }  // namespace
+ 
+-bool maipai_sounds_play(const char* name)
++bool maipai_sounds_play(const char* name, int why)
+ {
+-    const std::string out = play_named(name != nullptr ? name : "", false, false);
++    const std::string out = play_named(name != nullptr ? name : "", false, false, 0, why);
+     return out.find("\"ok\":true") != std::string::npos;
+ }
+ 
+ bool maipai_sounds_find_chirp()
+ {
+-    const std::string out = play_named("exclamation", true, false, 1);  // patch P13: the same chirp find-my-robot plays, from the quick actions page
++    const std::string out = play_named("exclamation", true, false, 1, MSL_WHY_FIND);  // patch P13: the same chirp find-my-robot plays, from the quick actions page
+     return out.find("\"ok\":true") != std::string::npos;
+ }
+ 
+@@ -520,7 +545,8 @@ void maipai_sounds_link_poll()
+         }
+     }
+     if (cue.snd >= 0) {
+-        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false);
++        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false, 0,
++                         cue.snd == MS_SND_OFFLINE ? MSL_WHY_OFFLINE : MSL_WHY_NEEDS_APPROVAL);
+     }
+ #endif
+ }
+@@ -532,7 +558,7 @@ void maipai_sounds_setup_cue(bool waiting_for_the_phone)
+     static me_once_t once;
+     const me_cue_t cue = me_setup_cue(&once, waiting_for_the_phone ? 1 : 0);
+     if (cue.snd >= 0) {
+-        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false);
++        (void)play_named(MS_SOUND_NAMES[cue.snd], cue.urgent != 0, false, 0, MSL_WHY_NEEDS_SETUP);
+     }
+ }
+ 
+@@ -543,7 +569,9 @@ void maipai_sounds_power_poll(bool on_cable, bool charging)
+     static ms_power_t power;
+     const int snd = me_power_sound(ms_power_update(&power, on_cable ? 1 : 0, charging ? 1 : 0));
+     if (snd >= 0) {
+-        (void)play_named(MS_SOUND_NAMES[snd], false, false);  // day only: the gate refuses these three at night
++        // day only: the gate refuses these three at night
++        (void)play_named(MS_SOUND_NAMES[snd], false, false, 0,
++                         snd == MS_SND_CHARGED ? MSL_WHY_BATTERY_FULL : (snd == MS_SND_PLUG_IN ? MSL_WHY_PLUGGED_IN : MSL_WHY_UNPLUGGED));
+     }
+ }
+ 
+@@ -676,6 +704,31 @@ void maipai_sounds_register_tools()
+                              s_policy.quiet_to, s_policy.quiet_days);
+                     return std::string(out);
+                 });
++    mcp.AddTool("self.audio.last_sounds",
++                "What was that sound: the last eight named sounds, newest first, each with its name, why it was asked "
++                "for (battery_full, back_online, hourly_chime, picked_up, game, tool and so on), the result (played, or "
++                "why it was held back: muted, night, disabled, missing), how many seconds ago and the clock time "
++                "(0 when the clock was not set). Answers {ok,sounds:[{name,why,result,ago_s,at}]}.",
++                PropertyList(), [](const PropertyList&) -> ReturnValue {
++                    std::string out = "{\"ok\":true,\"sounds\":[";
++                    const uint32_t now_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
++                    std::lock_guard<std::mutex> lock(s_mutex);
++                    for (int i = 0; i < MSL_N; i++) {
++                        const msl_entry_t* e = msl_at(&s_sound_log, i);
++                        if (e == nullptr) {
++                            break;
++                        }
++                        const char* result = e->held == 0 ? "played"
++                                                          : (e->held == 255 ? "missing" : ms_reason_word(static_cast<ms_reason_t>(e->held)));
++                        char one[144];
++                        if (msl_entry_json(e, e->snd >= 0 && e->snd < MS_SND_COUNT ? MS_SOUND_NAMES[e->snd] : "unknown", result, now_s,
++                                           one, sizeof(one)) > 0) {
++                            if (i > 0) out += ",";
++                            out += one;
++                        }
++                    }
++                    return out + "]}";
++                });
+     mcp.AddTool("self.audio.sound_info",
+                 "The sound policy now, whether it is night for sounds, and the play counts since boot, and how many of "
+                 "the 16 offline clips are in the image (clips_present).",
+diff --git a/firmware/main/hal/maipai_sounds.h b/firmware/main/hal/maipai_sounds.h
+index 0010d70..d7993b9 100644
+--- a/firmware/main/hal/maipai_sounds.h
++++ b/firmware/main/hal/maipai_sounds.h
+@@ -4,12 +4,15 @@
+  * The unit's sound policy and the built-in sounds it may play (patch 116, device side).
+  */
+ #pragma once
++#include "maipai_soundlog_core.h"
+ 
+ // Registers self.audio.play_sound, self.audio.set_sound_policy and self.audio.sound_info.
+ void maipai_sounds_register_tools();
+ 
+ // Plays one named sound through the sound policy and the hard mute (patch F05). Returns true if it was queued.
+-bool maipai_sounds_play(const char* name);
++// `why` is an msl_why_t (maipai_soundlog_core.h, patch SR01): every call says why, so self.audio.last_sounds can answer
++// "what was that sound".
++bool maipai_sounds_play(const char* name, int why);
+ // One find-my-robot chirp with its screen cue (patch P13, the quick actions page). Call it from the main task, not the LVGL task.
+ bool maipai_sounds_find_chirp();
+ 
+diff --git a/firmware/main/hal/maipai_sounds_core.h b/firmware/main/hal/maipai_sounds_core.h
+index 736e8ed..c025b7d 100644
+--- a/firmware/main/hal/maipai_sounds_core.h
++++ b/firmware/main/hal/maipai_sounds_core.h
+@@ -197,6 +197,7 @@ typedef struct {
+     uint8_t ext;          /* confirmed: a cable is in */
+     uint8_t charging;     /* confirmed */
+     uint8_t seen_charging; /* charging was seen since the cable went in, so "stopped" means "full" */
++    uint8_t full_done;     /* "full" was said for this time on the cable (patch SR01): a top-up later says nothing */
+     uint8_t cand_ext, cand_charging, cand_n;
+ } ms_power_t;
+ 
+@@ -235,11 +236,15 @@ static inline ms_power_event_t ms_power_update(ms_power_t* p, int ext, int charg
+     if (ext && !p->ext) {
+         event = MS_PWR_PLUG;
+         p->seen_charging = (uint8_t)charging;
++        p->full_done = 0;
+     } else if (!ext && p->ext) {
+         event = MS_PWR_UNPLUG;
+         p->seen_charging = 0;
++        p->full_done = 0;
+     } else if (ext && p->charging && !charging && p->seen_charging) {
+-        event = MS_PWR_FULL;
++        /* Patch SR01: a unit left on its cable tops up again and again; only the first "full" of a stay is said. */
++        event = p->full_done ? MS_PWR_NONE : MS_PWR_FULL;
++        p->full_done = 1;
+         p->seen_charging = 0;
+     } else if (charging) {
+         p->seen_charging = 1;

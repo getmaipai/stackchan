@@ -94,9 +94,12 @@ See also [Twenty Questions, riddles, jokes and trivia](question-games.md). If th
 
 ## Pet mood
 
-The robot has a mood that depends on how you care for it. Petting, talking and playing lift it. Being ignored for days lowers it.
-The mood is saved across days and shows in the face and the idle moves. It never affects what the robot can do for you.
-It lives on the robot and works with the host off. There is no switch for it on the host; it is a build option when you [build from source](../dev/build-from-source.md).
+The robot has a mood that depends on how you care for it. A pat on the head lifts it. After seven days with no pat, the robot rests with a sad face, and the first pat clears it.
+The mood is saved across days and shows in the resting face. It never affects what the robot can do for you.
+
+With MaiPai Home (free, open source), you choose the number of days or turn the mood off: open the robot's card in Home's settings and look for **Mood from care**. Ask the robot why it is sad and it tells you in its own words. <span class="home-tag">Needs MaiPai Home</span>
+
+The mood lives on the robot and works with the host off. A robot with older firmware and no Home keeps its own built-in timing and can look sad after two or three days.
 
 ![Three mood faces: happy, bored and lonely.](../images/mood-faces.svg)
 

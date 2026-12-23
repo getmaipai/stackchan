@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
 from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_bot_host.expression.suppression import SuppressionContext
 from maipai_bot_host.link.rung0 import Rung0Cues, Rung0Settings
 from maipai_bot_host.link.state_machine import LinkStateMachine

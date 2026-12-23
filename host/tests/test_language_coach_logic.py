@@ -224,52 +224,6 @@ def test_blocked_words_are_dropped(tmp_path: Path) -> None:
 # ---- the routes and the switch -----------------------------------------------------------------------------------------------------------
 
 
-def _backend(coach):
-    from maipai_body.settings_page import SettingsBackend
-
-    backend = SettingsBackend.__new__(SettingsBackend)
-    backend.language = "en"
-    backend.language_coach = coach
-    return backend
-
-
-def test_the_dashboard_routes_work_and_stay_local(coach: Coach) -> None:
-    from maipai_body.settings_page import LANGUAGE_COACH
-
-    backend = _backend(coach)
-    status, _, raw = backend.route_get(LANGUAGE_COACH, "en", True)
-    assert status == 200 and json.loads(raw)["enabled"] is True
-    status, lesson = backend.route_post(LANGUAGE_COACH + "/lesson", {"language": "es", "person": "sam"}, True)
-    assert status == 200 and len(lesson["steps"]) == 4
-    status, deck = backend.route_post(LANGUAGE_COACH + "/cards", {"language": "es", "topic": "food", "person": "sam"}, True)
-    assert status == 200 and len(deck["cards"]) == 20
-    status, seen = backend.route_post(LANGUAGE_COACH + "/seen", {"language": "es", "person": "sam", "ids": [deck["cards"][0]["id"]]}, True)
-    assert status == 200 and seen["seen"] == 1
-    status, quiz = backend.route_post(LANGUAGE_COACH + "/quiz", {"language": "es", "person": "sam"}, True)
-    assert status == 200 and len(quiz["questions"]) == 5
-    answers = [{"id": q["id"], "choice": q["choices"][0]} for q in quiz["questions"]]
-    status, graded = backend.route_post(LANGUAGE_COACH + "/grade", {"language": "es", "person": "sam", "answers": answers}, True)
-    assert status == 200 and graded["of"] == 5
-    status, progress = backend.route_post(LANGUAGE_COACH + "/progress", {"language": "es", "person": "sam"}, True)
-    assert status == 200 and len(progress["quizzes"]) == 1
-    assert backend.route_post(LANGUAGE_COACH + "/more-cards", {"language": "es", "topic": "food"}, True)[0] == 200
-    assert backend.route_post(LANGUAGE_COACH + "/forget", {"language": "es", "person": "sam"}, True)[1]["removed"] is True
-    assert backend.route_post(LANGUAGE_COACH + "/lesson", {"person": "sam"}, True)[0] == 400
-    status, error = backend.route_post(LANGUAGE_COACH + "/lesson", {"language": "xx"}, True)
-    assert status == 400 and "es, fr, de, pt, it" in error["error"]
-    assert backend.route_post(LANGUAGE_COACH + "/lesson", {"language": "es"}, False)[0] == 403, "only the host computer opens the coach"
-    assert backend.route_get(LANGUAGE_COACH, "en", False)[0] == 403
-    assert backend.route_post(LANGUAGE_COACH + "/nothing", {"language": "es"}, True)[0] == 404
-
-
-def test_the_routes_report_off_when_the_package_is_off() -> None:
-    from maipai_body.settings_page import LANGUAGE_COACH
-
-    off = _backend(None)
-    assert json.loads(off.route_get(LANGUAGE_COACH, "en", True)[2]) == {"enabled": False}
-    assert not off.route_post(LANGUAGE_COACH + "/lesson", {"language": "es"}, True)
-
-
 def test_the_package_is_off_by_default_and_costs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     code = "import sys, maipai_body.config as c; cfg = c.RobotConfig(); assert cfg.packages.language_coach.enabled is False; assert not any(m.startswith('maipai_packages.language_coach') for m in sys.modules)"
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])

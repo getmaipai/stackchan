@@ -20,7 +20,7 @@ from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore
 from maipai_body.link.checkin import UnitFacts
 from maipai_body.settings_page import TOKEN_ACCESS
 from maipai_body.settings_sim import DEN, KITCHEN, SimExchange, build
-from maipai_body.settings_ui_shell import js as shell_js
+from maipai_body.settings_ui_table import js as shell_js
 
 PAIRING = "/api/stackchan/unit/{}/pairing"
 START = "/api/stackchan/unit/{}/pair-start"
@@ -480,7 +480,7 @@ def test_chrome_pair_now_shows_the_prompt_at_once_with_the_full_window(tmp_path:
 
 def test_the_pair_box_never_appends_null_as_text():
     """DOM append(null) draws the word null on the page: the box filters its optional parts."""
-    from maipai_body.settings_ui_shell import js
+    from maipai_body.settings_ui_table import js
 
     text = js()
     line = [l for l in text.splitlines() if "box.append(...[note?" in l]

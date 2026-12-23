@@ -153,7 +153,7 @@ def test_offer_engine_is_off_unless_the_env_gate_is_set(tmp_path):
 
 def test_attention_is_off_unless_the_env_gate_is_set():
     from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-    from maipai_body.expression.engine import ExpressionEngine
+    from maipai_bot_host.expression.engine import ExpressionEngine
     from maipai_bot_host.presence.attention import Attention
 
     engine = ExpressionEngine(FakeReachyMiniClient(), REACHY_MINI_PROFILE)

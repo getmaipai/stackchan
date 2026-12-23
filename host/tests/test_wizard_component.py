@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from maipai_body import settings_ui_wizard as wz
+from maipai_bot_host.settings_ui import wizard as wz
 from maipai_body.settings_page import render_page
-from maipai_body.settings_ui_shell import css as shell_css
-from maipai_body.settings_ui_shell import js as shell_js
+from maipai_body.settings_ui_table import css as shell_css
+from maipai_body.settings_ui_table import js as shell_js
 from tests.chrome_cdp import CHROME, ChromePage
 from tests.wizard_kit import (
     ERRORS,
@@ -331,9 +331,12 @@ def test_a_locked_row_is_gray_with_a_lock_one_line_and_a_fix_button(page: Any) -
 
 
 def test_every_dependency_in_the_table_has_one_sentence_and_one_fix_label() -> None:
+    from maipai_body import settings_ui_unit
+
     table = re.search(r"const DEPS=\{(.*?)\};", wz.JS, re.S)
-    assert table is not None
-    entries = re.findall(r"(\w+):\['([^']+)','([^']+)'\]", table.group(1))
+    own = re.search(r"Object\.assign\(DEPS,\{(.*?)\}\);", settings_ui_unit.JS, re.S)  # this bot's own needs, next to the shared ones
+    assert table is not None and own is not None
+    entries = re.findall(r"(\w+):\['([^']+)','([^']+)'\]", table.group(1) + own.group(1))
     assert {n for n, _m, _f in entries} >= {"paired", "online", "key", "sealed", "tailscale", "hostaddr"}
     for name, message, fix in entries:
         if name == "adopted":  # the owner's wording: one need and one instruction, under 30 words (lane locks)

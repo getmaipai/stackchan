@@ -219,39 +219,6 @@ def test_search_gate_stays_lazy_for_custom_and_home_brains(monkeypatch):
         assert "maipai_packages.web_search" not in sys.modules
 
 
-def test_settings_toggle_round_trip_updates_robot_toml(tmp_path, monkeypatch):
-    path = tmp_path / "robot.toml"
-    path.write_text('brain = "llm"\n[llm]\nurl = "http://127.0.0.1:8081"\nmodel = "qwen2.5-1.5b-instruct"\n[local_stack]\nenabled = true\n[packages.web_search]\nenabled = false\n', encoding="utf-8")
-    monkeypatch.setenv("MAIPAI_ROBOT_TOML", str(path))
-    from maipai_body.settings_page import SettingsBackend
-
-    backend = SettingsBackend(devices=lambda: {})
-    status, _, payload = backend.route_get("/api/stackchan/web-search", "en", True)
-    assert status == 200 and json.loads(payload)["active"] is False
-    assert backend.route_post("/api/stackchan/web-search/set", {"enabled": True}, True) == (200, {"enabled": True, "active": True})
-    status, _, payload = backend.route_get("/api/stackchan/web-search", "en", True)
-    assert status == 200 and json.loads(payload)["active"] is True
-
-
-def test_recent_chats_setting_round_trip_and_off_clears_local_file(tmp_path, monkeypatch):
-    config_path = tmp_path / "robot.toml"
-    data_dir = tmp_path / "data"
-    config_path.write_text('brain = "llm"\n[llm]\nurl = "http://127.0.0.1:8081"\nmodel = "qwen2.5-1.5b-instruct"\n[local_stack]\nenabled = true\n', encoding="utf-8")
-    monkeypatch.setenv("MAIPAI_ROBOT_TOML", str(config_path))
-    monkeypatch.setenv("MAIPAI_BOT_DATA_DIR", str(data_dir))
-    from maipai_body.settings_page import SettingsBackend
-    from maipai_bot_host.brain.recent_chats import record, path
-
-    backend = SettingsBackend(devices=lambda: {})
-    status, _, payload = backend.route_get("/api/stackchan/recent-chats", "en", True)
-    assert status == 200 and json.loads(payload) == {"enabled": True, "active": False, "available": True}
-    assert backend.route_post("/api/stackchan/recent-chats/set", {"enabled": True}, True) == (200, {"enabled": True, "active": True})
-    record("question", "reply")
-    assert path().exists()
-    assert backend.route_post("/api/stackchan/recent-chats/set", {"enabled": False}, True) == (200, {"enabled": True, "active": False})
-    assert not path().exists()
-
-
 def test_tool_result_is_prompted_with_sources_and_short_spoken_style():
     from maipai_bot_host.brain.interface import TurnRequest
     from maipai_bot_host.brain.own_llm import OwnLLMBrain

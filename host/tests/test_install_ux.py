@@ -320,8 +320,9 @@ def test_click_to_feedback_the_host_reports_a_running_install_before_the_first_b
 
 
 def test_the_page_scripts_say_stop_everywhere_and_never_the_old_cancel_words():
-    from maipai_body import settings_ui_p_aipaths as aipaths
-    from maipai_body import settings_ui_p_brainwiz as brainwiz
+    from tests import engine_js
+
+    aipaths, brainwiz = engine_js.module("aipaths"), engine_js.module("brainwiz")
 
     for js in (aipaths.JS, brainwiz.JS):
         assert "Cancel install" not in js and "Cancel update" not in js and "removes the old" not in js
@@ -336,8 +337,9 @@ def test_the_page_scripts_say_stop_everywhere_and_never_the_old_cancel_words():
 def _new_sentences():
     import re
 
-    from maipai_body import settings_ui_p_aipaths as aipaths
-    from maipai_body import settings_ui_p_brainwiz as brainwiz
+    from tests import engine_js
+
+    aipaths, brainwiz = engine_js.module("aipaths"), engine_js.module("brainwiz")
 
     asked = set()
     for js in (aipaths.JS, brainwiz.JS):

@@ -66,7 +66,7 @@ def test_face_picker_selects_immediately_and_reverts_failed_sends() -> None:
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "maipai_body"
-    for filename, sender in (("settings_ui.py", "choose"), ("settings_ui_shell.py", "saveRecipe")):
+    for filename, sender in (("settings_ui.py", "choose"), ("settings_ui_unit.py", "saveRecipe")):
         source = (root / filename).read_text(encoding="utf-8")
         start = source.index(f"const {sender}=async")
         end = source.index(";", source.index("return true", start))
@@ -100,7 +100,8 @@ def test_the_page_has_the_eight_groups_and_no_outside_address() -> None:
     for group in ("home", "remote", "look", "voice", "network", "behavior", "play", "system"):
         assert f"BUILDERS.{group}" in page
     assert "prefers-color-scheme" in page and "var(--accent)" in page
-    assert not re.search(r"(src|href)=['\"]https?://", page)
+    # the only outside address is the sponsor line of the shared left column: a plain link the person clicks, never fetched by the page
+    assert not re.search(r"(src|href)=['\"]https?://(?!github\.com/sponsors/)", page)
     assert "fetch('http" not in page
 
 
@@ -173,8 +174,7 @@ def test_overview_returns_cached_facts_while_a_slow_unit_refreshes(sim) -> None:
 
 def test_personalize_frame_has_group_headings_and_loading_status() -> None:
     page = render_page("en").decode()
-    assert "function frontLoading" in page
-    assert "frontLoading(panels[page],page)" in page
+    assert "async function frontPage(" in page and "askLine(T('Asking your robot...'))" in page  # the engine draws every front page and a detail page's wait
     assert "Asking your robot..." in page
     for heading in ("Who it is", "How it sounds", "How it acts"):
         assert heading in page
@@ -557,9 +557,9 @@ def test_waiting_for_the_face_times_out_after_about_150_seconds() -> None:
 
 
 def test_the_face_dialog_has_a_fixed_size_and_locks_the_page_scroll() -> None:
-    root = Path(__file__).resolve().parents[1] / "maipai_body"
-    for filename in ("settings_ui.py", "settings_ui_shell.py"):
-        source = (root / filename).read_text(encoding="utf-8")
-        assert ".face-send{height:min(440px,90vh)" in source and "overflow:hidden" in source
-        assert "body:has(dialog.face-send[open]) .pane{overflow:hidden}" in source
-        assert "aspect-ratio:4/3" in source
+    from maipai_body.settings_ui_table import css
+
+    source = css()  # the style the page gets (the face dialog is in this bot's unit layer)
+    assert ".face-send{height:min(440px,90vh)" in source and "overflow:hidden" in source
+    assert "body:has(dialog.face-send[open]) .pane{overflow:hidden}" in source
+    assert "aspect-ratio:4/3" in source

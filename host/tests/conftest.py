@@ -11,6 +11,7 @@ os.environ.setdefault("MAIPAI_NO_USB", "1")  # no test ever opens a real serial 
 import socket
 
 import pytest
+from maipai_body import expression as _expression  # noqa: F401  (registers the renderers and expression hooks the shared engine reads)
 from maipai_body.bodies.reachy_mini.client import ReachyMiniClient
 from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
 from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE

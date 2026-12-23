@@ -51,7 +51,7 @@ Firmware files its patches touch (23; the number is how many patches): `firmware
 
 ## Patches
 
-11 of 639 patches in apply order.
+11 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|

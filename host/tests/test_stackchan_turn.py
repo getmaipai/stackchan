@@ -79,7 +79,7 @@ class FakeStt:
     def __init__(self, base, cookie):
         self.urls.append((base, cookie))
 
-    def run(self, capture):
+    def run(self, capture, **_kwargs):
         return self.result
 
 
@@ -236,7 +236,7 @@ def test_a_hub_failure_after_real_speech_apologizes_once_and_never_twice_in_a_ro
     monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
 
     class FailedStt(FakeStt):
-        def run(self, capture):
+        def run(self, capture, **_kwargs):
             return SttStreamResult(kind="error", error="recognition failed", speech_s=1.2)
 
     FakeTts.sentences = []
@@ -592,7 +592,7 @@ class _SequencedStt:
     def __init__(self, base, cookie):
         pass
 
-    def run(self, capture, *, patience_s=None):
+    def run(self, capture, *, patience_s=None, **_kwargs):
         type(self).patiences.append(patience_s)
         if type(self).hook is not None:
             type(self).hook()
@@ -673,7 +673,7 @@ def test_a_listen_the_device_reopens_after_a_reply_gets_the_follow_up_window(mon
     patiences: list[object] = []
 
     class SilentStt(FakeStt):
-        def run(self, capture, *, patience_s=None):
+        def run(self, capture, *, patience_s=None, **_kwargs):
             patiences.append(patience_s)
             return SttStreamResult(kind="timeout")
 
@@ -915,7 +915,7 @@ def test_a_finished_run_does_not_remove_a_newer_turns_capture(monkeypatch):
     newer = FakeCapture()
 
     class ReplacingStt(FakeStt):
-        def run(self, capture):
+        def run(self, capture, **_kwargs):
             # A second "listen start" lands while the first run is still ending.
             bridge._captures["session"] = newer
             return super().run(capture)

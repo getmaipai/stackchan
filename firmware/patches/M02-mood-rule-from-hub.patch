@@ -1,0 +1,373 @@
+# Intent: the care mood obeys a rule that can be pushed, so the days before the sad face are a setting and not a number fixed in the firmware (owner, 2026-12-22). The rule has three values: on or off, the days with no pet before the sad face (1 to 60, 7 until told otherwise) and whether low care may show the sad face before those days have passed (no until told otherwise). The unit now counts the days in a row with no counted pet in the spare byte of its 8-byte record (an older record reads as 0 days), and the first counted pet clears the count. With the start rule a neglected unit rests with the plain face, turns sad after 7 days with no pet and the first pet clears it. The rule is 4 bytes in the same storage namespace, written only when a value changes. New tool self.mood.rule reads or sets it; self.mood.get also answers days_since_care and the look on the face; the `mood` event carries the look and the day count. No task, no timer, no heap.
+# Placement: unit (the rule is applied where the care record and the face live, so it holds with the host and the hub off; the hub owns the setting and the host passes it on)
+# Upstream: none (only files this series added: firmware/main/hal/maipai_mood.cc, maipai_mood.h, maipai_mood_core.h)
+# Check after a flash: self.mood.rule with no values answers on 1, days 7, below_plain 0; self.mood.rule days=3 answers days 3 and still does after a reset; days=61 answers ok false and changes nothing; self.mood.get answers days_since_care and face; with care under 30 and fewer days than the rule the resting face is plain, and self.mood.rule below_plain=1 turns it sad at once; self.mood.rule on=0 gives the plain face.
+# Kconfig: MAIPAI_MOOD (unchanged; off removes the rule with the rest of the mood).
+diff --git a/firmware/main/hal/maipai_mood.cc b/firmware/main/hal/maipai_mood.cc
+--- a/firmware/main/hal/maipai_mood.cc
++++ b/firmware/main/hal/maipai_mood.cc
+@@ -4,6 +4,9 @@
+  * Mood that depends on care, device side (patch M01). The rules are the plain-C core; this file reads the clock,
+  * keeps the 8-byte record in its own NVS namespace, and asks the face to redraw when the look changes. It writes at
+  * most once every 15 minutes (and at a day change), so flash wear stays far below the limit. No task, no timer.
++ *
++ * Patch M02: the look comes from a rule that can be pushed (self.mood.rule) and is saved beside the record, so the
++ * days before the sad face are a setting, not a number fixed in the firmware.
+  */
+ #include "maipai_mood.h"
+ #include "maipai_lines.h"
+@@ -31,6 +34,7 @@
+ const int64_t kSaveEveryMs  = 15 * 60 * 1000;
+ std::mutex s_mutex;
+ mm_t s_mood;
++mm_rule_t s_rule;
+ bool s_ready        = false;
+ bool s_test_hold    = false;  // the test tool moved care; nothing is saved until it is cleared
+ int64_t s_last_save = 0;
+@@ -58,6 +62,17 @@
+     if (!good) {
+         mm_init(&s_mood);
+     }
++    uint8_t rule[MM_RULE_BYTES] = {};
++    size_t rule_len             = sizeof(rule);
++    bool rule_good              = false;
++    if (nvs_open(kNamespace, NVS_READONLY, &h) == ESP_OK) {
++        rule_good = nvs_get_blob(h, "rule", rule, &rule_len) == ESP_OK && rule_len == sizeof(rule) &&
++                    mm_rule_load(&s_rule, rule) == 1;
++        nvs_close(h);
++    }
++    if (!rule_good) {
++        mm_rule_init(&s_rule);
++    }
+     ESP_LOGW(TAG, "mood %s: care %d, day %u", good ? "loaded" : "starts fresh", s_mood.care, (unsigned)s_mood.day);
+ }
+ 
+@@ -87,6 +102,25 @@
+     }
+ }
+ 
++// The look on the face: the test tool shows the care value it was given, otherwise the rule decides.
++mm_level_t shown_locked()
++{
++    return s_test_hold ? s_mood.level : mm_ruled_level(&s_mood, &s_rule);
++}
++
++bool save_rule_locked()
++{
++    uint8_t rule[MM_RULE_BYTES];
++    mm_rule_store(&s_rule, rule);
++    nvs_handle_t h;
++    if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) {
++        return false;
++    }
++    const bool ok = nvs_set_blob(h, "rule", rule, sizeof(rule)) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok;
++}
++
+ uint32_t today()
+ {
+     const time_t t = time(nullptr);
+@@ -100,10 +134,12 @@
+ 
+ void announce_level(const mm_t& m)
+ {
+-    char extra[48];
+-    snprintf(extra, sizeof(extra), "\"level\":\"%s\",\"care\":%d", mm_word(m.level), m.care);
++    const mm_level_t shown = shown_locked();
++    char extra[72];
++    snprintf(extra, sizeof(extra), "\"level\":\"%s\",\"care\":%d,\"days_since_care\":%d", mm_word(shown), m.care,
++             m.days_no_care);
+     device_events_push("mood", extra);
+-    ESP_LOGW(TAG, "mood is now %s (care %d)", mm_word(m.level), m.care);
++    ESP_LOGW(TAG, "mood is now %s (care %d, %d days with no pet)", mm_word(shown), m.care, m.days_no_care);
+     s_face_dirty = true;
+ }
+ 
+@@ -113,7 +149,7 @@
+ {
+     std::lock_guard<std::mutex> lock(s_mutex);
+     load_locked();
+-    return mm_face(s_mood.level);
++    return mm_face(shown_locked());
+ }
+ 
+ void maipai_mood_pet()
+@@ -121,8 +157,8 @@
+     {
+         std::lock_guard<std::mutex> lock(s_mutex);
+         load_locked();
+-        const mm_level_t before = s_mood.level;
+-        if (mm_pet(&s_mood, static_cast<uint32_t>(now_ms())) != 0 && s_mood.level != before) {
++        const mm_level_t before = shown_locked();
++        if (mm_pet(&s_mood, static_cast<uint32_t>(now_ms())) != 0 && shown_locked() != before) {
+             announce_level(s_mood);
+         }
+     }
+@@ -135,10 +171,10 @@
+     {
+         std::lock_guard<std::mutex> lock(s_mutex);
+         load_locked();
+-        const mm_level_t before = s_mood.level;
++        const mm_level_t before = shown_locked();
+         if (!s_test_hold && mm_new_day(&s_mood, today()) != 0) {
+             save_locked(true);  // a day change is always written
+-            if (s_mood.level != before) {
++            if (shown_locked() != before) {
+                 announce_level(s_mood);
+             }
+         }
+@@ -156,15 +192,19 @@
+     McpServer::GetInstance().AddTool(
+         "self.mood.get",
+         "How well cared for the robot feels: care 0 to 100 (head pets raise it, days without one lower it), its level "
+-        "(low shows a sad resting face, high a happy one), the pets counted today and the saved day. Answers "
+-        "{ok,care,level,pets_today,day,test}.",
++        "(low, ok or high), the pets counted today, the saved day, the days in a row with no pet and the look the rule "
++        "puts on the resting face (sad, plain or happy). Answers {ok,care,level,pets_today,day,test,days_since_care,face}.",
+         PropertyList(), [](const PropertyList&) -> ReturnValue {
+             std::lock_guard<std::mutex> lock(s_mutex);
+             load_locked();
+-            char buf[128];
+-            snprintf(buf, sizeof(buf), "{\"ok\":true,\"care\":%d,\"level\":\"%s\",\"pets_today\":%d,\"day\":%u,\"test\":%s}",
++            const mm_level_t shown = shown_locked();
++            char buf[192];
++            snprintf(buf, sizeof(buf),
++                     "{\"ok\":true,\"care\":%d,\"level\":\"%s\",\"pets_today\":%d,\"day\":%u,\"test\":%s,"
++                     "\"days_since_care\":%d,\"face\":\"%s\"}",
+                      s_mood.care, mm_word(s_mood.level), s_mood.pets_today, (unsigned)s_mood.day,
+-                     s_test_hold ? "true" : "false");
++                     s_test_hold ? "true" : "false", s_mood.days_no_care,
++                     shown == MM_HIGH ? "happy" : (shown == MM_LOW ? "sad" : "plain"));
+             return std::string(buf);
+         });
+     McpServer::GetInstance().AddTool(
+@@ -177,7 +217,7 @@
+             {
+                 std::lock_guard<std::mutex> lock(s_mutex);
+                 load_locked();
+-                const mm_level_t before = s_mood.level;
++                const mm_level_t before = shown_locked();
+                 if (care < 0) {
+                     s_test_hold = false;
+                     s_ready     = false;  // read the saved record again
+@@ -187,7 +227,7 @@
+                     s_mood.care = static_cast<uint8_t>(care);
+                     s_mood.level = mm_level_for(MM_OK, care);
+                 }
+-                if (s_mood.level != before) {
++                if (shown_locked() != before) {
+                     announce_level(s_mood);
+                 }
+                 s_face_dirty = true;
+@@ -197,5 +237,40 @@
+             snprintf(buf, sizeof(buf), "{\"ok\":true,\"care\":%d,\"level\":\"%s\"}", s_mood.care, mm_word(s_mood.level));
+             return std::string(buf);
+         });
++    McpServer::GetInstance().AddTool(
++        "self.mood.rule",
++        "Read or set the rule that turns care into the resting face. on: 1 the mood shows, 0 the face stays plain, -1 "
++        "keeps the saved value. days: days with no pet before the sad face, 1 to 60, 0 keeps the saved value. "
++        "below_plain: 1 lets low care show the sad face before those days have passed, 0 keeps the plain face until "
++        "then, -1 keeps the saved value. Saved across restarts. Answers {ok,on,days,below_plain,days_since_care,face}.",
++        PropertyList({Property("on", kPropertyTypeInteger, -1, -1, 1),
++                      Property("days", kPropertyTypeInteger, 0, 0, MM_RULE_DAYS_MAX),
++                      Property("below_plain", kPropertyTypeInteger, -1, -1, 1)}),
++        [](const PropertyList& properties) -> ReturnValue {
++            std::lock_guard<std::mutex> lock(s_mutex);
++            load_locked();
++            const mm_level_t before = shown_locked();
++            const mm_rule_t old     = s_rule;
++            if (mm_rule_set(&s_rule, properties["on"].value<int>(), properties["days"].value<int>(),
++                            properties["below_plain"].value<int>()) == 0) {
++                return std::string("{\"ok\":false,\"error\":\"That rule is out of range. Use on 0 or 1, days 1 to 60 "
++                                   "and below_plain 0 or 1.\"}");
++            }
++            const bool changed = old.on != s_rule.on || old.sad_after_days != s_rule.sad_after_days ||
++                                 old.below_plain != s_rule.below_plain;
++            if (changed && !save_rule_locked()) {
++                ESP_LOGW(TAG, "could not save the mood rule; it holds until the next restart");
++            }
++            const mm_level_t shown = shown_locked();
++            if (shown != before) {
++                announce_level(s_mood);
++            }
++            char buf[160];
++            snprintf(buf, sizeof(buf),
++                     "{\"ok\":true,\"on\":%d,\"days\":%d,\"below_plain\":%d,\"days_since_care\":%d,\"face\":\"%s\"}",
++                     s_rule.on, s_rule.sad_after_days, s_rule.below_plain, s_mood.days_no_care,
++                     shown == MM_HIGH ? "happy" : (shown == MM_LOW ? "sad" : "plain"));
++            return std::string(buf);
++        });
+ }
+ #endif
+diff --git a/firmware/main/hal/maipai_mood.h b/firmware/main/hal/maipai_mood.h
+--- a/firmware/main/hal/maipai_mood.h
++++ b/firmware/main/hal/maipai_mood.h
+@@ -12,7 +12,7 @@
+ void maipai_mood_pet();
+ // Once a second from the daily tick: rolls the day over, saves the record when it changed, refreshes the face.
+ void maipai_mood_tick();
+-// Registers self.mood.get and self.mood.test.
++// Registers self.mood.get, self.mood.test and self.mood.rule.
+ void maipai_mood_register_tools();
+ // The look the resting face takes: 0 plain, 1 happy, 2 sad.
+ int maipai_mood_face();
+diff --git a/firmware/main/hal/maipai_mood_core.h b/firmware/main/hal/maipai_mood_core.h
+--- a/firmware/main/hal/maipai_mood_core.h
++++ b/firmware/main/hal/maipai_mood_core.h
+@@ -9,7 +9,12 @@
+  * unit starts at 50. The face shows three looks with a little hysteresis so it never flickers at an edge:
+  * HIGH (70 or more, up to 67 on the way down) is happy, OK is the plain face, LOW (under 30, back at 33) is sad.
+  * The record is 8 bytes and survives a reboot: magic, version, care, pets today, the day (days since 2020-01-01,
+- * 0 for "no clock yet"), a spare byte and a checksum. A record that fails any check is thrown away for the start.
++ * 0 for "no clock yet"), the days with no pet and a checksum. A record that fails any check is thrown away for the start.
++ *
++ * The rule (patch M02) decides which look the face takes from that state, and it can be pushed to the unit instead of
++ * being fixed here: on or off, the days with no pet before the sad face (1 to 60, 7 unless told otherwise) and whether
++ * low care may show the sad face before those days have passed (no unless told otherwise). With the usual rule a
++ * neglected unit rests with the plain face, turns sad after 7 days with no pet, and the first pet clears it.
+  */
+ #ifndef MAIPAI_MOOD_CORE_H
+ #define MAIPAI_MOOD_CORE_H
+@@ -29,6 +34,12 @@
+ #define MM_REC_BYTES 8
+ #define MM_MAGIC 0x4D
+ #define MM_VERSION 1
++#define MM_DAYS_MAX 250
++#define MM_RULE_DAYS_DEFAULT 7
++#define MM_RULE_DAYS_MIN 1
++#define MM_RULE_DAYS_MAX 60
++#define MM_RULE_BYTES 4
++#define MM_RULE_MAGIC 0x52
+ 
+ typedef enum { MM_LOW = 0, MM_OK, MM_HIGH } mm_level_t;
+ 
+@@ -39,9 +50,59 @@
+     uint32_t last_pet_ms; /* when the last pet was seen (counted or not) */
+     uint8_t has_pet;      /* last_pet_ms is valid */
+     uint8_t dirty;        /* the record changed and is not saved yet */
++    uint8_t days_no_care; /* whole days in a row with no counted pet (0 to MM_DAYS_MAX) */
+     mm_level_t level;
+ } mm_t;
+ 
++/* The rule that turns the care state into a look. It arrives from the hub or the host; these are the start values. */
++typedef struct {
++    uint8_t on;             /* 0: the mood is off and the face stays plain */
++    uint8_t sad_after_days; /* days with no pet before the sad face (MM_RULE_DAYS_MIN to MM_RULE_DAYS_MAX) */
++    uint8_t below_plain;    /* 1: low care may show the sad face before those days have passed */
++} mm_rule_t;
++
++static inline void mm_rule_init(mm_rule_t* r)
++{
++    r->on = 1;
++    r->sad_after_days = MM_RULE_DAYS_DEFAULT;
++    r->below_plain = 0;
++}
++
++/* Change the rule. `on` and `below_plain` take 0 or 1, or -1 to keep the value; `days` takes MM_RULE_DAYS_MIN to
++ * MM_RULE_DAYS_MAX, or 0 to keep it. Returns 1 when every value was accepted; a bad value changes nothing and 0 comes back. */
++static inline int mm_rule_set(mm_rule_t* r, int on, int days, int below_plain)
++{
++    if (on < -1 || on > 1 || below_plain < -1 || below_plain > 1 ||
++        (days != 0 && (days < MM_RULE_DAYS_MIN || days > MM_RULE_DAYS_MAX))) {
++        return 0;
++    }
++    if (on >= 0) r->on = (uint8_t)on;
++    if (days != 0) r->sad_after_days = (uint8_t)days;
++    if (below_plain >= 0) r->below_plain = (uint8_t)below_plain;
++    return 1;
++}
++
++static inline void mm_rule_store(const mm_rule_t* r, uint8_t* b)
++{
++    b[0] = MM_RULE_MAGIC;
++    b[1] = r->on ? 1 : 0;
++    b[2] = r->sad_after_days;
++    b[3] = r->below_plain ? 1 : 0;
++}
++
++/* Returns 1 when the saved rule was good and is now in `r`; otherwise `r` holds the start values and 0 comes back. */
++static inline int mm_rule_load(mm_rule_t* r, const uint8_t* b)
++{
++    mm_rule_init(r);
++    if (b == 0 || b[0] != MM_RULE_MAGIC || b[1] > 1 || b[3] > 1 || b[2] < MM_RULE_DAYS_MIN || b[2] > MM_RULE_DAYS_MAX) {
++        return 0;
++    }
++    r->on = b[1];
++    r->sad_after_days = b[2];
++    r->below_plain = b[3];
++    return 1;
++}
++
+ /* Days since 2020-01-01 for a calendar date (month 1 to 12, day 1 to 31). Returns 0 for a date before 2020. */
+ static inline uint32_t mm_day_from_civil(int year, int month, int day)
+ {
+@@ -88,9 +149,26 @@
+     m->last_pet_ms = 0;
+     m->has_pet = 0;
+     m->dirty = 0;
++    m->days_no_care = 0;
+     m->level = MM_OK;
+ }
+ 
++/* The look the rule gives this state: off is always plain, enough days with no pet is sad, and low care only shows
++ * the sad face early when the rule allows it. */
++static inline mm_level_t mm_ruled_level(const mm_t* m, const mm_rule_t* r)
++{
++    if (!r->on) {
++        return MM_OK;
++    }
++    if (m->days_no_care >= r->sad_after_days) {
++        return MM_LOW;
++    }
++    if (m->level == MM_LOW && !r->below_plain) {
++        return MM_OK;
++    }
++    return m->level;
++}
++
+ static inline uint8_t mm_checksum(const uint8_t* r)
+ {
+     unsigned sum = 0;
+@@ -106,7 +184,7 @@
+     r[3] = m->pets_today;
+     r[4] = (uint8_t)(m->day & 0xFF);
+     r[5] = (uint8_t)((m->day >> 8) & 0xFF);
+-    r[6] = 0;
++    r[6] = m->days_no_care;
+     r[7] = mm_checksum(r);
+ }
+ 
+@@ -115,12 +193,13 @@
+ {
+     mm_init(m);
+     if (r == 0 || r[0] != MM_MAGIC || r[1] != MM_VERSION || r[7] != mm_checksum(r) || r[2] > 100 ||
+-        r[3] > MM_PETS_PER_DAY) {
++        r[3] > MM_PETS_PER_DAY || r[6] > MM_DAYS_MAX) {
+         return 0;
+     }
+     m->care = r[2];
+     m->pets_today = r[3];
+     m->day = (uint32_t)r[4] | ((uint32_t)r[5] << 8);
++    m->days_no_care = r[6];
+     m->level = mm_level_for(MM_OK, m->care);
+     return 1;
+ }
+@@ -138,6 +217,7 @@
+         return 0;
+     }
+     m->pets_today++;
++    m->days_no_care = 0; /* the first counted pet ends the count of days without one */
+     const int care = m->care + MM_PET_POINTS;
+     m->care = (uint8_t)(care > 100 ? 100 : care);
+     m->dirty = 1;
+@@ -161,6 +241,8 @@
+     if (m->pets_today == 0) {
+         missed += 1; /* the day that just ended had none either */
+     }
++    const uint32_t days = (uint32_t)m->days_no_care + missed;
++    m->days_no_care = (uint8_t)(days > MM_DAYS_MAX ? MM_DAYS_MAX : days);
+     if (missed > MM_MAX_MISSED_DAYS) {
+         missed = MM_MAX_MISSED_DAYS;
+     }

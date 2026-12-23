@@ -1085,7 +1085,8 @@
      "tools": [
       "self.privacy.set",
       "self.privacy.get",
-      "self.privacy.set_policy"
+      "self.privacy.set_policy",
+      "self.media.listen"
      ],
      "events": [
       "mute"
@@ -1145,6 +1146,8 @@
      "state": "built",
      "tools": [
       "self.audio.set_sound_policy",
+      "self.audio.last_sounds",
+      "self.audio.listen",
       "self.audio.sound_info",
       "self.audio.quiet_now",
       "self.audio.hourly_chime"
@@ -1857,7 +1860,10 @@
      "tools": [
       "self.character.pose",
       "self.mood.get",
+      "self.mood.rule",
       "self.mood.test",
+      "self.rest.get",
+      "self.rest.set",
       "self.reaction.get_table",
       "self.reaction.set_table",
       "self.reaction.reset",
@@ -2319,7 +2325,7 @@
    "id": "wake-and-audio",
    "title": "Wake word and audio front end",
    "status": "partial",
-   "patches": 31,
+   "patches": 33,
    "unproven": 5,
    "reads": [
     {
@@ -2580,7 +2586,7 @@
    "id": "packages-and-memory",
    "title": "Packages and the memory gate",
    "status": "partial",
-   "patches": 27,
+   "patches": 28,
    "unproven": 3,
    "reads": [
     {
@@ -2618,7 +2624,7 @@
    "id": "character-and-behavior",
    "title": "Character and behavior",
    "status": "partial",
-   "patches": 20,
+   "patches": 21,
    "unproven": 2,
    "reads": [],
    "probes": []
@@ -2627,7 +2633,7 @@
    "id": "timers-and-sounds",
    "title": "Timers, clock and sounds",
    "status": "shipped",
-   "patches": 37,
+   "patches": 38,
    "unproven": 2,
    "reads": [
     {

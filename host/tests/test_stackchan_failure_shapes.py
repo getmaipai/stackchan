@@ -61,7 +61,7 @@ def test_turn_failures_end_cleanly_without_leaking_credentials(monkeypatch, fail
         def __init__(self, *_args):
             pass
 
-        def run(self, _capture):
+        def run(self, _capture, **_kwargs):
             if failure == "stt_error":
                 return SttStreamResult(kind="error", error="recognition failed")
             return SttStreamResult(kind="final", text="hello")

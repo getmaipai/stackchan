@@ -21,7 +21,7 @@ The host is one Python program, `python -m maipai_body.app`. Four doors start it
 ## Known gaps
 
 - `docs/design/CODEMAP.md` says the dashboard port default is 8052. In `config.py:93` 8052 is the coding companion's port. The page server defaults to 8051 (`host/maipai_body/app.py:4092`).
-- `dashboard/server.py` (a separate stdlib server, started by `python -m maipai_body.dashboard`) is not imported by `app.py`; the StackChan pages come from `settings_server.py`. Nothing in `app.py` starts it.
+- The dashboard server (a separate stdlib server in the pinned `maipai_bot_host.dashboard`, started by `python -m maipai_body.dashboard`, with this bot's `dashboard_hooks.py`) is not imported by `app.py`; the StackChan pages come from `settings_server.py`. Nothing in `app.py` starts it.
 - The lab host lets through 26 named tools and 5 name families, not the 10 read tools. Calls such as `self.system.restart` are allowed (`settings_page.py:1324`).
 - `scripts/fw_link.py` has no command line, although the lane brief calls it the way to read the unit. Use it as a module or use `stackchan logs` and `stackchan look`.
 - `service_cmd.py` defaults to label `com.maipai.stackchan`; the live job is named `com.maipai.stackchan-host` in `run-host-lab.sh:13`.

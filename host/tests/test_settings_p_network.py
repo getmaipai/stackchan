@@ -52,7 +52,7 @@ def test_at_most_six_rows_before_the_fold() -> None:
 
 
 def test_the_old_network_addresses_land_on_the_network_pages() -> None:
-    from maipai_body.settings_ui_shell import resolve_route
+    from maipai_body.settings_ui_table import resolve_route
 
     assert resolve_route("more", "network")["page"] == "network" and resolve_route("more", "network")["detail"] == ""
     away = resolve_route("more", "network-away")

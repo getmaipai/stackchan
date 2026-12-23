@@ -58,7 +58,7 @@ class _Stt:
     def __init__(self, *_args):
         pass
 
-    def run(self, _capture):
+    def run(self, _capture, **_kwargs):
         return self.response or SttStreamResult(kind="final", text="hello")
 
 

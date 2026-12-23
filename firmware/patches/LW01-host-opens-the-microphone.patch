@@ -1,0 +1,125 @@
+# Intent: a host can open the microphone, so a held look at the robot can wake it (look to wake) and Home can ask for an answer. The host has called self.audio.listen for a long time and no patch defined it. The unit decides and never opens the microphone quietly: the listening cue plays as for the wake word (sound, ring light, face), and a muted, fully quiet, locked, busy or unlinked unit refuses with the reason and what to do.
+# Placement: unit (the microphone and its privacy rules live here; the host only asks)
+# Upstream: firmware/main/hal/maipai_listen.cc (ours); new hal/maipai_listen_open_core.h
+# Check after a flash: with the robot idle, self.audio.listen answers {"ok":true,"state":"listening"}, the listening cue plays and the robot hears one turn; muted: {"ok":false,"reason":"muted"} and the microphone stays closed; while it speaks: reason busy; locked: reason locked.
+# Kconfig: none.
+# Memory cost: flash about 1 KB code and text; no RAM, no task, no timer, no heap.
+
+diff --git a/firmware/main/hal/maipai_listen.cc b/firmware/main/hal/maipai_listen.cc
+index 7f61d66..1d6a66c 100644
+--- a/firmware/main/hal/maipai_listen.cc
++++ b/firmware/main/hal/maipai_listen.cc
+@@ -11,6 +11,8 @@
+  */
+ #include "maipai_listen.h"
+ #include "maipai_listen_core.h"
++#include "maipai_listen_open_core.h"
++#include "maipai_lock.h"
+ #include "maipai_tbprefs.h"
+ #include "maipai_filler.h"
+ #include "maipai_privacy.h"
+@@ -222,6 +224,31 @@ void maipai_listen_register_tools()
+     (void)maipai_sounds_gate("popup", &night_unused);
+     ensure_task();
+     auto& mcp = McpServer::GetInstance();
++    // Patch LW01: a host opens the microphone (look to wake, or Home wants an answer). Never quietly: the listening cue plays
++    // as for the wake word, and a muted, quiet, locked or busy unit refuses with the reason.
++    mcp.AddTool("self.audio.listen",
++                "Open the microphone as the wake word does: the listening cue plays (sound, ring light, face) and the robot "
++                "listens for one turn. Refused while the robot is muted, in full quiet, locked, not idle or has no link to "
++                "its host. duration_seconds is accepted for older hosts and not used: the robot's own silence rule ends the "
++                "listen. Answers {ok,state} or {ok:false,reason,error}.",
++                PropertyList({Property("duration_seconds", kPropertyTypeInteger, 8, 1, 60)}),
++                [](const PropertyList&) -> ReturnValue {
++                    mlo_in_t in = {};
++                    in.idle     = Application::GetInstance().GetDeviceState() == kDeviceStateIdle ? 1 : 0;
++                    in.muted    = maipai_muted() ? 1 : 0;
++                    in.quiet    = maipai_quiet() ? 1 : 0;
++                    in.locked   = maipai_lock_blocks_voice() ? 1 : 0;
++                    in.link_up  = hal_bridge::hub_link_up() ? 1 : 0;
++                    const mlo_result_t r = mlo_decide(&in);
++                    if (r != MLO_OK) {
++                        char buf[200];
++                        snprintf(buf, sizeof(buf), "{\"ok\":false,\"reason\":\"%s\",\"error\":\"%s\"}", mlo_word(r), mlo_error(r));
++                        return std::string(buf);
++                    }
++                    maipai_listen_wake();  // the cue first, from the preloaded sample
++                    Application::GetInstance().Schedule([]() { hal_bridge::toggle_xiaozhi_chat_state(); });
++                    return std::string("{\"ok\":true,\"state\":\"listening\"}");
++                });
+     mcp.AddTool("self.listen.test",
+                 "Plays every enabled listening cue once (sound, ring light, face), following mute, quiet hours and full quiet. Answers {ok, sound, light, face}.",
+                 PropertyList({Property("source", kPropertyTypeString, std::string("")),
+diff --git a/firmware/main/hal/maipai_listen_open_core.h b/firmware/main/hal/maipai_listen_open_core.h
+new file mode 100644
+index 0000000..d7d75d4
+--- /dev/null
++++ b/firmware/main/hal/maipai_listen_open_core.h
+@@ -0,0 +1,67 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * May a host open the microphone (patch LW01, the tool self.audio.listen)? Plain C99, no firmware headers, so a host
++ * test compiles and runs it (host/tests/firmware/listen_open_core_test.c).
++ *
++ * A host asks for a listen when a person looks at the robot for a moment (look to wake) or when Home wants an answer.
++ * The unit decides, and it never opens the microphone quietly: a listen it opens plays the same listening cue as the
++ * wake word (sound, ring light, face). It refuses while it is muted, in full quiet, locked, not idle, or has no link
++ * to carry the voice. The order below is the order a person would want to hear about.
++ */
++#ifndef MAIPAI_LISTEN_OPEN_CORE_H
++#define MAIPAI_LISTEN_OPEN_CORE_H
++
++typedef enum {
++    MLO_OK = 0,
++    MLO_MUTED,   /* the microphone is muted: nothing but the person unmutes it */
++    MLO_QUIET,   /* full quiet */
++    MLO_LOCKED,  /* the unit is locked */
++    MLO_BUSY,    /* it is already listening, speaking, connecting, starting or updating */
++    MLO_NO_LINK, /* no link to the host or to Home: nobody would hear it */
++} mlo_result_t;
++
++typedef struct {
++    int idle;
++    int muted;
++    int quiet;
++    int locked;
++    int link_up;
++} mlo_in_t;
++
++static inline mlo_result_t mlo_decide(const mlo_in_t* in)
++{
++    if (in->muted) return MLO_MUTED;
++    if (in->quiet) return MLO_QUIET;
++    if (in->locked) return MLO_LOCKED;
++    if (!in->idle) return MLO_BUSY;
++    if (!in->link_up) return MLO_NO_LINK;
++    return MLO_OK;
++}
++
++static inline const char* mlo_word(mlo_result_t r)
++{
++    switch (r) {
++    case MLO_OK: return "ok";
++    case MLO_MUTED: return "muted";
++    case MLO_QUIET: return "quiet";
++    case MLO_LOCKED: return "locked";
++    case MLO_BUSY: return "busy";
++    default: return "no_link";
++    }
++}
++
++/* What went wrong and what to do, for the tool's answer. */
++static inline const char* mlo_error(mlo_result_t r)
++{
++    switch (r) {
++    case MLO_MUTED: return "The microphone is muted. Unmute it on the robot, then ask again.";
++    case MLO_QUIET: return "The robot is in full quiet. End full quiet on the robot, then ask again.";
++    case MLO_LOCKED: return "The robot is locked. Unlock it, then ask again.";
++    case MLO_BUSY: return "The robot is already listening, speaking or starting. Ask again when it is idle.";
++    case MLO_NO_LINK: return "The robot has no link to its host. Check that the host is running, then ask again.";
++    default: return "";
++    }
++}
++
++#endif

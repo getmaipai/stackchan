@@ -27,7 +27,8 @@ from maipai_bot_host.speech.tts_playback import TtsPlaybackClient
 from maipai_bot_host.speech.turn_client import TurnClient
 from maipai_bot_host.speech.wake import WakeScorer
 
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
+from maipai_body import expression as _expression  # noqa: F401  (registers the expression hooks the engine reads)
 from maipai_body.measure.loop_bench import NullAudioIO, TriggerableWakeEngine
 from maipai_body.measure.motion import FeedRecorder, time_to_still
 from maipai_body.measure.stand_in_hub import StandInHub

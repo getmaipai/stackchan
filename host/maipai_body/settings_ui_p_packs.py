@@ -5,7 +5,7 @@ Placement: host dashboard. ``DETAIL['system/packs']`` is the front view: six row
 (``more/packs-languages``, ``-look``, ``-pictures``, ``-character``, ``-sounds``, ``-installed``). Each small view lists the
 packs as rows with an Install or Remove action. The calls are the ones the old Packs builder, the Look page and the picture
 section make (``packs`` and ``packs/activate``, ``faces`` with ``screen_lang``, ``pictures/*``, ``phrases``). This file is
-appended to the page script by ``settings_ui_shell.page_modules``; it holds no Python logic."""
+appended to the page script by ``settings_ui_table.table``; it holds no Python logic."""
 
 JS = r"""
 /* ---- Packs (settings_ui_p_packs.py): the front view and six small views ---- */

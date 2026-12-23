@@ -167,6 +167,7 @@ def build_payload(
     link_encrypted: bool = False,
     wifi_saved_at: float | None = None,
     wifi_last: Mapping[str, Any] | None = None,
+    mood: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The check-in body. Every key is always present; unknown values are null."""
     battery = (status or {}).get("battery")
@@ -224,6 +225,10 @@ def build_payload(
         if isinstance(facts.get("wifi_attempt"), int)
         else None,
     }
+    # The care mood and its reason (maipai_bot_host.care_mood.state), only once the unit has answered: Home
+    # keeps the last one, and a robot that never sends it is not shown the mood settings.
+    if isinstance(mood, Mapping) and isinstance(mood.get("level"), str):
+        payload["mood"] = dict(mood)
     if isinstance(wifi_saved, list):
         names = [name[:32] for name in wifi_saved if isinstance(name, str) and name]
         payload["wifi_saved"] = names[:10]

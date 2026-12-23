@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from maipai_body import settings_ui_p_network as network
-from maipai_body import settings_ui_shell as shell
-from maipai_body import settings_ui_wizard as wizard_ui
+from maipai_body import settings_ui_table as shell
+from maipai_bot_host.settings_ui import wizard as wizard_ui
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import KITCHEN, SimExchange, build
 from tests.chrome_cdp import CHROME, ChromePage
@@ -34,7 +34,9 @@ SOURCE = shell.js()
 
 
 def test_there_is_one_pairing_step_and_one_pairing_wizard_used_by_home_and_away() -> None:
-    assert wizard_ui.JS.count("function pairStep(") == 1 and wizard_ui.JS.count("function pairWizard(") == 1
+    from maipai_body import settings_ui_unit as unit
+
+    assert unit.JS.count("function pairStep(") == 1 and unit.JS.count("function pairWizard(") == 1 and "function pairStep(" not in wizard_ui.JS  # the bot's own, next to the shared dialogs
     assert "pairStep(" not in network.JS and "pairNowBox(" not in network.JS  # digit pairing is retired: the Away wizard's step 0 is a lock that says adopt first
     assert network.JS.count("'First, pair the robot'") == 0  # the title lives in pairStep only
     assert "pairWizard(" in SOURCE and SOURCE.count("function pairNowBox(") == 1
@@ -48,7 +50,9 @@ def test_the_hero_notice_has_no_button_and_no_pair_box() -> None:
 
 
 def test_the_wizard_says_nothing_was_changed_on_cancel_without_a_save() -> None:
-    assert "o.nothing" in wizard_ui.JS and "Nothing was changed." in wizard_ui.JS
+    from maipai_body import settings_ui_unit as unit
+
+    assert "o.nothing" in wizard_ui.JS and "Nothing was changed." in unit.JS
 
 
 def test_the_new_words_are_in_every_language() -> None:
@@ -115,7 +119,7 @@ def test_chrome_pair_now_opens_the_pairing_wizard_after_the_start_call_and_keeps
             _focus_click(page, PAIR_BTN)
             page.wait_for("document.querySelector('dialog[open].wz input[inputmode=numeric]')")
             assert units[KITCHEN].pair_started == 1  # the dialog showed the digit field after the robot was asked to start
-            assert page.eval("location.hash") == "#home"
+            assert page.eval("location.pathname") == "/settings/home"
             assert "Pair" in page.text("dialog[open] .wzt") and step_title(page)
             assert re.search(r"Type the six digits shown on the robot\. About [56] minutes left\.", dlg_text(page))
             assert page.eval("document.querySelectorAll('dialog[open] .pnb button.btn').length") == 0 or "Approve" in dlg_text(page)
@@ -136,7 +140,7 @@ def test_chrome_cancel_closes_with_the_focus_back_on_the_button_and_says_nothing
             page.wait_for("!document.querySelector('dialog[open]')")
             assert page.eval("document.activeElement.textContent") == "Pair now" and page.eval("document.activeElement.classList.contains('pri')")
             assert page.eval("[...document.querySelectorAll('#toasts .toast')].map(t=>t.textContent)") == ["Nothing was changed."]
-            assert page.eval("location.hash") == "#home" and units[KITCHEN].seal_k is None
+            assert page.eval("location.pathname") == "/settings/home" and units[KITCHEN].seal_k is None
             _focus_click(page, PAIR_BTN)  # a second try opens the wizard again
             page.wait_for("document.querySelector('dialog[open].wz')")
             press(page, "Escape")
@@ -167,7 +171,7 @@ def test_chrome_the_whole_pairing_ends_in_a_paired_summary_and_home_loses_get_st
             page.wait_for("document.querySelector('#view').dataset.home==='ready'&&document.querySelector('#view .hero .ring').getAttribute('aria-label')==='Get started 2/4'", timeout=10)
             assert page.eval("document.querySelectorAll('#view .hero .pnote').length") == 0
             assert page.eval("[...document.querySelectorAll('#view .step.done .rl')].map(n=>n.textContent).includes('Pair your robot')") and page.eval("document.querySelectorAll('#view .btn.pri').length") == 0
-            assert page.eval("location.hash") == "#home" and errors(page) == []
+            assert page.eval("location.pathname") == "/settings/home" and errors(page) == []
     finally:
         server.stop()
 
@@ -195,11 +199,11 @@ def test_chrome_the_network_pair_page_button_also_opens_the_wizard(tmp_path: Pat
     server, units, _b = _serve(tmp_path)
     try:
         with ChromePage(tmp_path / "profile", (1100, 1200), before=ERRORS) as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#network/pair")
+            page.goto(f"http://127.0.0.1:{server.port}/settings/network/pair")
             page.wait_for("document.querySelector('#view .pnb button.btn')")
             _focus_click(page, "#view .pnb button.btn")
             page.wait_for("document.querySelector('dialog[open].wz input[inputmode=numeric]')")
-            assert units[KITCHEN].pair_started == 1 and page.eval("location.hash") == "#network/pair"
+            assert units[KITCHEN].pair_started == 1 and page.eval("location.pathname") == "/settings/network/pair"
             click_text(page, "Cancel")
             page.wait_for("!document.querySelector('dialog[open]')")
             assert errors(page) == []

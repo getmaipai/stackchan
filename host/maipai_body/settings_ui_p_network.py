@@ -1,6 +1,6 @@
 # ruff: noqa: E501
 """The Network pages in the new dashboard look (api38): the network check, the guided steps for using the robot away from home,
-and the paired robots (the Network front page is in settings_ui_shell.py). The Away steps are the second tab of the Wi-Fi page (DETAIL['network/wifi'] in the shell calls ``NETTAB.away``). The calls are the ones the old builder (``BUILDERS.network`` and ``tsCard`` in settings_ui.py) makes."""
+and the paired robots (the Network front page is in settings_ui_table.py). The Away steps are the second tab of the Wi-Fi page (DETAIL['network/wifi'] in the shell calls ``NETTAB.away``). The calls are the ones the old builder (``BUILDERS.network`` and ``tsCard`` in settings_ui.py) makes."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ async function awayTab(v,u,gen){const id=u.device_id,tv=await api(unitPath(id,'t
    draw();add(v,statLine(u),box);
    const timer=setInterval(()=>{if(!box.isConnected){clearInterval(timer);return}refetch(false)},10000)}
 NETTAB.away=awayTab;
-/* the old page address (#more/network-away) still works: ROUTES in settings_ui_shell.py sends it to the Away tab of the Network page */
+/* the old page address (#more/network-away) still works: ROUTES in settings_ui_table.py sends it to the Away tab of the Network page */
 
 })();
 """

@@ -22,8 +22,8 @@ from maipai_bot_host import i18n, i18n_tier1, i18n_welcome
 from maipai_body import settings_ui_p_addrobot as addrobot
 from maipai_body import settings_ui_p_home as home
 from maipai_body import settings_ui_p_usb as usb
-from maipai_body import settings_ui_shell as shell
-from maipai_body import settings_ui_wizard as wz
+from maipai_body import settings_ui_table as shell
+from maipai_bot_host.settings_ui import wizard as wz
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import KITCHEN, SIM_HOST, build
 from tests.chrome_cdp import CHROME, ChromePage

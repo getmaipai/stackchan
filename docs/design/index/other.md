@@ -18,8 +18,8 @@ Files outside `host/`, `firmware/`, `scripts/` and `docs/`. Regenerate: `python3
 - `.github/ISSUE_TEMPLATE/config.yml` (5): no header
 - `.github/ISSUE_TEMPLATE/feature_request.yml` (38): no header
 - `./*` (2 files, , .toml): model beside the maker's pictures: third-party images, made locally by render_previews.py (first: `.gitignore`)
-- `AGENTS.md` (83): MaiPai StackChan
-- `CHANGELOG.md` (27): Changelog
+- `AGENTS.md` (84): MaiPai StackChan
+- `CHANGELOG.md` (29): Changelog
 - `CLAUDE.md` (1): no header
 - `CODE_OF_CONDUCT.md` (25): Code of conduct
 - `CONTRIBUTING.md` (33): Contributing
@@ -65,4 +65,4 @@ Files outside `host/`, `firmware/`, `scripts/` and `docs/`. Regenerate: `python3
 - `schema/memory-budget.json` (924): no header
 - `schema/palette.json` (54): no header
 - `schema/power-model.json` (34): no header
-- `schema/tools.json` (888): no header
+- `schema/tools.json` (911): no header

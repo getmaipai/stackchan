@@ -69,6 +69,10 @@ class StackChanVisionBridge:
         self.last_look_ms: float | None = None  # how long the Look detector took on the last look
         self.last_best_person = 0.0  # the detector's best person score on the last look
         self.last_pose_deg: tuple[float, float] | None = None  # yaw, pitch up: the last follow
+        self.look_back = None  # HUM-96: a LookBack; it may aim the follow at someone facing us
+        self.shared_look = None  # HUM-84: a SharedLookGlance; it reads the same faces
+        self.smile = None  # HUM-72: a SmileBack, only when an expression model is pinned (smile_back.build)
+        self.stare_wake = None  # look to wake: a StareWakeUnit; it reads the same faces
 
     def track_stream_frame(
         self, *, deadline_s: float = 0.4, may_move: Callable[[], bool] | None = None
@@ -116,15 +120,22 @@ class StackChanVisionBridge:
             )
             if not faces:
                 self.frame_check.note(self.detector, frame, len(frame_bytes))
+            frame_h, frame_w = frame.shape[:2]
+            aim = None if self.look_back is None else self.look_back.see(faces, frame_w, frame_h)
+            if self.shared_look is not None:
+                self.shared_look.see(faces, frame_w)
+            if self.smile is not None:
+                self.smile.see(frame, faces)
+            if self.stare_wake is not None:
+                self.stare_wake.see(faces, frame_w)
             if not faces or self.clock() - started > deadline_s:
                 return FaceTrackTarget(detected=False)
             self._face_seen()
             x, y, width, height = faces[0].bbox
-            frame_h, frame_w = frame.shape[:2]
             target = FaceTrackTarget(
                 detected=True,
-                x=float((x + width / 2) / frame_w),
-                y=float((y + height / 2) / frame_h),
+                x=float((x + width / 2) / frame_w) if aim is None else float(aim[0]),
+                y=float((y + height / 2) / frame_h) if aim is None else float(aim[1]),
             )
             if may_move is not None and not may_move():
                 return target
@@ -151,6 +162,20 @@ class StackChanVisionBridge:
             done = getattr(driver, "stream_frame_done", None)
             if callable(done):
                 done()
+
+    def fresh_jpeg(self, deadline_s: float = 0.4) -> bytes | None:
+        """The newest streamed camera frame as it came from the unit, or None. Not decoded and not kept."""
+        getter = self.frame_provider or getattr(self.robot.camera, "stream_frame", None)
+        if getter is None:
+            return None
+        try:
+            data = getter(deadline_s)
+        finally:
+            driver = self.robot._driver("camera") if hasattr(self.robot, "_driver") else None
+            done = getattr(driver, "stream_frame_done", None)
+            if callable(done):
+                done()
+        return bytes(data) if data else None
 
     def _frame_arrival(self) -> float | None:
         """When the frame just popped arrived from the unit (the camera driver keeps it)."""

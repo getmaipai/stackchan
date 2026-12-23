@@ -32,8 +32,18 @@ MODEL = Path(
         "MAIPAI_TEST_YOLOX_MODEL", "/usr/local/maipai-home/data/models/robot-assets/yolox_nano.onnx"
     )
 )
+
+
+def _model_is_here() -> bool:
+    """A folder this account may not read counts as no model, never as a collection error."""
+    try:
+        return MODEL.is_file()
+    except OSError:
+        return False
+
+
 needs_model = pytest.mark.skipif(
-    not MODEL.is_file(), reason="the YOLOX model is not on this machine"
+    not _model_is_here(), reason="the YOLOX model is not on this machine"
 )
 
 

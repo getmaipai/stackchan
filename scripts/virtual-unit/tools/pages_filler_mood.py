@@ -16,11 +16,27 @@ def _state(u):
         "pages_open": False, "position": 0, "sheet": False, "tiles": 0, "tiles_at": 0,
         "filler_mode": "none", "played": 0, "phrases": 0, "last": "", "last_skip": "", "skipped": {},
         "care": 50, "saved_care": 50, "pets_today": 0, "day": 0, "test": False, "level": "plain",
+        "days_no_care": 0, "rule_on": 1, "rule_days": 7, "rule_below_plain": 0, "rule_talk": 1,
+        "talks_today": 0, "last_care": "none", "rest_after_s": 300, "rest_asleep": False, "rest_quiet_s": 0,
     })
 
 
 def _level(care):
     return "happy" if care >= 70 else "sad" if care < 30 else "plain"
+
+
+def _face(s):
+    """The look the rule puts on the resting face (firmware patch M02); the test tool shows its care value as it is."""
+    level = _level(s["care"])
+    if s["test"]:
+        return level
+    if not s["rule_on"]:
+        return "plain"
+    if s["days_no_care"] >= s["rule_days"]:
+        return "sad"
+    if level == "sad" and not s["rule_below_plain"]:
+        return "plain"
+    return level
 
 
 @tool("self.pages.get")
@@ -136,7 +152,21 @@ def filler_play(u, args):
 def mood_get(u, args):
     s = _state(u)
     s["level"] = _level(s["care"])
-    return {"ok": True, "care": s["care"], "level": s["level"], "pets_today": s["pets_today"], "day": s["day"], "test": s["test"]}
+    return {
+        "ok": True, "care": s["care"], "level": s["level"], "pets_today": s["pets_today"], "talks_today": s["talks_today"],
+        "last_care": s["last_care"], "day": s["day"], "test": s["test"], "days_since_care": s["days_no_care"], "face": _face(s),
+    }
+
+
+def talk_counts_as_care(u):
+    """A conversation counts as care (firmware patch MC01): 4 points, at most 6 a day, and the days with no care end."""
+    s = _state(u)
+    if not s["rule_talk"] or s["talks_today"] >= 6:
+        return False
+    s["talks_today"] += 1
+    s["care"] = s["saved_care"] = min(100, s["saved_care"] + 4)
+    s["days_no_care"], s["last_care"] = 0, "talk"
+    return True
 
 
 @tool("self.mood.test")
@@ -153,3 +183,60 @@ def mood_test(u, args):
         s["care"] = care
     s["level"] = _level(s["care"])
     return {"ok": True, "care": s["care"], "level": s["level"]}
+
+
+@tool("self.mood.rule")
+def mood_rule(u, args):
+    s = _state(u)
+    on, days, below, talk = args.get("on", -1), args.get("days", 0), args.get("below_plain", -1), args.get("talk", -1)
+    whole = all(isinstance(v, int) and not isinstance(v, bool) for v in (on, days, below, talk))
+    if not whole or on not in (-1, 0, 1) or below not in (-1, 0, 1) or talk not in (-1, 0, 1) or days < 0 or days > 60:
+        return {"ok": False, "error": "That rule is out of range. Use on 0 or 1, days 1 to 60, below_plain 0 or 1 and talk 0 or 1."}
+    if talk >= 0:
+        s["rule_talk"] = talk
+    if on >= 0:
+        s["rule_on"] = on
+    if days:
+        s["rule_days"] = days
+    if below >= 0:
+        s["rule_below_plain"] = below
+    return {
+        "ok": True, "on": s["rule_on"], "days": s["rule_days"], "below_plain": s["rule_below_plain"], "talk": s["rule_talk"],
+        "days_since_care": s["days_no_care"], "face": _face(s),
+    }
+
+
+def _rest(s):
+    return {"ok": True, "after_s": s["rest_after_s"], "asleep": s["rest_asleep"], "by": "unit" if s["rest_asleep"] else "none",
+            "quiet_s": s["rest_quiet_s"]}
+
+
+def rest_quiet(u, seconds):
+    """Quiet time passes on the virtual unit (firmware patch SL01): it falls asleep by itself after its quiet time."""
+    s = _state(u)
+    s["rest_quiet_s"] += seconds
+    if s["rest_after_s"] and s["rest_quiet_s"] >= s["rest_after_s"]:
+        s["rest_asleep"] = True
+    return _rest(s)
+
+
+def rest_activity(u):
+    s = _state(u)
+    s["rest_quiet_s"], s["rest_asleep"] = 0, False
+
+
+@tool("self.rest.get")
+def rest_get(u, args):
+    return _rest(_state(u))
+
+
+@tool("self.rest.set")
+def rest_set(u, args):
+    s = _state(u)
+    after = args.get("after_s", 300)
+    if isinstance(after, bool) or not isinstance(after, int) or not (after == 0 or 30 <= after <= 3600):
+        return {"ok": False, "error": "The quiet time is out of range. Use 30 to 3600 seconds, or 0 for never."}
+    s["rest_after_s"] = after
+    if not after:
+        s["rest_asleep"] = False
+    return _rest(s)

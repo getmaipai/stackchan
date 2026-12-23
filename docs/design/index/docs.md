@@ -3,6 +3,7 @@
 Every page under `docs/`; dated notes that were retired live in the history section. Regenerate: `python3 scripts/repo-map.py`.
 
 - `docs/.docs-gate-baseline.json` (102): no header
+- `docs/BACKLOG.md` (39): StackChan build backlog
 - `docs/STYLE.md` (71): Writing style
 - `docs/decisions/0001-no-shared-robot-code-repo.md` (28): Shared host code comes only from the pinned bot-host package
 - `docs/decisions/0002-rebase-firmware-before-v1.md` (27): Rebase the firmware onto M5Stack's pin before v1
@@ -14,11 +15,11 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/CODEMAP.md` (57): Code map
 - `docs/design/accelerometer-games.md` (100): Accelerometer games: the design
 - `docs/design/adoption-screens.md` (62): Adoption screens on the robot (design note, 2026-11-21)
-- `docs/design/app-map.md` (196): app.py map (generated, do not edit)
+- `docs/design/app-map.md` (212): app.py map (generated, do not edit)
 - `docs/design/architecture*` (2 files, .md): Architecture layers: kernel, modules, assets, host (design, 2026-11-18) (first: `architecture-layers.md`)
 - `docs/design/balance.md` (27): Balance
 - `docs/design/base-kit-recipes.json` (2939): no header
-- `docs/design/boundary-debt.txt` (116): no header
+- `docs/design/boundary-debt.txt` (43): no header
 - `docs/design/brain*` (2 files, .md): The brain routes on the unit (owner decision 34) (first: `brain-routes.md`)
 - `docs/design/character*` (4 files, .md): Illustrated character packs (first: `character-pack-format.md`)
 - `docs/design/characters.md` (71): Characters
@@ -27,8 +28,8 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/config.md` (24): Host configuration
 - `docs/design/content-pantry.md` (186): Content pantry: jokes, riddles, trivia and stories the unit keeps (design, 2026-11-18)
 - `docs/design/core-extras-modules.md` (35): Host modules: core or extras
-- `docs/design/dashboard-wizards.md` (146): Dashboard wizards, sheets, confirm dialogs and locked rows
-- `docs/design/decisions.md` (156): Owner decisions and corrections
+- `docs/design/dashboard*` (2 files, .md): Dashboard unification inventory (2026-12-15) (first: `dashboard-unification-inventory.md`)
+- `docs/design/decisions.md` (160): Owner decisions and corrections
 - `docs/design/dev*` (2 files, .md): Dev OTA: flash a dev image over the air, no esptool resets (design, 2026-11-21) (first: `dev-ota.md`)
 - `docs/design/dice-poker.md` (32): Dice Poker
 - `docs/design/earcons-and-power-key.md` (40): Earcons, power key, update ring and the offline look
@@ -79,7 +80,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/provisioning.md` (118): Provisioning record (install-time setup)
 - `docs/design/qa-game-screens.md` (51): Screens for the question and answer games
 - `docs/design/racing.md` (31): Racing
-- `docs/design/reachy-migration-plan.md` (238): Reachy Mini migration and retiring `bot`
+- `docs/design/reachy*` (2 files, .md): Reachy Mini migration and retiring `bot` (first: `reachy-migration-plan.md`)
 - `docs/design/recipes.md` (58): Recipes: where do I change X
 - `docs/design/release-and-updates.md` (88): Release and updates
 - `docs/design/repo-boundaries.md` (111): Repo boundaries: what lives where
@@ -89,6 +90,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/screen*` (2 files, .json, .md): no header (first: `screen-audit-baseline.json`)
 - `docs/design/sealed-key.md` (22): The sealed tailnet key
 - `docs/design/serial-over-network.md` (29): Serial port over the network (Stage 4 step 29, 2026-11-23)
+- `docs/design/shared-code-allow.txt` (35): Modules this robot keeps although the name or path matches a shared bot-host module. One line each, with the r
 - `docs/design/shortcuts.md` (54): Shortcuts page (built, host half; owner's idea 2026-11-20)
 - `docs/design/spelling-aliases.md` (39): Spelling aliases (owner rule, 2026-11-16)
 - `docs/design/stop-words.md` (60): One spotter, a summary per reply, a replay tool (2026-12-07)
@@ -196,7 +198,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/foundation/results-2026-11-25-touch-ends-a-dance.md` (28): Results of 2026-11-25: touch ends a dance, build 12526
 - `docs/design/foundation/systems*` (5 files, .json, .mmd): no header (first: `systems-diagram.mmd`)
 - `docs/design/foundation/how-it-works/battery-and-charging.md` (64): How it works: Battery and charging
-- `docs/design/foundation/how-it-works/character-and-behavior.md` (73): How it works: Character and behavior
+- `docs/design/foundation/how-it-works/character-and-behavior.md` (74): How it works: Character and behavior
 - `docs/design/foundation/how-it-works/dance.md` (70): How it works: Dance and music
 - `docs/design/foundation/how-it-works/diagnostics.md` (73): How it works: Diagnostics and logs
 - `docs/design/foundation/how-it-works/face-and-animation.md` (224): How it works: Face and animation
@@ -207,13 +209,13 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/foundation/how-it-works/lights-and-notices.md` (91): How it works: Lights and screen notices
 - `docs/design/foundation/how-it-works/network-and-pairing.md` (153): How it works: Networking and pairing
 - `docs/design/foundation/how-it-works/ota-and-flashing.md` (107): How it works: Updates and flashing rules
-- `docs/design/foundation/how-it-works/packages-and-memory.md` (84): How it works: Packages and the memory gate
+- `docs/design/foundation/how-it-works/packages-and-memory.md` (86): How it works: Packages and the memory gate
 - `docs/design/foundation/how-it-works/power-and-boot.md` (81): How it works: Power and boot
 - `docs/design/foundation/how-it-works/tests-and-proof.md` (68): How it works: Tests and how to prove a change
-- `docs/design/foundation/how-it-works/timers-and-sounds.md` (97): How it works: Timers, clock and sounds
+- `docs/design/foundation/how-it-works/timers-and-sounds.md` (98): How it works: Timers, clock and sounds
 - `docs/design/foundation/how-it-works/touch-and-sensors.md` (95): How it works: Touch and sensors
 - `docs/design/foundation/how-it-works/voice-turn.md` (61): How it works: Voice turn pipeline
-- `docs/design/foundation/how-it-works/wake-and-audio.md` (93): How it works: Wake word and audio front end
+- `docs/design/foundation/how-it-works/wake-and-audio.md` (95): How it works: Wake word and audio front end
 - `docs/design/mini-models-raw/cpu-results.json` (125): no header
 - `docs/design/mini-models-raw/gpu-results.json` (765): no header
 - `docs/dev/anim*` (7 files, .html, .json): no header (first: `anim-audit.html`)
@@ -260,7 +262,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/dev/pre-publish-checklist.md` (34): Before the repository goes public
 - `docs/dev/process.md` (45): Process sheet: land a change without reading the scripts
 - `docs/dev/recovery-paths.md` (26): Recovery paths: the old ways to set up a robot
-- `docs/dev/release.md` (100): Release dry run (2026-11-19)
+- `docs/dev/release.md` (119): Release dry run (2026-11-19)
 - `docs/dev/resource-budget.md` (49): Resource budget: what each feature costs and what can run together
 - `docs/dev/saved-settings-migrations.md` (8): Saved settings that move when a default changes
 - `docs/dev/scope-core-vs-home.md` (74): Scope: the core robot and MaiPai Home
@@ -482,7 +484,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/templates/lane-brief.md` (17): Lane brief: <slice name>
 - `docs/user/about.md` (34): About and legal
 - `docs/user/bench-listening.md` (11): Listen longer on the bench (developers)
-- `docs/user/camera.md` (82): Use the camera
+- `docs/user/camera.md` (84): Use the camera
 - `docs/user/character-packs.md` (25): Character packs
 - `docs/user/characters.md` (9): Characters
 - `docs/user/choose-a-brain.md` (63): Choose your AI
@@ -493,7 +495,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/user/features.md` (170): What the robot can do
 - `docs/user/find-and-remote.md` (85): Find the robot and control it remotely
 - `docs/user/first-setup.md` (48): Set up your first robot
-- `docs/user/games-and-pet.md` (126): Play games and care for your pet
+- `docs/user/games-and-pet.md` (129): Play games and care for your pet
 - `docs/user/getting-started.md` (147): Getting started with MaiPai for StackChan
 - `docs/user/glossary.md` (27): Glossary
 - `docs/user/hardware-and-models.md` (62): Pick hardware and a model
@@ -519,7 +521,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/user/personalize.md` (89): Personalize your robot
 - `docs/user/privacy.md` (84): What stays private
 - `docs/user/question-games.md` (50): Twenty Questions, riddles, jokes and trivia
-- `docs/user/release-notes.md` (51): Release notes
+- `docs/user/release-notes.md` (71): Release notes
 - `docs/user/remember-things.md` (29): Remember things I say
 - `docs/user/run-as-a-service.md` (84): Keep the host running
 - `docs/user/security.md` (71): Keep the robot secure

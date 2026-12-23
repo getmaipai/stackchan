@@ -432,6 +432,19 @@ class RobotAdapter(Protocol):
 AudioHandler = Callable[[str, bytes], Awaitable[None]]
 
 
+MAX_MEDIA_PCM = 32_000  # one second of 16 kHz mono; the unit sends 200 ms
+
+
+def media_pcm(value: object) -> bytes | None:
+    """The samples of one idle audio frame, or None when it is not a sane one. Never logged."""
+    if not isinstance(value, str) or len(value) > MAX_MEDIA_PCM * 4 // 3 + 4:
+        return None
+    try:
+        return base64.b64decode(value, validate=True)
+    except ValueError:
+        return None
+
+
 class XiaozhiServer:
     def __init__(
         self,
@@ -451,6 +464,8 @@ class XiaozhiServer:
         self.pairing = pairing
         self.robot = robot
         self.audio_handler = audio_handler
+        #: Idle audio (firmware patch MT01), by unit: a text frame of its own, so it never reaches ``audio_handler``.
+        self.media_audio_handler: Callable[[str, bytes], None] | None = None
         self.turn_handler: Callable[[str, str, str], Awaitable[None]] | None = None
         self.version = version
         self.server_name = server_name
@@ -938,6 +953,12 @@ class XiaozhiServer:
                         "StackChan link: dropped a frame with a stale or unknown session id from unit ...%s",
                         device_id[-5:],
                     )
+                    continue
+                if kind == "maipai_media_audio":
+                    if registered and self.media_audio_handler is not None:
+                        pcm = media_pcm(data.get("data"))
+                        if pcm is not None:
+                            self.media_audio_handler(device_id, pcm)
                     continue
                 if kind == "hello":
                     if hello_received:

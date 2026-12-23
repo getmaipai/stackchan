@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import threading
 
 from maipai_body.bodies.reachy_mini.fake import rest_reading
@@ -142,7 +144,7 @@ def test_a_double_knock_on_an_awake_robot_does_nothing():
 
 def test_a_held_robot_never_wakes_from_a_knock():
     loop, parts, woken, clock = _knock_loop(asleep=True)
-    loop._motion._holding = True
+    loop._report = dataclasses.replace(loop._report, holding=True)  # the shared loop reads the handling report
     _double_knock(loop, parts, clock)
     assert woken == []
 

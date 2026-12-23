@@ -14,7 +14,7 @@ Read this before you answer any question about how something on the robot works.
 
 | Area | What it answers | Status | Patches | Unit tools | Unproven |
 |---|---|---|---|---|---|
-| [Wake word and audio front end](how-it-works/wake-and-audio.md) | mics, echo cancel, wake model, how listening starts and ends | partial | 32 | 8 | 5 |
+| [Wake word and audio front end](how-it-works/wake-and-audio.md) | mics, echo cancel, wake model, how listening starts and ends | partial | 34 | 10 | 5 |
 | [Voice turn pipeline](how-it-works/voice-turn.md) | one spoken turn: speech to text, routing, local commands, speech out | partial | 9 | 4 | 3 |
 | [Dance and music](how-it-works/dance.md) | how a dance starts, its steps, every way it stops | partial | 14 | 8 | 3 |
 | [Head and servo motion](how-it-works/head-motion.md) | who may move the head, the gates, battery and charging rules | partial | 19 | 11 | 2 |
@@ -28,13 +28,13 @@ Read this before you answer any question about how something on the robot works.
 | [Firmware build and patch order](how-it-works/firmware-build.md) | bases, `ORDER`, build kinds, the build number | shipped | 11 | 0 | 2 |
 | [Updates and flashing rules](how-it-works/ota-and-flashing.md) | signed updates, the dev update path, why USB flashing is risky | shipped | 22 | 2 | 3 |
 | [Host program, lab host and dashboard](how-it-works/host.md) | entry points, the lab host and its tool list, settings pages | shipped | 0 | 0 | 2 |
-| [Packages and the memory gate](how-it-works/packages-and-memory.md) | optional packages, assets, the memory numbers each step must pass | partial | 27 | 17 | 3 |
+| [Packages and the memory gate](how-it-works/packages-and-memory.md) | optional packages, assets, the memory numbers each step must pass | partial | 29 | 20 | 3 |
 | [Tests and how to prove a change](how-it-works/tests-and-proof.md) | `verify.sh`, the virtual unit, what counts as proven | partial | 18 | 19 | 3 |
 | [Games and swipe pages](how-it-works/games-and-pages.md) | games, the game screen, swipe pages, the control sheet | shipped | 94 | 30 | 2 |
-| [Character and behavior](how-it-works/character-and-behavior.md) | the character record, moods, reactions, idle habits, language packs | partial | 21 | 8 | 2 |
-| [Timers, clock and sounds](how-it-works/timers-and-sounds.md) | timers, alarms, the clock face, sound cues | shipped | 37 | 22 | 2 |
+| [Character and behavior](how-it-works/character-and-behavior.md) | the character record, moods, reactions, idle habits, language packs | partial | 22 | 8 | 2 |
+| [Timers, clock and sounds](how-it-works/timers-and-sounds.md) | timers, alarms, the clock face, sound cues | shipped | 38 | 23 | 2 |
 
-Counted from the code: 639 patches in `firmware/patches/ORDER`, 210 unit tools, 5 self-checks, 70 build switches, 31 settings keys, 56 face recipes, 16 build kinds.
+Counted from the code: 645 patches in `firmware/patches/ORDER`, 216 unit tools, 5 self-checks, 71 build switches, 31 settings keys, 56 face recipes, 16 build kinds.
 
 Status words: `shipped` is in the final firmware tree or the host and reachable in the shipped image. `partial` is built with a named piece missing or off. `design` is docs only.
 

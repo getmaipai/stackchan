@@ -43,7 +43,7 @@ Reset robot. Forget pairing. Forget key (built, Away). Delete scores. Uninstall 
 
 ## Component spec
 
-All of it is one definition each in `settings_ui_wizard.py`, loaded after the shell and before the pages (`settings_ui_shell.js()`). No framework. They draw a native `<dialog>` opened with `showModal()`, so the page behind is inert.
+All of it is one definition each in `maipai_bot_host/settings_ui/wizard.py` (the framework; the pairing step and this bot's own needs stay in `host/maipai_body/settings_ui_unit.py`), loaded after the shell and before the pages (`settings_ui_table.js()`). No framework. They draw a native `<dialog>` opened with `showModal()`, so the page behind is inert.
 
 ### `wizard({title, steps, state, start, onDone, onCancel})`
 
@@ -86,7 +86,7 @@ Under 760 px wide a wizard, sheet or confirm is a full-width **bottom sheet** (l
 
 ## Dependency table
 
-Each item that needs something else shows the lock and its fix button, never a hidden field. "Done" rows are in the code with a test; the two "todo" rows sit in files another lane owns (the Wake word row of the Personalize page is in `settings_ui_shell.py`, the games content is in the game files), so they still hide or just disable.
+Each item that needs something else shows the lock and its fix button, never a hidden field. "Done" rows are in the code with a test; the two "todo" rows sit in files another lane owns (the Wake word row of the Personalize page is in `settings_ui_table.py`, the games content is in the game files), so they still hide or just disable.
 
 | Item | Needs | Message | Fix button | State | Test |
 | --- | --- | --- | --- | --- | --- |
@@ -99,7 +99,7 @@ Each item that needs something else shows the lock and its fix button, never a h
 | Away wizard, address screen | this computer on Tailscale | Needs this computer on Tailscale to fill this in. | Get Tailscale (opens the download page) | done | `test_away_wizard.py::test_a_computer_without_a_tailscale_address_shows_the_lock_and_lets_the_person_type_one` |
 | Away wizard, Test button | a key saved on the robot | Needs a key on the robot first. | Paste the key here (goes to the key screen) | done | `test_away_wizard.py::test_done_without_a_key_locks_the_test_button_and_points_back_to_the_key` |
 | Stock brain route (Add a robot wizard and the Brain row) | the hosted route proven by a test build (`brain_route.HOSTED_PROVEN`) | The hosted route is not ready yet. It sends your voice outside your home, so it stays off until it works. Choose MaiPai Home or Your own model. | Choose another route (goes to the first screen) | done | `test_brainwiz.py::test_chrome_stock_is_locked_until_the_route_is_proven_and_then_saves` |
-| Wake word row | the wake word package switched on | Needs the wake word package switched on. | How to turn it on | todo | none yet (row hides in `settings_ui_shell.py`) |
+| Wake word row | the wake word package switched on | Needs the wake word package switched on. | How to turn it on | todo | none yet (row hides in `settings_ui_table.py`) |
 | Make your own wake word | the wake word package switched on | Needs the wake word package switched on. | How to turn it on (opens a short how-to: the `robot.toml` line and a host restart; there is no packages page) | done | `test_dependency_locks.py::test_make_your_own_wake_word_is_locked_until_the_package_is_on_and_the_fix_says_how` |
 | Wake phrase field | a trained wake model (the maker's installed model) | Needs a trained wake model. | Make a wake word (goes to the maker) | done | `test_dependency_locks.py::test_the_wake_phrase_field_is_locked_without_a_trained_model_and_the_fix_goes_to_the_maker` |
 | Interpreter row and page | the interpreter package switched on | Needs the interpreter package switched on. | How to turn it on | done | `test_dependency_locks.py::test_the_interpreter_row_and_page_lock_until_the_package_is_on` |
@@ -113,7 +113,7 @@ Each item that needs something else shows the lock and its fix button, never a h
 | Persona and voice name | a brain chosen (`GET /api/stackchan/brain` mode not none), and Home not owning them (Home keeps its plain note) | Needs a brain chosen. | Choose a brain (opens the brain wizard) | done | `test_dependency_locks.py::test_the_persona_box_is_locked_without_a_brain_and_the_fix_opens_the_brain_wizard` |
 | Encrypted link | the robot adopted (the host holds its pairing key; the pairing state is not host_unpaired or unit_unpaired) | Needs the robot adopted. Plug it in with the USB cable. | Show me how (goes to Home) | done | `test_dependency_locks.py::test_the_encrypted_link_is_locked_on_an_unpaired_robot_and_not_on_a_paired_one` |
 
-The one table in code is `DEPS` in `settings_ui_wizard.py`: `paired`, `online`, `key`, `sealed`, `tailscale`, `hostaddr`, `robot`, `wakepkg`, `wakemodel`, `interppkg`, `coachpkg`, `wifi`, `fwstyle`, `timesrc`, `brain`, `adopted`. A row adds its name there and calls `lockFor`, so the sentence and the button are written once; the words in the six languages are in `i18n_locks.py` and the tier 1 drafts in `i18n_tier1/<code>_locks.json`. The pages share four helpers (`settings_ui_p_system.py`): `robotLock(label, {wifi, down})` (the robot offline, and no Wi-Fi joined), `rereadUnits()` (what Try again does: reads the robot list again and draws the page), `pkgLock(name, package, label)` and `brainGo()`. A package that is off has no page to switch it on, so its fix button opens a short how-to sheet with the `robot.toml` line.
+The one table in code is `DEPS` in `maipai_bot_host/settings_ui/wizard.py` (the framework; the pairing step and this bot's own needs stay in `host/maipai_body/settings_ui_unit.py`): `paired`, `online`, `key`, `sealed`, `tailscale`, `hostaddr`, `robot`, `wakepkg`, `wakemodel`, `interppkg`, `coachpkg`, `wifi`, `fwstyle`, `timesrc`, `brain`, `adopted`. A row adds its name there and calls `lockFor`, so the sentence and the button are written once; the words in the six languages are in `i18n_locks.py` and the tier 1 drafts in `i18n_tier1/<code>_locks.json`. The pages share four helpers (`settings_ui_p_system.py`): `robotLock(label, {wifi, down})` (the robot offline, and no Wi-Fi joined), `rereadUnits()` (what Try again does: reads the robot list again and draws the page), `pkgLock(name, package, label)` and `brainGo()`. A package that is off has no page to switch it on, so its fix button opens a short how-to sheet with the `robot.toml` line.
 
 ## Tracker
 
@@ -126,7 +126,7 @@ The one table in code is `DEPS` in `settings_ui_wizard.py`: `paired`, `online`, 
 | Confirm: forget key | done | `host/tests/test_away_wizard.py` |
 | 1. First run / Get started | done: the install wizard (`installWizard` in `settings_ui_p_installwiz.py`) asks everything first and writes a robot that boots set up; Get started on Home lists what is left | `host/tests/test_install_wizard_ui.py` |
 | 2. Add a robot | done: Adopt, Rebuild and Set up again from scratch open the same steps (USB first; character, color and name are one step); the hotspot wizard stays behind `#recovery` | `host/tests/test_install_wizard_ui.py`, `host/tests/test_usb_home.py` |
-| 3. Pairing alone (as a wizard screen) | done: `pairStep` and `pairWizard` in `settings_ui_wizard.py`; Home's one blue Pair now opens it, the Network pair page button uses the same step; the Away wizard's step 0 no longer does (it says "adopt first", see the dependency table) | `host/tests/test_pair_wizard.py`, `host/tests/test_away_wizard.py` |
+| 3. Pairing alone (as a wizard screen) | done: `pairStep` and `pairWizard` in `maipai_bot_host/settings_ui/wizard.py` (the framework; the pairing step and this bot's own needs stay in `host/maipai_body/settings_ui_unit.py`); Home's one blue Pair now opens it, the Network pair page button uses the same step; the Away wizard's step 0 no longer does (it says "adopt first", see the dependency table) | `host/tests/test_pair_wizard.py`, `host/tests/test_away_wizard.py` |
 | 4. AI brain (shared steps: Add a robot wizard after pairing, and the Brain row of AI) | done: `brainSteps` and `brainWizard` in `settings_ui_p_brainwiz.py`; the small-stack install stays on the old `/brain` page behind one row | `host/tests/test_brainwiz.py` |
 | 5. Firmware update | todo | |
 | 6. Backup and restore | todo | |

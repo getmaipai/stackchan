@@ -637,3 +637,9 @@ WM01-wake-miss-ring.patch
 WM02-aec-reference-trace-and-feed-drops.patch
 GP01-wall-page-change-draws-once.patch
 SW01-stream-mic-while-speaking.patch
+MT01-idle-mic-lease.patch
+M02-mood-rule-from-hub.patch
+MC01-mood-care-from-talk.patch
+SL01-sleep-face-on-the-unit.patch
+SR01-sound-reasons-and-full-once.patch
+LW01-host-opens-the-microphone.patch

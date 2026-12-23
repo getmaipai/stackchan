@@ -44,17 +44,17 @@ The robot keeps its own timers and alarms, so a ring needs no network. The host 
 
 Everything below is read from the code on each run.
 
-Unit tools (22): `self.audio.hourly_chime`, `self.audio.notify`, `self.audio.play_sound`, `self.audio.quiet_now`, `self.audio.set_sound_policy`, `self.audio.sound_info`, `self.clock.get`, `self.clock.set`, `self.clock.set_zone`, `self.clock.zones`, `self.face.show_clock`, `self.page.clock_style`, `self.robot.create_reminder`, `self.robot.get_reminders`, `self.robot.stop_reminder`, `self.shortcuts.set`, `self.timer.alarm`, `self.timer.cancel`, `self.timer.list`, `self.timer.set`, `self.timer.snooze`, `self.timer.stop`.
+Unit tools (23): `self.audio.hourly_chime`, `self.audio.last_sounds`, `self.audio.notify`, `self.audio.play_sound`, `self.audio.quiet_now`, `self.audio.set_sound_policy`, `self.audio.sound_info`, `self.clock.get`, `self.clock.set`, `self.clock.set_zone`, `self.clock.zones`, `self.face.show_clock`, `self.page.clock_style`, `self.robot.create_reminder`, `self.robot.get_reminders`, `self.robot.stop_reminder`, `self.shortcuts.set`, `self.timer.alarm`, `self.timer.cancel`, `self.timer.list`, `self.timer.set`, `self.timer.snooze`, `self.timer.stop`.
 
 Build switches its patches add (4): `CONFIG_MAIPAI_FACE_CLOCK`, `CONFIG_MAIPAI_FACE_TIMERS`, `CONFIG_MAIPAI_HOURLY_CHIME`, `CONFIG_MAIPAI_TZ`.
 
 Settings keys (9): `robot.night.mode`, `household.quiet_hours.from`, `household.quiet_hours.to`, `household.quiet_hours.days`, `household.quiet_hours.enabled`, `household.quiet_hours.now`, `robot.timers.enabled`, `robot.sounds.enabled`, `robot.sounds.night`.
 
-Firmware files its patches touch (49; the number is how many patches): `firmware/main/hal/maipai_pages.cc` (14), `firmware/main/hal/maipai_pages_core.h` (12), `firmware/main/hal/maipai_sounds.cc` (10), `firmware/main/hal/maipai_pages_unit.cc` (6), `firmware/main/hal/maipai_face.cc` (5), `firmware/main/Kconfig.projbuild` (4), `firmware/main/hal/hal_mcp.cpp` (4), `firmware/main/hal/maipai_pages.h` (4), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/maipai_daily.cc` (3), `firmware/main/hal/maipai_face.h` (3), `firmware/main/hal/maipai_face_core.h` (3), `firmware/main/hal/maipai_sounds.h` (3), `firmware/main/hal/maipai_sounds_core.h` (3), `firmware/main/hal/maipai_timers.cc` (3), `firmware/main/hal/board/hal_bridge.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_games.cc` (2), `firmware/main/hal/maipai_gesture_core.h` (2), `firmware/main/hal/maipai_more.cc` (2) and 29 more.
+Firmware files its patches touch (54; the number is how many patches): `firmware/main/hal/maipai_pages.cc` (14), `firmware/main/hal/maipai_pages_core.h` (12), `firmware/main/hal/maipai_sounds.cc` (11), `firmware/main/hal/maipai_pages_unit.cc` (7), `firmware/main/hal/maipai_face.cc` (5), `firmware/main/Kconfig.projbuild` (4), `firmware/main/hal/hal_mcp.cpp` (4), `firmware/main/hal/maipai_daily.cc` (4), `firmware/main/hal/maipai_pages.h` (4), `firmware/main/hal/maipai_sounds.h` (4), `firmware/main/hal/maipai_sounds_core.h` (4), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/maipai_face.h` (3), `firmware/main/hal/maipai_face_core.h` (3), `firmware/main/hal/maipai_games.cc` (3), `firmware/main/hal/maipai_timers.cc` (3), `firmware/main/hal/board/hal_bridge.cc` (2), `firmware/main/hal/board/stackchan_camera.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_gesture_core.h` (2) and 34 more.
 
 ## Patches
 
-37 of 639 patches in apply order.
+38 of 645 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -95,3 +95,4 @@ Firmware files its patches touch (49; the number is how many patches): `firmware
 | patch `SF314` | SF314-clock-look-is-chosen-in-the-server-app-no-style-change-on-the-robot | maipai_pages.cc, maipai_pages.h, maipai_pages_unit.cc |
 | patch `SF315` | SF315-pages-loop-clock-face-shortcuts-and-page-dots-hide-after-2-s | maipai_gesture_core.h, maipai_pages.cc, maipai_pages_core.h |
 | patch `SF316` | SF316-shortcuts-page-replaces-the-games-list-one-tap-rule-no-list-fling | hal_bridge.cc, hal_bridge.h, maipai_apps.cc, maipai_games.cc and 8 more |
+| patch `SR01` | SR01-sound-reasons-and-full-once | stackchan_camera.cc, maipai_daily.cc, maipai_games.cc, maipai_grid.cc and 11 more |

@@ -27,7 +27,20 @@ def _quiet(s):
     return start <= minute < end if start < end else minute >= start or minute < end
 
 
-def _play(s, name, urgent=False, test=False):
+def _note(s, name, why, result):
+    """The last eight sounds and why (firmware patch SR01), newest first."""
+    s.setdefault("last_sounds", []).insert(0, {"name": name, "why": why, "result": result, "ago_s": 0, "at": 0})
+    del s["last_sounds"][8:]
+
+
+def _play(s, name, urgent=False, test=False, why="tool"):
+    ok, held = _play_gate(s, name, urgent, test)
+    if held != "unknown_sound":
+        _note(s, name, why, "played" if ok else held)
+    return ok, held
+
+
+def _play_gate(s, name, urgent=False, test=False):
     sounds = {"needs_you", "plug_in", "charged", "unplug", "offline", "goodbye", "shutter",
               "success", "popup", "vibration", "exclamation", "low_battery"}
     if name not in sounds:
@@ -97,6 +110,28 @@ def offline_phrase(u, args):
 def play_sound(u, args):
     ok, why = _play(_state(u), args.get("name", "success"), args.get("urgent", False), args.get("test", False))
     return {"ok": True} if ok else {"ok": False, "error": why}
+
+
+@tool("self.audio.last_sounds")
+def last_sounds(u, args):
+    return {"ok": True, "sounds": list(_state(u).get("last_sounds", []))}
+
+
+@tool("self.audio.listen")
+def audio_listen(u, args):
+    """A host opens the microphone (firmware patch LW01): refused while muted, in full quiet or busy."""
+    s = _state(u)
+    errors = {
+        "muted": "The microphone is muted. Unmute it on the robot, then ask again.",
+        "quiet": "The robot is in full quiet. End full quiet on the robot, then ask again.",
+        "busy": "The robot is already listening, speaking or starting. Ask again when it is idle.",
+    }
+    reason = "muted" if s["privacy"]["muted"] else "quiet" if s["privacy"]["quiet"] else "busy" if s.get("listening") else ""
+    if reason:
+        return {"ok": False, "reason": reason, "error": errors[reason]}
+    s["listening"] = True
+    _play(s, "popup", why="listening")
+    return {"ok": True, "state": "listening"}
 
 
 @tool("self.audio.set_sound_policy")

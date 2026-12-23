@@ -8,7 +8,7 @@ import pytest
 from maipai_body.bodies.stackchan.adapter import StackChanRobotAdapter
 from maipai_body.bodies.stackchan.fake import FakeStackChanDeviceClient
 from maipai_body.bodies.stackchan.profile import STACKCHAN_PROFILE
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_bot_host.cue import Cue, Phase
 from maipai_bot_host.expression.primitives import PRIMITIVE_NAMES
 from maipai_bot_host.expression.renderers import renderer_for

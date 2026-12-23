@@ -41,7 +41,7 @@ def test_a_name_that_got_a_firmware_definition_leaves_the_list():
 
 
 def test_the_host_half_only_calls_are_all_still_sent_by_the_host():
-    assert len(tp.HOST_HALF_ONLY) == 14  # the four link and tailnet tools left the list when the firmware (SF128, SF131) landed
+    assert len(tp.HOST_HALF_ONLY) == 13  # the four link and tailnet tools left the list when the firmware (SF128, SF131) landed; self.audio.listen with patch LW01
     assert tp.HOST_HALF_ONLY <= _host_names()
 
 

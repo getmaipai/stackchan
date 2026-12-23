@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from maipai_body.vision.yunet import _nms
+from maipai_bot_host.vision.yunet import _nms
 
 logger = logging.getLogger("maipai_body.vision.look_fast")
 

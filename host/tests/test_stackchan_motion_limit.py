@@ -15,10 +15,11 @@ from pathlib import Path
 
 import pytest
 from firmware_order_cores import cores_dir
+from maipai_bot_host import i18n
+from maipai_bot_host.hal.errors import NotSupported
 from test_stackchan_dance_ladder import _args, _chain, _run_chain
 from test_stackchan_music_dance import _real_behavior
 
-from maipai_bot_host import i18n
 from maipai_body.bodies.stackchan.dance import (
     DanceHooks,
     DanceRunner,
@@ -27,7 +28,6 @@ from maipai_body.bodies.stackchan.dance import (
 )
 from maipai_body.bodies.stackchan.head_gate import HeadMotionGate
 from maipai_body.bodies.stackchan.motion_limit import FREE, MotionLimit, parse_status
-from maipai_bot_host.hal.errors import NotSupported
 
 HERE = Path(__file__).resolve().parent
 
@@ -87,6 +87,55 @@ def test_the_status_answer_is_read_and_a_bad_answer_counts_as_free() -> None:
         and parse_status(None) == FREE
     )
     assert parse_status(status("flying")) == FREE
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected", "body_only"),
+    [
+        (status("free"), {}, ""),
+        (status("carried", scale=0, dance_max=0), {"held": 0.0}, ""),
+        (status("orientation_limited", scale=0, orientation="side"), {"fallen": 0.0}, ""),
+        (status("orientation_limited", scale=0, orientation="inverted"), {"fallen": 0.0}, ""),
+        (status("orientation_limited", scale=30, orientation="tilted"), {"leaning": 0.3}, ""),
+        (status("orientation_limited", scale=50, orientation="unknown"), {}, "the orientation reading is missing"),
+        (status("battery_limited", scale=75, battery_band="mild"), {"low_battery": 0.75}, ""),
+        (status("battery_limited", scale=50, battery_band="limited"), {"low_battery": 0.5}, ""),
+        (status("battery_limited", scale=25, battery_band="minimal"), {"low_battery": 0.25}, ""),
+        (status("battery_limited", scale=0, battery_band="hold"), {"critical_battery": 0.0}, ""),
+        (status("usb_limited", scale=50), {}, "on a USB cable"),
+        (status("carried", scale=0, battery_band="limited", orientation="tilted"), {"low_battery": 0.5, "held": 0.0, "leaning": 0.4}, ""),
+    ],
+)
+def test_each_limiter_state_is_reported_under_a_shared_condition_name(answer, expected, body_only) -> None:
+    from maipai_bot_host.motion_governor import CONDITIONS
+
+    from maipai_body.bodies.stackchan.motion_limit import body_only_reason, conditions
+
+    state = parse_status(answer)
+    found = conditions(state)
+    assert found == expected
+    assert set(found) <= set(CONDITIONS)  # no second list of names
+    assert body_only_reason(state) == body_only
+
+
+def test_the_mapping_knows_every_word_the_firmware_limiter_can_say() -> None:
+    """A new state, orientation or battery band in patch ML01 fails here until the mapping learns it."""
+    import re
+
+    from maipai_body.bodies.stackchan import motion_limit
+
+    patch = (Path(__file__).resolve().parents[2] / "firmware/patches/ML01-movement-limiter-at-the-servo-layer.patch").read_text()
+    states = set(re.findall(r'case MML_[A-Z]+: return "([a-z_]+)";', patch)) | set(re.findall(r'default: return "([a-z_]+)";', patch))
+    lists = re.findall(r"static const char\* const n\[5\] = \{([^}]*)\};", patch)
+    words = [tuple(re.findall(r'"([a-z_]+)"', text)) for text in lists]
+    assert states == set(motion_limit.STATES)
+    assert words == [motion_limit.ORIENTATIONS, motion_limit.BATTERY_BANDS]
+    assert set(motion_limit.STATE_WORDS_EN) == set(motion_limit.STATES)
+
+
+def test_the_limiter_reader_gives_the_shared_names_from_the_cached_reading() -> None:
+    limit = MotionLimit(lambda tool, args: status("carried", scale=0, dance_max=0))
+    assert limit.conditions() == {"held": 0.0}
 
 
 def test_the_host_caches_the_state_and_an_old_unit_is_free() -> None:

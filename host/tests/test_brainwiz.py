@@ -19,9 +19,11 @@ import pytest
 from maipai_bot_host import brain_kinds, brain_route
 from maipai_bot_host import i18n, i18n_brainwiz, i18n_installwiz, i18n_literals, i18n_tier1
 from maipai_body import settings_ui_p_addrobot as addrobot
-from maipai_body import settings_ui_p_aipaths as aipaths
-from maipai_body import settings_ui_p_brainwiz as brainwiz
-from maipai_body import settings_ui_shell as shell
+from tests import engine_js
+
+aipaths = engine_js.module("aipaths")
+brainwiz = engine_js.module("brainwiz")
+from maipai_body import settings_ui_table as shell
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import build
 from tests.chrome_cdp import CHROME, ChromePage
@@ -55,7 +57,7 @@ def test_the_add_wizard_puts_the_brain_steps_between_pair_and_name() -> None:
     assert "return[power,hotspot,setup,address,wait,pair,...brainSteps(ADDST,{skippable:true,hidden:" in addrobot.JS
     assert addrobot.JS.index("const pair=") < addrobot.JS.index("brainSteps(ADDST")
     assert addrobot.JS.count("brainSteps(ADDST") == 1 and "brain:null" in addrobot.JS
-    assert brainwiz.CSS in addrobot.CSS
+    assert brainwiz.CSS in shell.css()  # the page carries the shared step styles once (the brainwiz module)
 
 
 def test_the_ai_page_brain_row_opens_the_wizard_and_the_old_page_still_works() -> None:

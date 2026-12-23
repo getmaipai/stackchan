@@ -12,11 +12,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from maipai_bot_host.hal.seam import HeadPose, Look
-from maipai_bot_host.selftest.core import CheckResult, run_selftest
+from maipai_bot_host.selftest.core import Check, CheckResult, run_selftest
 
 from maipai_body.selftest.stackchan import StackChanSelfTestContext, stackchan_checks
 
 _SELFTEST_HOLDER = "selftest"
+_context: StackChanSelfTestContext | None = None  # the live service parts, set once the host has built them (build_service_hooks)
 _JPEG_START = b"\xff\xd8"
 _JPEG_END = b"\xff\xd9"
 
@@ -100,12 +101,19 @@ def build_context(
     )
 
 
+def registered_checks() -> list[Check]:
+    """What ``seams.set_selftest_checks`` reads (see ``maipai_body/__init__.py``): the StackChan checks once the host has built its context, none before."""
+    return stackchan_checks(_context) if _context is not None else []
+
+
 def build_service_hooks(
     context: StackChanSelfTestContext, light: Any
 ) -> tuple[
     Callable[[], list[dict[str, str]]], Callable[[Sequence[str] | None], list[dict[str, object]]]
 ]:
     """The two callables the xiaozhi service exposes: list the checks, run some of them."""
+    global _context
+    _context = context
     checks = stackchan_checks(context)
 
     def listing() -> list[dict[str, str]]:

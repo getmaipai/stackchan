@@ -39,7 +39,7 @@ import time
 import pytest
 
 from maipai_bot_host.cue import Phase
-from maipai_body.expression.engine import ExpressionEngine
+from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_body.measure.loop_bench import NullAudioIO, TriggerableWakeEngine
 from maipai_body.measure.stand_in_hub import StandInHub
 from maipai_bot_host.speech.capture import AudioCapture

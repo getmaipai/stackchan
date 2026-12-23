@@ -1,0 +1,438 @@
+# Intent: the unit falls asleep by itself (owner, 2026-12-23: "I never see its face go to sleep"). The sleeping face only ever came from a host after its own quiet time, so a unit with no host link never slept; the unit's own idle timer only runs on battery and its display hook only logs. Now after 300 quiet seconds (a saved setting, 30 to 3600, 0 for never) the unit puts the sleeping face on and the first sign of life wakes it: the wake word, a head touch, a lift, a page, a game, a timer, or a face somebody asked for. A sleeping face a host, the lock or full quiet put on is left alone. Tools self.rest.get and self.rest.set; a "rest" device event tells the host.
+# Placement: unit (it must work with the host and the hub off; a host can still send the sleeping face and can turn this off)
+# Upstream: firmware/main/hal/board/stackchan_display.cc and .h, stackchan.cc, hal_bridge.h, maipai_daily.cc, maipai_mood.cc, main/Kconfig.projbuild (ours); new hal/maipai_rest.cc, maipai_rest.h, maipai_rest_core.h
+# Check after a flash: self.rest.get answers after_s 300, asleep false, by none; self.rest.set after_s=30, leave the robot alone for 30 seconds: the sleeping face goes on and self.rest.get answers asleep true, by unit; touch the head: it wakes; self.rest.set after_s=0: it never sleeps by itself; set after_s back to 300.
+# Kconfig: MAIPAI_REST (default y; off: nothing is compiled and only a host sends the sleeping face).
+# Memory cost: internal RAM about 16 bytes static, one 2-byte value in its own storage namespace; no task, no timer, no heap (it rides the one-second daily tick).
+
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index 94b80d6..09c18f0 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -512,6 +512,15 @@ config MAIPAI_MOOD
+         A well cared for unit rests with a happy face and a neglected one with a sad face. Rides the existing
+         one-second tick: no task, no timer, no heap. Off here: the resting face is always the plain one.
+ 
++config MAIPAI_REST
++    bool "The unit falls asleep by itself after a quiet time"
++    default y
++    help
++        After five quiet minutes (a setting, saved in its own storage namespace) the unit puts the sleeping face on
++        by itself and wakes at the first sign of life: a touch, a lift, the wake word, a page, a face somebody asked
++        for. No host and no hub are needed. Rides the existing one-second tick: no task, no timer, no heap. Off
++        here: only a host can send the sleeping face.
++
+ config MAIPAI_TAILNET
+     bool "Travel with the private network (the unit joins the household's private network itself)"
+     default n
+diff --git a/firmware/main/hal/board/hal_bridge.h b/firmware/main/hal/board/hal_bridge.h
+index b6b2522..0541030 100644
+--- a/firmware/main/hal/board/hal_bridge.h
++++ b/firmware/main/hal/board/hal_bridge.h
+@@ -59,6 +59,7 @@ void display_set_idle_motion_enabled(bool enabled);
+ bool host_idle_look_ignored();
+ // Patch S12: true while the sleeping face shows (the unit is resting or in full quiet). Safe from any task: one flag read.
+ bool display_is_asleep();
++void rest_face(bool asleep);  // patch SL01: the unit's own sleeping face, on and off
+ 
+ void xiaozhi_board_init();
+ void start_xiaozhi_app();
+diff --git a/firmware/main/hal/board/stackchan.cc b/firmware/main/hal/board/stackchan.cc
+index 8b8c2d2..baae067 100644
+--- a/firmware/main/hal/board/stackchan.cc
++++ b/firmware/main/hal/board/stackchan.cc
+@@ -14,6 +14,7 @@
+ #include <wifi_station.h>
+ #include <wifi_manager.h>
+ #include "../maipai_setupqr.h"
++#include "../maipai_rest.h"  // patch SL01
+ #include "../maipai_setupqr_core.h"
+ #include <esp_lcd_panel_io.h>
+ #include <esp_lcd_panel_ops.h>
+@@ -838,6 +839,7 @@ public:
+ 
+     void KeepAwake()
+     {
++        maipai_rest_activity();  // patch SL01: a game, a timer or a tool that keeps the screen on also wakes the unit's own sleep
+         power_save_timer_->WakeUp();
+     }
+ 
+diff --git a/firmware/main/hal/board/stackchan_display.cc b/firmware/main/hal/board/stackchan_display.cc
+index 775d16a..77b069b 100644
+--- a/firmware/main/hal/board/stackchan_display.cc
++++ b/firmware/main/hal/board/stackchan_display.cc
+@@ -36,6 +36,7 @@ extern "C" int maipai_adopting_now(void);  // patch SF156 (maipai_setupqr.cc)
+ #include <lvgl.h>
+ #include <lvgl_theme.h>
+ #include "../maipai_guard.h"  // patch SF293
++#include "../maipai_rest.h"  // patch SL01
+ #include "../maipai_flushwait.h"  // patch SF295
+ #include <stackchan/stackchan.h>
+ #include <stackchan/avatar/skins/default/default.h>
+@@ -1924,6 +1925,36 @@ void StackChanAvatarDisplay::ApplyLockFace(bool locked)
+     }
+ }
+ 
++// Patch SL01: the sleeping face the unit puts on by itself after its quiet time, and takes off at the first sign of
++// life. The lock and full quiet keep their own sleeping face: waking never undoes those.
++void StackChanAvatarDisplay::ApplyRestFace(bool asleep)
++{
++    auto& stackchan = GetStackChan();
++    if (!stackchan.hasAvatar()) {
++        return;
++    }
++    DisplayLockGuard lock(this);
++    if (asleep) {
++        if (!IsAsleep()) {
++            SetEmotion("sleeping");
++        }
++    } else if (!quiet_face_ && !lock_face_) {
++        is_sleeping_ = false;
++        SetEmotion("neutral");
++        if (hal_bridge::is_xiaozhi_idle() && idle_expression_modifier_id_ < 0) {
++            idle_expression_modifier_id_ = stackchan.addModifier(std::make_unique<IdleExpressionModifier>());
++        }
++    }
++}
++
++void hal_bridge::rest_face(bool asleep)
++{
++    auto display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
++    if (display != nullptr) {
++        display->ApplyRestFace(asleep);
++    }
++}
++
+ void hal_bridge::lock_face(bool locked)
+ {
+     auto display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+@@ -2101,6 +2132,9 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
+     // The resting face takes the saved mood (patch M01); any other emotion is shown as asked.
+     mood_baseline_ = strcmp(emotion, "neutral") == 0;
+     sleep_look_    = strcmp(emotion, "sleepy") == 0 || strcmp(emotion, "closing") == 0 || strcmp(emotion, "sleeping") == 0;  // patch S13
++    if (!sleep_look_ && !mood_baseline_) {
++        maipai_rest_activity();  // patch SL01: a face somebody asked for counts as a sign of life (the plain resting face does not)
++    }
+ 
+     // Patch MD02: the dance faces are accents on a base emotion; every emotion starts without them.
+     const bool had_grin = s_grin_mouth;
+diff --git a/firmware/main/hal/board/stackchan_display.h b/firmware/main/hal/board/stackchan_display.h
+index 73e25c2..5edcdb4 100644
+--- a/firmware/main/hal/board/stackchan_display.h
++++ b/firmware/main/hal/board/stackchan_display.h
+@@ -161,6 +161,7 @@ public:
+     void LvglUnlock();
+     // The face looks of mute, vision off and full quiet (patch 105). The caller holds the LVGL lock.
+     void ApplyPrivacyFace(int bits, bool animate);
++    void ApplyRestFace(bool asleep);  // patch SL01: the sleeping face after the unit's own quiet time
+     void ApplyLockFace(bool locked);  // patch LK02: the sleeping face while the unit is locked
+     void OnFaceToggle(int action);
+     lv_disp_t* GetLvglDisplay();
+diff --git a/firmware/main/hal/maipai_daily.cc b/firmware/main/hal/maipai_daily.cc
+index c88b99f..2469433 100644
+--- a/firmware/main/hal/maipai_daily.cc
++++ b/firmware/main/hal/maipai_daily.cc
+@@ -15,6 +15,7 @@
+ #include "maipai_sounds.h"
+ #include "maipai_face.h"
+ #include "maipai_mood.h"
++#include "maipai_rest.h"
+ #include "maipai_serial_tools.h"
+ #include "device_events.h"
+ #include "board/hal_bridge.h"
+@@ -277,6 +278,7 @@ void maipai_daily_tick()
+     }
+     last_ms = now;
+     maipai_mood_tick();  // the care record and the resting face (patch M01)
++    maipai_rest_tick();  // the unit falls asleep by itself after a quiet time (patch SL01)
+     power_key_poll();    // patch EC02
+ #if CONFIG_MAIPAI_LOW_BATTERY
+     low_battery_poll();
+@@ -292,6 +294,7 @@ void maipai_daily_tick()
+ void maipai_daily_register_tools()
+ {
+     maipai_mood_register_tools();  // self.mood.get and self.mood.test (patch M01)
++    maipai_rest_register_tools();  // self.rest.get and self.rest.set (patch SL01)
+     McpServer::GetInstance().AddTool(
+         "self.camera.cue_test",
+         "Shows the camera-on cue for about 3 seconds without taking a picture, to check it is visible. The cue itself "
+diff --git a/firmware/main/hal/maipai_mood.cc b/firmware/main/hal/maipai_mood.cc
+index e9fd9e7..f4d422a 100644
+--- a/firmware/main/hal/maipai_mood.cc
++++ b/firmware/main/hal/maipai_mood.cc
+@@ -12,6 +12,7 @@
+  * answering; the record says which care was counted last (self.mood.get: last_care, talks_today).
+  */
+ #include "maipai_mood.h"
++#include "maipai_rest.h"
+ #include "maipai_lines.h"
+ 
+ #if CONFIG_MAIPAI_MOOD
+@@ -157,6 +158,7 @@ int maipai_mood_face()
+ 
+ void maipai_mood_pet()
+ {
++    maipai_rest_activity();  // a hand on the head wakes a sleeping unit (patch SL01)
+     {
+         std::lock_guard<std::mutex> lock(s_mutex);
+         load_locked();
+diff --git a/firmware/main/hal/maipai_rest.cc b/firmware/main/hal/maipai_rest.cc
+new file mode 100644
+index 0000000..afb2c31
+--- /dev/null
++++ b/firmware/main/hal/maipai_rest.cc
+@@ -0,0 +1,136 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The unit falls asleep by itself (patch SL01): after five quiet minutes the sleeping face goes on, with no host and
++ * no hub needed, and the first sign of life wakes it. Before this patch only a host sent the sleeping face, so a unit
++ * on its own never slept. The rule is the plain-C core; this file reads what the unit is doing, keeps the quiet time
++ * in its own NVS namespace and asks the display for the face. Rides the one-second tick: no task, no timer, no heap.
++ */
++#include "maipai_rest.h"
++
++#if CONFIG_MAIPAI_REST
++#include "maipai_rest_core.h"
++#include "maipai_games.h"
++#include "maipai_pages.h"
++#include "maipai_pickup.h"
++#include "device_events.h"
++#include "board/hal_bridge.h"
++#include <application.h>
++#include <esp_log.h>
++#include <mcp_server.h>
++#include <nvs.h>
++#include <nvs_flash.h>
++#include <atomic>
++#include <cstdio>
++#include <mutex>
++#include <string>
++
++static const char* TAG = "MAIPAI-REST";
++
++namespace {
++
++const char* kNamespace = "mp_rest";  // our own namespace
++std::mutex s_mutex;
++mrest_t s_rest;
++bool s_ready = false;
++std::atomic<bool> s_activity{false};
++bool s_face_asleep = false;  // the last reading, for self.rest.get
++
++void load_locked()
++{
++    if (s_ready) {
++        return;
++    }
++    s_ready = true;
++    mrest_init(&s_rest);
++    nvs_handle_t h;
++    if (nvs_open(kNamespace, NVS_READONLY, &h) == ESP_OK) {
++        uint16_t after = 0;
++        if (nvs_get_u16(h, "after", &after) == ESP_OK && mrest_set_after(&s_rest, after) == 0) {
++            mrest_init(&s_rest);
++        }
++        nvs_close(h);
++    }
++}
++
++bool save_locked()
++{
++    nvs_handle_t h;
++    if (nvs_open(kNamespace, NVS_READWRITE, &h) != ESP_OK) {
++        return false;
++    }
++    const bool ok = nvs_set_u16(h, "after", s_rest.after_s) == ESP_OK && nvs_commit(h) == ESP_OK;
++    nvs_close(h);
++    return ok;
++}
++
++std::string answer_locked()
++{
++    char buf[128];
++    snprintf(buf, sizeof(buf), "{\"ok\":true,\"after_s\":%d,\"asleep\":%s,\"by\":\"%s\",\"quiet_s\":%d}", s_rest.after_s,
++             s_face_asleep ? "true" : "false", s_rest.self_asleep ? "unit" : (s_face_asleep ? "other" : "none"),
++             s_rest.quiet_s);
++    return std::string(buf);
++}
++
++}  // namespace
++
++void maipai_rest_activity()
++{
++    s_activity.store(true);
++}
++
++void maipai_rest_tick()
++{
++    mrest_act_t act = MREST_NONE;
++    {
++        std::lock_guard<std::mutex> lock(s_mutex);
++        load_locked();
++        mrest_in_t in = {};
++        in.idle       = Application::GetInstance().GetDeviceState() == kDeviceStateIdle ? 1 : 0;
++        const bool busy_screen = maipai_pages_open() || maipai_games_active() || maipai_pickup_held();
++        in.activity   = (s_activity.exchange(false) || busy_screen) ? 1 : 0;
++        s_face_asleep = hal_bridge::display_is_asleep();
++        in.face_asleep = s_face_asleep ? 1 : 0;
++        act = mrest_step(&s_rest, &in);
++    }
++    if (act == MREST_NONE) {
++        return;
++    }
++    // The display takes the LVGL lock, so it is never asked under our own mutex.
++    hal_bridge::rest_face(act == MREST_SLEEP);
++    device_events_push("rest", act == MREST_SLEEP ? "\"asleep\":true,\"by\":\"unit\"" : "\"asleep\":false,\"by\":\"unit\"");
++    ESP_LOGW(TAG, "%s", act == MREST_SLEEP ? "quiet for long enough: the sleeping face goes on" : "something happened: waking up");
++}
++
++void maipai_rest_register_tools()
++{
++    McpServer::GetInstance().AddTool(
++        "self.rest.get",
++        "Whether the robot is asleep and when it falls asleep by itself: after_s quiet seconds before the sleeping face "
++        "(0 means never), asleep, who put the sleeping face on (unit: its own quiet time, other: a host, the lock or "
++        "full quiet, none: it is awake) and the quiet seconds counted so far. Answers {ok,after_s,asleep,by,quiet_s}.",
++        PropertyList(), [](const PropertyList&) -> ReturnValue {
++            std::lock_guard<std::mutex> lock(s_mutex);
++            load_locked();
++            return answer_locked();
++        });
++    McpServer::GetInstance().AddTool(
++        "self.rest.set",
++        "Set the quiet time before the robot falls asleep by itself: after_s 30 to 3600 seconds, or 0 for never. Saved "
++        "across restarts. Answers {ok,after_s,asleep,by,quiet_s}.",
++        PropertyList({Property("after_s", kPropertyTypeInteger, MREST_AFTER_S_DEFAULT, 0, MREST_AFTER_S_MAX)}),
++        [](const PropertyList& properties) -> ReturnValue {
++            std::lock_guard<std::mutex> lock(s_mutex);
++            load_locked();
++            if (mrest_set_after(&s_rest, properties["after_s"].value<int>()) == 0) {
++                return std::string("{\"ok\":false,\"error\":\"That quiet time is out of range. Use 30 to 3600 seconds, "
++                                   "or 0 for never.\"}");
++            }
++            if (!save_locked()) {
++                ESP_LOGW(TAG, "could not save the quiet time; it holds until the next restart");
++            }
++            return answer_locked();
++        });
++}
++#endif
+diff --git a/firmware/main/hal/maipai_rest.h b/firmware/main/hal/maipai_rest.h
+new file mode 100644
+index 0000000..d36d3d3
+--- /dev/null
++++ b/firmware/main/hal/maipai_rest.h
+@@ -0,0 +1,21 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The unit falls asleep by itself after a quiet time and wakes at the first sign of life (patch SL01). Logic:
++ * maipai_rest_core.h. With CONFIG_MAIPAI_REST off nothing here is compiled and only a host can send the sleeping face.
++ */
++#pragma once
++#include <sdkconfig.h>
++
++#if CONFIG_MAIPAI_REST
++// Something happened that a sleeping unit should wake for (a touch, a lift, a page, a face somebody asked for). Safe from any task.
++void maipai_rest_activity();
++// Once a second from the daily tick.
++void maipai_rest_tick();
++// Registers self.rest.get and self.rest.set.
++void maipai_rest_register_tools();
++#else
++inline void maipai_rest_activity() {}
++inline void maipai_rest_tick() {}
++inline void maipai_rest_register_tools() {}
++#endif
+diff --git a/firmware/main/hal/maipai_rest_core.h b/firmware/main/hal/maipai_rest_core.h
+new file mode 100644
+index 0000000..1eee48d
+--- /dev/null
++++ b/firmware/main/hal/maipai_rest_core.h
+@@ -0,0 +1,85 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * The unit falls asleep by itself (patch SL01). Plain C99, no firmware headers, so a host test compiles and runs it
++ * (host/tests/firmware/rest_core_test.c).
++ *
++ * Once a second the unit says what it is doing. After `after_s` quiet seconds in a row (300 unless told otherwise)
++ * the sleeping face goes on; the first sign of life wakes it. Quiet means: not listening, speaking or connecting,
++ * nobody touched it, picked it up or opened a page or a game, and no other face was just asked for. A
++ * sleeping face that somebody else put on (the host after its own quiet time, the lock, full quiet) is left alone:
++ * the unit only wakes the sleep it started itself. `after_s` 0 turns it off.
++ */
++#ifndef MAIPAI_REST_CORE_H
++#define MAIPAI_REST_CORE_H
++
++#include <stdint.h>
++
++#define MREST_AFTER_S_DEFAULT 300
++#define MREST_AFTER_S_MIN 30
++#define MREST_AFTER_S_MAX 3600
++
++typedef enum { MREST_NONE = 0, MREST_SLEEP, MREST_WAKE } mrest_act_t;
++
++typedef struct {
++    uint16_t after_s;    /* quiet seconds before the sleeping face, 0 for never */
++    uint16_t quiet_s;    /* quiet seconds counted so far */
++    uint8_t self_asleep; /* the sleeping face showing now was put on by this rule */
++} mrest_t;
++
++typedef struct {
++    uint8_t idle;        /* the unit is not listening, speaking, connecting, starting or updating */
++    uint8_t activity;    /* something happened in the last second: a touch, a lift, a page, a game, a face */
++    uint8_t face_asleep; /* a sleeping face is showing, whoever put it on */
++} mrest_in_t;
++
++static inline void mrest_init(mrest_t* r)
++{
++    r->after_s = MREST_AFTER_S_DEFAULT;
++    r->quiet_s = 0;
++    r->self_asleep = 0;
++}
++
++/* Returns 1 when `after_s` was accepted (0, or MREST_AFTER_S_MIN to MREST_AFTER_S_MAX); a bad value changes nothing. */
++static inline int mrest_set_after(mrest_t* r, int after_s)
++{
++    if (after_s != 0 && (after_s < MREST_AFTER_S_MIN || after_s > MREST_AFTER_S_MAX)) {
++        return 0;
++    }
++    r->after_s = (uint16_t)after_s;
++    r->quiet_s = 0;
++    return 1;
++}
++
++/* One second passed. Says whether to put the sleeping face on, take it off, or do nothing. */
++static inline mrest_act_t mrest_step(mrest_t* r, const mrest_in_t* in)
++{
++    const int busy = !in->idle || in->activity;
++    if (r->self_asleep) {
++        if (!in->face_asleep) { /* somebody else already changed the face: the sleep is over, nothing to undo */
++            r->self_asleep = 0;
++            r->quiet_s = 0;
++            return MREST_NONE;
++        }
++        if (busy || r->after_s == 0) {
++            r->self_asleep = 0;
++            r->quiet_s = 0;
++            return MREST_WAKE;
++        }
++        return MREST_NONE;
++    }
++    if (busy || in->face_asleep || r->after_s == 0) {
++        r->quiet_s = 0;
++        return MREST_NONE;
++    }
++    if (r->quiet_s < UINT16_MAX) {
++        r->quiet_s++;
++    }
++    if (r->quiet_s >= r->after_s) {
++        r->self_asleep = 1;
++        return MREST_SLEEP;
++    }
++    return MREST_NONE;
++}
++
++#endif

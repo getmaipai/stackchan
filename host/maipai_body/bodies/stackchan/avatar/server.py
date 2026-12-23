@@ -204,6 +204,10 @@ class AvatarServer:
         self.camera_frames_received = 0
         self.camera_bytes_received = 0
         self.last_popped_frame_at: float | None = None
+        # A second reader (the hand gesture feed) may ask for the newest frame to be kept after the face watch popped it.
+        # Off unless that reader is on, so nothing extra is held; dropped with the buffered frame at disconnect.
+        self.keep_newest_frame = False
+        self._newest_frames: dict[str, tuple[bytes, float]] = {}
         # The stall ladder (self_heal.py): re-ask, reconnect this socket, then a unit restart.
         # The app sets `unit_idle` (the unit streams nothing in a turn, by design) and
         # `request_restart`.
@@ -371,6 +375,8 @@ class AvatarServer:
                     self._camera_last_frame_at[device_id] = now
                     self._stall.note_frame(now)
                     self._camera_frames[device_id] = (frame.payload, time.monotonic())
+                    if self.keep_newest_frame:
+                        self._newest_frames[device_id] = self._camera_frames[device_id]
                     self.camera_frames_received += 1
                     self.camera_bytes_received += len(frame.payload)
                     self.camera_frame_count = len(self._camera_frames)
@@ -492,9 +498,22 @@ class AvatarServer:
         self.last_popped_frame_at = item[1]
         return item[0]
 
+    def newest_camera_frame(self, device_id: str, *, max_age_s: float = 0.5) -> tuple[bytes, float] | None:
+        """(jpeg, arrival time) of the newest frame without taking it from the face watch. None unless kept and fresh."""
+        item = self._newest_frames.get(device_id)
+        if item is None or time.monotonic() - item[1] > max_age_s:
+            return None
+        return item
+
+    def set_keep_newest_frame(self, on: bool) -> None:
+        self.keep_newest_frame = bool(on)
+        if not on:
+            self._newest_frames.clear()
+
     def clear_camera_frame(self, device_id: str) -> None:
         """Drop the buffered JPEG for one device, including at disconnect."""
         self._camera_frames.pop(device_id, None)
+        self._newest_frames.pop(device_id, None)
         self.camera_frame_count = len(self._camera_frames)
         event = self._camera_events.get(device_id)
         if event is not None:

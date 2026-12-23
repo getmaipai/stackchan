@@ -18,7 +18,7 @@ import pytest
 from maipai_bot_host.settings_server import SettingsServer
 from maipai_body.settings_sim import KITCHEN, build
 from maipai_body.settings_ui_p_network import JS
-from maipai_body.settings_ui_shell import BANNED
+from maipai_body.settings_ui_table import BANNED
 
 GET = "/api/stackchan/unit/{}/travel"
 KEY = "tskey-auth-FAKETESTKEY0000000000"
