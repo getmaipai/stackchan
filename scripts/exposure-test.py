@@ -202,6 +202,8 @@ def ports_and_egress():
     out = stop(proc)
     role_of = {"voice": 8765, "avatar": 8766, "vision": 8767, "settings": 8051}
     allow = {free[r]: next(a for a in allowed["listen"] if a["port"] == role_of[r]) for r in free}  # the test port stands for the default port of its role
+    # A listed port with no test stand-in (the encrypted link's fixed ports) is allowed at its own number.
+    allow.update({a["port"]: a for a in allowed["listen"] if a["port"] not in role_of.values()})
     extra = sorted(set(listen) - set(allow))
     on_lan_wrongly = sorted(p for p, a in listen.items() if p in allow and not allow[p]["lan"] and not a <= {"127.0.0.1", "[::1]", "::1", "localhost"})
     if not alive:

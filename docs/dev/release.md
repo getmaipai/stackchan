@@ -112,7 +112,7 @@ Home starts the robot's program from a release it downloads by itself, so a rele
 The order:
 
 1. `bash scripts/release.sh ...` with the real keys writes the release folder (the gate runs first).
-2. `bash scripts/build-hub-bundle.sh vX.Y.Z darwin-arm64 <folder>/maipai_bot-X.Y.Z-py3-none-any.whl <folder>` adds the bundle. It downloads the standalone Python pinned in the script and refuses another hash.
+2. `bash scripts/build-hub-bundle.sh vX.Y.Z darwin-arm64 <folder>/maipai_bot-X.Y.Z-py3-none-any.whl <folder>` adds the bundle. It downloads the standalone Python pinned in the script and refuses another hash. Before it adds the bundle to the list it runs `scripts/check-hub-bundle-runs.py`: the bundle is started with `run` and its voice port must answer for 30 seconds (0.3.1 passed a `--help` check and still stopped at start, because Python 3.12 lacks the call the encrypted link uses).
 3. `MAIPAI_BOT_BUNDLE_OUT_DIR=<folder> bash scripts/build-stackchan-firmware-asset.sh vX.Y.Z <folder>` adds the firmware archive.
 4. `bash scripts/sign-release-sums.sh --signing-key PATH --minisign-key PATH <folder>` checks every file against the list, then signs the list both ways and rebuilds the evidence archive.
 

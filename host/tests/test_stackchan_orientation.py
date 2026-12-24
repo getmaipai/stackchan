@@ -375,3 +375,18 @@ def test_no_orientation_line_within_ten_seconds_of_a_head_move():
 def test_upright_reading_from_the_log_with_the_head_down_stays_upright():
     h = HeadHarness(pitch=0.0)
     assert h.reactions.on_event(UPRIGHT_READING) is False
+
+
+def test_a_head_that_moves_after_the_last_reading_never_reads_as_a_fall():
+    # Seen on a robot standing upright (2026-12-24): the unit reports only a changed pose and once a
+    # minute, and the old reading was turned again by wherever the head had moved since. It said it
+    # had tipped over. An old reading keeps the head pose it was taken at.
+    for pitch in (-60.0, 60.0):
+        h = HeadHarness(pitch=0.0, moved_ago=30.0)
+        h.reactions.on_event({"axis": "+y", "gx": 0, "gy": 960, "gz": 0})
+        settle(h)
+        h.pitch = pitch
+        settle(h, seconds=5.0)
+        assert h.reactions.pose == "upright", pitch
+        assert h.reactions._report.fallen is False, pitch
+        assert h.lines == [] and h.faces == [], pitch

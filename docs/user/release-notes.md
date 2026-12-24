@@ -8,6 +8,21 @@ audience: user
 
 > Independent project. Not affiliated with or endorsed by M5Stack or the original StackChan creators.
 
+## 0.3.2 (2026-12-24)
+
+This release fixes the program MaiPai Home runs. The 0.3.1 bundle stopped a few seconds after Home started it, so a robot added from Home never connected.
+
+### What is fixed
+
+- **The robot connects under MaiPai Home.** The bundle now carries Python 3.13, which the robot's encrypted link needs. With 0.3.1 the robot showed "Failed to connect" while Home restarted the program again and again.
+- **No more false "I tipped over".** A robot standing upright could say it had fallen after it moved its head. The motion sensor sits in the head, and an old reading was judged against the head's new position.
+- **A bundle is started before it ships.** The release steps now start the finished bundle the way Home does and wait 30 seconds for it to keep answering the robot.
+
+### Good to know
+
+- The firmware is the same as in 0.3.1. A robot already on 0.3.1 needs no new firmware.
+- The host now needs Python 3.13 or later.
+
 ## 0.3.1 (2026-12-23)
 
 This release is the first one MaiPai Home can download and run by itself, so a robot can be added from Home. It also brings what was built since 0.3.0.

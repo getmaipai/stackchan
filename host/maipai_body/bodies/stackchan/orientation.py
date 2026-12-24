@@ -209,6 +209,7 @@ class OrientationReactions:
         self._head_yaw_deg = head_yaw_deg
         self._monitor = HandlingMonitor()
         self._last_reading: ImuReading | None = None
+        self._last_reading_rpy: tuple[float, float, float] | None = None
         self._report = HandlingReport()
         self._hold = False
         self._helped = False
@@ -271,12 +272,17 @@ class OrientationReactions:
         reading = imu_reading_from_event(extra)
         if reading is not None:
             self._last_reading = reading
-            return self._apply(self._feed(reading))
+            self._last_reading_rpy = self._head_rpy()
+            return self._apply(self._feed(reading, self._last_reading_rpy))
         pose = pose_for_axis(extra["axis"])
         return pose is not None and self._change_pose(pose)
 
-    def _feed(self, reading: ImuReading) -> HandlingReport:
-        rpy = handling_head_rpy(self._head_pitch_deg(), self._head_yaw_deg())
+    def _head_rpy(self) -> tuple[float, float, float]:
+        return handling_head_rpy(self._head_pitch_deg(), self._head_yaw_deg())
+
+    def _feed(self, reading: ImuReading, rpy: tuple[float, float, float]) -> HandlingReport:
+        """The sensor is in the head, so a reading is turned back by the head pose it was taken at.
+        An old reading keeps that pose: turning it by where the head is now reads as a fall."""
         self._report = self._monitor.update(reading, self._clock(), rpy)
         return self._report
 
@@ -427,7 +433,7 @@ class OrientationReactions:
         """Refresh the pose face while the robot remains away from upright."""
         quiet_reading = self._quiet_reading()
         if quiet_reading is not None:
-            self._apply(self._feed(quiet_reading))
+            self._apply(self._feed(quiet_reading, self._last_reading_rpy or self._head_rpy()))
         if (
             self._pose == "upside_down"
             and self._clock() - self._last_rotate_at >= ROTATION_REFRESH_S
@@ -444,6 +450,7 @@ class OrientationReactions:
         self._pose = "upright"
         self._monitor = HandlingMonitor()
         self._last_reading = None
+        self._last_reading_rpy = None
         self._report = HandlingReport()
         self._hold = False
         self._helped = False

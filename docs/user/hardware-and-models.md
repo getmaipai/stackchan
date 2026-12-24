@@ -10,7 +10,7 @@ How well the robot answers depends on the computer and the model behind it. The 
 
 ## Where the host runs
 
-The host is built and tested on a Mac with Apple silicon. It needs Python 3.12 or newer and a service manager that keeps it running. Linux (a systemd user unit) and Raspberry Pi are supported in the code and the unit is tested, but we have not run the host on one yet, so they are untested. We have not tested a Raspberry Pi 4 or a Raspberry Pi 5, and nothing in the repository rules either one out. Windows has service code (a scheduled task) that is written and not tested. Other computers that run Python 3.12 and a service manager may work; we cannot promise it.
+The host is built and tested on a Mac with Apple silicon. It needs Python 3.13 or newer and a service manager that keeps it running. Linux (a systemd user unit) and Raspberry Pi are supported in the code and the unit is tested, but we have not run the host on one yet, so they are untested. We have not tested a Raspberry Pi 4 or a Raspberry Pi 5, and nothing in the repository rules either one out. Windows has service code (a scheduled task) that is written and not tested. Other computers that run Python 3.12 and a service manager may work; we cannot promise it.
 
 ## What depends on your model
 

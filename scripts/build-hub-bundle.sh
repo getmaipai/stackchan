@@ -31,9 +31,10 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$STAGE"
 
-# The standalone Python (python-build-standalone 20260901, CPython 3.12.14) and its pinned hash; another download is refused.
-URL="https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.12.14+20260901-aarch64-apple-darwin-install_only.tar.gz"
-EXPECTED="3ee3ee547cedfeb7c2b16b2b7156039f7b470bb8f857e226fd3d2eb11db83c76"
+# The standalone Python (python-build-standalone 20260901, CPython 3.13.15) and its pinned hash; another download is refused.
+# The program needs Python 3.13 or later: the robot's encrypted link uses ssl.SSLContext.set_psk_server_callback, which 3.12 lacks.
+URL="https://github.com/astral-sh/python-build-standalone/releases/download/20260901/cpython-3.13.15+20260901-aarch64-apple-darwin-install_only.tar.gz"
+EXPECTED="b9054a9d3d54f4cb5573d44907fddb29874b08909bde73f29f2868cf872223ee"
 curl --fail --silent --show-error --location --retry 3 "$URL" -o "$WORK/python.tar.gz"
 ACTUAL="$(shasum -a 256 "$WORK/python.tar.gz" | awk '{print $1}')"
 [ "$ACTUAL" = "$EXPECTED" ] || { echo "The standalone Python download has hash $ACTUAL, not the pinned $EXPECTED. Nothing was built; check the pin at the top of this script and the network, then run again." >&2; exit 1; }
@@ -72,11 +73,11 @@ for block in blocks:
 wheels.write_text("\n".join(picked[False]) + "\n")
 git.write_text("\n".join(picked[True]) + "\n")
 PY
-uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.12 --target "$SITE" --only-binary :all: --no-deps --require-hashes -r "$WORK/wheels.txt"
+uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.13 --target "$SITE" --only-binary :all: --no-deps --require-hashes -r "$WORK/wheels.txt"
 if grep -q . "$WORK/git.txt"; then
-  uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.12 --target "$SITE" --no-deps -r "$WORK/git.txt"
+  uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.13 --target "$SITE" --no-deps -r "$WORK/git.txt"
 fi
-uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.12 --target "$SITE" --no-deps "$BOT/app/$(basename "$WHEEL")"
+uv pip install --quiet --python-platform "$TRIPLE" --python-version 3.13 --target "$SITE" --no-deps "$BOT/app/$(basename "$WHEEL")"
 rm -f "$SITE"/bin/pip "$SITE"/bin/pip3 "$SITE"/bin/pip-* "$SITE"/bin/pip3.* 2>/dev/null || true
 
 cat > "$BOT/bin/maipai-bot-host" <<'SH'
@@ -117,6 +118,8 @@ with tarfile.open(sys.argv[1], "r:gz") as tar:
             if not stack or stack[0] != "bot":
                 raise SystemExit(f"The bundle holds a link that leaves it ({member.name}).")
 PY
+# The packed bundle must serve, not only answer --help: start it as Home does and require the voice port to stay up 30 seconds.
+python3 "$ROOT/scripts/check-hub-bundle-runs.py" "$ARCHIVE" || { rm -f "$ARCHIVE"; echo "The bundle was removed because it does not run. Fix the error above, then build again." >&2; exit 1; }
 SUMS="$STAGE/SHA256SUMS"
 if [ -f "$SUMS" ]; then
   awk -v name="$(basename "$ARCHIVE")" '$2 != name && $2 != "*" name { print }' "$SUMS" > "$SUMS.tmp"

@@ -4,7 +4,10 @@
     {"port": 8765, "lan": true, "purpose": "voice socket the robot connects to"},
     {"port": 8766, "lan": true, "purpose": "avatar and camera socket the robot connects to"},
     {"port": 8767, "lan": true, "purpose": "photo upload route the robot posts to"},
-    {"port": 8051, "lan": false, "purpose": "settings page (this computer only until lan = true)"}
+    {"port": 8051, "lan": false, "purpose": "settings page (this computer only until lan = true)"},
+    {"port": 18775, "lan": true, "purpose": "encrypted voice socket the robot connects to (next to 8765)"},
+    {"port": 18776, "lan": true, "purpose": "encrypted avatar and camera socket the robot connects to (next to 8766)"},
+    {"port": 8777, "lan": true, "purpose": "encrypted photo upload route the robot posts to (next to 8767)"}
   ],
   "allowed_firmware_hosts": ["192.168.4.1", "192.0.2.", "www.improv-wifi.com"]
 }

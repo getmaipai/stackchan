@@ -19,6 +19,7 @@ One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). R
 - `scripts/camera-sweep-table.py`: turn the answers of self.bench.camera_probe (one JSON object per line, as the bench collected them) into the one table of docs/dev/camera-qu
 - `scripts/captions-check.py`: every image in README.md, docs/user, docs/playground and docs/dev has a visible caption: a standalone image is followed by an italic line, a
 - `scripts/character-check.py`: Character file checker: validates character files against schema/character.json with a small stdlib validator,
+- `scripts/check-hub-bundle-runs.py`: prove a built MaiPai Home bundle really serves: unpack it, start it the way Home does (`run`), and require the
 - `scripts/check-no-keys.py`: refuse any firmware image, release folder or source tree that contains a key (safety fix).
 - `scripts/check.sh`: repo gate. Hygiene check over every tracked file; add tests here as they exist.
 - `scripts/choices-check.py`: Every key of robot.toml needs a row in docs/dev/settings-justification.md (owner decision 20, docs/dev/choices-rule.md).

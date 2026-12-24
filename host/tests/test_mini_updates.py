@@ -288,7 +288,10 @@ def _setup(tmp_path, monkeypatch, up=True):
     answers = [True]  # the install's own test turn needs the server to answer; the test flips it afterwards
     monkeypatch.setattr(runner, "wait_until_up", lambda url, **k: answers[0])
     installer = Installer(tmp_path / "stack", platform_id="linux-x64", downloader=_downloader(by_url), free_disk=lambda p: 10**12, memory=lambda: 16000, speech_runtime=lambda: True)
-    setup = BrainSetup(tmp_path / "robot.toml", tmp_path / "stack", installer=installer, llama=_Llama())
+    # The test turn must never reach a model server that happens to run on this computer (the tests passed
+    # only while a real host was up): the timing call is a stand-in here.
+    timer = lambda base, model: {"reply": "ok", "first_word_seconds": 0.1, "seconds": 0.2}  # noqa: E731
+    setup = BrainSetup(tmp_path / "robot.toml", tmp_path / "stack", installer=installer, llama=_Llama(), timer=timer)
     installer.start("small", wait=True)
     assert setup.apply("local", {})["ok"]
     setup.llama.log.clear()
