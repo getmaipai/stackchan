@@ -9,7 +9,7 @@ import base64
 import re
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.hal.errors import BodyLost
 from maipai_bot_host.vision.capture import CameraUnavailable, capture_frame_data_uri
 
@@ -21,7 +21,7 @@ _DATA_URI_RE = re.compile(r"^data:[^;,]+;base64,[A-Za-z0-9+/]*={0,2}$")
 
 def test_capture_wraps_real_jpeg_bytes_as_a_valid_data_uri():
     jpeg_bytes = b"\xff\xd8\xff\xe0not a real jpeg but real bytes\xff\xd9"
-    client = FakeReachyMiniClient(camera_frame_jpeg=jpeg_bytes)
+    client = FakeBodyClient(camera_frame_jpeg=jpeg_bytes)
 
     data_uri = capture_frame_data_uri(client)
 
@@ -32,14 +32,14 @@ def test_capture_wraps_real_jpeg_bytes_as_a_valid_data_uri():
 
 
 def test_capture_raises_camera_unavailable_when_no_frame():
-    client = FakeReachyMiniClient()  # no camera_frame_jpeg given
+    client = FakeBodyClient()  # no camera_frame_jpeg given
 
     with pytest.raises(CameraUnavailable):
         capture_frame_data_uri(client)
 
 
 def test_capture_raises_body_lost_after_disconnect_not_camera_unavailable():
-    client = FakeReachyMiniClient(camera_frame_jpeg=b"\xff\xd8\xff\xd9")
+    client = FakeBodyClient(camera_frame_jpeg=b"\xff\xd8\xff\xd9")
     client.simulate_disconnect()
 
     with pytest.raises(BodyLost):

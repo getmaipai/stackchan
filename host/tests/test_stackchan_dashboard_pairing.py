@@ -13,8 +13,8 @@ from pathlib import Path
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.bodies.stackchan.adapter import StackChanRobotAdapter
 from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore
 from maipai_body.bodies.stackchan.xiaozhi.server import XiaozhiDeviceClient, XiaozhiServer
@@ -38,8 +38,8 @@ class StackChanDashboardPairingTests(unittest.IsolatedAsyncioTestCase):
         self.websocket_server = await serve(self.xiaozhi.handle, "127.0.0.1", 0)
         self.websocket_port = self.websocket_server.sockets[0].getsockname()[1]
         self.dashboard = DashboardServer(
-            FakeReachyMiniClient(),
-            REACHY_MINI_PROFILE,
+            FakeBodyClient(),
+            FAKE_CLIENT_PROFILE,
             host="127.0.0.1",
             port=0,
             pairing_store=self.pairing,

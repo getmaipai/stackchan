@@ -29,6 +29,7 @@ class LlmConfig(_SharedLlmConfig):
 
 class VoiceConfig(StrictModel):
     speculative_reply: bool = False
+    duplex: bool = False  # talk to Home over the two-way voice socket (bodies/stackchan/duplex_voice.py); off by default until local phrases work on that path (set true to try it)
 
 
 class MemoryNotesConfig(StrictModel):

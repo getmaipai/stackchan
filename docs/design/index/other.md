@@ -19,16 +19,16 @@ Files outside `host/`, `firmware/`, `scripts/` and `docs/`. Regenerate: `python3
 - `.github/ISSUE_TEMPLATE/feature_request.yml` (38): no header
 - `./*` (2 files, , .toml): model beside the maker's pictures: third-party images, made locally by render_previews.py (first: `.gitignore`)
 - `AGENTS.md` (84): MaiPai StackChan
-- `CHANGELOG.md` (29): Changelog
+- `CHANGELOG.md` (30): Changelog
 - `CLAUDE.md` (1): no header
 - `CODE_OF_CONDUCT.md` (25): Code of conduct
 - `CONTRIBUTING.md` (33): Contributing
 - `LICENSE` (666): no header
-- `NOTICE` (30): no header
+- `NOTICE` (24): no header
 - `README.md` (63): MaiPai for StackChan
 - `SECURITY.md` (28): Security
 - `SUPPORT.md` (21): Support
-- `THIRD-PARTY.md` (60): Third-party notices
+- `THIRD-PARTY.md` (59): Third-party notices
 - `VERIFY.md` (28): Check this project yourself
 - `docs-site/.gitignore` (1): no header
 - `docs-site/EXCLUDED.md` (12): What the docs site does not publish
@@ -65,4 +65,4 @@ Files outside `host/`, `firmware/`, `scripts/` and `docs/`. Regenerate: `python3
 - `schema/memory-budget.json` (924): no header
 - `schema/palette.json` (54): no header
 - `schema/power-model.json` (34): no header
-- `schema/tools.json` (911): no header
+- `schema/tools.json` (913): no header

@@ -1,6 +1,6 @@
 """A command-driven test double for the state feed.
 
-``FakeReachyMiniClient``'s state feed replays a recorded trace whatever
+``FakeBodyClient``'s state feed replays a recorded trace whatever
 is commanded, which is right for the seam suite but cannot show a
 motion following a command. This subclass moves a first-order lag
 toward the last commanded target and stamps frames on receipt, so the
@@ -23,13 +23,13 @@ import math
 import time
 from collections.abc import Callable, Iterator
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.hal.seam import AntennaPositions, HeadPose, StateFrame
 
 _AXES = 5  # pitch, roll, yaw, left, right
 
 
-class KinematicFakeClient(FakeReachyMiniClient):
+class KinematicFakeClient(FakeBodyClient):
     def __init__(
         self,
         *args,

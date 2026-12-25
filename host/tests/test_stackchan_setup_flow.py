@@ -10,8 +10,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore
 from maipai_body.dashboard.server import DashboardServer
 
@@ -24,8 +24,8 @@ class StackChanSetupPageTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.store = PairingStore(Path(self.temp.name) / "pairing.json")
         self.server = DashboardServer(
-            FakeReachyMiniClient(),
-            REACHY_MINI_PROFILE,
+            FakeBodyClient(),
+            FAKE_CLIENT_PROFILE,
             host="127.0.0.1",
             port=0,
             pairing_store=self.store,

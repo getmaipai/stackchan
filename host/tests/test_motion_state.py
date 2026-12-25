@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from maipai_body.bodies.reachy_mini.fake import (
+from maipai_body.bodies.fake.client import (
     freefall_reading,
     rest_reading,
     tipped_reading,

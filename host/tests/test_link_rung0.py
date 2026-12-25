@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_bot_host.expression.suppression import SuppressionContext
 from maipai_bot_host.link.rung0 import Rung0Cues, Rung0Settings
@@ -16,8 +16,8 @@ SETTINGS = Rung0Settings(away_after_s=120.0, tracking_off_after_s=300.0)
 
 def _rig(*, may_drive=lambda: True, speaker=None, muted=False):
     clock = FakeClock()
-    client = FakeReachyMiniClient(REACHY_MINI_PROFILE)
-    engine = ExpressionEngine(client, REACHY_MINI_PROFILE)
+    client = FakeBodyClient(FAKE_CLIENT_PROFILE)
+    engine = ExpressionEngine(client, FAKE_CLIENT_PROFILE)
     machine = LinkStateMachine(
         clock=clock, wall_clock=clock.wall_clock, sleep_after_s=SLEEP_AFTER_S
     )

@@ -44,5 +44,9 @@ for f in "${MAIPAI_RENDER_SRC:-$HERE/render.cc}" "${MAIPAI_RENDER_HOOKS:-$HERE/h
 done
 for f in $MAIPAI_RENDER_CFILES; do o="$OUT/obj/$(basename "$f").o"; nice -n 15 clang "${CFLAGS[@]}" -c "$f" -o "$o"; OBJS+=("$o"); done
 o="$OUT/obj/arrow.o"; nice -n 15 clang "${CFLAGS[@]}" -c "$S/assets/default_bubble_arrow.c" -o "$o"; OBJS+=("$o")
+# A tree whose lvgl uses the unit's custom allocator (patch SF292) has no lv_free_core in lvgl.a: add the plain host one.
+if ! nm "$OUT/lvgl.a" 2>/dev/null | grep -q ' T _lv_free_core'; then
+  o="$OUT/obj/lv_mem_host.o"; nice -n 15 clang "${CFLAGS[@]}" -c "$HERE/stub/lv_mem_host.c" -o "$o"; OBJS+=("$o"); ar rcs "$OUT/lvgl.a" "$o"
+fi
 nice -n 15 clang++ "${OBJS[@]}" "$OUT/lvgl.a" -o "$OUT/render" -lz
 echo "built $OUT/render"

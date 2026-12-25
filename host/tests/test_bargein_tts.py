@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.playback import AudioPlayback
 from maipai_bot_host.speech.tts_playback import TtsPlaybackClient
 from maipai_bot_host.speech.turn_client import TurnClient
@@ -54,7 +54,7 @@ class Session:
 
 
 def test_the_request_names_the_turn_and_generation() -> None:
-    playback = AudioPlayback(FakeReachyMiniClient())
+    playback = AudioPlayback(FakeBodyClient())
     session = Session(Response(200, _make_wav_bytes(0.5)))
     client = TtsPlaybackClient("http://hub.example.com", "c", playback, session=session)
     client.speak("hello", turn_id="turn-1", generation=3)
@@ -65,7 +65,7 @@ def test_the_request_names_the_turn_and_generation() -> None:
 
 
 def test_a_stale_reply_409_is_a_cancel_and_plays_nothing() -> None:
-    fake = FakeReachyMiniClient()
+    fake = FakeBodyClient()
     playback = AudioPlayback(fake)
     stale = Response(409, b"{}", {"code": "turn_cancelled"})
     client = TtsPlaybackClient("http://hub.example.com", "c", playback, session=Session(stale))
@@ -74,7 +74,7 @@ def test_a_stale_reply_409_is_a_cancel_and_plays_nothing() -> None:
 
 
 def test_a_chunk_from_before_a_flush_never_reaches_the_device() -> None:
-    fake = FakeReachyMiniClient()
+    fake = FakeBodyClient()
     playback = AudioPlayback(fake)
     wav = _make_wav_bytes(1.0)
 

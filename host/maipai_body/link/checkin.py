@@ -8,6 +8,7 @@ the route yet; a 404 is read as "not there" and the body asks again in ten minut
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import threading
 import time
@@ -145,6 +146,22 @@ def link_class_line(payload: Mapping[str, Any], facts: Mapping[str, Any]) -> str
     )
 
 
+def unit_version_text(answer: Any) -> str | None:
+    """The version in the unit's own ``self.version.get`` answer, or None when it gave none.
+
+    Firmware on the current base sends no "fw" event, so this answer is the only place it says
+    which firmware it runs."""
+    if isinstance(answer, str):
+        try:
+            answer = json.loads(answer)
+        except ValueError:
+            return None
+    version = answer.get("version") if isinstance(answer, Mapping) else None
+    if isinstance(version, str) and version and version != "unknown" and len(version) <= 64:
+        return version
+    return None
+
+
 def _unit_flag(facts: Mapping[str, Any], key: str) -> bool | None:
     value = facts.get(key)
     return bool(value) if isinstance(value, int) and not isinstance(value, bool) else None
@@ -186,7 +203,8 @@ def build_payload(
             else None
         ),
         "ip": address,
-        "firmware_version": facts.get("fw_version"),
+        "firmware_version": facts.get("fw_version")
+        or unit_version_text((status or {}).get("version")),
         "bot_version": bot_version,
         "rssi": facts.get("fw_rssi"),
         "signal": signal if isinstance(signal, str) else None,

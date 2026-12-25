@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -21,6 +22,23 @@ from ..xiaozhi.pairing import PairingStore
 from .codec import MAX_FRAME_SIZE, decode_frame, encode_frame
 
 LOG = logging.getLogger(__name__)
+
+# The release firmware dials its avatar and camera socket on port 8766 of the voice host, whatever port the voice link uses.
+# A hosted program serves the avatar on a leased port, so Home sets this variable to 8766 and the program also listens there
+# while the port is free. Unset (the default), nothing extra is opened.
+LEGACY_AVATAR_PORT_ENV = "MAIPAI_STACKCHAN_AVATAR_ALIAS_PORT"
+
+
+def _legacy_avatar_port() -> int | None:
+    raw = os.environ.get(LEGACY_AVATAR_PORT_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        port = int(raw)
+    except ValueError:
+        LOG.warning("%s must be a port number, got %r. Set it to 8766 or leave it empty.", LEGACY_AVATAR_PORT_ENV, raw)
+        return None
+    return port if 0 < port < 65536 else None
 CONTROL_AVATAR = 0x03
 CONTROL_MOTION = 0x04
 # The unit's DataType::Jpeg (hal_ws_avatar.cpp); 0x01 is Opus audio, which this socket ignores.
@@ -174,6 +192,7 @@ class AvatarServer:
         # Encrypted link (xiaozhi/link_security.py): set by the app. None means every socket is plain.
         self.link: LinkSecurity | None = None
         self._tls_server: Any = None
+        self._legacy_server: Any = None
         self.tls_port = 0
         self._sessions: dict[str, ServerConnection] = {}
         # Several robots: set by the app to a units.UnitRegistry. Each socket reads only its own
@@ -226,6 +245,32 @@ class AvatarServer:
             logger=listener_logger(),
             **kwargs,
         )
+        await self._start_legacy_port(host, port, kwargs)
+
+    async def _start_legacy_port(self, host: str, port: int, kwargs: dict[str, Any]) -> None:
+        """Also listen on the fixed port the unit dials. A taken port is skipped: the leased port still works."""
+        alias = _legacy_avatar_port()
+        if alias is None or port == alias:
+            return
+        try:
+            self._legacy_server = await serve(
+                self.handle,
+                host,
+                alias,
+                max_size=MAX_FRAME_SIZE + 5,
+                ping_interval=20,
+                ping_timeout=20,
+                logger=listener_logger(),
+                **kwargs,
+            )
+        except OSError as exc:
+            LOG.warning(
+                "StackChan avatar: port %s is not free (%s), so a unit that dials it cannot connect its avatar and "
+                "camera. Close the program using it, or update the unit to a build that reads the avatar port from "
+                "its voice address.",
+                alias,
+                type(exc).__name__,
+            )
 
     async def start_encrypted(self, host: str, port: int) -> None:
         """Open the encrypted avatar and camera WebSocket (TLS 1.2 with a PSK, any address)."""
@@ -252,6 +297,10 @@ class AvatarServer:
             self._tls_server.close()
             await self._tls_server.wait_closed()
             self._tls_server = None
+        if self._legacy_server is not None:
+            self._legacy_server.close()
+            await self._legacy_server.wait_closed()
+            self._legacy_server = None
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()

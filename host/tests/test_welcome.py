@@ -286,7 +286,8 @@ def test_chrome_each_wizard_step_renders_with_one_picture_a_progress_line_and_la
         _type(page, "dialog[open] input.wzbig", "123456")
         _btn(page, "Approve")
         _at(page, STEPS[6])
-        assert page.eval("document.querySelectorAll('dialog[open] .wzchars button').length") >= 1
+        # The character buttons are fetched from the robot after the step is drawn, so wait for them.
+        page.wait_for("document.querySelectorAll('dialog[open] .wzchars button').length>=1")
         _type(page, "dialog[open] input.wzbig", "Kitchen buddy")
         _next(page, STEPS[7])
         assert "Kitchen buddy" in dlg_text(page) and page.eval("document.querySelectorAll('dialog[open] .wzhello canvas').length") == 1

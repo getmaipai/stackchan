@@ -96,23 +96,6 @@ def test_a_plain_frame_has_no_face_and_wide_frames_are_sampled_down():
     assert detector.detect(np.full((480, 640, 3), 128, np.uint8)) == []
 
 
-@needs_model
-def test_it_agrees_with_the_reachy_detector_on_the_same_frames():
-    reachy = pytest.importorskip("reachy_mini.vision.face_detector")
-    rng = np.random.default_rng(7)
-    ours = YuNetDetector(MODEL, score_threshold=0.05)
-    theirs = reachy.FaceDetector.__new__(reachy.FaceDetector)
-    theirs._session = ours._session
-    theirs._input_name = ours._input_name
-    theirs._output_names = ours._output_names
-    theirs._score_threshold = 0.05
-    theirs._nms_threshold = 0.3
-    for _ in range(3):
-        frame = rng.integers(0, 255, size=(240, 320, 3), dtype=np.uint8)
-        mine = ours.detect(frame)
-        other = theirs.detect(frame)
-        assert [f.bbox for f in mine] == pytest.approx([f.bbox for f in other])
-        assert [f.nose for f in mine] == pytest.approx([f.nose for f in other])
 
 
 @needs_model

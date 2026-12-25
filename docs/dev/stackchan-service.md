@@ -147,6 +147,18 @@ The StackChan turn bridge accepts uplink while its reply is speaking only when t
 
 The bridge exposes `latency_counters` with `abort_to_silence_ms` and `first_audio_ms`, plus uplink live/drop counts for local diagnostics. These are software measurements; no physical StackChan latency or AEC quality has been verified. The current xiaozhi service does not yet retain device hello features on its session, so its integration must provide the hello AEC flag to the turn bridge before duplex uplink is enabled.
 
+## Two-way voice with Home
+
+With `[voice] duplex = true` (off by default until local phrases such as brightness, alarms and games work on this path) a conversation runs over Home's two-way voice socket instead of turn by turn. The shared client in `maipai_bot_host.speech.duplex` (capability `duplex_voice`) owns the socket; `bodies/stackchan/duplex_voice.py` is the unit's half. The unit's Opus uplink is decoded to 16 kHz PCM and streamed to Home; Home's reply PCM is encoded for the unit by the same playback class as before. One socket lasts for the whole conversation: a follow-up listen reuses it, and it closes after 12 s of silence, on Home's sleep command, or on a stop phrase.
+
+- A spoken stop phrase ("stop", "never mind") cuts the reply at the unit at once and ends the conversation, without waiting for Home.
+- Home's `flush` cuts the reply and the conversation stays open. The unit's wake word during a reply (detect) cuts it too.
+- Half duplex: while the unit speaks its uplink goes only to the stop-word spotter, never to Home, and after a reply the host ignores the microphone for 0.9 s even when the unit says it cancels echo, because the echo reference was empty on the live build ([hardware fit](hardware-fit.md)). Talking over a reply is not possible until the unit's reference path is fixed.
+- Home answering 404 (duplex off) or an unreachable socket sends that turn back to the turn-by-turn path; a 404 is not asked again for five minutes.
+- Spoken volume commands from Home are applied; its other body commands (look, turn) go to the optional `bridge.home_command` hook. Brightness, alarm, head, game and repeat phrases are parsed only on the turn-by-turn path today.
+
+Proven by `host/tests/test_stackchan_duplex_voice.py` against a stand-in Home (real websocket, real bridge). Not run on a real unit: the played-position report to Home is an estimate from the host's send queue.
+
 ## Bench control page
 
 `body/scripts/stackchan_control.py` drives one paired robot by hand: LED, head,

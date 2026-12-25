@@ -1,6 +1,6 @@
 # Reachy Mini migration and retiring `bot`
 
-Status: plan, written 2026-11-16 for the owner to decide. Nothing here is built or run. It follows "Migration order" in
+Status: the leftover copy named below was deleted from this repository on 2026-12-24 (folder `bodies/reachy_mini`, the moves package and the daemon entry point); the rest is the plan as written. Plan written 2026-11-16 for the owner to decide. Nothing here is built or run. It follows "Migration order" in
 `decisions.md` (owner, 2026-11-15) and decisions 1, 2, 3 and 10. The commands in section 3 are an outline and were not run.
 Facts below were read from the local `bot` checkout (572 commits, version 0.2.105), Home's pin files and this repo.
 

@@ -19,8 +19,8 @@ Read this before you answer any question about how something on the robot works.
 | [Dance and music](how-it-works/dance.md) | how a dance starts, its steps, every way it stops | partial | 14 | 8 | 3 |
 | [Head and servo motion](how-it-works/head-motion.md) | who may move the head, the gates, battery and charging rules | partial | 19 | 11 | 2 |
 | [Face and animation](how-it-works/face-and-animation.md) | what draws each face state, parts, recipes, dance faces | partial | 121 | 16 | 3 |
-| [Touch and sensors](how-it-works/touch-and-sensors.md) | glass, head strip, motion sensor, camera, face detection | partial | 37 | 15 | 3 |
-| [Lights and screen notices](how-it-works/lights-and-notices.md) | LEDs, banner, covers, lock screen, low battery notice | partial | 40 | 19 | 3 |
+| [Touch and sensors](how-it-works/touch-and-sensors.md) | glass, head strip, motion sensor, camera, face detection | partial | 38 | 15 | 3 |
+| [Lights and screen notices](how-it-works/lights-and-notices.md) | LEDs, banner, covers, lock screen, low battery notice | partial | 42 | 20 | 3 |
 | [Battery and charging](how-it-works/battery-and-charging.md) | how the level is read, thresholds, what low battery does | shipped | 6 | 5 | 2 |
 | [Power and boot](how-it-works/power-and-boot.md) | boot order, reset reason, boot count, safe mode, watchdogs | partial | 23 | 2 | 3 |
 | [Networking and pairing](how-it-works/network-and-pairing.md) | Wi-Fi, setup, the link to the host, identity and pairing | partial | 97 | 21 | 3 |
@@ -34,7 +34,7 @@ Read this before you answer any question about how something on the robot works.
 | [Character and behavior](how-it-works/character-and-behavior.md) | the character record, moods, reactions, idle habits, language packs | partial | 22 | 8 | 2 |
 | [Timers, clock and sounds](how-it-works/timers-and-sounds.md) | timers, alarms, the clock face, sound cues | shipped | 38 | 23 | 2 |
 
-Counted from the code: 645 patches in `firmware/patches/ORDER`, 216 unit tools, 5 self-checks, 71 build switches, 31 settings keys, 56 face recipes, 16 build kinds.
+Counted from the code: 648 patches in `firmware/patches/ORDER`, 217 unit tools, 5 self-checks, 71 build switches, 31 settings keys, 56 face recipes, 16 build kinds.
 
 Status words: `shipped` is in the final firmware tree or the host and reachable in the shipped image. `partial` is built with a named piece missing or off. `design` is docs only.
 

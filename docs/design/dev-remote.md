@@ -30,3 +30,16 @@ Do not publish the settings port on the open internet. The token travels in clea
 ## Tests
 
 `host/tests/test_dev_remote.py` (unauthenticated and wrong-token calls refused with the switch on, signed-in calls refused with it off, pictures and tools stay local, upload then update, bad names, tampered image and oversize refused) and `test_dev_ota_script.py` (the script uploads and sends the header).
+
+## Calling tools on a unit that Home hosts (2026-12-24)
+
+Use this to run the card, battery and echo checks on a unit that is enrolled with a Home hub, with no change to the unit and no re-pairing. It needs a program release that has the route's allow-list for `self.card.clear`, `self.robot.create_reminder` and `self.battery.get_status` (stackchan commit `498ed8e9`, first in 0.3.4). Changing the hub's environment is a live-hub change: do it only with the owner's word.
+
+1. Put `MAIPAI_DEV_UNIT_TOOLS=1` in the environment of the hub process, then restart the hub's StackChan program. The unit keeps its enrollment and reconnects in under a minute. Check: `curl -s http://127.0.0.1:8051/api/stackchan/settings` still lists the unit.
+2. On the hub computer, call a tool (the route answers only this computer):
+   ```
+   curl -s -X POST http://127.0.0.1:8051/api/stackchan/unit/<robot id>/dev/tool -H 'Content-Type: application/json' -d '{"name":"self.card.clear","args":{}}'
+   ```
+   Card check: two `self.robot.create_reminder` calls, then `self.card.clear`; expect `"cleared":true`. Battery check: `self.battery.get_status` shows `on_cable`. Echo reference: `self.bench.mic3_check`, expect `reference_ok`.
+
+Undo: remove the variable and restart the program. Nothing else changed. Opening the unit's USB serial port is not part of this; it resets the unit.

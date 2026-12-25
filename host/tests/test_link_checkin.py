@@ -177,3 +177,23 @@ def test_link_class_line_says_the_class_never_the_address():
     assert "100.64" not in line
     plain = link_class_line({"link_path": "home", "link_encrypted": False}, {})
     assert plain == "link path=home encrypted=no tailnet_client=unknown tailnet_ip=unknown"
+
+
+def test_a_unit_that_sends_no_fw_event_reports_the_version_its_own_tool_gives():
+    """Firmware on the current base has no "fw" event; self.version.get is its only version."""
+    common = dict(
+        device_id="aa:bb:cc:dd:ee:ff",
+        address="192.0.2.7",
+        connected_since=60.0,
+        bot_version="0.3.2",
+        now=120.0,
+    )
+
+    def version(facts, answer):
+        return build_payload(facts=facts, status={"version": answer}, **common)["firmware_version"]
+
+    assert version({}, '{"ok": true, "version": "1.6.2-maipai.1"}') == "1.6.2-maipai.1"
+    assert version({}, {"version": "1.6.2-maipai.1"}) == "1.6.2-maipai.1"
+    assert version({"fw_version": "0.2.31"}, {"version": "1.6.2-maipai.1"}) == "0.2.31"
+    for silent in (None, "not json", {"version": "unknown"}, {"version": ""}, {"ok": False}):
+        assert version({}, silent) is None

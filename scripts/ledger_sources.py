@@ -143,10 +143,25 @@ def moods() -> list[str]:
     return sorted(re.findall(r'"(\w+)"', m.group(1))) if m else []
 
 
-def overlays() -> tuple[list[str], list[str]]:
+def _shared_module_text(name: str) -> str:
+    """The source of one module of the pinned shared package. Read from the host environment's files, so the
+    ledger gives the same result under an interpreter that does not have the package installed."""
+    found = sorted((ROOT / "host" / ".venv" / "lib").glob(f"python*/site-packages/maipai_bot_host/{name}.py"))
+    if found:
+        return found[-1].read_text()
     import importlib.util
 
-    text = Path(importlib.util.find_spec("maipai_bot_host.reply_tags").origin).read_text()
+    try:
+        spec = importlib.util.find_spec(f"maipai_bot_host.{name}")
+    except ModuleNotFoundError:
+        spec = None
+    if spec is None or not spec.origin:
+        raise SystemExit(f"feature-ledger: the shared package module {name}.py was not found. Run `cd host && uv sync --all-extras`, then run this again.")
+    return Path(spec.origin).read_text()
+
+
+def overlays() -> tuple[list[str], list[str]]:
+    text = _shared_module_text("reply_tags")
 
     def block(name: str) -> list[str]:
         m = re.search(name + r"[^=]*= \((.*?)\)\n", text, re.S)

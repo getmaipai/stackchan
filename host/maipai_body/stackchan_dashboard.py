@@ -208,19 +208,17 @@ def make_settings(extras: dict[str, Any]) -> Any:
 
 
 def body_factory(args: argparse.Namespace) -> DashboardBody:
-    """The command line launcher's body: the Reachy profile (the fake replay or the daemon client) with this bot's settings page and pairing store."""
+    """The command line launcher's body: the stand-in body (the recorded replay) with this bot's settings page and pairing store."""
     from maipai_body import expression as _expression  # noqa: F401  (registers the expression hooks the engine reads)
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE as profile
+    from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE as profile
     from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore, default_pairing_path
 
     if args.fake:
-        from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+        from maipai_body.bodies.fake.client import FakeBodyClient
 
-        client: Any = FakeReachyMiniClient(profile)
+        client: Any = FakeBodyClient(profile)
     else:
-        from maipai_body.bodies.reachy_mini.client import ReachyMiniClient
-
-        client = ReachyMiniClient(profile, host=args.daemon_host, port=args.daemon_port)
+        raise SystemExit("This launcher only serves the stand-in body. Run it again with --fake; a real robot is served by `stackchan run`.")
 
     from maipai_body.config import load_config
     from maipai_body.settings_page import SettingsBackend

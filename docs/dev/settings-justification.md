@@ -30,6 +30,7 @@ One row per `robot.toml` key: who needs it, what it costs, why the default is no
 | `home.quiet_hours_from` | a household | a time | the robot cannot know bedtime | keep |
 | `home.quiet_hours_to` | a household | a time | the robot cannot know waking time | keep |
 | `voice.speculative_reply` | own-stack users who want the robot to start speaking sooner | extra model work that may be canceled if the final transcript differs | waiting for the final transcript adds latency | advanced |
+| `voice.duplex` | a robot paired with Home whose owner wants to talk over a reply | one open voice socket to Home while the robot is awake | turn-by-turn voice cannot hear a person while the robot speaks | advanced |
 | `packages.memory_notes.enabled` | people who want notes | one switch | off costs nothing; notes are a choice | keep |
 | `packages.memory_notes.people` | note keepers | names | names cannot be derived | keep |
 | `packages.memory_notes.default_person` | a one-adult home | a name | a risk the owner chooses | keep |

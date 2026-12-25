@@ -20,6 +20,7 @@ regexes = [
   '''00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff''',
 ]
 paths = [
+  # The file was deleted with the other robot's folder on 2026-12-24; the history scan still reads its old commits.
   '''host/maipai_body/bodies/reachy_mini/fixtures/README\.md''',
   # Git-ignored site build output (random cache ids, not secrets).
   '''docs/site/(\.next|out|node_modules|\.kit)/''',

@@ -15,7 +15,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/CODEMAP.md` (57): Code map
 - `docs/design/accelerometer-games.md` (100): Accelerometer games: the design
 - `docs/design/adoption-screens.md` (62): Adoption screens on the robot (design note, 2026-11-21)
-- `docs/design/app-map.md` (212): app.py map (generated, do not edit)
+- `docs/design/app-map.md` (191): app.py map (generated, do not edit)
 - `docs/design/architecture*` (2 files, .md): Architecture layers: kernel, modules, assets, host (design, 2026-11-18) (first: `architecture-layers.md`)
 - `docs/design/balance.md` (27): Balance
 - `docs/design/base-kit-recipes.json` (2939): no header
@@ -29,7 +29,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/content-pantry.md` (186): Content pantry: jokes, riddles, trivia and stories the unit keeps (design, 2026-11-18)
 - `docs/design/core-extras-modules.md` (35): Host modules: core or extras
 - `docs/design/dashboard*` (2 files, .md): Dashboard unification inventory (2026-12-15) (first: `dashboard-unification-inventory.md`)
-- `docs/design/decisions.md` (160): Owner decisions and corrections
+- `docs/design/decisions.md` (172): Owner decisions and corrections
 - `docs/design/dev*` (2 files, .md): Dev OTA: flash a dev image over the air, no esptool resets (design, 2026-11-21) (first: `dev-ota.md`)
 - `docs/design/dice-poker.md` (32): Dice Poker
 - `docs/design/earcons-and-power-key.md` (40): Earcons, power key, update ring and the offline look
@@ -206,14 +206,14 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/design/foundation/how-it-works/games-and-pages.md` (144): How it works: Games and swipe pages
 - `docs/design/foundation/how-it-works/head-motion.md` (74): How it works: Head and servo motion
 - `docs/design/foundation/how-it-works/host.md` (46): How it works: Host program, lab host and dashboard
-- `docs/design/foundation/how-it-works/lights-and-notices.md` (91): How it works: Lights and screen notices
+- `docs/design/foundation/how-it-works/lights-and-notices.md` (93): How it works: Lights and screen notices
 - `docs/design/foundation/how-it-works/network-and-pairing.md` (153): How it works: Networking and pairing
 - `docs/design/foundation/how-it-works/ota-and-flashing.md` (107): How it works: Updates and flashing rules
 - `docs/design/foundation/how-it-works/packages-and-memory.md` (86): How it works: Packages and the memory gate
 - `docs/design/foundation/how-it-works/power-and-boot.md` (81): How it works: Power and boot
 - `docs/design/foundation/how-it-works/tests-and-proof.md` (68): How it works: Tests and how to prove a change
 - `docs/design/foundation/how-it-works/timers-and-sounds.md` (98): How it works: Timers, clock and sounds
-- `docs/design/foundation/how-it-works/touch-and-sensors.md` (95): How it works: Touch and sensors
+- `docs/design/foundation/how-it-works/touch-and-sensors.md` (96): How it works: Touch and sensors
 - `docs/design/foundation/how-it-works/voice-turn.md` (61): How it works: Voice turn pipeline
 - `docs/design/foundation/how-it-works/wake-and-audio.md` (95): How it works: Wake word and audio front end
 - `docs/design/mini-models-raw/cpu-results.json` (125): no header
@@ -243,12 +243,12 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/dev/fuzzing-and-hostile-peer.md` (31): Fuzzing the unit's parsers, and a hostile peer against the host
 - `docs/dev/games*` (3 files, .json, .md): no header (first: `games-audit.json`)
 - `docs/dev/gate-numbers.md` (29): Gate numbers (2026-11-18)
-- `docs/dev/hardware-reference.md` (238): Hardware reference (what we know about the StackChan unit, and how we know it)
+- `docs/dev/hardware*` (2 files, .md): Echo cancel and two-way voice (first: `hardware-fit.md`)
 - `docs/dev/head*` (2 files, .md): Recording head moves on the unit (for the physics calibration) (first: `head-recording.md`)
 - `docs/dev/heap-map-b47.md` (54): The internal heap map of b47 (bench window 14): what holds the largest block, and what would move it above 36 
 - `docs/dev/home-robots.md` (29): How a robot appears on Home
 - `docs/dev/host*` (2 files, .md): Host and brains (first: `host-and-brains.md`)
-- `docs/dev/index.md` (108): MaiPai for StackChan: developer guide
+- `docs/dev/index.md` (109): MaiPai for StackChan: developer guide
 - `docs/dev/install*` (3 files, .html, .md): no header (first: `install-art-sheet.html`)
 - `docs/dev/internal-ram-tasks.md` (53): Internal RAM: tasks with an internal stack, and what could move (static reading, 2026-11-18)
 - `docs/dev/measure-a-game.md` (57): How to measure a game
@@ -271,7 +271,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/dev/second-robot-adapter.md` (16): Adding a second robot behind the seam
 - `docs/dev/security-notes.md` (5): Security notes
 - `docs/dev/seek-cue-policy.md` (38): The face-turning seeker and the camera-on cue: why the cue is lit most of the time, and a quieter policy
-- `docs/dev/settings-justification.md` (72): Settings justification (owner decision 20)
+- `docs/dev/settings-justification.md` (73): Settings justification (owner decision 20)
 - `docs/dev/software-only-protection.md` (50): Protecting the lock code, tokens and link key with software only (owner decision 14: no eFuse, ever)
 - `docs/dev/speech-server-supervision.md` (43): Speech server supervision (lab machine)
 - `docs/dev/stackchan*` (8 files, .md): StackChan face vocabulary, 2026-11-14 (first: `stackchan-faces-2026-11-14.md`)
@@ -521,7 +521,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/user/personalize.md` (89): Personalize your robot
 - `docs/user/privacy.md` (84): What stays private
 - `docs/user/question-games.md` (50): Twenty Questions, riddles, jokes and trivia
-- `docs/user/release-notes.md` (86): Release notes
+- `docs/user/release-notes.md` (108): Release notes
 - `docs/user/remember-things.md` (29): Remember things I say
 - `docs/user/run-as-a-service.md` (84): Keep the host running
 - `docs/user/security.md` (71): Keep the robot secure

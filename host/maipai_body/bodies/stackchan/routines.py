@@ -34,6 +34,16 @@ def _face_sender(client):
     return sender if callable(sender) else None
 
 
+def log_step_failure(name: str, exc: BaseException) -> None:
+    """A rest step that failed. A unit that left is one plain line; anything else keeps its traceback."""
+    from maipai_bot_host.hal.errors import BodyLost
+
+    if isinstance(exc, (BodyLost, ConnectionError)):
+        LOG.info("StackChan rest: %s skipped, the unit disconnected: %s", name, str(exc)[:120])
+    else:
+        LOG.warning("StackChan rest: %s failed", name, exc_info=exc)
+
+
 class RestRenderer:
     """Show a rest stage once: the face, the screen level, the ring and the resting head pose.
 
@@ -116,8 +126,8 @@ class RestRenderer:
                 LOG.info("StackChan rest: %s", name)
                 log_activity("rest", name)
                 return True
-            except Exception:
-                LOG.warning("StackChan rest: %s failed", name, exc_info=True)
+            except Exception as exc:
+                log_step_failure(name, exc)
                 return False
 
         sender = _face_sender(client)
@@ -201,8 +211,8 @@ class RestRenderer:
                 LOG.info("StackChan rest: %s", name)
                 log_activity("rest", name)
                 return True
-            except Exception:
-                LOG.warning("StackChan rest: %s failed", name, exc_info=True)
+            except Exception as exc:
+                log_step_failure(name, exc)
                 return False
 
         # The head only travels up from level, so it cannot "drop" for drowsy or asleep: it

@@ -36,6 +36,8 @@ language = "en"
 [voice]
 # Start a hidden reply while a finished sentence is still being checked against the final transcript.
 # speculative_reply = true
+# Two-way voice with Home is on; a Home that has it off is detected and the turn-by-turn path is used. Set false to force turn-by-turn.
+# duplex = false
 
 [packages.memory_notes]
 # Local memory for several adults: one plain text file per person in the notes folder.

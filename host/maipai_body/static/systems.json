@@ -1463,7 +1463,8 @@
       "self.timer.list",
       "self.timer.snooze",
       "self.robot.create_reminder",
-      "self.robot.get_reminders"
+      "self.robot.get_reminders",
+      "self.card.clear"
      ],
      "events": [
       "timer_fired",
@@ -2436,7 +2437,7 @@
    "id": "touch-and-sensors",
    "title": "Touch and sensors",
    "status": "partial",
-   "patches": 37,
+   "patches": 38,
    "unproven": 3,
    "reads": [
     {
@@ -2460,7 +2461,7 @@
    "id": "lights-and-notices",
    "title": "Lights and screen notices",
    "status": "partial",
-   "patches": 40,
+   "patches": 41,
    "unproven": 3,
    "reads": [],
    "probes": []

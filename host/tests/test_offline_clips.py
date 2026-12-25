@@ -15,7 +15,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech import offline_clips as oc
 from maipai_bot_host.speech.playback import AudioPlayback
 
@@ -167,7 +167,7 @@ def test_bundle_load_rechecks_the_checksum_at_read_time(tmp_path):
 
 def test_speaker_pushes_a_phrase_resampled_to_the_output_rate(tmp_path):
     directory, stamped = _install(tmp_path, oc.load_manifest())
-    client = FakeReachyMiniClient()  # 16 kHz output
+    client = FakeBodyClient()  # 16 kHz output
     speaker = oc.OfflineSpeaker(oc.ClipBundle(directory, stamped), AudioPlayback(client))
 
     assert speaker.say_phrase(oc.UNREACHABLE) is True
@@ -178,7 +178,7 @@ def test_speaker_pushes_a_phrase_resampled_to_the_output_rate(tmp_path):
 
 def test_speaker_speaks_a_code_with_a_silent_gap_between_clips(tmp_path):
     directory, stamped = _install(tmp_path, oc.load_manifest())
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     speaker = oc.OfflineSpeaker(
         oc.ClipBundle(directory, stamped), AudioPlayback(client), gap_s=0.25
     )
@@ -196,7 +196,7 @@ def test_speaker_stops_between_clips_when_barged_in(tmp_path):
     import threading
 
     directory, stamped = _install(tmp_path, oc.load_manifest())
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     stop = threading.Event()
     stop.set()
     speaker = oc.OfflineSpeaker(oc.ClipBundle(directory, stamped), AudioPlayback(client))
@@ -207,7 +207,7 @@ def test_speaker_stops_between_clips_when_barged_in(tmp_path):
 
 def test_speaker_says_a_line_once_until_rearmed(tmp_path):
     directory, stamped = _install(tmp_path, oc.load_manifest())
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     speaker = oc.OfflineSpeaker(oc.ClipBundle(directory, stamped), AudioPlayback(client))
 
     assert speaker.say_phrase_once(oc.UNREACHABLE) is True
@@ -222,7 +222,7 @@ def test_speaker_says_a_line_once_until_rearmed(tmp_path):
 def test_speaker_rejects_a_clip_id_that_is_not_in_the_manifest(tmp_path):
     directory, stamped = _install(tmp_path, oc.load_manifest())
     speaker = oc.OfflineSpeaker(
-        oc.ClipBundle(directory, stamped), AudioPlayback(FakeReachyMiniClient())
+        oc.ClipBundle(directory, stamped), AudioPlayback(FakeBodyClient())
     )
     with pytest.raises(KeyError):
         speaker.say_phrase("line.made_up")
@@ -248,7 +248,7 @@ def test_picker_supports_one_variant_and_skips_missing_variants():
 
 def test_pairing_characters_stay_fixed_and_do_not_go_through_line_picker(tmp_path):
     directory, stamped = _install(tmp_path, oc.load_manifest())
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     speaker = oc.OfflineSpeaker(oc.ClipBundle(directory, stamped), AudioPlayback(client))
     assert speaker.say_pairing_code("K7") is True
     assert len(client.pushed_audio) == 5

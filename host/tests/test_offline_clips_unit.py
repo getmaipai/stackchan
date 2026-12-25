@@ -40,19 +40,3 @@ def test_rendered_bundle_verifies_and_every_clip_is_audible_and_short():
         assert float(np.abs(samples).max()) > 0.01, clip.id
 
 
-@needs_unit
-def test_every_clip_plays_through_the_real_playback_path():
-    from maipai_body.bodies.reachy_mini.client import ReachyMiniClient
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
-    from maipai_bot_host.speech.playback import AudioPlayback
-
-    client = ReachyMiniClient(REACHY_MINI_PROFILE, host="localhost", port=8000)
-    try:
-        playback = AudioPlayback(client)
-        speaker = oc.OfflineSpeaker(_bundle(), playback)
-        for clip in speaker.bundle.manifest.clips:
-            assert speaker.say_phrase(clip.id) is True
-            assert playback.pushed_duration_s() > 0
-        playback.stop()
-    finally:
-        client.disconnect()

@@ -53,4 +53,30 @@ def test_an_old_reading_is_unknown():
 
 
 def test_the_bot_declares_what_its_body_does():
-    assert capabilities.declared() == {"camera", "care_mood", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}
+    assert capabilities.declared() == {"camera", "care_mood", "duplex_voice", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}
+
+
+def test_a_full_battery_that_stops_charging_is_still_on_its_cable():
+    """The charger rests at full while the cable stays in: that is not "on battery" (Home flipped on it, 2026-12-24)."""
+    power_source.clear()
+    assert power_source.on_cable(100, True) is True
+    assert power_source.on_cable(100, False) is True  # the charger rested
+    assert power_source.on_cable(99, False) is True
+    assert power_source.on_cable(100, True) is True  # it topped up again
+    assert power_source.on_cable(98, False) is False  # the level really fell: the cable is out
+    assert power_source.on_cable(98, False) is False
+
+
+def test_a_unit_unplugged_before_it_is_full_is_on_battery_at_once():
+    power_source.clear()
+    assert power_source.on_cable(60, True) is True
+    assert power_source.on_cable(60, False) is False
+    power_source.clear()
+    assert power_source.on_cable(100, False) is False  # nothing seen charging yet: no guess
+
+
+def test_firmware_that_names_the_cable_is_believed():
+    power_source.clear()
+    assert power_source.on_cable(100, False, True) is True
+    assert power_source.on_cable(100, True, False) is False
+    assert power_source.on_cable(50, False, "yes") is False  # not a boolean: the reading decides

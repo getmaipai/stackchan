@@ -4,7 +4,6 @@ Listed here as code is vendored or patched. Each entry names the upstream, its l
 
 | Upstream | License | Pin | Used in |
 |---|---|---|---|
-| Pollen Robotics recorded moves | Apache-2.0 | pinned dataset revision | Optional moves package, downloaded with checksum and never vendored |
 | Chatterbox Turbo | Apache-2.0 | pinned catalog revision | Used to render offline voice clips; model not redistributed |
 | TweetNaCl Ed25519 field and group arithmetic | Public domain | reference implementation, rewritten in C++ | Firmware update signature check (patch 155, `update_verify.cc`), verification only |
 | Espressif ESP-SR (wake word, command recognizer, audio front end) | MIT text with the clause "for use on all ESPRESSIF SYSTEMS products"; model data terms to be confirmed | esp-sr 2.4.7, downloaded by the build from the component registry, never vendored in this repo | Wake word "Hi, Stack Chan" (`wn9l_histackchan_tts3`), stop word model (`mn5q8_en`), echo cancellation and voice activity in the firmware image. A prebuilt image that bundles the models waits for a license confirmation; the build recipe downloads them |
@@ -42,7 +41,7 @@ Installed by pip from `host/pyproject.toml` (exact versions in `host/uv.lock`); 
 | onnxruntime | MIT | Face embedding and voice models |
 | num2words | LGPL-2.1 | Spelling numbers out for speech, as the shared spec's normalizer expects; used as a dependency, never copied |
 | segno | BSD-3-Clause | The QR code that logs a phone in to the settings page |
-| reachy-mini (optional extra) | Apache-2.0 | The Reachy Mini body daemon client; only for the Reachy body code that is leaving this repository |
+| reachy-mini (development only) | Apache-2.0 | Used by tests of the shared face detector and expression renderer; never installed with the host program |
 | esp-idf-nvs-partition-gen | Apache-2.0 | Building the robot's settings partition |
 | esptool (optional extra `flash`) | GPL-2.0-or-later | The host writes the robot over USB. Installed from the package index, not copied into this repository, not changed; run as its own process |
 | llama.cpp `llama-server` (downloaded at install, not shipped) | MIT | Runs the small local language model |

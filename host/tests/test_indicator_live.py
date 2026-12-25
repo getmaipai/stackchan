@@ -10,8 +10,8 @@ from pathlib import Path
 import maipai_bot_host.speech.capture as _bot_host_capture
 import numpy as np
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_bot_host.hal.seam import AudioIO, Camera
 from maipai_bot_host.indicator.live import CaptureFacts, LiveCaptureTap
 from maipai_bot_host.speech.capture import AudioCapture
@@ -169,7 +169,7 @@ def test_a_subscriber_that_raises_does_not_break_capture():
 
 
 def test_audio_capture_through_the_tap_reaches_the_inner_client_and_marks_the_mic():
-    inner = FakeReachyMiniClient(REACHY_MINI_PROFILE)
+    inner = FakeBodyClient(FAKE_CLIENT_PROFILE)
     tap = LiveCaptureTap(inner)
     capture = AudioCapture(tap)
     capture.start()
@@ -215,7 +215,6 @@ WATCHED = {"start_recording", "get_audio_sample", "get_frame", "get_frame_jpeg"}
 # that receives the tapped client from app wiring (checked below).
 ALLOWED_SITES = {
     ("indicator/live.py", "self._inner"),
-    ("bodies/reachy_mini/client.py", "self._reachy.media"),
     ("speech/capture.py", "self._client"),
     ("vision/capture.py", "client"),
     ("vision/watch.py", "self._camera"),  # FACE-WATCH-01: handed the tapped client

@@ -56,7 +56,11 @@ def test_fw_serial_opens_a_socket_port_on_a_loopback_fake():
     t = threading.Thread(target=serve, daemon=True)
     t.start()
     s = fw_serial.open_port(f"socket://127.0.0.1:{port}")
-    line = s.readline()
+    line = b""
+    for _ in range(50):  # the port has a short read timeout; on a busy computer the fake's line can arrive after it
+        line += s.readline()
+        if line.endswith(b"\n"):
+            break
     s.write(b"ping\n")
     s.close()
     t.join(5)

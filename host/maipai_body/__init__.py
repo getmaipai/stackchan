@@ -23,7 +23,7 @@ _identity.configure(
         ),
         # What this body really does (names: maipai_bot_host.capabilities.KNOWN). Every unit has the camera, the head servos, the
         # battery tool, the on-unit wake word, the face tap that starts a turn and a mood from care (head pats).
-        capabilities=frozenset({"camera", "care_mood", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}),
+        capabilities=frozenset({"camera", "care_mood", "duplex_voice", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}),
         persona_text=lambda: "Keep spoken replies concise and use plain words. The robot name is shown in Settings > Personalize > Name. Never say you are Claude, ChatGPT or any other assistant. Never use the maker name as your own name or wake phrase.",
     )
 )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.hal.errors import OutOfEnvelope
 from maipai_bot_host.hal.seam import HeadPose
 
@@ -13,7 +13,7 @@ def test_goto_inside_envelope_is_accepted_and_reaches_the_daemon(body_client):
     """A target within the profile's axes lands: the fake logs it, the live daemon moves."""
     pose = HeadPose(pitch=0.1, yaw=0.1)
 
-    if isinstance(body_client, FakeReachyMiniClient):
+    if isinstance(body_client, FakeBodyClient):
         body_client.goto(pose=pose, duration_s=0.2)
         assert body_client.sent_commands, "goto never reached the fake's command log"
         last = body_client.sent_commands[-1]
@@ -51,13 +51,13 @@ def test_goto_outside_envelope_raises_and_daemon_receives_nothing(body_client):
     with pytest.raises(OutOfEnvelope):
         body_client.goto(pose=out_of_range_pose, duration_s=0.2)
 
-    if isinstance(body_client, FakeReachyMiniClient):
+    if isinstance(body_client, FakeBodyClient):
         assert body_client.sent_commands == [], "an out-of-envelope goto reached the fake daemon"
 
 
 def test_hold_after_goto_stops_motion(body_client):
     """After hold(), the next state frames do not move (dev.md section 5's own words for stop)."""
-    if isinstance(body_client, FakeReachyMiniClient):
+    if isinstance(body_client, FakeBodyClient):
         # The recorded fixture is a real goto-then-hold trace against the
         # simulator; its last third is the genuine post-hold segment.
         frames = list(body_client.state_feed())

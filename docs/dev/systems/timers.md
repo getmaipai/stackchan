@@ -20,7 +20,7 @@ Never:
 
 | Component | Type | State | Tools | Events | Tests |
 |---|---|---|---|---|---|
-| Timer and alarm list (`timers.list`) | service | built | `self.timer.set`, `self.timer.alarm`, `self.timer.cancel`, `self.timer.list`, `self.timer.snooze`, `self.robot.create_reminder`, `self.robot.get_reminders` | `timer_fired`, `timer_ended`, `timer_missed` | `host/tests/test_stackchan_timers.py`, `host/tests/test_other_unit_timers.py` |
+| Timer and alarm list (`timers.list`) | service | built | `self.timer.set`, `self.timer.alarm`, `self.timer.cancel`, `self.timer.list`, `self.timer.snooze`, `self.robot.create_reminder`, `self.robot.get_reminders`, `self.card.clear` | `timer_fired`, `timer_ended`, `timer_missed` | `host/tests/test_stackchan_timers.py`, `host/tests/test_other_unit_timers.py` |
 | Ring and stop (`timers.ring`) | behavior | built | `self.timer.stop`, `self.robot.stop_reminder` | none | `host/tests/test_stackchan_timers.py` |
 | Voice alarms and timers with no model (`timers.voice`) | adapter | built | none | none | `host/tests/test_alarm_wiring.py`, `host/tests/test_stackchan_alarm_commands.py` |
 

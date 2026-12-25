@@ -8,7 +8,7 @@ The purpose of every script is in `scripts/INDEX.md` (generated from each script
 - `scripts/docs-site/` (4 files, .js, .py): Headless check of the 3D viewer page over a plain static server. Usage: node browser_check.js URL [screenshot. (first: `browser_check.js`)
 - `scripts/fuzz/` (1 files, .c): Fuzz harness for the unit's own parsers (the firmware's *_core.h headers, compiled on the host with the addres (first: `core_fuzz.c`)
 - `scripts/fw-face-render/` (28 files, .cc, .h, .py, .sh): Host renderer for the Apps wall, the Timers and Alarms apps and the tabbed Settings screen (patch UI16): the r (first: `apps_render.cc`)
-- `scripts/fw-face-render/stub/` (6 files, .h): data files (first: `esp_attr.h`)
+- `scripts/fw-face-render/stub/` (7 files, .c, .h): data files (first: `esp_attr.h`)
 - `scripts/fw-face-render/stub/freertos/` (2 files, .h): pragma once (first: `FreeRTOS.h`)
 - `scripts/fw-face-render/stub/stackchan/` (1 files, .h): pragma once (first: `stackchan.h`)
 - `scripts/launchd/` (1 files, .template): data files (first: `com.maipai.stackchan-speech.plist.template`)

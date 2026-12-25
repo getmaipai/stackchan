@@ -2,8 +2,8 @@
 
 Read the one area file you need; each line is `path (lines): purpose`. Regenerate: `python3 scripts/repo-map.py`.
 
-- [host](index/host.md): host program: modules and subpackages (227 lines)
-- [tests](index/tests.md): host tests by family (270 lines)
+- [host](index/host.md): host program: modules and subpackages (220 lines)
+- [tests](index/tests.md): host tests by family (263 lines)
 - [firmware](index/firmware.md): firmware patches by number, other firmware files (41 lines)
 - [docs](index/docs.md): docs, with the history section (616 lines)
 - [scripts](index/scripts.md): scripts (and `scripts/INDEX.md`, one line per script) (26 lines)

@@ -8,14 +8,14 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.dashboard import DashboardServer
 from maipai_bot_host.expression.primitives import PRIMITIVE_NAMES
 from maipai_bot_host.hal.seam import DirectionOfArrival
 
 
-class _DoaFake(FakeReachyMiniClient):
+class _DoaFake(FakeBodyClient):
     """The recorded fixture carries no direction of arrival, so a test supplies one itself."""
 
     def state_feed(self, frequency: float = 10.0):
@@ -38,9 +38,9 @@ class _DoaFake(FakeReachyMiniClient):
 
 
 @pytest.fixture
-def served() -> Iterator[tuple[DashboardServer, FakeReachyMiniClient]]:
-    client = FakeReachyMiniClient(REACHY_MINI_PROFILE)
-    server = DashboardServer(client, REACHY_MINI_PROFILE, port=0, state_hz=50.0)
+def served() -> Iterator[tuple[DashboardServer, FakeBodyClient]]:
+    client = FakeBodyClient(FAKE_CLIENT_PROFILE)
+    server = DashboardServer(client, FAKE_CLIENT_PROFILE, port=0, state_hz=50.0)
     server.start()
     try:
         yield server, client
@@ -101,7 +101,7 @@ def test_the_primitive_list_is_the_engines_own_vocabulary_plus_the_mute_state(se
     assert status == 200
     listing = json.loads(data)
     assert tuple(listing["primitives"]) == PRIMITIVE_NAMES
-    assert listing["body"] == REACHY_MINI_PROFILE.id
+    assert listing["body"] == FAKE_CLIENT_PROFILE.id
 
 
 def test_state_carries_pose_antennas_yaw_doa_and_funnel_state(served):
@@ -146,8 +146,8 @@ def test_non_cue_primitives_are_dispatched_by_the_expression_engine(served, monk
 
 
 def test_state_carries_the_direction_of_arrival_when_the_body_reports_one():
-    client = _DoaFake(REACHY_MINI_PROFILE)
-    server = DashboardServer(client, REACHY_MINI_PROFILE, port=0, state_hz=50.0)
+    client = _DoaFake(FAKE_CLIENT_PROFILE)
+    server = DashboardServer(client, FAKE_CLIENT_PROFILE, port=0, state_hz=50.0)
     server.start()
     try:
         state = _wait_for_state(server)

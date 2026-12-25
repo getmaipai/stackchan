@@ -16,7 +16,7 @@ from io import BytesIO
 import numpy as np
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.playback import AudioPlayback
 from maipai_bot_host.speech.tts_playback import TtsAuthFailed, TtsLinkLost, TtsPlaybackClient
 
@@ -97,7 +97,7 @@ def _base_url(server) -> str:
 
 
 def _playback() -> AudioPlayback:
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     return AudioPlayback(client)
 
 

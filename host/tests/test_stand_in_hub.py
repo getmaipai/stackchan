@@ -13,7 +13,7 @@ import time
 import pytest
 import requests
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.cue import Phase
 from maipai_body.measure.stand_in_hub import StandInHub
 from maipai_bot_host.speech.capture import AudioCapture
@@ -68,7 +68,7 @@ def test_a_fault_is_one_shot_the_next_turn_is_clean(hub):
 
 
 def test_tts_streams_audio_and_a_mid_stream_reset_is_a_lost_link(hub):
-    playback = AudioPlayback(FakeReachyMiniClient())
+    playback = AudioPlayback(FakeBodyClient())
     client = TtsPlaybackClient(hub.http_url, "cookie", playback)
     assert client.speak("hello").kind == "done"
     assert playback.pushed_duration_s() > 0.0
@@ -80,7 +80,7 @@ def test_tts_streams_audio_and_a_mid_stream_reset_is_a_lost_link(hub):
 
 
 def test_stt_returns_the_scripted_final_and_a_reset_is_a_lost_link(hub):
-    capture = AudioCapture(FakeReachyMiniClient())
+    capture = AudioCapture(FakeBodyClient())
     stt = SttStreamClient(hub.stt_url, "cookie")
     assert stt.run(capture).text == "hello maipai"
 

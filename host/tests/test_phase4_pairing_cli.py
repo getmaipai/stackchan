@@ -40,6 +40,8 @@ def test_cli_status_output(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setattr("sys.argv", ["stackchan", "status"])
     monkeypatch.setattr(cli, "load_config", lambda: RobotConfig(brain="home"))
     monkeypatch.setattr(cli, "default_pairing_path", lambda: tmp_path / "pairing.json")
+    # No host of this test is running: never read the health of a real program on this computer.
+    monkeypatch.setattr("maipai_bot_host.health.fetch_health", lambda *a, **k: None)
     assert cli.main() == 0
     output = capsys.readouterr().out
     assert "Brain: home" in output

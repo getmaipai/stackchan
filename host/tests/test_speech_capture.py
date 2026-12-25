@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.capture import BLOCK_SAMPLES, AudioCapture
 
 
@@ -46,7 +46,7 @@ def test_a_3s_fixture_yields_about_94_blocks_of_512_mono_samples(tmp_path):
     wav_path = tmp_path / "tone-3s.wav"
     _write_tone_wav(wav_path, seconds=3.0)
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
     capture.start()
 
@@ -69,7 +69,7 @@ def test_a_single_poll_pulls_only_one_buffer_not_a_backlog(tmp_path):
     wav_path = tmp_path / "tone-3s.wav"
     _write_tone_wav(wav_path, seconds=3.0)
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
     capture.start()
 
@@ -86,7 +86,7 @@ def test_poll_blocks_returns_nothing_once_the_fixture_is_exhausted(tmp_path):
     wav_path = tmp_path / "tone-tiny.wav"
     _write_tone_wav(wav_path, seconds=0.05)  # well under one fake chunk
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
     capture.start()
 
@@ -100,7 +100,7 @@ def test_the_preroll_ring_holds_the_last_0_3_seconds(tmp_path):
     wav_path = tmp_path / "tone-1s.wav"
     _write_tone_wav(wav_path, seconds=1.0)
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
     capture.start()
     _drain(client, capture)
@@ -115,7 +115,7 @@ def test_poll_blocks_returns_nothing_before_start_or_under_one_block(tmp_path):
     wav_path = tmp_path / "tone-short.wav"
     _write_tone_wav(wav_path, seconds=0.01)  # well under one block
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
 
     # Not recording yet: the fake returns None, so no blocks at all.
@@ -133,7 +133,7 @@ def test_start_is_idempotent_and_keeps_the_preroll_ring(tmp_path):
     wav_path = tmp_path / "tone-1s.wav"
     _write_tone_wav(wav_path, seconds=1.0)
 
-    client = FakeReachyMiniClient(microphone_wav=wav_path)
+    client = FakeBodyClient(microphone_wav=wav_path)
     capture = AudioCapture(client)
     capture.start()
     capture.poll_blocks()
@@ -150,7 +150,7 @@ def test_start_raises_on_a_non_positive_sample_rate():
     block count) must fail loudly here, not divide by zero deep inside
     every subsequent poll_blocks() call."""
 
-    class _ZeroRateClient(FakeReachyMiniClient):
+    class _ZeroRateClient(FakeBodyClient):
         def get_input_audio_samplerate(self) -> int:  # type: ignore[override]
             return 0
 
@@ -162,7 +162,7 @@ def test_start_raises_on_a_non_positive_sample_rate():
 
 
 def test_poll_blocks_raises_after_a_connection_loss_like_any_other_seam_call():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     capture = AudioCapture(client)
     capture.start()
     client.simulate_disconnect()

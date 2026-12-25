@@ -37,15 +37,15 @@ The 12 side lights (two bars of 6) and the top banner say what the robot is doin
 
 Everything below is read from the code on each run.
 
-Unit tools (19): `self.banner.set`, `self.bench.show_away_notice`, `self.brain.state`, `self.lock.bench_key`, `self.lock.bench_touch`, `self.lock.clear`, `self.lock.config`, `self.lock.now`, `self.lock.set`, `self.lock.status`, `self.remote.action`, `self.remote.history`, `self.remote.say`, `self.remote.say_status`, `self.remote.session`, `self.robot.set_led_colors`, `self.screen.bench_touch`, `self.screen.get_level`, `self.speech.health`.
+Unit tools (20): `self.banner.set`, `self.bench.show_away_notice`, `self.brain.state`, `self.card.clear`, `self.lock.bench_key`, `self.lock.bench_touch`, `self.lock.clear`, `self.lock.config`, `self.lock.now`, `self.lock.set`, `self.lock.status`, `self.remote.action`, `self.remote.history`, `self.remote.say`, `self.remote.say_status`, `self.remote.session`, `self.robot.set_led_colors`, `self.screen.bench_touch`, `self.screen.get_level`, `self.speech.health`.
 
 Build switches its patches add (3): `CONFIG_MAIPAI_BANNER_ROW`, `CONFIG_MAIPAI_LOCK`, `CONFIG_MAIPAI_STOCK_STATUS_BAR`.
 
-Firmware files its patches touch (69; the number is how many patches): `firmware/main/hal/maipai_banner.cc` (14), `firmware/main/hal/board/stackchan_display.cc` (9), `firmware/main/hal/maipai_banner.h` (8), `firmware/main/hal/maipai_banner_core.h` (8), `firmware/main/hal/maipai_hearspeak_core.h` (8), `firmware/main/hal/maipai_lock_core.h` (6), `firmware/main/hal/hal_mcp.cpp` (5), `firmware/main/hal/maipai_lock.cc` (5), `firmware/main/hal/board/stackchan_display.h` (4), `firmware/main/Kconfig.projbuild` (3), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/board/stackchan_camera.cc` (3), `firmware/main/hal/maipai_fx.cc` (3), `firmware/main/hal/maipai_hearspeak.cc` (3), `firmware/main/hal/maipai_prefs_core.h` (3), `firmware/main/hal/maipai_remote.cc` (3), `firmware/main/hal/maipai_screen.cc` (3), `firmware/xiaozhi-esp32/main/mcp_server.cc` (3), `firmware/main/hal/board/stackchan.cc` (2), `firmware/main/hal/hal.cpp` (2) and 49 more.
+Firmware files its patches touch (70; the number is how many patches): `firmware/main/hal/maipai_banner.cc` (14), `firmware/main/hal/board/stackchan_display.cc` (9), `firmware/main/hal/maipai_banner.h` (8), `firmware/main/hal/maipai_banner_core.h` (8), `firmware/main/hal/maipai_hearspeak_core.h` (8), `firmware/main/hal/hal_mcp.cpp` (7), `firmware/main/hal/maipai_lock_core.h` (6), `firmware/main/hal/maipai_lock.cc` (5), `firmware/main/hal/board/stackchan_display.h` (4), `firmware/main/Kconfig.projbuild` (3), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/board/stackchan_camera.cc` (3), `firmware/main/hal/hal.cpp` (3), `firmware/main/hal/maipai_fx.cc` (3), `firmware/main/hal/maipai_hearspeak.cc` (3), `firmware/main/hal/maipai_prefs_core.h` (3), `firmware/main/hal/maipai_remote.cc` (3), `firmware/main/hal/maipai_screen.cc` (3), `firmware/xiaozhi-esp32/main/mcp_server.cc` (3), `firmware/main/hal/board/stackchan.cc` (2) and 50 more.
 
 ## Patches
 
-40 of 645 patches in apply order.
+42 of 648 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -89,3 +89,5 @@ Firmware files its patches touch (69; the number is how many patches): `firmware
 | patch `HS08` | HS08-ai-icon-is-a-chip | maipai_banner.cc |
 | patch `HS09` | HS09-wifi-icon-clear-of-the-status-dot | maipai_banner.cc |
 | patch `HS10` | HS10-top-row-ink-follows-face-background | maipai_banner.cc, maipai_hearspeak_core.h |
+| patch `C02` | C02-battery-status-names-the-cable | hal_mcp.cpp |
+| patch `AC01` | AC01-notice-card-replaces-and-names-its-kind | reminder_view.hpp, hal.cpp, hal_mcp.cpp |

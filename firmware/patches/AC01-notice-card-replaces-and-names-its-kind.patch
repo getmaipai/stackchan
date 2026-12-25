@@ -1,0 +1,104 @@
+# Intent: a notice card never stacks and never lies about its kind. A new card replaces the one on screen, a text that starts with "Weather alert: ", "Alert: " or "Notice: " shows that kind as the card title instead of "Reminder:", and the new tool self.card.clear removes the card so the host can clear one nobody answered. Field report 2026-12-24: five cards stacked in 10 seconds, titled "Reminder", and OK removed only the top one.
+# Placement: unit (the card is drawn and removed on the robot; the host only sends the text and the clear call)
+# Upstream: firmware/main/hal/hal.cpp, firmware/main/hal/hal_mcp.cpp, firmware/main/apps/common/reminder/reminder_view.hpp (m5stack/StackChan, MIT)
+# Check after a flash: two create_reminder calls in a row leave one card; the second text wins; a message "Weather alert: x" shows the title "Weather alert:"; self.card.clear answers {"ok":true,"cleared":true} then {"ok":true,"cleared":false}.
+# Kconfig: none.
+# Memory cost: flash about 700 bytes; RAM one int; no task, no timer, no heap beyond the two short title strings while a card shows.
+
+diff --git a/firmware/main/apps/common/reminder/reminder_view.hpp b/firmware/main/apps/common/reminder/reminder_view.hpp
+--- a/firmware/main/apps/common/reminder/reminder_view.hpp
++++ b/firmware/main/apps/common/reminder/reminder_view.hpp
+@@ -16,10 +16,29 @@
+ 
+ namespace view {
+ 
++// Patch AC01: a card text that starts with one of these kinds and a colon ("Weather alert: ...") shows the kind as its title, so an
++// alert is not titled "Reminder:". Any other text keeps the stock title.
++inline bool reminder_split_kind(std::string_view message, std::string& title, std::string& body)
++{
++    static const char* const kKinds[] = {"Weather alert", "Alert", "Notice"};
++    for (const char* kind : kKinds) {
++        const std::string_view k(kind);
++        if (message.size() > k.size() + 2 && message.substr(0, k.size()) == k && message[k.size()] == ':' && message[k.size() + 1] == ' ') {
++            title = std::string(k) + ":";
++            body  = std::string(message.substr(k.size() + 2));
++            return true;
++        }
++    }
++    return false;
++}
++
+ class ReminderView : public stackchan::avatar::Decorator {
+ public:
+-    ReminderView(lv_obj_t* parent, std::string_view message)
++    ReminderView(lv_obj_t* parent, std::string_view message_in)
+     {
++        std::string kind_title, kind_body;
++        const bool has_kind = reminder_split_kind(message_in, kind_title, kind_body);
++        const std::string_view message = has_kind ? std::string_view(kind_body) : message_in;
+         _panel = std::make_unique<uitk::lvgl_cpp::Container>(lv_screen_active());
+         _panel->setBgColor(lv_color_hex(0x000000));
+         _panel->removeFlag(LV_OBJ_FLAG_SCROLLABLE);
+@@ -43,7 +62,7 @@ public:
+ 
+         _title = std::make_unique<uitk::lvgl_cpp::Label>(_msg_panel->get());
+         _title->align(LV_ALIGN_CENTER, -59, -59);
+-        _title->setText("Reminder:");
++        _title->setText(has_kind ? kind_title.c_str() : "Reminder:");
+         _title->setTextFont(&lv_font_montserrat_16);
+         _title->setTextColor(lv_color_hex(0x897039));
+ 
+diff --git a/firmware/main/hal/hal.cpp b/firmware/main/hal/hal.cpp
+--- a/firmware/main/hal/hal.cpp
++++ b/firmware/main/hal/hal.cpp
+@@ -26,6 +26,7 @@ extern "C" void maipai_improv_start_unadopted(void);  // patch SF158  // patch S
+ 
+ static std::unique_ptr<Hal> _hal_instance;
+ static const std::string_view _tag = "HAL";
++int g_maipai_card_id = -1;  // the one card on screen (patch AC01): a new card replaces it, self.card.clear removes it
+ 
+ Hal& GetHAL()
+ {
+@@ -290,7 +291,8 @@ void Hal::startXiaozhi()
+         {
+             LvglLockGuard lock;
+             auto& avatar = GetStackChan().avatar();
+-            avatar.addDecorator(std::make_unique<view::ReminderView>(lv_screen_active(), msg));
++            if (g_maipai_card_id >= 0) avatar.removeDecorator(g_maipai_card_id);  // patch AC01: replace, never stack
++            g_maipai_card_id = avatar.addDecorator(std::make_unique<view::ReminderView>(lv_screen_active(), msg));
+         }
+         hal_bridge::app_play_sound(OGG_NEW_NOTIFICATION);
+     });
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -6,6 +6,7 @@
+ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_setupqr.cc)
+ #include <hal/maipai_marb_core.h>
+ #include "hal.h"
++extern int g_maipai_card_id;  // the card on screen, kept by hal.cpp (patch AC01)
+ #include "device_events.h"
+ #include "maipai_media_tap.h"
+ #include "maipai_privacy.h"
+@@ -386,6 +387,21 @@ void Hal::xiaozhi_mcp_init()
+ 
+     // https://github.com/78/xiaozhi-esp32/blob/main/docs/mcp-usage.md
+     auto& mcp_server = McpServer::GetInstance();
++    mcp_server.AddTool(
++        "self.card.clear",
++        "Removes the notice card from the screen, if one is showing (patch AC01). Answers {ok, cleared}.",
++        PropertyList(), [](const PropertyList&) -> ReturnValue {
++            bool cleared = false;
++            {
++                LvglLockGuard lock;
++                if (g_maipai_card_id >= 0) {
++                    GetStackChan().avatar().removeDecorator(g_maipai_card_id);
++                    g_maipai_card_id = -1;
++                    cleared          = true;
++                }
++            }
++            return std::string(cleared ? "{\"ok\":true,\"cleared\":true}" : "{\"ok\":true,\"cleared\":false}");
++        });
+ 
+     // System Prompt：
+     // You can control the robot's head. Use get_yaw and get_pitch to sense current position. Use set_yaw for horizontal

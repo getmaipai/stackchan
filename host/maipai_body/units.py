@@ -278,9 +278,48 @@ def default_unit(rows: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def choose_home_when_hosted(path) -> bool:
+    """A program Home hosts (started with a hub URL) answers with Home's brain unless its owner chose another.
+
+    Writes the same two lines the settings page writes for "MaiPai Home AI", so the page shows it as chosen.
+    Nothing is written when a brain, a model address, the Mini AI or the stock route is already set."""
+    import os
+    import tomllib
+    from pathlib import Path
+
+    url = os.environ.get("MAIPAI_HUB_URL", "").strip()
+    if os.environ.get("MAIPAI_HUB_HOST") != "1" or not url:
+        return False
+    path = Path(path)
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return False  # an unreadable file is the owner's to fix; the settings page says so
+    llm = raw.get("llm", {})
+    chosen = (
+        raw.get("brain")
+        or raw.get("brain_route") == "stock"
+        or raw.get("local_stack", {}).get("enabled")
+        or llm.get("url")
+        or llm.get("stt_url")
+        or llm.get("tts_url")
+    )
+    if chosen:
+        return False
+    from maipai_bot_host.brain_setup import modes
+
+    try:
+        modes.apply_home(path, url)
+    except ValueError:
+        return False
+    modes.set_values(path, "", {"brain_route": "custom"})
+    return True
+
+
 def registry_from_disk(store: UnitSettingsStore | None = None) -> UnitRegistry:
-    """The registry for the running host: robot.toml if it exists (never created here), else defaults."""
+    """The registry for the running host: robot.toml if it exists (never created here, except for the Home brain a Home-hosted program defaults to), else defaults."""
     from maipai_body.config import example_config_path, load_config
 
     path = example_config_path()
+    choose_home_when_hosted(path)
     return UnitRegistry(load_config(path) if path.exists() else RobotConfig(), store)

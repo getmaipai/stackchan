@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.cue import Phase
 from maipai_bot_host.speech.playback import AudioPlayback
 from maipai_bot_host.speech.wake import WakeEvent
@@ -103,6 +103,6 @@ def test_open_mic_is_off_by_default_and_talk_over_needs_the_setting() -> None:
 
 
 def test_the_real_playback_tail_after_a_scripted_reply_is_read_from_the_ledger() -> None:
-    playback = AudioPlayback(FakeReachyMiniClient())
+    playback = AudioPlayback(FakeBodyClient())
     playback.push(np.zeros(1600, np.float32))
     assert playback.listen_again_at() > time.monotonic()

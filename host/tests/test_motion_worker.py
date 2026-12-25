@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.expression.motion_worker import (
     MotionLayer,
     MotionTarget,
@@ -16,8 +16,8 @@ from maipai_bot_host.hal.seam import AntennaPositions, HeadPose
 
 
 def test_simultaneous_gaze_and_expression_stay_in_their_axis_budgets():
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_layer(
         MotionLayer.GAZE,
         pose=HeadPose(yaw=0.8, pitch=0.4),
@@ -41,8 +41,8 @@ def test_simultaneous_gaze_and_expression_stay_in_their_axis_budgets():
 
 
 def test_tilt_during_gaze_blends_without_exceeding_the_profile_or_rate_caps():
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_layer(MotionLayer.GAZE, pose=HeadPose(yaw=0.9))
     for stamp in range(26):
         worker.tick(stamp * 0.02)
@@ -61,8 +61,8 @@ def test_tilt_during_gaze_blends_without_exceeding_the_profile_or_rate_caps():
 
 
 def test_stop_bypasses_a_slow_motion_and_holds_within_one_worker_tick():
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_layer(MotionLayer.EXPRESSION, pose=HeadPose(pitch=0.3), duration_s=2.0)
     worker.tick(0.0)
 
@@ -72,7 +72,7 @@ def test_stop_bypasses_a_slow_motion_and_holds_within_one_worker_tick():
 
 
 def test_dropped_cue_counter_increments_when_a_stale_target_is_rejected():
-    worker = MotionWorker(FakeReachyMiniClient(), REACHY_MINI_PROFILE)
+    worker = MotionWorker(FakeBodyClient(), FAKE_CLIENT_PROFILE)
 
     worker.drop_stale_target()
 
@@ -80,8 +80,8 @@ def test_dropped_cue_counter_increments_when_a_stale_target_is_rejected():
 
 
 def test_speech_sway_is_zero_below_the_hysteresis_gate():
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_speech_rms(0.0)
 
     worker.tick(0.0)
@@ -93,7 +93,7 @@ def test_speech_sway_is_zero_below_the_hysteresis_gate():
 
 
 def test_speech_sway_uses_the_ledger_energy_and_relaxes_to_zero_in_silence():
-    worker = MotionWorker(FakeReachyMiniClient(), REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    worker = MotionWorker(FakeBodyClient(), FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_speech_rms(1.0)
     for stamp in range(101):
         worker.tick(stamp * 0.02)
@@ -118,8 +118,8 @@ def test_entry_blend_uses_distance_and_caps_its_duration():
 
 
 def _settled_gaze_yaw(*, speaking: bool) -> float:
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     worker.set_speech_rms(1.0 if speaking else 0.0)
     worker.set_layer(MotionLayer.GAZE, pose=HeadPose(yaw=0.4))
     for stamp in range(300):
@@ -137,8 +137,8 @@ def test_gaze_counts_half_while_the_robot_is_speaking():
 def test_the_worker_keeps_the_commanded_antennas_apart_from_what_the_feed_reports():
     from maipai_bot_host.hal.seam import StateFrame
 
-    client = FakeReachyMiniClient()
-    worker = MotionWorker(client, REACHY_MINI_PROFILE, clock=lambda: 0.0)
+    client = FakeBodyClient()
+    worker = MotionWorker(client, FAKE_CLIENT_PROFILE, clock=lambda: 0.0)
     assert worker.antenna_probe() is None
     worker.set_layer(MotionLayer.EXPRESSION, antennas=AntennaPositions(left=0.6, right=0.6))
     for stamp in range(100):

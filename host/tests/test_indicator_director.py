@@ -7,7 +7,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeEyes
+from maipai_body.bodies.fake.client import FakeEyes
 from maipai_bot_host.hal.seam import Palette
 from maipai_bot_host.indicator import looks
 from maipai_bot_host.indicator.director import EyesDirector

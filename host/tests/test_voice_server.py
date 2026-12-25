@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from websockets.sync.client import connect
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.capture import AudioCapture
 from maipai_bot_host.speech.stt_stream import SttStreamClient
 from maipai_bot_host.speech.voice_server import (
@@ -166,7 +166,7 @@ def stt_server():
 
 def test_the_robot_stt_client_gets_a_final_from_the_robot_server(stt_server, tmp_path):
     wav = write_wav(tmp_path / "ask.wav", [(0.3, 0.0), (1.0, 0.3), (1.5, 0.0)])
-    capture = AudioCapture(FakeReachyMiniClient(microphone_wav=wav))
+    capture = AudioCapture(FakeBodyClient(microphone_wav=wav))
     capture.start()
     client = SttStreamClient(stt_server.url, "cookie", wake_patience_s=6.0)
     result = client.run(capture)
@@ -177,7 +177,7 @@ def test_the_robot_stt_client_gets_a_final_from_the_robot_server(stt_server, tmp
 
 def test_silence_after_a_wake_gives_no_speech_when_the_client_ends(stt_server, tmp_path):
     wav = write_wav(tmp_path / "quiet.wav", [(1.0, 0.0)])
-    capture = AudioCapture(FakeReachyMiniClient(microphone_wav=wav))
+    capture = AudioCapture(FakeBodyClient(microphone_wav=wav))
     capture.start()
     result = SttStreamClient(stt_server.url, "c", wake_patience_s=0.4).run(capture)
     assert result.kind == "no_speech" and stt_server.stt.calls == []

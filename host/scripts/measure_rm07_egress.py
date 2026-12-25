@@ -45,7 +45,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.measure import netcapture as nc
 from maipai_body.measure.report import section_header_lines
 from maipai_body.measure.run_header import (
@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         header = new_run_header(
             row="RM-07",
             mode=args.mode,
-            profile_id=REACHY_MINI_PROFILE.id,
+            profile_id=FAKE_CLIENT_PROFILE.id,
             daemon_version=args.daemon_version,
             image_release=args.image_release,
         )

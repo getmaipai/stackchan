@@ -1,0 +1,141 @@
+# Intent: the unit calls the avatar address its host enrolled. It always called port 8766 on the voice host, so on MaiPai Home, which gives each robot its own ports, the avatar socket never connected ("avatar: connect to the paired host failed") and no camera frame reached the host (2026-12-24).
+# Placement: unit (the avatar socket and its address rule live here; the host only enrolls the address)
+# Upstream: firmware/main/hal/hal_ws_avatar.cpp (m5stack/StackChan, MIT); hal/maipai_avatar_core.h (ours, patch SF44)
+# Check after a flash: on a robot enrolled by Home, self.avatar.status says connected and the log shows "avatar: connected to the paired host"; a robot paired to a host on the standard ports still connects to 8766.
+# Kconfig: none.
+# Memory cost: flash under 1 KB code; RAM one short string (the enrolled address); no task, no timer.
+
+diff --git a/firmware/main/hal/maipai_avatar_core.h b/firmware/main/hal/maipai_avatar_core.h
+--- a/firmware/main/hal/maipai_avatar_core.h
++++ b/firmware/main/hal/maipai_avatar_core.h
+@@ -10,6 +10,7 @@
+ 
+ #include <stddef.h>
+ #include <stdint.h>
++#include <stdio.h>
+ #include <string.h>
+ 
+ #define MAV_HOST_PORT 8766
+@@ -79,12 +80,42 @@
+     uint32_t last_sent_ms;
+ } mav_t;
+ 
+-/* The avatar address from the saved voice address ("ws://host:8765/xiaozhi/v1/"): same host, port 8766, the avatar path.
+- * Plain ws only: a TLS address, a missing host, a user part, a space or a buffer that is too small gives false and an empty string. */
+-static inline int mav_url(const char *voice_url, char *out, size_t cap)
++/* The port in the avatar address the host enrolled ("http://host:62924" or "ws://host:62924/..."): 1 to 65535, or 0 when the
++ * address is empty, has no port or is not a plain address. A host that runs several robots gives each its own avatar port (patch AV01). */
++static inline int mav_port(const char *avatar_url)
+ {
++    const char *p;
++    long port = 0;
++    int digits = 0;
++    if (avatar_url == NULL) return 0;
++    if (strncmp(avatar_url, "http://", 7) == 0) p = avatar_url + 7;
++    else if (strncmp(avatar_url, "ws://", 5) == 0) p = avatar_url + 5;
++    else return 0;
++    if (*p == '[') { /* a numeric IPv6 host keeps its brackets */
++        while (*p != 0 && *p != ']') p++;
++        if (*p != ']') return 0;
++        p++;
++    } else {
++        while (*p != 0 && *p != ':' && *p != '/' && *p != '?' && *p != '#') p++;
++    }
++    if (*p != ':') return 0;
++    for (p++; *p >= '0' && *p <= '9'; p++) {
++        port = port * 10 + (*p - '0');
++        if (++digits > 5) return 0;
++    }
++    if (digits == 0 || (*p != 0 && *p != '/' && *p != '?' && *p != '#')) return 0;
++    return port >= 1 && port <= 65535 ? (int)port : 0;
++}
++
++/* The avatar address from the saved voice address ("ws://host:8765/xiaozhi/v1/"): same host, the given port (0 means
++ * MAV_HOST_PORT), the avatar path. Plain ws only: a TLS address, a missing host, a user part, a space or a buffer that is too
++ * small gives false and an empty string. */
++static inline int mav_url_at(const char *voice_url, int port, char *out, size_t cap)
++{
+     const char *p, *host, *end;
+     size_t host_len, need;
++    char digits[8];
++    int n;
+     if (out == NULL || cap == 0) return 0;
+     out[0] = 0;
+     if (voice_url == NULL || strncmp(voice_url, "ws://", 5) != 0) return 0;
+@@ -104,15 +135,23 @@
+         if (*p == '@' || *p == ' ' || *p == '\t' || *p == '"' || (unsigned char)*p < 0x21) return 0;
+     }
+     if (*end != 0 && *end != ':' && *end != '/' && *end != '?' && *end != '#') return 0;
+-    need = 5 + host_len + 1 + 4 + strlen(MAV_PATH) + 1; /* "ws://" host ":" port path NUL */
++    if (port < 1 || port > 65535) port = MAV_HOST_PORT;
++    n = snprintf(digits, sizeof(digits), ":%d", port);
++    need = 5 + host_len + (size_t)n + strlen(MAV_PATH) + 1; /* "ws://" host ":" port path NUL */
+     if (need > cap) return 0;
+     memcpy(out, "ws://", 5);
+     memcpy(out + 5, host, host_len);
+-    memcpy(out + 5 + host_len, ":8766", 5);
+-    strcpy(out + 10 + host_len, MAV_PATH);
++    memcpy(out + 5 + host_len, digits, (size_t)n);
++    strcpy(out + 5 + host_len + (size_t)n, MAV_PATH);
+     return 1;
+ }
+ 
++/* The avatar address on the port every single-robot host uses (MAV_HOST_PORT). */
++static inline int mav_url(const char *voice_url, char *out, size_t cap)
++{
++    return mav_url_at(voice_url, 0, out, cap);
++}
++
+ /* May a frame be taken now? 0 (MAV_OK) or the reason. The five privacy rules come first. Memory has hysteresis: not started, it needs
+  * MAV_START_FLOOR; running, it stops only under MAV_STOP_FLOOR. `busy` says another task holds the camera frame. */
+ static inline int mav_gate(int vision_off, int muted, int locked, int quiet, int asleep, int largest_internal, int running, int busy)
+diff --git a/firmware/main/hal/hal_ws_avatar.cpp b/firmware/main/hal/hal_ws_avatar.cpp
+--- a/firmware/main/hal/hal_ws_avatar.cpp
++++ b/firmware/main/hal/hal_ws_avatar.cpp
+@@ -55,6 +55,7 @@
+ std::mutex s_cfg_mu;
+ std::string s_cfg_url;
+ std::string s_cfg_token;
++std::string s_cfg_avatar;  // patch AV01: the avatar address the host enrolled (its port is the one to call)
+ bool s_cfg_encrypted = false;
+ }  // namespace
+ #endif
+@@ -544,10 +545,12 @@
+     bool hostEndpoint(std::string& token)
+     {
+         std::string voice;
++        std::string avatar;
+         bool encrypted = false;
+         {
+             std::lock_guard<std::mutex> lock(s_cfg_mu);
+             voice     = s_cfg_url;
++            avatar    = s_cfg_avatar;
+             token     = s_cfg_token;
+             encrypted = s_cfg_encrypted;
+         }
+@@ -561,7 +564,8 @@
+         (void)encrypted;
+ #endif
+         char url[160];
+-        if (!mav_url(voice.c_str(), url, sizeof(url))) return refuse(MAV_WHY_ADDRESS_NOT_PLAIN);
++        // Patch AV01: a host that runs several robots (MaiPai Home) enrolls its own avatar port; without one it is MAV_HOST_PORT.
++        if (!mav_url_at(voice.c_str(), mav_port(avatar.c_str()), url, sizeof(url))) return refuse(MAV_WHY_ADDRESS_NOT_PLAIN);
+         if (static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) < MAV_START_FLOOR) {
+             mav_note(&s_mav, MAV_MEMORY, GetHAL().millis());
+             return refuse(MAV_WHY_MEMORY);
+@@ -861,6 +865,7 @@
+     Settings saved("websocket", false);
+     std::string url   = saved.GetString("url");
+     std::string token = saved.GetString("token");
++    std::string avatar = saved.GetString("avatar_url");
+ #if CONFIG_MAIPAI_TAILNET
+     url = maipai_tailnet_route_url(url);
+ #endif
+@@ -871,6 +876,7 @@
+     std::lock_guard<std::mutex> lock(s_cfg_mu);
+     s_cfg_url       = std::move(url);
+     s_cfg_token     = std::move(token);
++    s_cfg_avatar    = std::move(avatar);
+     s_cfg_encrypted = encrypted;
+ }
+ #endif

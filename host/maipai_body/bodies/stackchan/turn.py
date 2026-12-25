@@ -16,6 +16,7 @@ import wave
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import av
 import numpy as np
@@ -102,6 +103,8 @@ FRAME_S = 0.06
 MOUTH_CUE_HOLD_S = 0.25  # the most the first audio waits for its sentence to finish, so the mouth can follow host cues
 # Decode and speaker delay after the last frame's play time, before the stop.
 STOP_TAIL_S = 0.12
+# After Home answers that two-way voice is off, it is not asked again for this long.
+DUPLEX_RETRY_S = 300.0
 
 
 class StackChanAudioCapture:
@@ -235,6 +238,22 @@ class StackChanAudioCapture:
             out.setframerate(16000)
             out.writeframes(pcm.tobytes())
         return path
+
+    def take_pcm(self) -> bytes:
+        """Everything decoded so far as 16 kHz s16le, for the two-way voice socket (duplex_voice.py); never blocks."""
+        parts = []
+        while True:
+            try:
+                block = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if block is None:
+                self._closed.set()
+                break
+            parts.append(block)
+        if not parts:
+            return b""
+        return np.clip(np.concatenate(parts) * 32767, -32768, 32767).astype("<i2").tobytes()
 
     def start(self) -> None:
         pass
@@ -448,6 +467,8 @@ class StackChanAudioPlayback(AudioPlayback):
         self._cap_marks: list[tuple[int, str]] = []
         self._clock, self._sleep, self._async_sleep = clock, sleeper, async_sleep
         self._cancel_event: threading.Event | None = None
+        # Packets that must be queued before the first one is sent; a body that streams a reply as it arrives (two-way voice) sets fewer.
+        self.lead_frames = LEAD_FRAMES
         self._hold_gate = threading.Event()
         self._hold_gate.set()
         self._held = False
@@ -711,7 +732,7 @@ class StackChanAudioPlayback(AudioPlayback):
         """Start sending as soon as the lead exists, while the sentence is still synthesizing."""
         if (
             self._sender_future is None
-            and len(self._frames) >= LEAD_FRAMES
+            and len(self._frames) >= self.lead_frames
             and getattr(self._server, "_loop", None) is not None
             and not self._canceled()
         ):
@@ -734,8 +755,8 @@ class StackChanAudioPlayback(AudioPlayback):
         if self._canceled():
             return
         with self._lock:
-            lead = self._frames[:LEAD_FRAMES]
-            del self._frames[:LEAD_FRAMES]
+            lead = self._frames[: self.lead_frames]
+            del self._frames[: self.lead_frames]
             lead_caption = self._take_caption_locked(self._popped + len(lead) - 1)
             self._popped += len(lead)
         if not lead or self._canceled():
@@ -1255,6 +1276,13 @@ class StackChanTurnBridge:
         self._child_until: dict[str, float] = {}
         self.child_present: Callable[[str], bool] = self.child_present_for
         self.remote_active: Callable[[str], bool] = lambda _device_id: False
+        # Two-way voice with Home (duplex_voice.py, capability duplex_voice): whether this unit uses it (the app fills it from the
+        # setting and the brain choice), the open conversations by session, and the time before which a Home that has it off is not asked.
+        self.duplex_on: Callable[[str], bool] = lambda _device_id: False
+        self._duplex: dict[str, Any] = {}
+        self._duplex_off_until = float("-inf")
+        # Home's spoken body commands other than volume (look, turn, ...): payload -> None; None leaves them out.
+        self.home_command: Callable[[dict], None] | None = None
 
     def note_child_present(self, device_id: str, present: bool, seconds: float = 300.0) -> None:
         """Home (or a person on the settings page) says a child is, or is no longer, near this unit."""
@@ -1317,7 +1345,7 @@ class StackChanTurnBridge:
             # AEC-cleaned playback audio is private to this spotter. Never enqueue it for STT.
             return
         elif now - self._speech_ended.get(session_id, float("-inf")) < (
-            0.18 if self._aec.get(session_id, False) else ECHO_COOLDOWN_S
+            0.18 if self._aec.get(session_id, False) and not self._duplex_alive(session_id) else ECHO_COOLDOWN_S
         ):
             self._uplink_dropped += 1
             return
@@ -1338,6 +1366,9 @@ class StackChanTurnBridge:
                 # Decoding and resampling run off the event loop (one frame at a time, in order):
                 # inline they delayed the paced send's wake-ups.
                 await asyncio.to_thread(capture.feed_opus, data)
+                duplex = self._duplex.get(session_id)
+                if duplex is not None and duplex.alive:
+                    duplex.pump()
             except Exception:
                 LOG.exception("StackChan Opus input could not be decoded")
 
@@ -1569,6 +1600,15 @@ class StackChanTurnBridge:
                 and self._clock() - self._last_turn_end.get(session_id, float("-inf"))
                 < FOLLOW_UP_AFTER_S
             )
+            duplex = self._duplex.get(session_id)
+            if duplex is not None and duplex.alive and self._duplex_wanted(device_id):
+                # The same conversation with Home goes on: the unit's microphone is open again, nothing is cut here.
+                # A wake word heard while the reply plays (detect) is the unit's own barge-in: the reply stops at the unit.
+                if state == "detect":
+                    duplex.flush(0)
+                duplex.listening()
+                self._capture_started[session_id] = self._clock()
+                return
             self._cancel_turn(session_id, send_stop=True)
             capture = StackChanAudioCapture()
             self._captures[session_id] = capture
@@ -1577,11 +1617,15 @@ class StackChanTurnBridge:
             self._capture_started[session_id] = self._clock()
             if self._followup[session_id]:
                 capture.follow_up_window()
-            task = asyncio.create_task(self._run(session_id, device_id, capture))
+            if self._duplex_wanted(device_id):
+                task = asyncio.create_task(self._run_duplex(session_id, device_id, capture))
+            else:
+                task = asyncio.create_task(self._run(session_id, device_id, capture))
             self._tasks[session_id] = task
         elif state == "stop":
             capture = self._captures.get(session_id)
-            if capture:
+            duplex = self._duplex.get(session_id)
+            if capture and not (duplex is not None and duplex.alive):  # Home hears the silence itself on a two-way call
                 capture.close()
         elif state == "abort":
             self.abort(session_id)
@@ -1818,8 +1862,12 @@ class StackChanTurnBridge:
         )
 
     def _run_expression_sink(self, state: str, mood: str | None) -> None:
+        from maipai_bot_host.hal.errors import BodyLost
+
         try:
             self.expression_sink(state, mood=mood)
+        except (BodyLost, ConnectionError) as exc:  # the unit left in the middle of the turn: not a program error
+            LOG.info("StackChan expression event skipped, the unit disconnected: %s", str(exc)[:120])
         except Exception:  # a failed face or head move never fails the answer
             LOG.warning("StackChan expression event failed", exc_info=True)
 
@@ -2133,6 +2181,109 @@ class StackChanTurnBridge:
 
     def _volume_cap(self, device_id: str) -> int | None:
         return self.units.volume_cap_for(device_id) if self.units is not None else None
+
+    def _duplex_alive(self, session_id: str) -> bool:
+        """True while a two-way conversation runs. The unit's echo cancel is not proven to work while it speaks (its reference
+        channel was empty on build 13523, docs/design/stop-words.md), so the longer guard after a reply stays for these."""
+        conversation = self._duplex.get(session_id)
+        return conversation is not None and conversation.alive
+
+    def _duplex_wanted(self, device_id: str) -> bool:
+        return (
+            self._local_speech is None
+            and self._clock() >= self._duplex_off_until
+            and bool(self.duplex_on(device_id))
+        )
+
+    def _new_playback(self, device_id: str, cancel_event: threading.Event) -> StackChanAudioPlayback:
+        playback = StackChanAudioPlayback(
+            self.server,
+            device_id,
+            clock=self._clock,
+            pitch_semitones=lambda d=device_id: self._unit_pitch(d),
+            speech_speed=lambda d=device_id: self._unit_speed(d),
+        )
+        playback._cancel_event = cancel_event
+        return playback
+
+    async def _run_duplex(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
+        """One conversation with Home over the two-way voice socket; the turn-by-turn path takes over when Home cannot do it."""
+        from maipai_bot_host.speech import duplex as shared
+
+        from maipai_body.bodies.stackchan.duplex_voice import ENDPOINT, StackChanDuplex
+        from maipai_body.bodies.stackchan.stop_phrases import is_stop_phrase
+
+        hub = self.link.hub_client
+        pairing = self.link.pairing_store.load()
+        base = getattr(hub, "active_base_url", None) or (pairing.base_url if pairing else None)
+        first = [True]
+
+        def sign_in() -> str:
+            if not first[0]:  # the second call comes after Home refused the cookie: redeem the device token again
+                hub.refresh()
+            first[0] = False
+            cookie = hub.session_cookie
+            if not cookie:
+                raise shared.DuplexFault("this unit has no Home session; pair it with Home, then try again")
+            return cookie
+
+        if not base:
+            LOG.info("StackChan voice: no Home address for two-way voice; using turn-by-turn")
+            await self._run(session_id, device_id, capture)
+            return
+        cancel_event = threading.Event()
+        self._cancel_events[session_id] = cancel_event
+        client = shared.DuplexClient(base, sign_in, endpoint=ENDPOINT, device=device_id)
+        conversation = StackChanDuplex(
+            self,
+            session_id,
+            device_id,
+            capture,
+            client,
+            make_playback=lambda: self._new_playback(device_id, cancel_event),
+            is_stop_phrase=is_stop_phrase,
+            clock=self._clock,
+        )
+        self._duplex[session_id] = conversation
+        started_at = self._clock()
+        self._emit_expression("listening")
+        self._settled_sessions.discard(session_id)
+        LOG.info("StackChan voice: two-way conversation with Home started for session %s", session_id[:8])
+        fallback = False
+        try:
+            try:
+                reason = await conversation.run()
+                LOG.info("StackChan voice: two-way conversation ended (%s) after %.1f s", reason, self._clock() - started_at)
+            except shared.DuplexOff as exc:
+                self._duplex_off_until = self._clock() + DUPLEX_RETRY_S
+                LOG.warning("StackChan voice: %s; using turn-by-turn for %d minutes", exc, DUPLEX_RETRY_S // 60)
+                fallback = True
+            except shared.DuplexFault as exc:
+                LOG.warning("StackChan voice: two-way voice failed (%s); using turn-by-turn for this turn", exc)
+                fallback = conversation.client.socket is None and not conversation.reason
+        finally:
+            conversation.alive = False
+            if self._duplex.get(session_id) is conversation:
+                self._duplex.pop(session_id, None)
+        if fallback and not capture.closed:
+            await self._run(session_id, device_id, capture)
+            return
+        try:
+            if conversation.reason != "stop":
+                await self._go_idle(device_id)
+        finally:
+            self._last_turn_end[session_id] = self._clock()
+            self._states[session_id] = "idle"
+            if session_id not in self._settled_sessions:
+                self._emit_expression("settle")
+            self._notify(self.on_turn_end, None)
+            self._settled_sessions.discard(session_id)
+            if self._captures.get(session_id) is capture:
+                self._captures.pop(session_id, None)
+            if self._tasks.get(session_id) is asyncio.current_task():
+                self._tasks.pop(session_id, None)
+            if self._cancel_events.get(session_id) is cancel_event:
+                self._cancel_events.pop(session_id, None)
 
     async def _run(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
         from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT
@@ -3155,7 +3306,6 @@ class StackChanTurnBridge:
         import wave
 
         import numpy as np
-
         from maipai_bot_host.speech.pitch import shape_voice
 
         engine = engine_for()

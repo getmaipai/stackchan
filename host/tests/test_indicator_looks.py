@@ -305,8 +305,7 @@ def test_looks_py_is_the_only_color_or_level_literal_site_in_indicator():
 def test_no_module_outside_the_seam_and_the_client_names_a_palette_member():
     allowed = {
         PACKAGE / "hal" / "seam.py",
-        PACKAGE / "bodies" / "reachy_mini" / "eyes_client.py",
-        PACKAGE / "bodies" / "reachy_mini" / "fake.py",
+        PACKAGE / "bodies" / "fake" / "client.py",
         # One palette-to-hardware map per body (the light standard); no color name elsewhere.
         PACKAGE / "bodies" / "stackchan" / "ring.py",
         PACKAGE / "bodies" / "stackchan" / "ring_indicator.py",

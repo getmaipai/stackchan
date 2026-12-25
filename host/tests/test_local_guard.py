@@ -84,14 +84,14 @@ def test_oversized_post_is_refused_before_it_is_read(sim):
 
 
 def test_dashboard_refuses_an_oversized_non_picture_post_and_pair_code_needs_post(tmp_path):
-    from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+    from maipai_body.bodies.fake.client import FakeBodyClient
+    from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
     from maipai_body.bodies.stackchan.xiaozhi.pairing import PairingStore
     from maipai_body.dashboard.server import DashboardServer
 
     store = PairingStore(tmp_path / "p.json")
     dash = DashboardServer(
-        FakeReachyMiniClient(), REACHY_MINI_PROFILE, host="127.0.0.1", port=0, pairing_store=store
+        FakeBodyClient(), FAKE_CLIENT_PROFILE, host="127.0.0.1", port=0, pairing_store=store
     )
     dash.start()
     try:

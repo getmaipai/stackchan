@@ -29,6 +29,16 @@ int main(void)
     CHECK(!mav_url("ws://[2001:db8::7/x", out, sizeof(out)));
     CHECK(!mav_url(NULL, out, sizeof(out)) && !mav_url("ws://a/x", NULL, 10) && !mav_url("ws://a/x", out, 0));
     CHECK(!mav_url("ws://192.0.2.7:8765/x", out, 20));
+    /* patch AV01: the port the host enrolled is the one to call; no usable port means the standard one */
+    CHECK(mav_port("http://192.0.2.7:62924") == 62924 && mav_port("ws://home.example.com:62924/stackChan/ws") == 62924);
+    CHECK(mav_port("http://[2001:db8::7]:62924/") == 62924 && mav_port("http://192.0.2.7:1") == 1);
+    CHECK(mav_port(NULL) == 0 && mav_port("") == 0 && mav_port("http://192.0.2.7") == 0 && mav_port("https://192.0.2.7:62924") == 0);
+    CHECK(mav_port("http://192.0.2.7:0") == 0 && mav_port("http://192.0.2.7:65536") == 0 && mav_port("http://192.0.2.7:629245") == 0);
+    CHECK(mav_port("http://192.0.2.7:62x") == 0 && mav_port("http://192.0.2.7:") == 0 && mav_port("http://[2001:db8::7") == 0);
+    CHECK(mav_url_at("ws://192.0.2.7:62923/xiaozhi/v1/", 62924, out, sizeof(out)) && !strcmp(out, "ws://192.0.2.7:62924/stackChan/ws?deviceType=StackChan"));
+    CHECK(mav_url_at("ws://192.0.2.7:8765/xiaozhi/v1/", 0, out, sizeof(out)) && !strcmp(out, "ws://192.0.2.7:8766/stackChan/ws?deviceType=StackChan"));
+    CHECK(mav_url_at("ws://192.0.2.7:8765/x", 70000, out, sizeof(out)) && !strcmp(out, "ws://192.0.2.7:8766/stackChan/ws?deviceType=StackChan"));
+    CHECK(!mav_url_at("ws://192.0.2.7:8765/x", 62924, out, 20) && out[0] == 0);
     /* the gate: each privacy rule on its own stops the stream, in a fixed order; memory has hysteresis */
     CHECK(mav_gate(0, 0, 0, 0, 0, 30000, 0, 0) == MAV_OK);
     CHECK(mav_gate(1, 0, 0, 0, 0, 30000, 0, 0) == MAV_VISION_OFF);

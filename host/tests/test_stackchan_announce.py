@@ -136,3 +136,134 @@ def test_no_nod_when_the_greeting_is_old_or_there_was_none():
     announcer.handle({"text": "Dinner is ready"})
     announcer.tick()
     assert nods == []
+
+
+def test_a_kind_gives_the_card_its_own_label_and_the_voice_stays_plain():
+    announcer, shown, said, _ = make()
+    announcer.handle({"text": "A coastal flood warning is in effect here.", "kind": "weather_alert"})
+    announcer.tick()
+    assert shown == ["Weather alert: A coastal flood warning is in effect here."]
+    assert said == ["A coastal flood warning is in effect here."]
+
+
+def test_card_kind_from_the_spec_titles_the_card_and_wins_over_the_old_kind_field():
+    announcer, shown, _, _ = make()
+    announcer.handle({"text": "A coastal flood warning is in effect here.", "card_kind": "weather_alert"})
+    announcer.tick()
+    assert shown == ["Weather alert: A coastal flood warning is in effect here."]
+    other, shown2, _, _ = make()
+    other.handle({"text": "Dinner is ready", "card_kind": "notice", "kind": "weather_alert"})
+    other.tick()
+    assert shown2 == ["Notice: Dinner is ready"]
+
+
+def test_an_unknown_kind_adds_no_label():
+    announcer, shown, _, _ = make()
+    announcer.handle({"text": "Dinner is ready", "kind": "something_new"})
+    assert shown == ["Dinner is ready"]
+
+
+def test_the_same_line_is_not_put_on_the_screen_twice_in_ten_minutes():
+    announcer, shown, said, state = make()
+    announcer.handle({"text": "Dinner is ready"})
+    state["now"] = 300.0
+    assert announcer.handle({"text": "Dinner is ready"}) == {"status": "delivered"}
+    assert shown == ["Dinner is ready"]
+    state["now"] = 700.0
+    announcer.handle({"text": "Dinner is ready"})
+    assert len(shown) == 2
+
+
+def test_cards_do_not_pile_up_but_an_urgent_one_always_shows():
+    # The unit stacks one card per reminder and OK removes only the top one, so a burst looks like OK does nothing.
+    announcer, shown, said, state = make()
+    announcer.handle({"text": "First"})
+    state["now"] = 5.0
+    announcer.handle({"text": "Second"})
+    assert shown == ["First"]
+    state["now"] = 6.0
+    announcer.handle({"text": "Third", "urgent": True})
+    assert shown == ["First", "Third"]
+    state["now"] = 200.0
+    announcer.handle({"text": "Fourth"})
+    assert shown == ["First", "Third", "Fourth"]
+
+
+class StandInUnit:
+    """A unit that draws a card per reminder like firmware 0.3.1 (cards stack, OK removes the top one) or, with
+    ``replaces``, like the card patch (a new card replaces the old one, self.card.clear removes it)."""
+
+    def __init__(self, *, replaces: bool):
+        self.cards: list[str] = []
+        self.replaces = replaces
+        self.clear_calls = 0
+
+    def show(self, text: str) -> object:
+        if self.replaces:
+            self.cards.clear()
+        self.cards.append(text)
+        return True
+
+    def ok(self) -> None:
+        if self.cards:
+            self.cards.pop()
+
+    def clear(self) -> object:
+        self.clear_calls += 1
+        if not self.replaces:
+            raise ConnectionError("unknown tool self.card.clear")
+        self.cards.clear()
+        return True
+
+
+def _announcer(unit: StandInUnit, state: dict):
+    return Announcer(
+        show=unit.show, say=lambda _t: True, clock=lambda: state["now"], clear=unit.clear
+    )
+
+
+def test_two_alerts_and_one_ok_leave_no_card_on_a_unit_that_stacks():
+    unit, state = StandInUnit(replaces=False), {"now": 0.0}
+    announcer = _announcer(unit, state)
+    announcer.handle({"text": "Coastal flood warning", "kind": "weather_alert"})
+    state["now"] = 4.0
+    announcer.handle({"text": "Flood watch until seven"})
+    unit.ok()
+    assert unit.cards == []
+
+
+def test_two_alerts_and_one_ok_leave_no_card_on_a_unit_that_replaces():
+    unit, state = StandInUnit(replaces=True), {"now": 0.0}
+    announcer = _announcer(unit, state)
+    announcer.handle({"text": "Coastal flood warning", "urgent": True})
+    state["now"] = 4.0
+    announcer.handle({"text": "Flood watch until seven", "urgent": True})
+    assert len(unit.cards) == 1
+    unit.ok()
+    assert unit.cards == []
+
+
+def test_a_card_nobody_answered_is_cleared_after_a_while_and_only_once():
+    unit, state = StandInUnit(replaces=True), {"now": 0.0}
+    announcer = _announcer(unit, state)
+    announcer.handle({"text": "Dinner is ready"})
+    state["now"] = 100.0
+    announcer.tick()
+    assert unit.cards != [] and unit.clear_calls == 0
+    state["now"] = 400.0
+    announcer.tick()
+    announcer.tick()
+    assert unit.cards == [] and unit.clear_calls == 1
+
+
+def test_a_unit_without_the_clear_tool_is_asked_once_and_never_again():
+    unit, state = StandInUnit(replaces=False), {"now": 0.0}
+    announcer = _announcer(unit, state)
+    announcer.handle({"text": "Dinner is ready"})
+    state["now"] = 400.0
+    announcer.tick()
+    state["now"] = 1000.0
+    announcer.handle({"text": "Another"})
+    state["now"] = 1500.0
+    announcer.tick()
+    assert unit.clear_calls == 1

@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import freefall_reading, rest_reading, tipped_reading
+from maipai_body.bodies.fake.client import freefall_reading, rest_reading, tipped_reading
 from maipai_bot_host.cue import Cue, Phase
 from maipai_bot_host.expression.primitives import MUTED_STATE, PRIMITIVE_NAMES
 from maipai_bot_host.expression.suppression import SuppressionContext, suppression_reason
@@ -202,11 +202,11 @@ def test_the_freefall_line_is_still_said_once_per_fall(monkeypatch):
 
 
 def test_default_profile_never_enables_gravity_compensation():
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+    from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 
-    assert REACHY_MINI_PROFILE.carry_gravity_compensation is False
+    assert FAKE_CLIENT_PROFILE.carry_gravity_compensation is False
     bench = Bench()
-    bench.loop._carry_gravity_compensation = REACHY_MINI_PROFILE.carry_gravity_compensation
+    bench.loop._carry_gravity_compensation = FAKE_CLIENT_PROFILE.carry_gravity_compensation
     bench.tick(4.0, shake=True)
     bench.tick(motion_state.PUT_DOWN_STILL_S + 1.0)
     assert not {"gravity_on", "gravity_off", "disable"} & set(bench.kinds())
@@ -235,9 +235,9 @@ def test_gravity_compensation_is_never_toggled_while_teach_holds_it():
 
 
 def test_the_profile_flag_defaults_off():
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+    from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 
-    assert REACHY_MINI_PROFILE.carry_gravity_compensation is False
+    assert FAKE_CLIENT_PROFILE.carry_gravity_compensation is False
 
 
 @pytest.mark.parametrize("seconds", [0.0])

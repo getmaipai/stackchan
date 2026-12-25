@@ -1,0 +1,31 @@
+# Intent: the battery tool says whether the cable is in. A full battery stops charging while the cable stays in, and the host read "not charging" as "on battery", so Home's history flipped between the two (2026-12-24).
+# Placement: unit (power status reporting; the host only reads it)
+# Upstream: firmware/main/hal/hal_mcp.cpp (m5stack/StackChan, MIT)
+# Check after a flash: on the cable at 100%, self.battery.get_status answers {"percent": 100, "charging": false, "on_cable": true}; off the cable on_cable is false.
+# Kconfig: none.
+# Memory cost: flash about 200 bytes; no RAM, no task, no timer, no heap.
+
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -393,12 +393,17 @@
+ 
+     mclog::tagInfo(_tag, "add battery.get_status tool");
+     mcp_server.AddTool("self.battery.get_status",
+-                       "Returns current battery level as a percent and whether the battery is charging.",
++                       "Returns current battery level as a percent, whether the battery is charging and whether the cable is in.",
+                        std::vector<Property>{}, [this](const PropertyList& properties) -> ReturnValue {
+                            auto& hal = GetHAL();
+-                           auto result = fmt::format(R"({{"percent": {}, "charging": {}}})",
++                           // Patch C02: a full battery stops charging while the cable stays in, so the cable is its own fact.
++                           int level = 0;
++                           bool charging = false, on_cable = false;
++                           const bool known = hal_bridge::board_battery_state(&level, &charging, &on_cable);
++                           auto result = fmt::format(R"({{"percent": {}, "charging": {}{}}})",
+                                                      hal.getBatteryLevel(),
+-                                                     hal.isBatteryCharging() ? "true" : "false");
++                                                     hal.isBatteryCharging() ? "true" : "false",
++                                                     known ? (on_cable ? R"(, "on_cable": true)" : R"(, "on_cable": false)") : "");
+                            mclog::tagInfo(_tag, "battery status: {}", result);
+                            return result;
+                        });

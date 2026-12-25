@@ -572,6 +572,8 @@ async def readme_steps(rig: Rig, check) -> None:
     env = {**os.environ, "HOME": str(rig.home), "MAIPAI_BOT_DATA_DIR": str(rig.data), "PATH": str(rig.venv / "bin") + os.pathsep + os.environ["PATH"]}
     for var in ("VIRTUAL_ENV", "PYTHONPATH", "PYTHONHOME"):
         env.pop(var, None)
+    # `stackchan status` asks the settings port for a running host: give it a port nothing listens on, so it never reads a real program on this computer.
+    env["MAIPAI_STACKCHAN_SETTINGS_PORT"] = str(free_port())
     chk = await asyncio.to_thread(subprocess.run, [str(rig.venv / "bin" / "stackchan"), "check"], env=env, capture_output=True, text=True, timeout=90)   # off the loop: the scripted servers answer on it
     check("stackchan check passes against the scripted servers", chk.returncode == 0, chk.stdout[-300:] + chk.stderr[-200:])
     status = subprocess.run([str(rig.venv / "bin" / "stackchan"), "status"], env=env, capture_output=True, text=True, timeout=60)

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from maipai_body.bodies.reachy_mini.client import ReachyMiniClient
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.hal.seam import DirectionOfArrival, FaceTrackTarget
 from maipai_bot_host.presence.observations import read_presence
 
 
 def test_no_face_and_no_doa_reads_as_absent():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     observation = read_presence(client)
     assert observation.face_detected is False
     assert observation.doa_angle_rad is None
@@ -17,7 +16,7 @@ def test_no_face_and_no_doa_reads_as_absent():
 
 
 def test_a_tracked_face_is_reported_with_its_position():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     client.face_target = FaceTrackTarget(detected=True, x=120.0, y=80.0, roll=0.1)
 
     observation = read_presence(client)
@@ -28,7 +27,7 @@ def test_a_tracked_face_is_reported_with_its_position():
 
 
 def test_enabling_tracking_is_recorded_on_the_fake():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     client.enable_tracking(weight=0.7)
     assert client.tracking_enabled is True
     assert client.tracking_weight == 0.7
@@ -41,7 +40,7 @@ def test_direction_of_arrival_from_a_recorded_fixture_reaches_the_observation():
     """No fixture frame has a real DoA reading (the sim has no mic input); the
     seam's own None-when-unavailable path is what this asserts.
     """
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     doa = client.get_doa()
     assert doa is None or isinstance(doa, DirectionOfArrival)
 
@@ -49,10 +48,10 @@ def test_direction_of_arrival_from_a_recorded_fixture_reaches_the_observation():
     assert observation.doa_angle_rad == (doa.angle_rad if doa else None)
 
 
+
+
 def test_enabling_and_disabling_tracking_does_not_raise(body_client):
     body_client.enable_tracking(weight=0.5)
-    if isinstance(body_client, ReachyMiniClient):
-        body_client.get_face_target()  # confirms the daemon accepted the enable call
     body_client.disable_tracking()
 
 

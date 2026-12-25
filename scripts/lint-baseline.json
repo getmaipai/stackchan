@@ -1,7 +1,6 @@
 {
 "host/maipai_body/app.py::F401": 6,
 "host/maipai_body/asset_signing.py::F401": 1,
-"host/maipai_body/bodies/reachy_mini/motors.py::F401": 2,
 "host/maipai_body/bodies/stackchan/firmware/flash_manifest.py::F401": 1,
 "host/maipai_body/bodies/stackchan/xiaozhi/link_exchange.py::F841": 1,
 "host/maipai_body/bodies/stackchan/xiaozhi/server.py::F401": 1,

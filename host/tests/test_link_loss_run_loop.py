@@ -4,7 +4,7 @@ Design record section 7: loss of the hub mid-turn is ``cancel`` with
 reason ``link_lost``; M-R5 adds the pose settled and the one line spoken
 on reconnect if a turn was lost (section 4: once per outage). Driven
 through the real ``ConversationLoop`` and a real ``ExpressionEngine``
-rendering onto ``FakeReachyMiniClient``, so "cancel raised" and "pose
+rendering onto ``FakeBodyClient``, so "cancel raised" and "pose
 settled" are read off what actually reached the seam.
 """
 

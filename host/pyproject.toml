@@ -7,11 +7,11 @@
 # against our own app the same way it can against a vendor app whose
 # entry point and distribution names don't match.
 name = "maipai-bot"
-version = "0.3.2"
+version = "0.3.3"
 description = "MaiPai Bot: the Python body that owns hardware behind the HAL seam, one profile per supported body."
 requires-python = ">=3.13"
 dependencies = [
-    "maipai-bot-host @ git+https://github.com/getmaipai/commons@65bb997e1373490f9f33b079739c9dfe3fe10711#subdirectory=bot-host",  # the shared host framework, pinned to the commit of tag bot-host-v0.63.0 (a tag can move, a commit cannot)
+    "maipai-bot-host @ git+https://github.com/getmaipai/commons@3b724d0cda0c061c4ff0cf2c2fd7335bc11e90ef#subdirectory=bot-host",  # the shared host framework, pinned to the commit of tag bot-host-v0.66.0 (a tag can move, a commit cannot)
     "pydantic>=2.13,<3",
     "zeroconf>=0.130,<1",  # the host advertises itself on the home network (discovery_advert.py)
     "websockets>=15.0,<16",
@@ -48,31 +48,18 @@ dependencies = [
     "segno>=1.6,<2",  # the QR code that logs a phone in to the settings page
 ]
 
-[project.entry-points."reachy_mini_apps"]
-maipai_bot = "maipai_body.app:MaiPaiBody"
-
 [project.scripts]
 stackchan = "maipai_body.cli:main"
 stackchan-provision = "maipai_body.bodies.stackchan.xiaozhi.provision:main"
 maipai-bot-host = "maipai_body.hub_host:main"
 
-# G12 (docs/dev/reachy-mini-gap-audit-2026-09-27.md): the optional
-# `reachy` dependency never pulls the simulator (mujoco is a
-# multi-hundred-MB extra with its own native deps, useless on the robot
-# itself and previously installed onto it for no reason,
-# install-reachy.sh's own comment already flagged this). The dev bench
-# needs it: `uv run --extra sim reachy-mini-daemon --sim ...` (or `uv
-# sync --extra sim` once, then plain `uv run ...`), not the bare `uv
-# run reachy-mini-daemon` this repo's docstrings used to show.
 [project.optional-dependencies]
-reachy = ["reachy-mini==1.11.0"]
 hub = []  # kept so `maipai-bot[hub]` still resolves; the packages are base dependencies now
-sim = ["reachy-mini[mujoco]==1.11.0"]
 # G2: wake-word scoring. Pulls onnxruntime, scikit-learn, scipy, requests
-# and tqdm transitively - real weight on a CM4, so it's opt-in like `sim`,
+# and tqdm transitively - real weight on a CM4, so it's opt-in,
 # not a base dependency every body profile pays for whether or not it
 # does its own audio. `uv sync --extra voice` for the dev bench; the
-# robot's own install (scripts/install-reachy.sh) adds it explicitly.
+# install adds it explicitly.
 # onnxruntime's own version is forced correct via [tool.uv]
 # override-dependencies below, not pinned here - see that comment for why.
 # G7: scipy.signal.resample_poly resamples the hub's own TTS voice rate
@@ -161,11 +148,7 @@ allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["maipai_body", "maipai_packages"]
-# The StackChan release does not carry the Reachy Mini body or the recorded-moves package: they stay in the tree for the
-# later migration (docs/design/reachy-migration-plan.md). A test proves the StackChan host starts and imports without them (test_release_package.py).
 exclude = [
-    "maipai_body/bodies/reachy_mini",
-    "maipai_body/moves",
     # Third-party files the host downloads on first use (flasher/esp-web-tools.PIN); never packed into the wheel.
     "maipai_body/_download",
 ]

@@ -48,11 +48,11 @@ Unit tools (15): `self.avatar.status`, `self.banner.face_seen`, `self.camera.cue
 
 Build switches its patches add (14): `CONFIG_MAIPAI_AVATAR_TO_HOST`, `CONFIG_MAIPAI_DEV_LOOK`, `CONFIG_MAIPAI_FACE_DETECT`, `CONFIG_MAIPAI_FACE_DETECT_DEFAULT_MODEL`, `CONFIG_MAIPAI_FACE_DETECT_MIN_BLOCK_INTERNAL`, `CONFIG_MAIPAI_FACE_DETECT_MIN_FREE_INTERNAL`, `CONFIG_MAIPAI_FACE_DETECT_MODEL_MSRMNP`, `CONFIG_MAIPAI_FACE_DETECT_MODEL_PICO224`, `CONFIG_MAIPAI_FACE_DETECT_RATE_HZ`, `CONFIG_MAIPAI_FACE_DETECT_SCORE_PCT`, `CONFIG_MAIPAI_FACE_DETECT_UNLOAD_S`, `CONFIG_MAIPAI_FACE_TRACK`, `CONFIG_MAIPAI_FACE_TRACK_HOUR_MIN`, `CONFIG_MAIPAI_FACE_TRACK_TILT`.
 
-Firmware files its patches touch (67; the number is how many patches): `firmware/main/hal/hal_mcp.cpp` (10), `firmware/main/hal/board/stackchan_display.cc` (7), `firmware/main/hal/maipai_seek.cc` (7), `firmware/main/hal/board/stackchan_camera.cc` (5), `firmware/main/hal/maipai_seek_core.h` (5), `firmware/main/Kconfig.projbuild` (4), `firmware/main/hal/hal.cpp` (4), `firmware/main/hal/hal_head_touch.cpp` (4), `firmware/main/hal/hal_ws_avatar.cpp` (4), `firmware/main/hal/maipai_avatar.h` (4), `firmware/main/hal/maipai_seek_wire_core.h` (4), `firmware/main/hal/maipai_touch_core.h` (4), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/hal_imu.cpp` (3), `firmware/main/hal/maipai_face_track_core.h` (3), `firmware/main/hal/maipai_pickup.cc` (3), `firmware/main/hal/board/stackchan_camera.h` (2), `firmware/main/hal/board/stackchan_display.h` (2), `firmware/main/hal/maipai_avatar_core.h` (2), `firmware/main/hal/maipai_facedet.cc` (2) and 47 more.
+Firmware files its patches touch (67; the number is how many patches): `firmware/main/hal/hal_mcp.cpp` (10), `firmware/main/hal/board/stackchan_display.cc` (7), `firmware/main/hal/maipai_seek.cc` (7), `firmware/main/hal/board/stackchan_camera.cc` (5), `firmware/main/hal/hal_ws_avatar.cpp` (5), `firmware/main/hal/maipai_seek_core.h` (5), `firmware/main/Kconfig.projbuild` (4), `firmware/main/hal/hal.cpp` (4), `firmware/main/hal/hal_head_touch.cpp` (4), `firmware/main/hal/maipai_avatar.h` (4), `firmware/main/hal/maipai_seek_wire_core.h` (4), `firmware/main/hal/maipai_touch_core.h` (4), `firmware/main/hal/board/hal_bridge.h` (3), `firmware/main/hal/hal_imu.cpp` (3), `firmware/main/hal/maipai_avatar_core.h` (3), `firmware/main/hal/maipai_face_track_core.h` (3), `firmware/main/hal/maipai_pickup.cc` (3), `firmware/main/hal/board/stackchan_camera.h` (2), `firmware/main/hal/board/stackchan_display.h` (2), `firmware/main/hal/maipai_facedet.cc` (2) and 47 more.
 
 ## Patches
 
-37 of 645 patches in apply order.
+38 of 648 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -93,3 +93,4 @@ Firmware files its patches touch (67; the number is how many patches): `firmware
 | patch `PB01` | PB01-privacy-boot-runs-at-first-standby | hal.cpp, maipai_boot_once_core.h |
 | patch `PB02` | PB02-mic-off-readback-and-privacy-boot-log | maipai_micoff_core.h, maipai_privacy.cpp, cores3_audio_codec.cc |
 | patch `SF317` | SF317-eyes-and-mouth-change-only-on-a-hold-both-ways | stackchan_display.cc, maipai_touch_core.h |
+| patch `AV01` | AV01-avatar-address-from-the-enrolled-host | hal_ws_avatar.cpp, maipai_avatar_core.h |

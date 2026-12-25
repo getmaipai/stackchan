@@ -8,6 +8,7 @@ What is proven on a real robot and what is proven only on a computer is on [the 
 
 ### Added
 
+- Two-way voice with Home (on by default, `[voice] duplex = false` turns it off): the whole conversation runs over one socket, a spoken stop still cuts the reply at once, and the unit falls back to turn by turn when Home has it off.
 - Follow what I react to (paired with MaiPai Home, off by default): while a television plays and nobody is talking to the robot, it can send short speech clips to Home. It stops when muted, in full quiet, locked or at night.
 - Voice: a wake word, follow-up questions, a persona text, speech speed and pitch, spoken stop, mute and volume commands, and offline phrases.
 - Characters: six ready-made characters (face, way of talking and voice together) that you can copy and change. Fourteen face styles, eleven of them installed on demand.

@@ -7,7 +7,7 @@ import threading
 import time
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import ManualClock
+from maipai_body.bodies.fake.client import ManualClock
 from maipai_bot_host.hal.seam import FaceTrackTarget
 from maipai_bot_host.presence.attention import Attention
 from maipai_bot_host.presence.observations import PresenceObservation

@@ -5,12 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.playback import AudioPlayback
 
 
 def test_push_opens_the_stream_once_and_forwards_every_chunk():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     playback = AudioPlayback(client)
 
     chunk_a = np.ones(160, dtype=np.float32)
@@ -27,7 +27,7 @@ def test_push_opens_the_stream_once_and_forwards_every_chunk():
 def test_push_is_idempotent_about_opening_the_stream():
     """start_playing() reaches the client exactly once across several pushes."""
 
-    class _CountingClient(FakeReachyMiniClient):
+    class _CountingClient(FakeBodyClient):
         def __init__(self) -> None:
             super().__init__()
             self.start_playing_calls = 0
@@ -46,7 +46,7 @@ def test_push_is_idempotent_about_opening_the_stream():
 
 
 def test_the_ledger_reports_the_total_pushed_duration():
-    client = FakeReachyMiniClient()  # 16 kHz, per get_output_audio_samplerate
+    client = FakeBodyClient()  # 16 kHz, per get_output_audio_samplerate
     playback = AudioPlayback(client)
 
     playback.push(np.zeros(1600, dtype=np.float32))  # 0.1 s
@@ -57,7 +57,7 @@ def test_the_ledger_reports_the_total_pushed_duration():
 
 def test_stop_closes_the_stream_but_keeps_the_ledger_readable():
     """Barge-in's natural order: stop(), then ask how much was heard."""
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     playback = AudioPlayback(client)
     playback.push(np.zeros(1600, dtype=np.float32))  # 0.1 s
 
@@ -68,7 +68,7 @@ def test_stop_closes_the_stream_but_keeps_the_ledger_readable():
 
 
 def test_the_next_replys_start_clears_the_previous_ledger():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     playback = AudioPlayback(client)
     playback.push(np.zeros(1600, dtype=np.float32))
     playback.stop()
@@ -79,7 +79,7 @@ def test_the_next_replys_start_clears_the_previous_ledger():
 
 
 def test_push_raises_after_a_connection_loss_like_any_other_seam_call():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     playback = AudioPlayback(client)
     client.simulate_disconnect()
 

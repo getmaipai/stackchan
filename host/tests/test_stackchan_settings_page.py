@@ -6,8 +6,8 @@ os.environ["TMPDIR"] = "/private/tmp"
 
 import pytest
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_body.dashboard import DashboardServer
 from maipai_bot_host.i18n import CATALOG, t
 from maipai_body.settings_page import SettingsBackend, render_page
@@ -146,8 +146,8 @@ def test_http_routes(tmp_path):
         tmp_path, update_source=folder, public_key=public, push=lambda *a: pushed.append(a)
     )
     server = DashboardServer(
-        FakeReachyMiniClient(REACHY_MINI_PROFILE),
-        REACHY_MINI_PROFILE,
+        FakeBodyClient(FAKE_CLIENT_PROFILE),
+        FAKE_CLIENT_PROFILE,
         port=0,
         state_hz=50.0,
         settings=backend,

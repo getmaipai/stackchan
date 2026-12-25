@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from maipai_body.bodies.reachy_mini.fake import (
+from maipai_body.bodies.fake.client import (
     FACES_DIR,
-    FakeReachyMiniClient,
+    FakeBodyClient,
     LoopbackRecorder,
     ManualClock,
     freefall_reading,
@@ -62,7 +62,7 @@ def test_push_audio_sample_is_accepted(body_client):
 
 def test_doa_follows_the_script_by_the_clock():
     clock = ManualClock()
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         doa_script=[(0.5, 0.3, False), (1.0, -0.4, True), (2.0, -0.4, False)], clock=clock
     )
     assert client.get_doa() is None  # nothing before the first entry
@@ -76,11 +76,11 @@ def test_doa_follows_the_script_by_the_clock():
 
 def test_doa_script_must_be_time_ordered():
     with pytest.raises(ValueError, match="time order"):
-        FakeReachyMiniClient(doa_script=[(1.0, 0.0, False), (0.5, 0.0, True)])
+        FakeBodyClient(doa_script=[(1.0, 0.0, False), (0.5, 0.0, True)])
 
 
 def test_doa_without_a_script_replays_the_recorded_sample():
-    reading = FakeReachyMiniClient().get_doa()
+    reading = FakeBodyClient().get_doa()
     assert reading is None or isinstance(reading, DirectionOfArrival)
 
 
@@ -89,7 +89,7 @@ def test_doa_without_a_script_replays_the_recorded_sample():
 
 def test_imu_script_walks_rest_then_tip_then_freefall():
     clock = ManualClock()
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         imu_script=[(0.0, rest_reading()), (1.0, tipped_reading()), (2.0, freefall_reading())],
         clock=clock,
     )
@@ -104,12 +104,12 @@ def test_imu_script_walks_rest_then_tip_then_freefall():
 
 
 def test_imu_without_a_script_is_none():
-    assert FakeReachyMiniClient().read() is None
+    assert FakeBodyClient().read() is None
 
 
 def test_imu_script_must_be_time_ordered():
     with pytest.raises(ValueError, match="time order"):
-        FakeReachyMiniClient(imu_script=[(1.0, rest_reading()), (0.0, rest_reading())])
+        FakeBodyClient(imu_script=[(1.0, rest_reading()), (0.0, rest_reading())])
 
 
 # -- camera fixtures --
@@ -134,7 +134,7 @@ def test_an_unknown_face_fixture_is_an_error_not_a_blank_frame():
 
 def test_get_frame_steps_through_scripted_fixtures_by_the_clock():
     clock = ManualClock()
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         frame_script=[(0.0, "no_face"), (1.0, "face_center")], clock=clock
     )
     assert np.array_equal(client.get_frame(), load_face_fixture("no_face"))
@@ -144,7 +144,7 @@ def test_get_frame_steps_through_scripted_fixtures_by_the_clock():
 
 def test_explicit_camera_frame_still_wins_without_a_script():
     frame = np.zeros((4, 4, 3), dtype=np.uint8)
-    assert FakeReachyMiniClient(camera_frame=frame).get_frame() is frame
+    assert FakeBodyClient(camera_frame=frame).get_frame() is frame
 
 
 # -- loopback recorder --
@@ -153,7 +153,7 @@ def test_explicit_camera_frame_still_wins_without_a_script():
 def test_loopback_recorder_stamps_what_push_audio_sample_received():
     clock = ManualClock()
     recorder = LoopbackRecorder(clock=clock)
-    client = FakeReachyMiniClient(recorder=recorder, clock=clock)
+    client = FakeBodyClient(recorder=recorder, clock=clock)
     client.start_playing()
     client.push_audio_sample(np.full(1600, 0.1, dtype=np.float32))
     clock.advance(0.1)
@@ -170,7 +170,7 @@ def test_loopback_recorder_stamps_what_push_audio_sample_received():
 
 
 def test_loopback_recorder_keeps_pushed_audio_visible_on_the_client_too():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     client.push_audio_sample(np.zeros(10, dtype=np.float32))
     assert len(client.pushed_audio) == 1
 
@@ -186,7 +186,7 @@ def test_loopback_recorder_is_empty_before_any_push():
 
 def test_face_tracker_detects_then_loses_by_the_clock():
     clock = ManualClock()
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         face_script=[
             (0.0, FaceTrackTarget(detected=False)),
             (1.0, FaceTrackTarget(detected=True, x=0.1, y=-0.2, roll=0.0)),
@@ -203,7 +203,7 @@ def test_face_tracker_detects_then_loses_by_the_clock():
 
 def test_face_script_reports_nothing_while_tracking_is_off():
     clock = ManualClock()
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         face_script=[(0.0, FaceTrackTarget(detected=True, x=0.0, y=0.0, roll=0.0))],
         clock=clock,
         require_tracking=True,
@@ -216,7 +216,7 @@ def test_face_script_reports_nothing_while_tracking_is_off():
 
 
 def test_directly_assigned_face_target_still_works_without_a_script():
-    client = FakeReachyMiniClient()
+    client = FakeBodyClient()
     client.face_target = FaceTrackTarget(detected=True)
     assert client.get_face_target().detected is True
 
@@ -224,7 +224,7 @@ def test_directly_assigned_face_target_still_works_without_a_script():
 def test_scripted_reads_refuse_after_a_disconnect():
     from maipai_bot_host.hal.errors import BodyLost
 
-    client = FakeReachyMiniClient(imu_script=[(0.0, rest_reading())])
+    client = FakeBodyClient(imu_script=[(0.0, rest_reading())])
     client.simulate_disconnect()
     for call in (client.read, client.get_doa, client.get_frame, client.get_face_target):
         with pytest.raises(BodyLost):

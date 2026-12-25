@@ -1,21 +1,6 @@
-"""MaiPai Bot's Reachy Mini app: the daemon's one running app.
+"""The host program's app: the hub link and this robot's service.
 
-Registered under the ``reachy_mini_apps`` entry point (``pyproject.toml``)
-as ``MaiPaiBody``. Builds the Reachy Mini client through the HAL seam
-from the ``ReachyMini`` handle the daemon hands it, holds neutral, logs
-one line per state change, and honors ``stop_event`` and SIGINT within
-one second while unpaired; once G4's hub link reports paired, hands off
-to G9's real ``ConversationLoop`` (audio, wake word, STT/turn/TTS
-against the hub, expression, and FACE-01's face recognition) for the
-rest of the process's life. ``run_paired_body`` is that whole path,
-RM-03's own scaffold's real destination.
-
-One caveat to the sub-second-stop contract, found by a code review
-fixed by FACE-05: once paired, ``_build_conversation_loop`` runs on its
-own daemon thread while this function polls ``stop_event``. A stop or
-SIGINT mid-download is honored within one poll interval, abandoning the
-in-progress build; that download continues or not on its own daemon
-thread, which is moot since the process is exiting.
+``MaiPaiBody`` builds the hub link, installs the SIGINT handler and runs the StackChan service until ``stop_event`` is set.
 """
 
 from __future__ import annotations
@@ -43,59 +28,25 @@ from maipai_bot_host.expression.suppression import SuppressionContext
 from maipai_bot_host.hal.errors import BodyLost, NotPermitted
 from maipai_bot_host.hal.seam import (
     AntennaPositions,
-    HeadActuator,
     HeadPose,
-    Indicator,
-    NullIndicator,
 )
-from maipai_bot_host.indicator.director import EyesDirector
-from maipai_bot_host.indicator.live import LiveCaptureTap
-from maipai_bot_host.initiative.alarm import AlarmController, chime_samples
 from maipai_bot_host.link import HubLinkClient, PairingStore, discover_hub
 from maipai_bot_host.link.discovery import DiscoverHub
 from maipai_bot_host.link.lifecycle import LinkLifecycle
 from maipai_bot_host.link.offline import OfflineRungs
-from maipai_bot_host.link.prints import PrintSync
-from maipai_bot_host.link.roster import RosterPoller
 from maipai_bot_host.link.rung0 import Rung0Cues
 from maipai_bot_host.link.state import StateReporter
 from maipai_bot_host.link.state_machine import (
     DEFAULT_SLEEP_AFTER_MINUTES,
-    LinkPhase,
     LinkStateMachine,
 )
 from maipai_bot_host.link.supervisor import LinkSupervisor
 from maipai_bot_host.link.timesync import ClockSync, system_clock_setter
-from maipai_bot_host.presence.entries import presence_entries_from
-from maipai_bot_host.presence.motor_health import MotorHealth
-from maipai_bot_host.presence.thermal import ThermalMonitor
-from maipai_bot_host.settings_keys import power_warn_at, rest_thresholds
-from maipai_bot_host.speech.capture import AudioCapture
-from maipai_bot_host.speech.follow_up import FollowUpPolicy, PeopleDirectory
-from maipai_bot_host.speech.models import (
-    EMBEDDING,
-    MELSPECTROGRAM,
-    WAKE_PHRASE,
-    ensure_wakeword_models,
-)
+from maipai_bot_host.settings_keys import rest_thresholds
 from maipai_bot_host.speech.offline_clips import (
-    AssetUnavailable,
-    ClipsUnavailable,
     CodeAnnouncer,
-    ManifestError,
-    OfflineSpeaker,
-    alarm_child_clip_ids,
-    alarm_clip_ids,
-    ensure_clip_bundle,
 )
-from maipai_bot_host.speech.playback import AudioPlayback
-from maipai_bot_host.speech.stt_stream import SttStreamClient
-from maipai_bot_host.speech.tts_playback import TtsPlaybackClient
 from maipai_bot_host.speech.turn_client import TurnClient
-from maipai_bot_host.speech.wake import OpenWakeWordEngine, WakeScorer
-from maipai_bot_host.vision.embed import ensure_embedder
-from maipai_bot_host.vision.gallery import FaceGallery
-from maipai_bot_host.vision.models import SFACE
 
 from maipai_body import (
     expression as _expression,  # noqa: F401  (registers the renderers and the expression hooks the engine reads)
@@ -129,58 +80,19 @@ from maipai_body.presence.night import NightController
 
 UNIT_LINK_ENCRYPTED = False  # StackChan currently connects to this service over plain ws.
 
-try:
-    if os.environ.get("MAIPAI_HUB_HOST") == "1":
-        # A body hosted by Home (StackChan) never drives a Reachy daemon: the hub bundle ships no
-        # Reachy SDK, and a development checkout that has it must behave the same way.
-        raise ImportError("hosted body: the Reachy SDK is not used")
-    import reachy_mini
-    from maipai_bot_host.run_loop import ConversationLoop
-    from maipai_bot_host.vision.watch import VisionWatch
-    from reachy_mini import ReachyMini, ReachyMiniApp
+class _AppRunner:
+    """The small runner the host program starts: it builds the app, runs it and stops it."""
 
-    from maipai_body.bodies.reachy_mini.client import ReachyMiniClient
-    from maipai_body.bodies.reachy_mini.eyes_client import EyesClient
-    from maipai_body.bodies.reachy_mini.motors import DaemonMotorBus, MotorGate
-    from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+    settings_app = None
 
-    _reachy_imported = True
-except ImportError:
-    reachy_mini = None
-    ReachyMini = Any
-    _reachy_imported = False
-    VisionWatch = Any
-
-    class ReachyMiniApp:
-        """Tiny runner shim used only by the standalone StackChan host."""
-
-        settings_app = None
-
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        def wrapped_run(self) -> None:
-            self.run(None, threading.Event())
-
-        def stop(self) -> None:
-            pass
-
-    class _MissingReachyClient:
+    def __init__(self, *args, **kwargs) -> None:
         pass
 
-    ReachyMiniClient = _MissingReachyClient
-    EyesClient = Any
-    DaemonMotorBus = Any
-    MotorGate = Any
-    REACHY_MINI_PROFILE = None
+    def wrapped_run(self) -> None:
+        self.run(threading.Event())
 
-if _reachy_imported:
-    from maipai_bot_host.run_loop import ConversationLoop
-
-    from maipai_body.vision.detect import FiveLandmarkDetector
-else:
-    ConversationLoop = None
-    FiveLandmarkDetector = None
+    def stop(self) -> None:
+        pass
 
 
 logger = logging.getLogger("maipai_body.app")
@@ -235,7 +147,6 @@ class StackChanBehavior:
     def __init__(
         self, robot, *, vision_bridge=None, idle_interval_s: float = 8.0, baseline_path=None
     ) -> None:
-        from maipai_bot_host.expression.engine import ExpressionEngine
 
         from maipai_body.bodies.stackchan.gaze import GazeState
         from maipai_body.bodies.stackchan.presence_watch import CameraStats, GreetingPolicy
@@ -2360,6 +2271,31 @@ class StackChanBehavior:
         """The unit (re)connected: it boots awake, so the rest clock must not count its time off."""
         self._rest.reset(time.monotonic())
 
+    def body_asleep(self) -> bool:
+        """True while the rest policy has the head down (drowsy or asleep). Speech waits on this (announce.py, wake first)."""
+        return self._rest.stage != "awake"
+
+    def say_awake(self, text: str) -> bool:
+        """The one gate for speech that is not a turn (timers, sounds): wake first, confirm, then speak; never asleep.
+
+        A carried or fallen body speaks without a wake motion. A wake that does not take means nothing is said."""
+        if self.announce is None:
+            return False
+        if self.body_asleep() and not self.speech_tucked():
+            self.wake_for_speech()
+            self.rest_step(time.monotonic())
+            if self.body_asleep():
+                return False  # still down: the caller retries or gives up; never speak asleep
+        return bool(self.announce(text))
+
+    def speech_tucked(self) -> bool:
+        """True while carried, held or fallen (the unit's own detection): speech must not wake or move the head."""
+        return bool(self.pose_held() or self.fallen_reason() or self._motion_hold_reason())
+
+    def wake_for_speech(self) -> None:
+        """Something needs the robot to speak: count it as a person's activity, so the rest policy wakes it and keeps it awake."""
+        self._last_person_seen = time.monotonic()
+
     def rest_step(self, now: float) -> str:
         """One pass of the rest policy: drop the head and sleepy face after a long quiet spell."""
         person = now - self._last_person_seen < 30.0
@@ -2964,6 +2900,7 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
         ),
     )
     bridge.vision_ask = behavior.vision_ask
+    bridge.duplex_on = lambda _device_id: bool(units.base.voice.duplex)  # [voice] duplex: two-way voice with Home
     # Home's silent body cues (notice, offer, relax) arrive on the turn stream; the body makes two small head moves of them.
     from maipai_body.bodies.stackchan.home_cue_moves import HomeCueMoves
 
@@ -3207,7 +3144,6 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
     voice.polish = polish  # the settings page reads the same state
     voice.session_listeners.append(polish.on_connect)
     _wire_look_owner(voice, units, behavior, polish, stop_event)
-    from maipai_bot_host.speech.turn_client import TurnClient
 
     from maipai_body.selftest.stackchan_wiring import build_context, build_service_hooks
 
@@ -3354,7 +3290,7 @@ def _wire_timers_and_announcements(
     from maipai_body.bodies.stackchan.timers import TimerService
 
     def say(text: str) -> bool:
-        return bool(behavior.announce is not None and behavior.announce(text))
+        return bool(behavior.say_awake(text))
 
     from maipai_body.bodies.stackchan.repeat import MissedLog
 
@@ -3377,8 +3313,12 @@ def _wire_timers_and_announcements(
         say=say,
         night=lambda: bool(behavior.night_active()),
         clock=time.monotonic,
+        clear=lambda: voice.robot.client._call("self.card.clear", {}),
         nod=lambda: behavior.render_primitive("nod") if not behavior.idle_still() else None,
         greeted_at=behavior.greeted_at,
+        asleep=behavior.body_asleep,
+        wake=behavior.wake_for_speech,
+        tucked=behavior.speech_tucked,
     )
     timers = TimerService(
         voice.robot.client._call,
@@ -3517,7 +3457,7 @@ def _wire_timers_and_announcements(
     return {
         **timers.handlers(),
         **GameService(voice.robot.client._call).handlers(),
-        "announce": announcer.handle,
+        "announce": announcer.handle_and_wait,
         **mute_handlers,
     }
 
@@ -3535,7 +3475,7 @@ def _wire_sounds(voice, behavior: StackChanBehavior, stop_event: threading.Event
     hours = QuietHours()
 
     def say(text: str) -> bool:
-        return bool(behavior.announce is not None and behavior.announce(text))
+        return bool(behavior.say_awake(text))
 
     sounds = SoundService(
         voice.robot.client._call,
@@ -3603,7 +3543,6 @@ def _device_tool_reply(voice, name, arguments, device_id, timeout):
     comes back as ``{"ok": False, "error": ...}`` so the page can say what to do instead of failing."""
     import concurrent.futures
 
-    from maipai_bot_host.hal.errors import BodyLost
 
     try:
         return voice.call_device_tool(name, arguments, device_id=device_id, timeout=timeout)
@@ -3646,7 +3585,6 @@ def _unit_remote(voice):
     cannot take a picture answers nothing, and the page then says it needs the camera build."""
     import asyncio
 
-    from maipai_bot_host.hal.errors import BodyLost
 
     from maipai_body.unit_remote import UnitRemote
 
@@ -4714,11 +4652,6 @@ def _start_settings_page(voice, pairing, units, behavior, faces=None, link_secur
     return server
 
 
-def _react_hook(tap, folder):
-    """The recorded-moves reaction hook of the Reachy body (MOVES-01); the StackChan host never loads the moves package."""
-    from maipai_body.moves.react import build_react_hook
-
-    return build_react_hook(tap, folder, os.environ)
 
 
 def _run_stackchan_service(
@@ -4755,13 +4688,6 @@ def _run_stackchan_service(
 # print synced from the hub is refused by FaceGallery.add() unless
 # this body's own model_id matches what the hub stamped it with).
 _FACE_MODEL_ID = "sface-2021dec"
-
-# G4's settings page: the SDK starts a FastAPI server bound to this URL
-# only when custom_app_url is set. Port picked from the design-resolver's
-# own worked example (2026-09-28) of what a parent would type - no
-# stronger convention exists yet across the Reachy Mini app ecosystem.
-SETTINGS_APP_URL = "http://127.0.0.1:8042"
-
 
 def _app_version() -> str | None:
     """The installed `maipai-bot` version, or None when the package is not
@@ -4825,8 +4751,6 @@ def _sigint_handler(stop_event: threading.Event) -> Callable[[int, object], None
     return handler
 
 
-def _log_state(state: str) -> None:
-    logger.info("state: %s", state)
 
 
 _SLEEP_AFTER_ENV = "MAIPAI_LINK_SLEEP_AFTER_MIN"
@@ -4912,23 +4836,6 @@ def _build_link_stack(
     )
 
 
-def _knock_hooks(
-    offline: OfflineRungs | None,
-) -> tuple[Callable[[], bool] | None, Callable[[], None] | None]:
-    """KNOCK-01's two hooks: the robot sleeps in the ladder's `sleeping` phase,
-    and a double knock is an immediate try at the hub (the supervisor's own
-    sleeping cadence is minutes). None while there is no ladder."""
-    if offline is None:
-        return None, None
-
-    def is_asleep() -> bool:
-        return offline.machine.phase is LinkPhase.SLEEPING
-
-    def wake() -> None:
-        if offline.retry_link is not None:
-            offline.retry_link()
-
-    return is_asleep, wake
 
 
 def _link_state_payload(link: LinkLifecycle, offline: OfflineRungs) -> dict:
@@ -4947,98 +4854,14 @@ def _link_state_payload(link: LinkLifecycle, offline: OfflineRungs) -> dict:
     }
 
 
-def _clip_speaker(cache_dir: Path, playback: AudioPlayback) -> OfflineSpeaker | None:
-    """The offline clip speaker, or None while the bundle is not released
-    or not rendered (G4b): the ladder then cues the body and shows text."""
-    try:
-        return OfflineSpeaker(ensure_clip_bundle(cache_dir), playback)
-    except (AssetUnavailable, ClipsUnavailable, ManifestError) as exc:
-        logger.info("offline clips unavailable, the ladder stays silent: %s", exc)
-        return None
 
 
-def _hold_neutral(client: HeadActuator) -> None:
-    """goto neutral, then hold - the floor `run_paired_body` starts
-    from every time, whether it ends up waiting for pairing or (once
-    paired) running the real conversation loop."""
-    client.goto(
-        pose=_NEUTRAL_POSE,
-        antennas=_NEUTRAL_ANTENNAS,
-        body_yaw=0.0,
-        duration_s=_NEUTRAL_DURATION_S,
-    )
-    client.hold()
 
 
-def _start_eyes() -> Indicator:
-    """The Reachy Eyes, or a null indicator when they cannot be started. An
-    absent board is not an error: the client reports ``connected=False`` and
-    keeps looking; the body runs the same without it."""
-    try:
-        eyes = EyesClient()
-        eyes.start()
-        return eyes
-    except Exception:
-        logger.warning("the Reachy Eyes could not be started; running without them", exc_info=True)
-        return NullIndicator()
 
 
-def _attach_motor_safety(client: ReachyMiniClient, stop_event: threading.Event):
-    """SETTLE-GATE and MOTOR-RECOVER-01: every head command goes through the gate,
-    the watchdog compares what was asked with where the body is, and the process
-    leaves the head at a safe rest when it stops (never asleep)."""
-    bus = DaemonMotorBus.for_client(client)
-    gate = MotorGate(client, bus)
-
-    def offer(names: list[str]) -> None:
-        logger.warning("motors %s are stuck; a reboot is offered and needs a yes", names)
-
-    def repaired(record: dict) -> None:
-        logger.warning("motor repair record: %s", record)
-
-    health = MotorHealth(
-        bus,
-        commanded=lambda: gate.commanded,
-        present=client.present_state,
-        on_offer=offer,
-        on_repair=repaired,
-        after_step=gate.invalidate_checks,
-    )
-
-    def safe_exit_when_stopped() -> None:
-        stop_event.wait()
-        try:
-            why = gate.safe_exit()
-            if why:
-                logger.info("safe exit skipped motion: %s", why)
-        except Exception:
-            logger.warning("safe exit failed", exc_info=True)
-
-    service_threads.start(safe_exit_when_stopped, name="motor-safe-exit", stop=stop_event)
-    return gate, health
 
 
-def _attach_eyes(
-    client: ReachyMiniClient, stop_event: threading.Event
-) -> tuple[LiveCaptureTap, EyesDirector]:
-    """EYES-02: the one tap every mic open and frame read goes through, and the
-    director that turns its facts and the funnel's shown state into looks.
-    Settings and age-band presence have no bot-side transport yet, so the
-    tested providers deliberately return defaults and unknown presence."""
-    indicator = _start_eyes()
-    tap = LiveCaptureTap(client)
-    director = EyesDirector(indicator, settings=_eyes_settings, presence=_eyes_presence)
-    tap.subscribe(director.on_capture)
-
-    def close_when_stopped() -> None:
-        stop_event.wait()
-        director.close()
-        close = getattr(indicator, "close", None)
-        if close is not None:
-            close()
-
-    service_threads.start(close_when_stopped, name="eyes-close", stop=stop_event)
-    return tap, director
 
 
 # The latest settings frame values the eyes read (their own keys plus the household
@@ -5067,404 +4890,30 @@ def _host_values() -> dict[str, object]:
     return {**_LOCAL_CACHE[1], **_EYES_VALUES}
 
 
-def _eyes_settings():
-    """The eyes' settings from the hub's settings frame; declared defaults before it."""
-    from maipai_bot_host.indicator.settings import parse_settings
-
-    return parse_settings(_EYES_VALUES)
 
 
-def _eyes_presence():
-    """Age-band presence is supplied by Home; unknown is the safe interim value."""
-    return None
 
 
-def _build_conversation_loop(
-    client: ReachyMiniClient,
-    session_cookie: str,
-    base_url: str,
-    cache_dir: Path,
-    link: LinkLifecycle,
-    stop_event: threading.Event,
-    *,
-    offline: OfflineRungs | None = None,
-) -> ConversationLoop:
-    """Real construction, once paired: everything G9's `ConversationLoop`
-    needs, pointed at the paired hub and the local model cache.
-
-    FACE-01's own gap (`docs/BACKLOG.md`): "real `FiveLandmarkDetector`/
-    `SFaceEmbedder`/`FaceGallery` construction wherever the daemon
-    actually boots the loop (nothing does yet)" - this is that
-    wherever. Print sync starts here because this function creates the
-    gallery it updates and already owns the live credentials reader.
-    Model downloads (the wake-word front end, the
-    wake phrase, SFace) happen here, synchronously, the first time a
-    fresh install ever reaches a paired state.
-    """
-    from maipai_bot_host.link.assets import AssetSync
-
-    asset_sync = [AssetSync(base_url, session_cookie)]
-    asset_sync[0].sync(cache_dir)
-    hub_credentials = _hub_credentials_reader(link, base_url)
-    # From here every consumer gets the tap, never the bare client: it is how
-    # the green live cue knows when the voice is leaving for the hub.
-    gate, motor_health = _attach_motor_safety(client, stop_event)
-    tap, director = _attach_eyes(gate, stop_event)
-    wakeword_paths = ensure_wakeword_models(cache_dir)
-    wake_engine = OpenWakeWordEngine(
-        wake_phrase_model=wakeword_paths[WAKE_PHRASE.file],
-        melspec_model=wakeword_paths[MELSPECTROGRAM.file],
-        embedding_model=wakeword_paths[EMBEDDING.file],
-    )
-    audio_playback = AudioPlayback(tap)
-    if offline is not None:
-        offline.speaker = _clip_speaker(cache_dir, audio_playback)
-        if offline.rung0 is not None:
-            offline.rung0.attach(speaker=offline.speaker)
-    gallery = FaceGallery(model_id=_FACE_MODEL_ID, model_sha256=SFACE.sha256)
-    print_sync = PrintSync(gallery, hub_credentials, stop_event)
-    # FACE-WATCH-01: the always-on watch, at the default `identify` until the
-    # hub's settings_changed says otherwise (enrolled faces only: the gallery
-    # holds no print for a guest, and each person's own level still applies).
-    thermal_monitor = ThermalMonitor()
-    vision_watch = VisionWatch(
-        tap,
-        FiveLandmarkDetector(),
-        ensure_embedder(cache_dir),
-        gallery,
-        # THERMAL-01: the one governor sets the rate (2 Hz from 70 C), not a second thermometer.
-        rate_hz=lambda: thermal_monitor.state.vision_hz,
-    )
-    is_asleep, wake_from_sleep = _knock_hooks(offline)
-    offer_engine = _build_offer_engine(cache_dir, os.environ)
-    # FOLLOWUP-01: the directory is the seam the hub's roster fills (age band and
-    # `person.robot.follow_up` per person; `RosterPoller` below). Until a fetch
-    # fills it, and again when it goes stale, every speaker is the child default
-    # and the window stays closed, which is the safe direction.
-    people = PeopleDirectory()
-    follow_up = FollowUpPolicy(people)
-    sleep = _build_sleep_auto(tap, vision_watch, os.environ)
-    expression_engine = ExpressionEngine(
-        tap,
-        REACHY_MINI_PROFILE,
-        threaded=True,
-        speech_rms_provider=audio_playback.recent_rms,
-        state_feed_factory=lambda: tap.state_feed(frequency=50.0),
-    )
-    loop = ConversationLoop(
-        client=tap,
-        expression_engine=expression_engine,
-        attention=_build_attention(expression_engine, os.environ),
-        touch_detector=_build_touch_detector(os.environ),
-        sleep_auto=sleep.policy if sleep else None,
-        luma_source=sleep.luma if sleep else None,
-        quiet_hours=sleep.quiet.active if sleep else None,
-        audio_capture=AudioCapture(tap),
-        audio_playback=audio_playback,
-        wake_scorer=WakeScorer(wake_engine, tap),
-        stt_client=SttStreamClient(base_url, session_cookie),
-        turn_client=TurnClient(base_url, session_cookie),
-        tts_client=TtsPlaybackClient(base_url, session_cookie, audio_playback),
-        hub_credentials=hub_credentials,
-        vision_watch=vision_watch,
-        follow_up=follow_up,
-        offline=offline,
-        # MOVES-01: None unless MAIPAI_BOT_REACT_MOVES is set.
-        react_hook=_react_hook(tap, cache_dir / "moves"),
-        carry_gravity_compensation=REACHY_MINI_PROFILE.carry_gravity_compensation,
-        capture_scope=tap.sending_to_hub,
-        motor_health=motor_health,
-        thermal=thermal_monitor,
-        is_asleep=is_asleep,
-        wake_from_sleep=wake_from_sleep,
-        offer_engine=offer_engine,
-        unmute_listener=_build_unmute_listener(cache_dir, os.environ),
-        band_of=people.band_of,
-        presence_entries=lambda: presence_entries_from(vision_watch.current(), people.band_of),
-        # MOVE-SCENE-05: after a set down the loop runs this once on its own worker: one fresh
-        # detection cycle of the watch (the tracks were just dropped). Reachy has no battery
-        # and no screen, so the SELF-SCENE-02 ladder stays off (`battery_status` is omitted).
-        face_search=vision_watch.step,
-        power_warn_at=lambda: power_warn_at(_host_values()),
-    )
-    loop.subscribe_view(director.on_view)
-    alarm = _build_alarm_controller(loop, audio_playback, offline, people, lambda m: _send(m))
-    loop.set_alarm_word_handler(alarm.on_spoken)
-    service_threads.start(_alarm_backstop, args=(alarm, stop_event), name="alarm-backstop", stop=stop_event)
-    threading.Thread(target=print_sync.run, name="face-print-sync", daemon=True).start()
-    # FOLLOWUP-01: the hub's roster fills `people` (refresh now, every 30 s, and
-    # right after a command-channel drop); a stale roster clears to unknown.
-    roster_poller = RosterPoller(people, hub_credentials, stop_event)
-    service_threads.start(roster_poller.run, name="roster-poller", stop=stop_event)
-
-    from maipai_bot_host.link.channel import CommandChannel
-
-    def set_muted(payload: dict) -> dict:
-        muted = payload.get("muted")
-        if not isinstance(muted, bool):
-            raise ValueError("mute command requires a boolean muted field")
-        loop.set_muted(muted)
-        return {"muted": muted}
-
-    def refresh_assets(_payload: dict) -> None:
-        cookie, current_url = hub_credentials()
-        refreshed = AssetSync(current_url, cookie)
-        refreshed.on_asset_changed(cache_dir)
-        asset_sync[0] = refreshed
-
-    def command_credentials() -> tuple[str, str]:
-        cookie, current_url = hub_credentials()
-        return current_url, cookie
-
-    def apply_settings(payload: dict) -> None:
-        values = payload.get("values")
-        level = values.get("robot.camera.watch_level") if isinstance(values, dict) else None
-        if level in ("off", "presence", "identify"):
-            loop.set_watch_level(level)
-        if isinstance(values, dict):
-            _EYES_VALUES.update(values)
-            alarm.apply_settings(values)
-        if sleep is not None and isinstance(values, dict):
-            sleep.apply_settings(values)
-        seconds = values.get("robot.follow_up.seconds") if isinstance(values, dict) else None
-        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
-            follow_up.set_seconds(seconds)
-
-    command_channel = CommandChannel(
-        base_url,
-        session_cookie,
-        credentials=command_credentials,
-        settings_handler=apply_settings,
-        time_handler=getattr(getattr(link.hub_client, "clock_sync", None), "observe_iso", None),
-        on_drop=link.channel_lost,
-        handlers={
-            "mute": lambda _payload: set_muted({"muted": True}),
-            "unmute": lambda _payload: set_muted({"muted": False}),
-            "asset_changed": refresh_assets,
-            "motor_reboot": motor_reboot_handler(loop),
-            "offer": loop.offer.receive,
-            "alarm": alarm.handle_command,
-        },
-    )
-    loop.bind_offer_frames(command_channel.send_frame)
-
-    def _send(message: dict) -> bool:
-        return command_channel.send_frame(message)
-
-    from maipai_bot_host.vision.live_view import LiveViewStreamer
-
-    def post_live_frame(view_id: str, jpeg: bytes) -> int:
-        import requests
-
-        cookie, current_url = hub_credentials()
-        response = requests.post(
-            f"{current_url.rstrip('/')}/api/devices/me/stream/{view_id}",
-            data=jpeg,
-            headers={"Cookie": f"session={cookie}", "Content-Type": "image/jpeg"},
-            timeout=(3, 5),
-        )
-        return response.status_code
-
-    live_view = LiveViewStreamer(
-        camera=tap,
-        post_frame=post_live_frame,
-        refusal=loop.live_view_refusal,
-        connected=lambda: command_channel.connected,
-    )
-    command_channel.handlers["live_view_start"] = live_view.start
-    command_channel.handlers["live_view_stop"] = live_view.stop
-    command_channel.add_drop_listener(live_view.on_channel_drop)
-    command_channel.add_drop_listener(roster_poller.poke)
-    threading.Thread(
-        target=command_channel.run,
-        args=(stop_event,),
-        name="robot-command-channel",
-        daemon=True,
-    ).start()
-    return loop
 
 
-def motor_reboot_handler(loop: Any) -> Callable[[dict], dict]:
-    """The hub's `motor_reboot` (spec-v0.1.151): sent only after an adult said yes on the
-    Devices card, and it reboots only the motors named. The ack carries the outcome and
-    the next state frame shows what is still latched."""
-
-    def handle(payload: dict) -> dict:
-        motors = payload.get("motors")
-        if (
-            not isinstance(motors, list)
-            or not motors
-            or not all(isinstance(name, str) and name for name in motors)
-        ):
-            raise ValueError("motor_reboot requires a non-empty motors list of names")
-        return loop.reboot_motors(motors)
-
-    return handle
 
 
-def _build_attention(engine: ExpressionEngine, env: Mapping[str, str]) -> object | None:
-    """S-EXPR-04: our own gaze and idle layers instead of the daemon's tracker.
-    Off unless MAIPAI_BOT_ATTENTION=1: every number in it is an UNMEASURED design
-    default until the unit rows (M-R2) confirm them, so the daemon tracker stays
-    the default."""
-    if env.get("MAIPAI_BOT_ATTENTION") != "1":
-        return None
-    from maipai_bot_host.presence.attention import Attention
-
-    return Attention(engine, clock=time.monotonic)
 
 
-@dataclass
-class _SleepAuto:
-    """SLEEP-AUTO-01's pieces, so `apply_settings` can reach the live policy."""
-
-    policy: object
-    luma: Callable[[], float | None]
-    quiet: object
-
-    def apply_settings(self, values: Mapping[str, object]) -> None:
-        self.quiet.apply(values)  # type: ignore[attr-defined]
-        auto = values.get("robot.sleep.auto")
-        if isinstance(auto, bool):
-            self.policy.auto_enabled = auto  # type: ignore[attr-defined]
 
 
-def _build_sleep_auto(camera: object, vision_watch: VisionWatch, env: Mapping[str, str]):
-    """SLEEP-AUTO-01: dark-and-quiet and quiet-hours sleep. Off unless
-    MAIPAI_BOT_SLEEP_AUTO=1 (its thresholds are UNMEASURED). `robot.sleep.auto` and
-    `household.quiet_hours.from`/`.to` are registry keys since spec-v0.1.151; the
-    registry default for the first is on, so the policy starts enabled and a
-    `settings_changed` only ever turns it off or back on."""
-    if env.get("MAIPAI_BOT_SLEEP_AUTO") != "1":
-        return None
-    from maipai_bot_host.presence.sleep_auto import QuietHours, SleepAutoPolicy, luma_reader
-
-    return _SleepAuto(
-        policy=SleepAutoPolicy(auto_enabled=True),
-        luma=luma_reader(camera, level=lambda: vision_watch.device_level),
-        quiet=QuietHours(),
-    )
 
 
-def _build_touch_detector(env: Mapping[str, str]) -> object | None:
-    """TOUCH-01: an antenna push acknowledges, or wakes a sleeping robot. Off unless
-    MAIPAI_BOT_TOUCH=1: the thresholds are UNMEASURED until runbook rows T0 to T4."""
-    if env.get("MAIPAI_BOT_TOUCH") != "1":
-        return None
-    from maipai_bot_host.presence.touch import AntennaTouchDetector
-
-    return AntennaTouchDetector()
 
 
-def _build_offer_engine(cache_dir: Path, env) -> object | None:
-    """OFFER-01: the local spotter for the offer window, or None (offers are then
-    refused with `no_spotter`). Off unless MAIPAI_BOT_OFFER_SPOTTER=1: the offer
-    phrases' token file is not yet checked against the pinned model."""
-    if env.get("MAIPAI_BOT_OFFER_SPOTTER") != "1":
-        return None
-    try:
-        from maipai_bot_host.speech.kws import (
-            OFFER_KEYWORDS_FILE,
-            SherpaKeywordEngine,
-            ensure_kws_model,
-        )
-
-        return SherpaKeywordEngine(ensure_kws_model(cache_dir), keywords_file=OFFER_KEYWORDS_FILE)
-    except Exception:
-        logger.warning("offer spotter unavailable; offers will be refused", exc_info=True)
-        return None
 
 
-def _build_unmute_listener(cache_dir: Path, env) -> object | None:
-    """MUTE-LOCAL-01: the on-robot "listen again" spotter, or None (a hub mute can then
-    only be lifted by the hub). Off unless MAIPAI_BOT_UNMUTE_SPOTTER=1: the phrase's
-    token file is hand-tokenised and its CPU row is not measured."""
-    if env.get("MAIPAI_BOT_UNMUTE_SPOTTER") != "1":
-        return None
-    try:
-        from maipai_bot_host.speech.kws import (
-            UNMUTE_KEYWORDS_FILE,
-            SherpaKeywordEngine,
-            UnmuteListener,
-            ensure_kws_model,
-        )
-
-        engine = SherpaKeywordEngine(
-            ensure_kws_model(cache_dir), keywords_file=UNMUTE_KEYWORDS_FILE
-        )
-        return UnmuteListener(engine)
-    except Exception:
-        logger.warning("unmute spotter unavailable; only the hub can unmute", exc_info=True)
-        return None
 
 
-class _AlarmSpeaker:
-    """The alarm's `AlarmPlayer`: a fixed chime and bundle clips through the
-    robot's own playback. It never synthesises; no bundle means chime only."""
-
-    def __init__(self, playback: AudioPlayback, offline: OfflineRungs | None) -> None:
-        self._playback = playback
-        self._offline = offline
-
-    def _speaker(self):
-        return None if self._offline is None else self._offline.speaker
-
-    def chime(self) -> None:
-        rate = self._playback.output_samplerate()
-        if rate:
-            self._playback.push(chime_samples(rate))
-
-    def clips(self, clip_ids) -> bool:
-        speaker = self._speaker()
-        if speaker is None or not speaker.can_say(list(clip_ids)):
-            return False
-        return bool(speaker.say(list(clip_ids)))
-
-    def stop(self) -> None:
-        self._playback.flush()
 
 
-def _build_alarm_controller(
-    loop: ConversationLoop,
-    playback: AudioPlayback,
-    offline: OfflineRungs | None,
-    people: PeopleDirectory,
-    send: Callable[[dict], bool],
-) -> AlarmController:
-    """ALARM-PLAY-01. No daemon volume seam exists on this body yet, so the
-    floor is applied only where a `Volume` is injected (BACKLOG, open)."""
-    from maipai_bot_host.speaker_evidence import effective_band
-
-    def bundle():
-        speaker = None if offline is None else offline.speaker
-        return getattr(speaker, "bundle", None)
-
-    def has(clip_id: str) -> bool:
-        b = bundle()
-        return b is not None and b.has(clip_id)
-
-    def resolve(kind, area):
-        b = bundle()
-        return [] if b is None else alarm_clip_ids(b.manifest, has, kind, area)
-
-    return AlarmController(
-        player=_AlarmSpeaker(playback, offline),
-        present=loop.set_safety_alarm,
-        resolve_clips=resolve,
-        child_clips=lambda: alarm_child_clip_ids(has),
-        send_action=send,
-        audience=lambda: loop.speaker_snapshot()[1],
-        is_child=lambda entry: effective_band(entry, people.band_of)[0] == "child",
-        evidence=lambda: loop.speaker_snapshot()[0],
-    )
 
 
-def _alarm_backstop(alarm: AlarmController, stop_event: threading.Event) -> None:
-    while not stop_event.wait(1.0):
-        try:
-            alarm.tick()
-        except Exception:
-            logger.warning("alarm backstop failed", exc_info=True)
 
 
 def _detector_ready(vision: Any) -> bool:
@@ -5850,6 +5299,18 @@ def _no_hub_configured() -> bool:
         return True
 
 
+def _on_cable(battery: Any) -> bool | None:
+    """Home reads the check-in's ``charging`` as "plugged in": a full battery that rests on its cable still counts."""
+    from maipai_body.bodies.stackchan import power_source
+
+    percent, charging = battery.get("percent"), battery.get("charging")
+    if not isinstance(charging, bool):
+        return None
+    if not isinstance(percent, int) or isinstance(percent, bool):
+        return charging
+    return power_source.on_cable(percent, charging, battery.get("on_cable"))
+
+
 def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_event: Any) -> None:
     """Report the connected StackChan to the hub: address, firmware, memory, boot reason."""
     from maipai_body.link.checkin import (
@@ -5866,6 +5327,7 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
     wifi_cache: list[Any] = [float("-inf"), None]
     wifi_cache_seq: list[int] = [-1]
     wifi_lock = threading.Lock()
+    version_cache: list[Any] = [None, None]
 
     def collect() -> dict[str, Any]:
         sessions = list(voice._sessions)
@@ -5881,10 +5343,21 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
                 battery = status["battery"]
                 status["battery"] = {
                     "level": battery.get("percent"),
-                    "charging": battery.get("charging"),
+                    "charging": _on_cable(battery),
                 }
             except Exception:
                 logger.debug("robot check-in could not read the unit's status", exc_info=True)
+            # Firmware on the current base sends no "fw" event: ask the unit once per connection
+            # which firmware it runs.
+            if status and "fw_version" not in facts.snapshot():
+                if version_cache[0] != (device_id, since):
+                    try:
+                        answer = voice.robot.client._call("self.version.get", {})
+                        version_cache[:] = [(device_id, since), answer]
+                    except Exception:
+                        logger.debug("robot check-in could not read the version", exc_info=True)
+                if version_cache[0] == (device_id, since):
+                    status["version"] = version_cache[1]
         wifi_saved = None
         wifi_saved_at = None
         wifi_last = None
@@ -6118,12 +5591,6 @@ def _command_credentials(link: LinkLifecycle) -> Callable[[], tuple[str, str]]:
     return credentials
 
 
-def _has_stored_pairing(link: LinkLifecycle) -> bool:
-    try:
-        return link.pairing_store.load() is not None
-    except Exception:
-        logger.warning("could not read the stored pairing at boot", exc_info=True)
-        return False
 
 
 def _clock_synced(link: object) -> bool:
@@ -6132,181 +5599,6 @@ def _clock_synced(link: object) -> bool:
     return bool(getattr(sync, "synced", False)) if isinstance(sync, ClockSync) else False
 
 
-def run_paired_body(
-    client: ReachyMiniClient,
-    link: LinkLifecycle,
-    stop_event: threading.Event,
-    *,
-    cache_dir: Path,
-    offline: OfflineRungs | None = None,
-    supervisor: LinkSupervisor | None = None,
-    announcer: CodeAnnouncer | None = None,
-) -> None:
-    """The real boot path: hold neutral until G4's link reports paired,
-    then hand off to `ConversationLoop` for the rest of the process's
-    life. Still holds neutral and honors `stop_event`/SIGINT within one
-    second if pairing never happens - RM-03's own original scaffold
-    contract, unchanged.
-
-    Hub-facing speech clients are refreshed at turn boundaries from
-    the link's live session cookie and pairing URL, so an in-flight
-    turn keeps its original clients while the next turn picks up a
-    rotated session.
-    """
-    _log_state(_STATE_STARTING)
-    try:
-        _hold_neutral(client)
-        _log_state(_STATE_HOLDING_NEUTRAL)
-        _log_state(_STATE_WAITING_FOR_PAIRING)
-        if announcer is not None:
-            # An unpaired robot has no hub to synthesize the code with: it
-            # says it from the clips, so the speaker exists before pairing.
-            threading.Thread(
-                target=lambda: announcer.attach(_clip_speaker(cache_dir, AudioPlayback(client))),
-                name="pairing-code-speaker",
-                daemon=True,
-            ).start()
-        # A body that was paired before does not wait for the hub: the ladder
-        # and the wake behavior run from boot, whether or not the first
-        # redeem has succeeded (LINK-STATE-01). A body never paired still
-        # waits for pairing, as before.
-        boot_offline = offline is not None and _has_stored_pairing(link)
-        paired = False
-        while not stop_event.is_set():
-            if link.state.paired or boot_offline:
-                paired = True
-                break
-            stop_event.wait(_STOP_POLL_INTERVAL_S)
-        if not paired:
-            return
-
-        if boot_offline:
-            # The machine starts connected; with a stored pairing and no
-            # redeem yet that is not true, so the outage state, the supervisor's
-            # retries and the wake's offline path start now, not when the first
-            # redeem finally fails (its walk can take many seconds).
-            offline.machine.booted_without_contact("the hub has not answered since power-on")
-
-        if supervisor is not None:
-            threading.Thread(
-                target=supervisor.run, args=(stop_event,), name="link-supervisor", daemon=True
-            ).start()
-
-        pairing = link.pairing_store.load()
-        if pairing is None:
-            # Paired per LinkLifecycle's in-memory state but the file
-            # it just wrote is unreadable - report as body_lost's own
-            # sibling rather than crash the process on a torn write.
-            logger.error("link reports paired but the pairing record could not be read")
-            return
-        session_cookie = link.hub_client.session_cookie
-        if not session_cookie and boot_offline:
-            # The hub has not answered yet. The loop re-reads the live cookie
-            # at its first turn boundary, so an empty one here is never used.
-            session_cookie = ""
-        elif not session_cookie:
-            # Same shape as the unreadable-pairing-record case above: a
-            # code review (2026-09-28) caught this silently falling
-            # back to "" and building every hub client anyway, which
-            # would only surface as an opaque 401 deep inside the first
-            # real turn instead of a clear error right here.
-            logger.error("link reports paired but has no session cookie")
-            return
-
-        hub_credentials = _hub_credentials_reader(link, pairing.base_url)
-        loop_ready = threading.Event()
-        loop_result: list[ConversationLoop] = []
-
-        def state_snapshot() -> dict[str, object]:
-            # `daemon_version` is the vendor SDK's version; `app_version`
-            # is this app's own (`maipai-bot`), the one the hub compares
-            # to a getmaipai/bot release (ROBOT-STATE-SPEC-02, G10-VERSION).
-            versions = {
-                "daemon_version": getattr(reachy_mini, "__version__", None),
-                "app_version": _app_version(),
-            }
-            if not loop_ready.is_set() or not loop_result:
-                return {
-                    "activity": "starting",
-                    "muted": False,
-                    "tracking": False,
-                    "clock_synced": _clock_synced(link),
-                    "on_battery": None,
-                    "battery_level": None,
-                    **versions,
-                }
-            # SELF-SCENE-02: the loop's own battery fields (battery_level, charging,
-            # low_power, on_battery) win over the unknown defaults when it reports them.
-            return {
-                "on_battery": None,
-                "battery_level": None,
-                **loop_result[0].snapshot(),
-                "clock_synced": _clock_synced(link),
-                **versions,
-            }
-
-        state_change_event = threading.Event()
-        state_change_event.set()
-        reporter = StateReporter(
-            hub_credentials,
-            stop_event,
-            state_snapshot,
-            state_change_event,
-        )
-        service_threads.start(reporter.run, name="robot-state-reporter", stop=stop_event)
-
-        build_result: list[ConversationLoop | Exception] = []
-
-        def build_loop() -> None:
-            try:
-                # Only passed when there is a ladder, so a body without one
-                # builds the loop exactly as before.
-                extra = {"offline": offline} if offline is not None else {}
-                loop = _build_conversation_loop(
-                    client, session_cookie, pairing.base_url, cache_dir, link, stop_event, **extra
-                )
-                loop_result.append(loop)
-                loop_ready.set()
-                state_change_event.set()
-                build_result.append(loop)
-            except Exception as exc:
-                build_result.append(exc)
-
-        try:
-            build_thread = threading.Thread(
-                target=build_loop, name="conversation-loop-build", daemon=True
-            )
-            build_thread.start()
-            while build_thread.is_alive():
-                if stop_event.wait(_STOP_POLL_INTERVAL_S):
-                    logger.info(
-                        "stop requested during model download; abandoning conversation loop build"
-                    )
-                    return
-            build_thread.join()
-            if isinstance(build_result[0], Exception):
-                raise build_result[0]
-            loop = build_result[0]
-        except Exception:
-            # A code review (2026-09-28) caught this uncaught: a
-            # model-download failure (no network, GitHub briefly
-            # unreachable, a corrupted partial download tripping
-            # model_assets.py's checksum check) is a plain RuntimeError
-            # subclass, not BodyLost, so it used to propagate out of
-            # this function and crash the whole daemon process - on
-            # every restart, for a fresh install with a flaky network,
-            # until someone noticed and intervened by hand. Logged and
-            # treated as "couldn't reach conversational state," the
-            # same as the two branches above, not a crash.
-            logger.exception("failed to build the conversation loop")
-            return
-        _log_state(_STATE_CONVERSATION_LOOP)
-        loop.run(stop_event)
-    except BodyLost:
-        _log_state(_STATE_BODY_LOST)
-    finally:
-        _log_state(_STATE_STOPPED)
-        service_threads.stop_all(timeout=1.0)
 
 
 def _alarm_control(behavior):
@@ -6355,10 +5647,8 @@ def _clock_setter(hosted: bool):
     return None if hosted else system_clock_setter()
 
 
-class MaiPaiBody(ReachyMiniApp):
-    """The MaiPai body, run by the daemon as its one app."""
-
-    custom_app_url: str | None = SETTINGS_APP_URL
+class MaiPaiBody(_AppRunner):
+    """The MaiPai body: the hub link and this robot's service."""
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -6393,7 +5683,7 @@ class MaiPaiBody(ReachyMiniApp):
             async def link_state() -> dict:
                 return _link_state_payload(self.link, self._stack.offline)
 
-    def run(self, reachy_mini: ReachyMini, stop_event: threading.Event) -> None:
+    def run(self, stop_event: threading.Event) -> None:
         """Run the body: install the SIGINT handler, start the hub link
         on its own thread, then hold neutral until paired and run the
         real conversation loop for the rest of the process's life."""
@@ -6424,24 +5714,7 @@ class MaiPaiBody(ReachyMiniApp):
                     link_thread.join(timeout=5.0)
                 signal.signal(signal.SIGINT, previous_handler)
             return
-        link_thread = threading.Thread(
-            target=self.link.run, args=(stop_event,), name="hub-link", daemon=True
-        )
-        link_thread.start()
-        try:
-            client = ReachyMiniClient(REACHY_MINI_PROFILE, reachy=reachy_mini)
-            run_paired_body(
-                client,
-                self.link,
-                stop_event,
-                cache_dir=_default_models_cache_dir(),
-                offline=self._stack.offline,
-                supervisor=self._stack.supervisor,
-                announcer=self._stack.announcer,
-            )
-        finally:
-            signal.signal(signal.SIGINT, previous_handler)
-            link_thread.join(timeout=5.0)
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 if __name__ == "__main__":

@@ -3162,7 +3162,8 @@
       "self.timer.list",
       "self.timer.snooze",
       "self.robot.create_reminder",
-      "self.robot.get_reminders"
+      "self.robot.get_reminders",
+      "self.card.clear"
      ],
      "tests": [
       "host/tests/test_stackchan_timers.py",
@@ -6537,6 +6538,7 @@
     "SF44b",
     "SF44c",
     "SF44d",
+    "AV01",
     "PB01",
     "PB02"
    ],
@@ -6657,6 +6659,7 @@
    "patches": [
     "A01",
     "C02",
+    "AC01",
     "R03",
     "W01",
     "TB05",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient, ManualClock
+from maipai_body.bodies.fake.client import FakeBodyClient, ManualClock
 from maipai_bot_host.speech.barge import BLEED_GRACE_S, talk_over
 from maipai_bot_host.speech.kws import KeywordStopDetector
 from maipai_bot_host.speech.playback import TAIL_S, AudioPlayback
@@ -14,9 +14,9 @@ def chunk(seconds: float) -> np.ndarray:
     return np.full(int(16000 * seconds), 0.1, np.float32)
 
 
-def build() -> tuple[AudioPlayback, FakeReachyMiniClient, ManualClock]:
+def build() -> tuple[AudioPlayback, FakeBodyClient, ManualClock]:
     clock = ManualClock()
-    client = FakeReachyMiniClient(clock=clock)
+    client = FakeBodyClient(clock=clock)
     return AudioPlayback(client, clock=clock), client, clock
 
 

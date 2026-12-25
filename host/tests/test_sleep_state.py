@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient, ManualClock
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient, ManualClock
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_body.expression.motion_worker import MotionLayer, MotionTarget, MotionWorker
 from maipai_body.expression.reachy_mini_renderer import build_steps
@@ -30,17 +30,17 @@ def _last_pose(client):
 
 
 def test_sleep_and_muted_differ_on_the_antenna_axis_by_at_least_0p3_rad():
-    muted_client, sleep_client = FakeReachyMiniClient(), FakeReachyMiniClient()
-    ExpressionEngine(muted_client, REACHY_MINI_PROFILE).set_muted(True, AWAKE)
-    ExpressionEngine(sleep_client, REACHY_MINI_PROFILE).set_sleep(True, AWAKE)
+    muted_client, sleep_client = FakeBodyClient(), FakeBodyClient()
+    ExpressionEngine(muted_client, FAKE_CLIENT_PROFILE).set_muted(True, AWAKE)
+    ExpressionEngine(sleep_client, FAKE_CLIENT_PROFILE).set_sleep(True, AWAKE)
     muted, asleep = _last_antennas(muted_client), _last_antennas(sleep_client)
     assert abs(muted.left - asleep.left) >= 0.3
     assert abs(muted.right - asleep.right) >= 0.3
 
 
 def test_sleep_lowers_the_head_about_ten_degrees_and_waking_settles():
-    client = FakeReachyMiniClient()
-    engine = ExpressionEngine(client, REACHY_MINI_PROFILE)
+    client = FakeBodyClient()
+    engine = ExpressionEngine(client, FAKE_CLIENT_PROFILE)
     outcome = engine.set_sleep(True, AWAKE)
     assert outcome is not None and outcome.rendered_primitive == "sleep"
     assert _last_pose(client).pitch == pytest.approx(0.1745, abs=0.01)  # positive is down
@@ -51,7 +51,7 @@ def test_sleep_lowers_the_head_about_ten_degrees_and_waking_settles():
 
 
 def test_shake_swings_ten_degrees_twice_and_returns_to_neutral():
-    steps = build_steps("shake", REACHY_MINI_PROFILE)
+    steps = build_steps("shake", FAKE_CLIENT_PROFILE)
     yaws = [step.pose.yaw for step in steps]
     assert yaws[:4] == pytest.approx([0.1745, -0.1745, 0.1745, -0.1745], abs=0.001)
     assert yaws[-1] == 0.0
@@ -59,7 +59,7 @@ def test_shake_swings_ten_degrees_twice_and_returns_to_neutral():
 
 
 def test_thinking_alternates_the_antennas_with_a_six_degree_roll():
-    steps = build_steps("thinking", REACHY_MINI_PROFILE)
+    steps = build_steps("thinking", FAKE_CLIENT_PROFILE)
     assert steps[0].pose.roll == pytest.approx(0.1047, abs=0.002)
     assert steps[0].antennas.left == -steps[0].antennas.right != 0.0
     assert steps[1].antennas.left == -steps[0].antennas.left
@@ -67,7 +67,7 @@ def test_thinking_alternates_the_antennas_with_a_six_degree_roll():
 
 
 def test_offer_twitches_both_antennas_twice_over_600_ms():
-    steps = build_steps("offer", REACHY_MINI_PROFILE, doa_angle_rad=0.4)
+    steps = build_steps("offer", FAKE_CLIENT_PROFILE, doa_angle_rad=0.4)
     twitch = steps[:4]
     assert sum(step.duration_s for step in twitch) == pytest.approx(0.6)
     ups = [step.antennas.left > 0 and step.antennas.right > 0 for step in twitch]
@@ -76,7 +76,7 @@ def test_offer_twitches_both_antennas_twice_over_600_ms():
 
 
 def test_discrete_cues_stay_silent_while_muted():
-    engine = ExpressionEngine(FakeReachyMiniClient(), REACHY_MINI_PROFILE)
+    engine = ExpressionEngine(FakeBodyClient(), FAKE_CLIENT_PROFILE)
     context = SuppressionContext(muted=True)
     for name in ("thinking", "offer", "shake"):
         assert engine.render_primitive(name, context).suppressed_reason == "muted"
@@ -90,12 +90,12 @@ def _drive(worker, clock, seconds):
 
 def _worker():
     clock = ManualClock(100.0)
-    client = FakeReachyMiniClient()
-    return MotionWorker(client, REACHY_MINI_PROFILE, clock=clock), clock, client
+    client = FakeBodyClient()
+    return MotionWorker(client, FAKE_CLIENT_PROFILE, clock=clock), clock, client
 
 
 def _shake_sequence():
-    steps = build_steps("shake", REACHY_MINI_PROFILE)
+    steps = build_steps("shake", FAKE_CLIENT_PROFILE)
     return [
         (
             MotionTarget(
@@ -126,8 +126,8 @@ def test_a_non_releasing_cue_keeps_holding_its_last_pose():
 
 
 def test_a_sleeping_robot_breathes_once_a_minute_and_waking_cancels_it():
-    client = FakeReachyMiniClient()
-    engine = ExpressionEngine(client, REACHY_MINI_PROFILE)
+    client = FakeBodyClient()
+    engine = ExpressionEngine(client, FAKE_CLIENT_PROFILE)
     assert engine.sleep_breathe(0.0) is False  # awake: nothing
     engine.set_sleep(True, AWAKE)
     assert engine.sleep_breathe(10.0) is False  # schedules the first breath

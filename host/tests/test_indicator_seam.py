@@ -11,7 +11,7 @@ import typing
 import pytest
 from pydantic import ValidationError
 
-from maipai_body.bodies.reachy_mini.fake import FakeEyes
+from maipai_body.bodies.fake.client import FakeEyes
 from maipai_bot_host.hal import seam
 from maipai_bot_host.hal.errors import BodyLost
 from maipai_bot_host.hal.seam import Indicator, IndicatorSpec, Look, NullIndicator, Palette

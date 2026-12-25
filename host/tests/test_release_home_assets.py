@@ -155,3 +155,10 @@ def test_the_bundle_builder_pins_a_python_the_encrypted_link_can_use():
     assert "cpython-3.13." in text and "cpython-3.12." not in text
     assert "--python-version 3.12" not in text
     assert "check-hub-bundle-runs.py" in text
+
+
+def test_the_start_check_never_takes_the_encrypted_links_fixed_ports():
+    """A check that binds 18775, 18776 and 8777 keeps a real robot program on the same computer off its encrypted link."""
+    source = (ROOT / "scripts" / "check-hub-bundle-runs.py").read_text()
+    for name in ("MAIPAI_LINK_VOICE_PORT", "MAIPAI_LINK_AVATAR_PORT", "MAIPAI_LINK_HTTP_PORT"):
+        assert name in source

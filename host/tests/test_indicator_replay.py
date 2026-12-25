@@ -7,7 +7,7 @@ the same shape (a hello answered in milliseconds), run with the real 0.5 s gate.
 
 from __future__ import annotations
 
-from maipai_body.bodies.reachy_mini.fake import FakeEyes, ManualClock, tipped_reading
+from maipai_body.bodies.fake.client import FakeEyes, ManualClock, tipped_reading
 from maipai_bot_host.cue import Cue, Phase
 from maipai_bot_host.hal.seam import Palette
 from maipai_bot_host.indicator.director import EyesDirector

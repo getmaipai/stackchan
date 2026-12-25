@@ -2,7 +2,7 @@
 tracking and barge-in, exercised against scripted stand-ins for every
 network-facing dependency (wake scoring, STT, the turn stream, TTS
 playback - each already has its own real-server-backed suite) and a
-real ``ExpressionEngine`` rendering onto ``FakeReachyMiniClient``, so
+real ``ExpressionEngine`` rendering onto ``FakeBodyClient``, so
 the cue-to-primitive path is genuinely exercised, not just assumed.
 """
 
@@ -14,8 +14,8 @@ from collections.abc import Iterator
 
 import numpy as np
 import pytest
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
-from maipai_body.bodies.reachy_mini.profile import REACHY_MINI_PROFILE
+from maipai_body.bodies.fake.client import FakeBodyClient
+from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
 from maipai_bot_host.expression.engine import ExpressionEngine
 from maipai_bot_host.run_loop import ConversationLoop, FunnelState
 from maipai_bot_host.cue import Cue, Phase
@@ -245,8 +245,8 @@ def _make_loop(
     vision_watch=None,
     **loop_kwargs,
 ):
-    client = FakeReachyMiniClient(REACHY_MINI_PROFILE, camera_frame=camera_frame)
-    engine = _RecordingExpressionEngine(client, REACHY_MINI_PROFILE)
+    client = FakeBodyClient(FAKE_CLIENT_PROFILE, camera_frame=camera_frame)
+    engine = _RecordingExpressionEngine(client, FAKE_CLIENT_PROFILE)
     capture = _FakeAudioCapture()
     playback = _FakeAudioPlayback()
     wake = _ScriptedWakeScorer(wake_events)

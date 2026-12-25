@@ -1,4 +1,4 @@
-"""The StackChan release package carries no Reachy body, and no recorded-moves package."""
+"""The host program starts without the other robot's SDK, and its base dependencies never name it."""
 
 import os
 import subprocess
@@ -8,7 +8,7 @@ from pathlib import Path
 HOST = Path(__file__).resolve().parents[1]
 
 
-def test_the_hosted_stackchan_host_imports_without_the_reachy_body_or_the_moves_package():
+def test_the_hosted_stackchan_host_imports_without_the_other_robots_sdk():
     code = (
         "import sys, importlib.abc\n"
         "class Block(importlib.abc.MetaPathFinder):\n"
@@ -24,10 +24,10 @@ def test_the_hosted_stackchan_host_imports_without_the_reachy_body_or_the_moves_
     assert done.stdout.strip() == "ok", done.stderr[-600:]
 
 
-def test_the_wheel_recipe_excludes_the_legacy_robot_code_and_the_sdk_is_only_an_extra():
+def test_the_other_robots_code_is_gone_and_its_sdk_is_never_a_base_dependency():
     text = (HOST / "pyproject.toml").read_text()
-    recipe = text.split("[tool.hatch.build.targets.wheel]", 1)[1].split("\n[", 1)[0]
-    assert '"maipai_body/bodies/reachy_mini"' in recipe and '"maipai_body/moves"' in recipe
+    assert not (HOST / "maipai_body" / "bodies" / "reachy_mini").exists() and not (HOST / "maipai_body" / "moves").exists()
     base = "\n".join(l for l in text.split("dependencies = [", 1)[1].split("\n]", 1)[0].splitlines() if not l.strip().startswith("#"))
     assert "reachy" not in base.lower() and "gstreamer" not in base.lower()
-    assert "reachy-mini==" in text.split("[project.optional-dependencies]")[1]
+    extras = text.split("[project.optional-dependencies]")[1].split("\n[", 1)[0]
+    assert "reachy" not in extras.lower()

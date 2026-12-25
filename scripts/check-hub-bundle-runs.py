@@ -59,6 +59,9 @@ def main() -> int:
         command = [str(launcher), "run", "--data-dir", str(root / "data"), "--hub-url", "http://127.0.0.1:9",
                    "--voice-port", str(voice), "--avatar-port", str(avatar), "--vision-port", str(vision), "--label", "Bundle check"]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(root / "home"), "TMPDIR": work}
+        # The encrypted link has fixed ports: a check that took them kept a real robot program on this computer from opening its own (2026-12-24).
+        for name in ("MAIPAI_LINK_VOICE_PORT", "MAIPAI_LINK_AVATAR_PORT", "MAIPAI_LINK_HTTP_PORT"):
+            env[name] = str(free_port())
         (root / "home").mkdir()
         with log.open("wb") as out:
             program = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT, env=env, cwd=work, start_new_session=True)

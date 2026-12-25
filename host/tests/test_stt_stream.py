@@ -14,7 +14,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
-from maipai_body.bodies.reachy_mini.fake import FakeReachyMiniClient
+from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_bot_host.speech.capture import AudioCapture
 from maipai_bot_host.speech.stt_stream import SttStreamClient, SttStreamError
 
@@ -79,7 +79,7 @@ def stt_server():
         server.shutdown()
 
 
-def _capture_with_fixture(seconds: float = 3.0) -> tuple[AudioCapture, FakeReachyMiniClient]:
+def _capture_with_fixture(seconds: float = 3.0) -> tuple[AudioCapture, FakeBodyClient]:
     import tempfile
     import wave
     from pathlib import Path
@@ -95,7 +95,7 @@ def _capture_with_fixture(seconds: float = 3.0) -> tuple[AudioCapture, FakeReach
         handle.setsampwidth(2)
         handle.setframerate(sample_rate)
         handle.writeframes(ints.tobytes())
-    client = FakeReachyMiniClient(microphone_wav=tmp)
+    client = FakeBodyClient(microphone_wav=tmp)
     capture = AudioCapture(client)
     capture.start()
     return capture, client

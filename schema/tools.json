@@ -1,6 +1,6 @@
 {
  "source": "firmware/patches (AddTool lines)",
- "count": 216,
+ "count": 217,
  "tools": {
   "self.adoption.finish": "SF147-three-setup-screens.patch",
   "self.assets.abort": "SF90-asset-store-on-the-unit.patch",
@@ -55,6 +55,7 @@
   "self.camera.snap_begin": "FM08-dev-camera-snapshot.patch",
   "self.camera.snap_end": "FM08-dev-camera-snapshot.patch",
   "self.camera.snap_piece": "FM08-dev-camera-snapshot.patch",
+  "self.card.clear": "AC01-notice-card-replaces-and-names-its-kind.patch",
   "self.character.clear": "SF171-face-kit-character-tools.patch",
   "self.character.pose": "SF183-kit-pose-status-and-pose-tool.patch",
   "self.character.set": "SF171-face-kit-character-tools.patch",
@@ -402,6 +403,7 @@
   "self.camera.snap_piece": {
    "index": "integer"
   },
+  "self.card.clear": {},
   "self.character.clear": {},
   "self.character.pose": {
    "name": "string",

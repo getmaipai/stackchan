@@ -1,6 +1,6 @@
 # Reachy Mini: what the virtual unit gives a second robot (2026-11-18)
 
-One page. The virtual unit (`scripts/virtual-unit`) has pieces that depend on the StackChan firmware and pieces that depend only on the idea of a robot with tools. This lists which a Reachy Mini body would implement, reuse as is, or skip. Facts about the Reachy body: `host/maipai_body/bodies/reachy_mini/profile.py` (6-DoF head with roll, antennas, body yaw, camera, microphones, speaker, no screen, no LED ring) and the HAL seam (`hal/seam.py`: `HeadActuator`, `AudioIO`, `StateFeed`).
+One page. The virtual unit (`scripts/virtual-unit`) has pieces that depend on the StackChan firmware and pieces that depend only on the idea of a robot with tools. This lists which a Reachy Mini body would implement, reuse as is, or skip. Facts about the Reachy body: `host/maipai_body/the other robot's body package/profile.py` (6-DoF head with roll, antennas, body yaw, camera, microphones, speaker, no screen, no LED ring) and the HAL seam (`hal/seam.py`: `HeadActuator`, `AudioIO`, `StateFeed`).
 
 ## Reuse as is (nothing to write)
 
@@ -13,7 +13,7 @@ One page. The virtual unit (`scripts/virtual-unit`) has pieces that depend on th
 ## Implement for Reachy (small, and the point of the exercise)
 
 1. **A tool schema for the body** (`schema/tools.json` equivalent): the list of tools the Reachy body offers, with argument types. The StackChan one is generated from firmware patches; the Reachy one would be generated from the daemon's API (or written by hand once, 10 to 15 tools: head goto with roll, antennas, body yaw, volume, camera frame, state feed).
-2. **Handlers behind a registry** (`tools/<group>.py`, `@tool("...")`): head and antenna moves on a fake clock with the profile's limits (`AxisLimit`), the same refusal reasons the daemon gives. `bodies/reachy_mini/fake.py` already holds this behavior at the HAL seam; the handler layer would call it.
+2. **Handlers behind a registry** (`tools/<group>.py`, `@tool("...")`): head and antenna moves on a fake clock with the profile's limits (`AxisLimit`), the same refusal reasons the daemon gives. `bodies/fake/client.py` already holds this behavior at the HAL seam; the handler layer would call it.
 3. **A parity suite** like `test_virtual_unit_parity.py`: every tool in the schema is simulated or a named gap. It caught real drift on StackChan (a removed tool) in its first run.
 4. **Golden motion traces instead of golden frames**: Reachy has no screen. A scenario records head and antenna joint values over fake time and compares them to a stored trace (tolerance per axis), the way the screen scenarios compare pixels.
 
@@ -31,4 +31,4 @@ One page. The virtual unit (`scripts/virtual-unit`) has pieces that depend on th
 
 ## Order of work if it is wanted
 
-1. Hand-written schema and 10 handlers over `bodies/reachy_mini/fake.py` (Codex Luna low, one chunk). 2. Parity suite. 3. Motion trace scenarios. 4. The 3D figure last.
+1. Hand-written schema and 10 handlers over `bodies/fake/client.py` (Codex Luna low, one chunk). 2. Parity suite. 3. Motion trace scenarios. 4. The 3D figure last.

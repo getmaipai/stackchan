@@ -8,6 +8,28 @@ audience: user
 
 > Independent project. Not affiliated with or endorsed by M5Stack or the original StackChan creators.
 
+## 0.3.3 (2026-12-24)
+
+This release fixes what MaiPai Home shows about a robot it runs, and makes Home the robot's AI when Home runs the program.
+
+### What is fixed
+
+- **Home shows the robot's firmware version.** The robot program now asks the robot for its version when it connects. Before, Home showed "firmware not reported".
+- **A robot on its cable reads as plugged in.** A full battery stops charging, and the program read that as "on battery". It now keeps "plugged in" until the level falls by two points.
+- **The avatar and camera link works under Home.** The robot calls a fixed port for its face picture and camera, and the program Home runs now answers on it.
+- **Announcement cards say what they are.** A card starts with its kind, such as a weather warning. The same line is not shown twice within 10 minutes, and cards no longer pile up.
+- **Home's AI is the default under Home.** A program that Home runs, with no AI chosen yet, now uses MaiPai Home AI. You can still pick another on the AI page.
+
+### What is new
+
+- **Two-way voice with Home (off by default).** With `duplex = true` under `[voice]` in `robot.toml`, the whole conversation runs over one connection to Home. The robot falls back to turn by turn when Home does not offer it.
+
+### Good to know
+
+- The firmware is the same as in 0.3.2. A robot already on 0.3.2 needs no new firmware.
+- The card title on the robot's screen still reads "Reminder" for every kind. That needs new firmware, which is not in this release.
+- The code for the other MaiPai robot was removed from this repository. It lives in that robot's own repository.
+
 ## 0.3.2 (2026-12-24)
 
 This release fixes the program MaiPai Home runs. The 0.3.1 bundle stopped a few seconds after Home started it, so a robot added from Home never connected.

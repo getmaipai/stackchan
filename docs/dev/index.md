@@ -45,6 +45,7 @@ For people who build, fix or extend it. Users should read the [user guide](../us
 - [Screen audit of the data-pack games](games-audit.md)
 - [What the games cost in the image (measured from a built tree, 2026-11-18)](games-footprint.md)
 - [Gate numbers (2026-11-18)](gate-numbers.md)
+- [hardware fit](hardware-fit.md)
 - [Hardware reference (what we know about the StackChan unit, and how we know it)](hardware-reference.md)
 - [Recording head moves on the unit (for the physics calibration)](head-recording.md)
 - [Head moves are about twice as fast as before (2026-11-18)](head-speed-real-time-clock.md)

@@ -40,7 +40,7 @@ def _doc(name: str, state: str, error: str = "RuntimeError: Traceback (most rece
 
 def test_every_registered_service_thread_has_a_plain_table_entry():
     names = _thread_names()
-    assert {"remote-heartbeat", "alarm-backstop", "degraded-banner"} <= names, "the scan must see the threads"
+    assert {"remote-heartbeat", "degraded-banner"} <= names, "the scan must see the threads"
     missing = sorted(n for n in names if n not in part_labels.PARTS)
     assert not missing, f"add {missing} to part_labels.PARTS (what it does for the household, a next step)"
 

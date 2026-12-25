@@ -141,13 +141,7 @@ class LightPoller:
     def run(self, stop_event: threading.Event, *, every_s: float = 1.0) -> None:
         """Poll, then wait ``every_s`` until ``stop_event`` is set; a
         failing poll is logged and the loop goes on."""
-        while True:
-            try:
-                self.poll()
-            except Exception:
-                logger.warning("light poll failed", exc_info=True)
-            if stop_event.wait(every_s):
-                return
+        run_poll_loop(self, stop_event, every_s=every_s)
 
     def _read_battery(self) -> None:
         try:
@@ -165,7 +159,8 @@ class LightPoller:
         ):
             confirmed_charging = self._charging.read(charging)
             self._low.read(percent < self._low_percent and not charging)
-            power_source.note(percent, confirmed_charging, bool(self._low.value))  # the shared power panel reads this
+            plugged = power_source.on_cable(percent, confirmed_charging, payload.get("on_cable"))
+            power_source.note(percent, plugged, bool(self._low.value))  # the shared power panel reads this
             if self._on_battery is not None:
                 try:
                     self._on_battery(confirmed_charging)
@@ -241,3 +236,18 @@ def start_stackchan_light(
         daemon=True,
     ).start()
     return service
+
+
+def run_poll_loop(poller, stop_event: threading.Event, *, every_s: float = 1.0) -> None:
+    """Poll until ``stop_event`` is set. A unit that left is one plain line; any other failure keeps its traceback."""
+    from maipai_bot_host.hal.errors import BodyLost
+
+    while True:
+        try:
+            poller.poll()
+        except (BodyLost, ConnectionError) as exc:
+            logger.info("light poll skipped, the unit disconnected: %s", str(exc)[:120])
+        except Exception:
+            logger.warning("light poll failed", exc_info=True)
+        if stop_event.wait(every_s):
+            return

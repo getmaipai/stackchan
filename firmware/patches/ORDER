@@ -643,3 +643,6 @@ MC01-mood-care-from-talk.patch
 SL01-sleep-face-on-the-unit.patch
 SR01-sound-reasons-and-full-once.patch
 LW01-host-opens-the-microphone.patch
+AV01-avatar-address-from-the-enrolled-host.patch
+C02-battery-status-names-the-cable.patch
+AC01-notice-card-replaces-and-names-its-kind.patch

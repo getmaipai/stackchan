@@ -1244,7 +1244,8 @@ def test_each_install_leaves_a_short_private_log_the_last_five_and_no_secret(rig
     for _ in range(6):  # a known robot is refused before it is erased: still a log line each time
         flash(rig, name_index=2, ssid="HomeNet", password="correct-horse-battery")
     logs = sorted((rig.data / "install-logs").glob("job-*.log"))
-    assert len(logs) == 5 and "result known_robot" in logs[-1].read_text()
+    # Logs written within one second sort by their random id, so do not ask which one is last: six of the seven were refusals, so at least four of the five kept are.
+    assert len(logs) == 5 and sum("result known_robot" in p.read_text() for p in logs) >= 4
 
 
 def test_the_watch_reads_the_id_from_the_usb_serial_number_and_never_runs_esptool(rig):

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from maipai_body.bodies.reachy_mini.fake import (
-    FakeReachyMiniClient,
+from maipai_body.bodies.fake.client import (
+    FakeBodyClient,
     LoopbackRecorder,
     ManualClock,
 )
@@ -34,7 +34,7 @@ from tests.voice_fakes import (
 def build(blocks, *answers, doa=None, with_voice=False, stop=None, normalizer=None, timed=False):
     clock = ManualClock()
     recorder = LoopbackRecorder(clock=clock)
-    client = FakeReachyMiniClient(
+    client = FakeBodyClient(
         clock=clock,
         recorder=recorder,
         doa_script=[(0.0, doa, True)] if doa is not None else None,
