@@ -521,7 +521,7 @@ Every page under `docs/`; dated notes that were retired live in the history sect
 - `docs/user/personalize.md` (89): Personalize your robot
 - `docs/user/privacy.md` (84): What stays private
 - `docs/user/question-games.md` (50): Twenty Questions, riddles, jokes and trivia
-- `docs/user/release-notes.md` (108): Release notes
+- `docs/user/release-notes.md` (124): Release notes
 - `docs/user/remember-things.md` (29): Remember things I say
 - `docs/user/run-as-a-service.md` (84): Keep the host running
 - `docs/user/security.md` (71): Keep the robot secure

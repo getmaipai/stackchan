@@ -9,16 +9,16 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
-
-from maipai_bot_host import shell_style
-from maipai_bot_host import i18n
-from maipai_body import settings_ui_table as shell
+from maipai_bot_host import i18n, shell_style
 from maipai_bot_host.brain_page import PAGE as BRAIN_PAGE
 from maipai_bot_host.dashboard_shell import ACTIVE, apply
 from maipai_bot_host.settings_server import SettingsServer
+
+from maipai_body import settings_ui_table as shell
 from maipai_body.settings_sim import build
 
 SOURCE = shell.js()
@@ -244,7 +244,14 @@ def test_chrome_six_labels_fit_the_phone_bar_at_375_px_in_every_language(tmp_pat
                 page.eval("localStorage.setItem('dashlang'," + json.dumps(code) + ")")
                 page.goto(base + "/ai")
                 page.wait_for("document.querySelectorAll('.bottom a').length===6")
-                got = page.eval(measure)
+                # The page draws the bar again when it applies the language, so a measure taken right after the wait can
+                # meet an empty bar (0.3.4 release gate: 0 == 6 once, passed alone). Measure until the bar is whole.
+                got = []
+                for _ in range(50):
+                    got = page.eval(measure)
+                    if len(got) == 6:
+                        break
+                    time.sleep(0.1)
                 assert len(got) == 6
                 for text, need, have in got:
                     assert need <= have, (code, text, need, have)

@@ -598,7 +598,14 @@ async def chaos_worker_down(rig, check) -> None:
 
 async def chaos_internal_workers(rig, check) -> None:
     """The host is started with MAIPAI_CHAOS="kill=settings page@25": the settings server's loop is killed 25 seconds in, and the supervisor must bring it back with nobody acting."""
-    res = health(rig)
+    # The page is killed 25 seconds after the host starts. On a loaded computer the start itself can take that long, so one
+    # read could land in the gap and see nothing (0.3.4 gate, load 36). Keep asking until it answers; the supervisor has it back in seconds.
+    res = None
+    end = time.time() + 45
+    while res is None and time.time() < end:
+        res = await asyncio.to_thread(health, rig)
+        if res is None:
+            await asyncio.sleep(1.0)
     check("the status page lists the host's parts", bool(res) and bool(res.get("parts")), str(res)[:200])
     check("the voice and avatar servers report a heartbeat on the status page", bool(res) and any(p.get("part") == "voice server" and p.get("state") == "ok" for p in res.get("parts", [])), str((res or {}).get("parts"))[:300])
     check("the hook was armed for this run", rig.host_said(r"MAIPAI_CHAOS is set"), "the rig must start the host with MAIPAI_CHAOS")

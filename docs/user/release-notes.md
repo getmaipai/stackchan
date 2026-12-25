@@ -8,6 +8,22 @@ audience: user
 
 > Independent project. Not affiliated with or endorsed by M5Stack or the original StackChan creators.
 
+## 0.3.4 (2026-12-25)
+
+This release fixes two things the robot got wrong while standing still.
+
+### What is fixed
+
+- **An upright robot no longer says it tipped over.** The robot checks its tilt once a minute, and one reading taken with the head tilted could count as a fall. A reading the head alone could explain now waits for a second one. A robot on its side, upside down or flat on its back still reacts at once.
+- **One remark for one fall.** A robot that falls says one line about it. Before, it could say a second line asking for help.
+- **Power and health show seconds after a start.** After the program starts, Home shows whether the robot is plugged in within seconds. Before, it could read "unknown" for a minute.
+
+### Good to know
+
+- The firmware is the same as in 0.3.2 and 0.3.3. A robot already on either needs no new firmware.
+- A real lean that is close to the limit, forward or backward, can take up to a minute to be noticed.
+- Two-way voice with Home is still off by default.
+
 ## 0.3.3 (2026-12-24)
 
 This release fixes what MaiPai Home shows about a robot it runs, and makes Home the robot's AI when Home runs the program.

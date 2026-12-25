@@ -111,10 +111,9 @@ def test_fall_turns_motors_off_and_asks_for_help_once():
     h.run(4.0)
     assert h.reactions.fallen is True
     assert h.holds and h.holds[-1] is True
-    help_lines = [line for line in h.lines if line in HELP_LINES]
-    assert len(help_lines) == 1
-    h.run(130.0)  # it stays down for two more minutes: no second call
-    assert len([line for line in h.lines if line in HELP_LINES]) == 1
+    assert len(h.lines) == 1  # one remark per fall: the pose line, so no help line on top of it (owner, 2026-12-25)
+    h.run(130.0)  # it stays down for two more minutes: nothing more is said
+    assert len(h.lines) == 1
 
 
 def test_help_line_is_not_spoken_while_quiet_but_motors_stay_off():
@@ -136,9 +135,11 @@ def test_picked_up_upright_and_set_down_releases_the_hold():
     assert h.reactions.pose == "upright"
     assert h.reactions.fallen is False
     assert h.holds[-1] is False
-    h.event(1000, 0, 0)  # a second fall asks again
+    said = len(h.lines)
+    h.now += 130.0  # past the two minute gap of one pose
+    h.event(1000, 0, 0)  # a second fall gets its own one remark
     h.run(8.0)
-    assert len([line for line in h.lines if line in HELP_LINES]) == 2
+    assert len(h.lines) == said + 1
 
 
 def test_being_carried_holds_the_motors():

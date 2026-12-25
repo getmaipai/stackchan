@@ -36,6 +36,15 @@ from maipai_body.bodies.stackchan.xiaozhi.server import (
 )
 
 
+def _free_port() -> int:
+    """A free local port, so the test never collides with a running host that holds the real avatar port."""
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 class StackChanXiaozhiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.pairing = PairingStore()
@@ -50,7 +59,7 @@ class StackChanXiaozhiTests(unittest.IsolatedAsyncioTestCase):
             self.audio.append((session, frame))
 
         self.app = XiaozhiServer(
-            self.pairing, self.robot, on_audio, vision_host="127.0.0.1", vision_port=8766
+            self.pairing, self.robot, on_audio, vision_host="127.0.0.1", vision_port=_free_port()
         )
         self.server = await serve(self.app.handle, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]

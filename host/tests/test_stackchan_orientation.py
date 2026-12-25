@@ -357,8 +357,10 @@ def test_changes_are_ignored_for_four_seconds_after_a_head_move_and_while_tilted
     assert settle(h) is True  # the tick re-reads the unit's last pull once the head has settled
     h2 = HeadHarness(pitch=30.0, moved_ago=None)
     h2.reactions.on_event(REAL_ON_BACK)
-    assert settle(h2) is False  # still tilted up past 25
+    assert settle(h2) is False  # the head is up 30 degrees: one reading is in doubt and is not kept
     h2.pitch = 0.0
+    h2.now += 60.0
+    h2.reactions.on_event(REAL_ON_BACK)  # the next reading, with the head level, is a clear one
     assert settle(h2) is True
 
 
@@ -390,3 +392,55 @@ def test_a_head_that_moves_after_the_last_reading_never_reads_as_a_fall():
         assert h.reactions.pose == "upright", pitch
         assert h.reactions._report.fallen is False, pitch
         assert h.lines == [] and h.faces == [], pitch
+
+
+# Owner, 2026-12-25: a robot standing upright kept saying it had tipped over. The head was about 15
+# degrees further up than the host believed when the once-a-minute reading was taken (a level robot
+# already reads about 34 degrees off, against a 45 degree limit). The tick replayed that one reading
+# as steady and motionless, so it counted as "on its back" and then as a fall.
+HEAD_UP_UNSEEN = {"axis": "+z", "gx": 5, "gy": 656, "gz": 755}  # 49 degrees: 34 at rest plus 15 the host did not know of
+LYING_ON_ITS_SIDE = {"axis": "+x", "gx": 990, "gy": 60, "gz": 90}
+
+
+def test_one_reading_near_the_limit_is_never_a_fall_however_long_it_is_replayed():
+    h = HeadHarness(pitch=0.0, moved_ago=30.0)
+    h.reactions.on_event(HEAD_UP_UNSEEN)
+    settle(h, seconds=59.0)
+    assert h.reactions.pose == "upright"
+    assert h.reactions.fallen is False
+    assert h.lines == [] and h.faces == []
+    h.reactions.on_event(UPRIGHT_READING)  # the next minute's reading is level again
+    settle(h, seconds=5.0)
+    assert h.reactions.pose == "upright" and h.lines == []
+
+
+def test_a_second_real_reading_a_minute_later_confirms_a_lean_near_the_limit():
+    h = HeadHarness(pitch=0.0, moved_ago=None)
+    h.reactions.on_event(HEAD_UP_UNSEEN)
+    settle(h, seconds=59.0)
+    assert h.reactions.pose == "upright"
+    h.now += 1.0
+    h.reactions.on_event(HEAD_UP_UNSEEN)
+    settle(h, seconds=5.0)
+    assert h.reactions.pose == "on_back"
+
+
+def test_a_reading_the_head_cannot_fake_counts_at_once():
+    for reading, pose in ((LYING_ON_ITS_SIDE, "right_side"), (REAL_ON_BACK, "on_back")):
+        h = HeadHarness(pitch=0.0, moved_ago=None)
+        h.reactions.on_event(reading)
+        settle(h)
+        assert h.reactions.pose != "upright", pose
+
+
+def test_one_fall_gets_one_remark_not_a_pose_line_and_a_help_line():
+    h = HeadHarness(pitch=0.0, moved_ago=None)
+    h.reactions.on_event(REAL_ON_BACK)
+    settle(h, seconds=30.0)
+    assert h.reactions.fallen is True
+    assert len(h.lines) == 1
+    quiet = HeadHarness(pitch=0.0, moved_ago=6.0)  # the pose line was held back: the help line is the one remark
+    quiet.reactions.on_event(REAL_ON_BACK)
+    quiet.moved_ago = None
+    settle(quiet, seconds=30.0)
+    assert len(quiet.lines) == 1

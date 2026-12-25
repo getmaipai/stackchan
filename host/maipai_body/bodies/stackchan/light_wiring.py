@@ -43,6 +43,8 @@ FAILURE_WARN_S = 60.0
 CONFIRM_READS = 2
 
 
+FIRST_READ_RETRY_S = 5.0  # until the first good battery reading after a start, ask again this often
+
 class _Confirmed:
     """A boolean that changes only after ``CONFIRM_READS`` equal reads in a row.
 
@@ -108,6 +110,7 @@ class LightPoller:
         self._last_battery_read: float | None = None
         self._last_failure_warn = float("-inf")
         self._first_poll = True
+        self._battery_read_once = False
 
     def poll(self) -> None:
         connected = self._device_connected()
@@ -124,7 +127,12 @@ class LightPoller:
             or now - self._last_battery_read >= self._battery_every_s
         ):
             self._last_battery_read = now
-            self._read_battery()
+            if self._read_battery():
+                self._battery_read_once = True
+            elif not self._battery_read_once:
+                # No good reading since the start (the unit had not answered yet): ask again
+                # in seconds, so Home does not show power and health as unknown for a minute.
+                self._last_battery_read = now - self._battery_every_s + FIRST_READ_RETRY_S
         facts = self._service.facts
         changes: dict[str, bool] = {}
         if facts.offline != offline:
@@ -143,12 +151,21 @@ class LightPoller:
         failing poll is logged and the loop goes on."""
         run_poll_loop(self, stop_event, every_s=every_s)
 
-    def _read_battery(self) -> None:
+    def _read_battery(self) -> bool:
+        """Read the battery once. True when the reading was good and was noted."""
+        from maipai_bot_host.hal.errors import BodyLost
+
         try:
             payload = self._battery()
+        except (BodyLost, ConnectionError) as exc:  # the unit left or has not connected yet: one plain line, no traceback
+            now = self._clock()
+            if now - self._last_failure_warn >= FAILURE_WARN_S:
+                logger.info("battery read skipped, the unit disconnected: %s", str(exc)[:120])
+                self._last_failure_warn = now
+            return False
         except Exception:
             self._warn_failure(exc_info=True)
-            return
+            return False
         percent = payload.get("percent")
         charging = payload.get("charging")
         if (
@@ -166,8 +183,9 @@ class LightPoller:
                     self._on_battery(confirmed_charging)
                 except Exception:  # a power rule must never stop the light poll
                     logger.warning("power callback failed", exc_info=True)
-            return
+            return True
         self._warn_failure(exc_info=False)
+        return False
 
     def _warn_failure(self, *, exc_info: bool) -> None:
         now = self._clock()

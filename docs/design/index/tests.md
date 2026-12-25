@@ -216,7 +216,7 @@ Host tests by family (the first two words after `test_`). Regenerate: `python3 s
 - `host/tests/test_speech*` (9 files): The turn bridge gets its three clients from one backend (seam refactor P3). (test_speech_backend.py, test_speech_barge.py, test_speech_capture.py, and 6 more)
 - `host/tests/test_spelling*` (2 files): The old British keys still work on the host side (owner rule 2026-11-16; docs/design/spelling-aliases.md). (test_spelling_aliases.py, test_spelling_lint.py)
 - `host/tests/test_spoken*` (1 files): no header (test_spoken_text.py)
-- `host/tests/test_stackchan*` (143 files): Voice alarms and timers with no model: the words, the cancel rule, and plain failure lines. (test_stackchan_alarm_commands.py, test_stackchan_ambient_rarity.py, test_stackchan_announce.py, and 140 more)
+- `host/tests/test_stackchan*` (144 files): Voice alarms and timers with no model: the words, the cancel rule, and plain failure lines. (test_stackchan_alarm_commands.py, test_stackchan_ambient_rarity.py, test_stackchan_announce.py, and 141 more)
 - `host/tests/test_stand*` (2 files): The bench stand-in for the hub's robot-facing routes, and the link faults it injects. (test_stand_in_hub.py, test_stand_in_hub_knobs.py)
 - `host/tests/test_start*` (1 files): scripts/start-speech-server.sh: starts the local speech engines only when robot.toml points at this computer a (test_start_speech_server.py)
 - `host/tests/test_state*` (1 files): State frames: typed, ordered, and stamped on one monotonic clock. (test_state_feed.py)

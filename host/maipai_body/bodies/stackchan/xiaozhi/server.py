@@ -551,6 +551,7 @@ class XiaozhiServer:
         except ValueError:
             workers = 256
         self._loop.set_default_executor(ThreadPoolExecutor(max_workers=workers, thread_name_prefix="stackchan-work"))
+        LOG.info("StackChan link worker pool: at most %d threads (they are kept once started)", workers)
         self._heal_task = asyncio.create_task(self._heal_loop())
         self._server = await serve(
             self.handle,
@@ -1468,6 +1469,8 @@ class XiaozhiServer:
             for listener in listeners:
                 try:
                     listener(device_id)
+                except (BodyLost, ConnectionError) as exc:  # the unit left again while a listener was calling it
+                    LOG.info("StackChan session listener skipped, the unit disconnected: %s", str(exc)[:120])
                 except Exception:
                     LOG.warning("StackChan session listener failed", exc_info=True)
 

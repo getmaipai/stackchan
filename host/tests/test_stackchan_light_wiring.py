@@ -507,3 +507,46 @@ def test_a_photo_is_taken_only_while_the_service_shows_the_pink_camera_cue():
     service.tick()
     assert device.led_color == (0, 0, 0)
     assert not [c for c in device.calls if c.name == "self.robot.set_led_color"]  # one writer
+
+
+def test_a_battery_read_that_fails_at_start_is_tried_again_in_seconds_not_a_minute():
+    """Home showed power and health as unknown for the first minute after a start: the first read ran before the unit answered."""
+    from maipai_body.bodies.stackchan import power_source
+
+    power_source.clear()
+    service, _ring, clock = _service()
+    answers: list[Any] = [RuntimeError("the unit has not connected yet"), {"percent": 90, "charging": True}]
+
+    def battery() -> dict[str, object]:
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    poller = _poller(service, clock=clock, battery=battery)
+    poller.poll()
+    assert power_source.read() is None
+    clock.now += 5.0
+    poller.poll()
+    reading = power_source.read()
+    assert reading is not None and reading["state"] == "plugged"
+    power_source.clear()
+
+
+def test_a_battery_read_on_a_robot_that_left_is_one_plain_log_line_not_a_traceback(caplog):
+    """Seen in the many-robot run for 0.3.4: the retry of the first reading met a robot that had just left, and the log got a traceback."""
+    import logging
+
+    from maipai_bot_host.hal.errors import BodyLost
+
+    service, _ring, clock = _service()
+
+    def battery() -> dict[str, object]:
+        raise BodyLost("StackChan did not complete self.battery.get_status. Reconnect it and retry.")
+
+    poller = _poller(service, clock=clock, battery=battery)
+    with caplog.at_level(logging.INFO, logger="maipai_body.bodies.stackchan.light_wiring"):
+        poller.poll()
+    lines = [r for r in caplog.records if "battery" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].exc_info is None
+    assert "disconnected" in lines[0].getMessage()

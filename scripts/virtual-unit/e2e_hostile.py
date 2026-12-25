@@ -34,8 +34,21 @@ def errors_since(rig, mark: int, keep_handshake: bool = False) -> list[str]:
     return out
 
 
-async def health(rig, check, label: str, mark: int, before: dict) -> None:
-    """The host is up, the real unit still works, nothing grew, and the host did not log an error."""
+def pool_cap(rig) -> int | None:
+    """The most worker threads the host says its link pool may hold (it logs the number at start), or None when it did not say."""
+    for line in rig.log:
+        found = re.search(r"StackChan link worker pool: at most (\d+) threads", line)
+        if found:
+            return int(found.group(1))
+    return None
+
+
+async def health(rig, check, label: str, mark: int, before: dict, thread_limit: int | None = None) -> None:
+    """The host is up, the real unit still works, nothing grew, and the host did not log an error.
+
+    ``thread_limit`` replaces the thread limit for a step that fills the worker pool for the first time: the pool keeps its
+    workers by design, so that step is held to the pool's own cap and the step after it to the usual limit."""
+    limits = {**LOOSE, **({"threads": thread_limit} if thread_limit is not None else {})}
     alive = rig.proc is not None and rig.proc.poll() is None
     check(f"{label}: the host is still running", alive, "exit code %s" % (rig.proc.poll() if rig.proc else "?"))
     if not alive:
@@ -47,11 +60,11 @@ async def health(rig, check, label: str, mark: int, before: dict) -> None:
     await asyncio.sleep(3.0)
     now = sample(rig.proc.pid)
     for _ in range(20):   # give the host time to wind down before calling it a leak: poll up to a minute instead of one fixed wait
-        if not leak_verdict(before, now, LOOSE):
+        if not leak_verdict(before, now, limits):
             break
         await asyncio.sleep(3.0)
         now = sample(rig.proc.pid)
-    check(f"{label}: threads, descriptors and sockets are back near where they were", not leak_verdict(before, now, LOOSE), "; ".join(leak_verdict(before, now, LOOSE)) + f" ({before} -> {now})")
+    check(f"{label}: threads, descriptors and sockets are back near where they were", not leak_verdict(before, now, limits), "; ".join(leak_verdict(before, now, limits)) + f" ({before} -> {now})")
     errs = errors_since(rig, mark)
     check(f"{label}: the host logged no error line", not errs, "; ".join(errs)[:300])
 
@@ -238,6 +251,14 @@ async def hostile_paired_peer(rig, check) -> None:
 
     mark, before = len(rig.log), sample(rig.proc.pid)
     # many sessions with one token at once (the host keeps one session per unit)
+    # The link's worker pool grows while sessions overlap and keeps its workers (server.py, MAIPAI_WORKERS). So one burst cannot
+    # tell that growth from a leak: it failed about half the release gate runs for 0.3.3 and 0.3.4 with 20 kept workers. The first
+    # burst is held to the cap the host reports; the same burst again, with the pool warm, is held to the usual limit. A leak grows again.
+    cap = pool_cap(rig)
+    check("sixty simultaneous sessions with one token: the host said how large its worker pool may get", cap is not None, "no 'StackChan link worker pool' line in the host log")
+    await asyncio.gather(*[quiet(session([json.dumps(HELLO)], pause=0), 30) for _ in range(60)])
+    await health(rig, check, "sixty simultaneous sessions with one token (first time, the worker pool may fill to its cap)", mark, before, thread_limit=cap or 0)
+    mark, before = len(rig.log), sample(rig.proc.pid)
     await asyncio.gather(*[quiet(session([json.dumps(HELLO)], pause=0), 30) for _ in range(60)])
     await health(rig, check, "sixty simultaneous sessions with one token", mark, before)
     check("a session that closes while a command is in flight leaves no unretrieved future in the log", not rig.host_said(r"Future exception was never retrieved"))

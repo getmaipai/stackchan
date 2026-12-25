@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 
 from maipai_bot_host import seams as _seams
 from maipai_bot_host.hal.seam import ImuReading
-from maipai_bot_host.presence.handling import HandlingMonitor, HandlingReport, Posture
+from maipai_bot_host.presence.handling import UPRIGHT_TILT_DEG, HandlingMonitor, HandlingReport, Posture, to_body_frame
 
 logger = logging.getLogger("maipai_body.bodies.stackchan.orientation")
 
@@ -60,6 +60,13 @@ _seams.set_sensor_settle_s(SENSOR_SETTLE_S)  # the shared run loop ignores light
 HEAD_SETTLE_S = 4.0  # an orientation CHANGE within this long of a head move of our own is ignored
 HEAD_PITCH_LIMIT_DEG = 25.0  # and while the head is tilted up more than this (up from level)
 HEAD_LINE_QUIET_S = 10.0  # no orientation line within this long of a head move of our own
+# The unit sends one reading per pose change and one a minute, and the tick replays it as steady. So one
+# reading must not decide a fall when the head alone could explain it (owner, 2026-12-25: an upright robot
+# said it had tipped over; a level unit already reads about 34 degrees off against the 45 degree limit).
+# A reading that is level again with the head this much further up or down than we believe is in doubt:
+# it counts only when a second real reading, at least CONFIRM_AFTER_S later, says the same.
+HEAD_DOUBT_DEG = 30.0
+CONFIRM_AFTER_S = 20.0
 
 LINE_POOLS = {
     "left_side": (
@@ -177,6 +184,13 @@ def imu_reading_from_event(extra: Mapping[str, object]) -> ImuReading | None:
     )
 
 
+def _leaning(reading: ImuReading, rpy: tuple[float, float, float]) -> bool:
+    """True when the body is past the shared upright limit, with the head taken to be at ``rpy``."""
+    ax, ay, az = to_body_frame(reading, rpy).accelerometer
+    size = math.sqrt(ax * ax + ay * ay + az * az)
+    return size > 0.0 and math.degrees(math.acos(max(-1.0, min(1.0, az / size)))) >= UPRIGHT_TILT_DEG
+
+
 def handling_head_rpy(pitch_up_deg: float, yaw_deg: float) -> tuple[float, float, float]:
     """The head's (roll, pitch, yaw) in the shared frame, in radians. The tracker counts pitch up from
     level and yaw with left negative; the shared frame has pitch positive nose down and yaw positive left."""
@@ -213,6 +227,8 @@ class OrientationReactions:
         self._report = HandlingReport()
         self._hold = False
         self._helped = False
+        self._doubt_since: float | None = None  # the first of the in-doubt readings still waiting for a second
+        self._remarked = False  # a pose line was said for this time away from upright
         self._head_moved_ago = head_moved_ago
         self._missed = missed  # the "what did I miss" hook (repeat.py)
         self._face = face
@@ -271,14 +287,34 @@ class OrientationReactions:
             return False
         reading = imu_reading_from_event(extra)
         if reading is not None:
+            rpy = self._head_rpy()
+            if not self._trusted(reading, rpy):
+                return False
             self._last_reading = reading
-            self._last_reading_rpy = self._head_rpy()
-            return self._apply(self._feed(reading, self._last_reading_rpy))
+            self._last_reading_rpy = rpy
+            return self._apply(self._feed(reading, rpy))
         pose = pose_for_axis(extra["axis"])
         return pose is not None and self._change_pose(pose)
 
     def _head_rpy(self) -> tuple[float, float, float]:
         return handling_head_rpy(self._head_pitch_deg(), self._head_yaw_deg())
+
+    def _trusted(self, reading: ImuReading, rpy: tuple[float, float, float]) -> bool:
+        """False for a first reading that says "not upright" only if the head is where we believe it is.
+
+        On its side or upside down stays not upright wherever the head points, and so does a robot flat on
+        its back or face, so those count at once. A lean near the limit waits for a second real reading."""
+        doubt = math.radians(HEAD_DOUBT_DEG)
+        leans = [_leaning(reading, (rpy[0], rpy[1] + off, rpy[2])) for off in (0.0, -doubt, doubt)]
+        if not leans[0] or all(leans):
+            self._doubt_since = None
+            return True
+        now = self._clock()
+        if self._doubt_since is None:
+            self._doubt_since = now
+            logger.info("StackChan reading near the tilt limit not counted yet: the head alone could explain it; waiting for a second reading")
+            return False
+        return now - self._doubt_since >= CONFIRM_AFTER_S
 
     def _feed(self, reading: ImuReading, rpy: tuple[float, float, float]) -> HandlingReport:
         """The sensor is in the head, so a reading is turned back by the head pose it was taken at.
@@ -310,11 +346,16 @@ class OrientationReactions:
         pose = POSTURE_POSES[report.posture]
         changed = pose != self._pose and self._change_pose(pose)
         self._set_hold(self._wanted_hold())
+        if pose == "upright":
+            self._remarked = False
         if not report.fallen:
             self._helped = False
         elif report.ask_for_help and not self._helped:
             self._helped = True
-            self._ask_for_help()
+            if self._remarked:  # one remark per fall: the pose line already said it
+                logger.info("StackChan help line skipped: a line was already said for this fall")
+            else:
+                self._ask_for_help()
         return changed
 
     def _wanted_hold(self) -> bool:
@@ -403,6 +444,7 @@ class OrientationReactions:
             self._recent.append(line)
             self._last_spoken_at = now
             self._last_spoken_by_pose[pose] = now
+            self._remarked = pose != "upright"
             logger.info("StackChan orientation line said: %r", line)
         else:
             logger.info("StackChan orientation line not said: the voice could not start it")
@@ -454,6 +496,8 @@ class OrientationReactions:
         self._report = HandlingReport()
         self._hold = False
         self._helped = False
+        self._doubt_since = None
+        self._remarked = False
         if not was_upright:
             self._changed_at = self._clock()
         self._rotate(0)

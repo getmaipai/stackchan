@@ -2,7 +2,9 @@
 (dance/ladder_sim.c) into a shared library under .runs/vu-dance, and loaded with ctypes. Nothing here copies the rule. Placement: host-side development tool. Upstream: none."""
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import fcntl
 import re
 import subprocess
 from pathlib import Path
@@ -19,7 +21,25 @@ def _section(patch_text: str, path: str) -> str | None:
     return m.group(1) if m else None
 
 
+@contextlib.contextmanager
+def _one_at_a_time():
+    """The header and the library are built in one shared folder, and the suite runs in several processes: one builder at a time,
+    or a process reads a half-written header (0.3.4 release gate)."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    with open(OUT / ".lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def extract_header() -> Path:
+    with _one_at_a_time():
+        return _extract_header()
+
+
+def _extract_header() -> Path:
     """The header as the series leaves it: the file MD01 adds (the lines that start with +), then every later patch of ORDER that changes it (SF51 adds the synthetic beat and the show),
     applied in order with `patch`. Nothing is copied by hand and no firmware tree is needed."""
     order = [l.strip() for l in (ROOT / "firmware" / "patches" / "ORDER").read_text().splitlines() if l.strip() and not l.startswith("#")]
@@ -61,12 +81,13 @@ def lib() -> ctypes.CDLL:
     global _LIB
     if _LIB is not None:
         return _LIB
-    extract_header()
-    src = Path(__file__).resolve().parent / "dance" / "ladder_sim.c"
-    so = OUT / "ladder_sim.dylib"
-    if not so.exists() or so.stat().st_mtime < max(src.stat().st_mtime, (OUT / HEADER).stat().st_mtime):
-        subprocess.run(["cc", "-O1", "-std=c99", "-shared", "-fPIC", "-Wall", "-I", str(OUT), str(src), "-o", str(so)], check=True)
-    L = ctypes.CDLL(str(so))
+    with _one_at_a_time():
+        _extract_header()
+        src = Path(__file__).resolve().parent / "dance" / "ladder_sim.c"
+        so = OUT / "ladder_sim.dylib"
+        if not so.exists() or so.stat().st_mtime < max(src.stat().st_mtime, (OUT / HEADER).stat().st_mtime):
+            subprocess.run(["cc", "-O1", "-std=c99", "-shared", "-fPIC", "-Wall", "-I", str(OUT), str(src), "-o", str(so)], check=True)
+        L = ctypes.CDLL(str(so))
     L.sim_new.restype = ctypes.c_void_p
     for name in ("sim_start", "sim_set_max"):
         getattr(L, name).argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32] if name == "sim_start" else [ctypes.c_void_p, ctypes.c_int]

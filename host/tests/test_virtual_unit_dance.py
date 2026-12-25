@@ -250,3 +250,21 @@ def test_keyframe_dances_play_the_firmwares_table():
         assert u.dance.eye[0] == -10 or u.dance.eye[0] == 10        # the eyes follow the table's keyframes
         u.advance(4000)
         assert u.dance.kf is None                                    # the dance is over and the eyes are ahead
+
+
+def test_the_core_builds_the_same_from_several_processes_at_once():
+    """The suite runs in four processes; two of them cut the header out of the patch at the same moment and one read
+    a half-written file (0.3.4 release gate: this file and test_virtual_unit_parity.py failed in one run, passed alone)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "import dance_core\n"
+        "for _ in range(15):\n"
+        "    text = dance_core.extract_header().read_text()\n"
+        "    assert 'mdl_step' in text and 'mdl_pose' in text and text.rstrip().endswith('#endif'), len(text)\n"
+    )
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(VU)], stderr=subprocess.PIPE) for _ in range(8)]
+    results = [(p.wait(), p.stderr.read().decode()[-300:]) for p in procs]
+    assert [r for r in results if r[0] != 0] == []
