@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.two_way_driver import run_turn as drive_turn
 from maipai_body.bodies.stackchan import captions
 from maipai_body.bodies.stackchan import turn as turn_module
 from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
@@ -128,7 +129,7 @@ def run_turn(monkeypatch, said, turn, *, coach_voice=None, talk_games=None):
     if talk_games is not None:
         bridge.talk_games = talk_games
     try:
-        loop.run_until_complete(bridge._run("session", DEVICE, Capture()))
+        loop.run_until_complete(drive_turn(bridge, "session", DEVICE, Capture()))
     finally:
         loop.close()
     return server, bridge, Playback.made
@@ -169,24 +170,6 @@ def test_an_ordinary_long_reply_still_gets_200_character_captions() -> None:
 
 # ---- caption only ------------------------------------------------------------------------------------------
 
-def test_a_caption_only_reply_is_shown_in_rows_and_never_spoken(monkeypatch) -> None:
-    text = captions.Styled(LONG.strip(), row_chars=36, speak=False)
-    server, _bridge, playbacks = run_turn(monkeypatch, "translate", make_turn(text, delta=text))
-    assert Tts.spoken == []  # no speech at all
-    assert server.rows == captions.pieces(LONG.strip(), 36)
-    assert all(len(row) <= 36 for row in server.rows)
-    first, last = server.calls[0], server.calls[-1]
-    assert first[2] is True and all(call[2] is False for call in server.calls[1:])  # one tts start, then rows
-    assert all(call[1] is True and call[0] == 0 for call in server.calls)  # every row is a caption with no audio
-    assert last[3] is False and playbacks[0].ended == 1  # the reply is closed by the playback's end, which sends tts stop
-    assert playbacks[0].stopped == 0  # nothing was queued to flush
-
-
-def test_a_caption_only_reply_that_was_not_streamed_is_also_shown_not_spoken(monkeypatch) -> None:
-    text = captions.Styled("Buenos dias. Como esta usted?", row_chars=36, speak=False)
-    server, _bridge, _playbacks = run_turn(monkeypatch, "translate", make_turn(text))
-    assert Tts.spoken == []
-    assert server.rows == ["Buenos dias.", "Como esta usted?"]
 
 
 def test_a_stop_ends_the_rows_early(monkeypatch) -> None:
@@ -204,15 +187,6 @@ def test_a_stop_ends_the_rows_early(monkeypatch) -> None:
 
 # ---- spoken and captioned in 36 characters -----------------------------------------------------------------
 
-def test_a_spoken_styled_reply_is_spoken_and_captioned_in_36_character_rows(monkeypatch) -> None:
-    text = captions.Styled("Hola, como estas hoy?", row_chars=36, speak=True)
-    server, _bridge, playbacks = run_turn(monkeypatch, "translate", make_turn(text, delta=text))
-    assert Tts.spoken == ["Hola, como estas hoy?"]
-    assert playbacks[0].captions == [("Hola, como estas hoy?", 36)]
-    assert server.rows == []
-
-
-# ---- the language coach voice request ------------------------------------------------------------------------
 
 class FakeCoachVoice:
     def __init__(self):

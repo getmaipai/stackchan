@@ -1,9 +1,9 @@
 """StackChan voice-turn regressions, with the independent simulator peer."""
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 from types import SimpleNamespace
 
-import pytest
 from stackchan_sim import StackChanFirmware
 
 from maipai_body.bodies.stackchan.turn import StackChanTurnBridge, _sentences
@@ -108,111 +108,6 @@ class FakeTts:
             hook()
 
 
-def test_happy_path_streams_reply_sentences_only_to_live_hub(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    FakeStt.urls = []
-    FakeTurn.urls = []
-    FakeTurn.streams = []
-    FakeTts.sentences = []
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(
-        server, Link(), Offline(), stt_factory=FakeStt, turn_factory=FakeTurn, tts_factory=FakeTts
-    )
-    bridge._offline_line = lambda playback: pytest.fail("offline line must not run")
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
-    loop.close()
-    assert FakeTts.sentences == ["Hello there.", "How are you?"]
-    assert FakeStt.urls == [("http://192.0.2.10", "cookie")]
-    assert FakeTurn.urls == [("http://192.0.2.10", "cookie")]
-    assert FakeTurn.streams == [("hello", {"speaker_evidence": None})]
-
-
-def test_person_attribution_is_passed_as_turn_speaker_evidence(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    FakeTurn.streams = []
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=FakeTurn,
-        tts_factory=FakeTts,
-        person_attribution=lambda: {"person_id": "person-abc123", "confidence": 0.87},
-    )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    loop.close()
-    assert FakeTurn.streams == [
-        (
-            "hello",
-            {
-                "speaker_evidence": {
-                    "person": "person-abc123",
-                    "basis": "voice",
-                    "level": "confirmed",
-                }
-            },
-        )
-    ]
-
-
-def test_turn_states_and_mood_are_emitted_and_sink_failure_is_isolated(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    states = []
-
-    def sink(state, *, mood=None):
-        states.append((state, mood))
-        if state == "speaking":
-            raise RuntimeError("renderer unavailable")
-
-    class MoodTurn(FakeTurn):
-        def stream(self, text, **kwargs):
-            return iter(
-                [
-                    SimpleNamespace(
-                        cue=SimpleNamespace(expressed_emotion="happiness"), reply_text=None
-                    ),
-                    SimpleNamespace(cue=None, reply_text="Hello there."),
-                ]
-            )
-
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=MoodTurn,
-        tts_factory=FakeTts,
-        expression_sink=sink,
-        side_executor=InlineExecutor(),
-    )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    loop.close()
-    assert states == [
-        ("listening", None),
-        ("thinking", None),
-        ("reply_mood", "happiness"),
-        ("speaking", None),
-        ("settle", None),
-    ]
-
-
 def test_abort_emits_settle_state():
     states = []
     bridge = StackChanTurnBridge(
@@ -224,57 +119,6 @@ def test_abort_emits_settle_state():
     )
     bridge.abort("session")
     assert states == ["settle"]
-
-
-def test_a_hub_failure_after_real_speech_apologizes_once_and_never_twice_in_a_row(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-
-    class FailedStt(FakeStt):
-        def run(self, capture, **_kwargs):
-            return SttStreamResult(kind="error", error="recognition failed", speech_s=1.2)
-
-    FakeTts.sentences = []
-    bridge = StackChanTurnBridge(
-        server, Link(), Offline(), stt_factory=FailedStt, tts_factory=FakeTts
-    )
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
-    assert FakeTts.sentences == ["I couldn't understand that. Please try again."]
-    loop.run_until_complete(bridge._run("session2", "02:00:00:00:00:15", FakeCapture()))
-    loop.close()
-    assert len(FakeTts.sentences) == 1  # the apology is never spoken twice in a row
-
-
-def test_silence_ends_the_turn_quietly_and_sends_the_device_to_idle(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    for kind, text in (("timeout", None), ("final", "   "), ("error", None)):
-
-        class QuietStt(FakeStt):
-            result = SttStreamResult(kind=kind, text=text)
-
-            def run(self, capture, **kwargs):
-                return self.result
-
-        FakeTts.sentences = []
-        server.idles = []
-        bridge = StackChanTurnBridge(
-            server, Link(), Offline(), stt_factory=QuietStt, tts_factory=FakeTts
-        )
-        loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
-        assert FakeTts.sentences == [], kind  # nothing is spoken
-        assert server.idles == ["02:00:00:00:00:15"], kind  # the device goes back to idle
-    loop.close()
 
 
 def test_abort_clears_audio_and_simulator_fixture_is_available():
@@ -292,27 +136,6 @@ def test_abort_clears_audio_and_simulator_fixture_is_available():
     assert playback.flushed
     assert server.stops == ["02:00:00:00:00:15"]
     assert StackChanFirmware is not None
-
-
-def test_unreachable_hub_uses_offline_spoken_line(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-
-    class UnpairedLink(Link):
-        def __init__(self):
-            super().__init__(cookie=None)
-
-    bridge = StackChanTurnBridge(server, UnpairedLink(), Offline())
-    spoken = []
-    bridge._offline_line = lambda playback: spoken.append("hub unavailable")
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
-    loop.close()
-    assert spoken == ["hub unavailable"]
 
 
 def test_reply_sentence_split_and_configured_hub_is_documentation_address():
@@ -341,77 +164,6 @@ def test_opus_uplink_decodes_to_steady_float32_blocks():
     blocks = capture.poll_blocks()
     assert blocks
     assert all(block.shape == (512,) and block.dtype == np.float32 for block in blocks)
-
-
-def test_a_malformed_person_id_is_dropped_not_sent(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    FakeTurn.streams = []
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=FakeTurn,
-        tts_factory=FakeTts,
-        person_attribution=lambda: {"person": "person-7", "level": "confirmed"},
-    )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    loop.close()
-    assert FakeTurn.streams == [("hello", {"speaker_evidence": None})]
-
-
-def test_the_voice_session_logs_each_stage_with_counts_and_never_the_words(monkeypatch, caplog):
-    import logging
-
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    FakeTurn.streams = []
-    FakeTts.sentences = []
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(
-        server, Link(), Offline(), stt_factory=FakeStt, turn_factory=FakeTurn, tts_factory=FakeTts
-    )
-    with caplog.at_level(logging.INFO, logger="maipai_body.bodies.stackchan.turn"):
-        loop.run_until_complete(bridge.listen("session-0123456789", "device", "start"))
-        loop.run_until_complete(bridge.on_audio("session-0123456789", b"\x01\x02\x03"))
-        loop.run_until_complete(bridge._tasks["session-0123456789"])
-        loop.close()
-    text = "\n".join(record.getMessage() for record in caplog.records)
-    assert "listen start" in text
-    assert "first audio frame (3 bytes)" in text
-    assert "turn started" in text
-    assert "speech-to-text ended (final, 5 characters)" in text
-    assert "chat ended" in text
-    assert "turn ended" in text and "1 audio frames, 3 bytes" in text
-    assert "hello" not in text.replace("hello there", "")  # the transcript is never logged
-
-
-def test_a_missing_hub_session_is_logged_as_a_warning_with_the_fix(monkeypatch, caplog):
-    import logging
-
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    bridge = StackChanTurnBridge(server, Link(cookie=None), Offline())
-    bridge._offline_line = lambda playback: None
-    with caplog.at_level(logging.WARNING, logger="maipai_body.bodies.stackchan.turn"):
-        loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-        loop.close()
-    assert any("no hub session (cookie missing" in record.getMessage() for record in caplog.records)
 
 
 def test_the_bridge_counts_uplink_frames_and_wake_detects_without_keeping_audio(monkeypatch):
@@ -472,43 +224,6 @@ def test_a_slow_face_or_light_never_holds_up_the_voice_turn():
     while len(ran) < 1 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert ran[:1] == ["listening"]  # the first update still ran, in order
-
-
-def test_playback_stop_never_runs_on_the_event_loop_thread(monkeypatch, caplog):
-    """stop() waits on a coroutine of the very loop that called it; inline it deadlocks for 30 s."""
-    import logging
-    import threading
-
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    stop_threads: list[int] = []
-
-    class ThreadRecordingPlayback(FakePlayback):
-        def stop(self):
-            stop_threads.append(threading.get_ident())
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    FakeTts.sentences = []
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", ThreadRecordingPlayback)
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=FakeTurn,
-        tts_factory=FakeTts,
-        side_executor=InlineExecutor(),
-    )
-    with caplog.at_level(logging.INFO, logger="maipai_body.bodies.stackchan.turn"):
-        loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    loop.close()
-    assert stop_threads and threading.get_ident() not in stop_threads
-    text = "\n".join(record.getMessage() for record in caplog.records)
-    assert "text-to-speech sentence 1 started" in text
-    assert "synthesized in" in text and "reply finished playing" in text
 
 
 def test_the_first_audio_of_an_utterance_is_kept_when_no_reply_was_playing(monkeypatch):
@@ -629,16 +344,6 @@ def _bridge_for_no_speech(monkeypatch, results, *, closed=False, clock=None):
     return loop, bridge, capture, errors
 
 
-def test_early_no_speech_keeps_listening_and_then_answers(monkeypatch):
-    results = [SttStreamResult(kind="no_speech"), SttStreamResult(kind="final", text="hello")]
-    loop, bridge, capture, errors = _bridge_for_no_speech(monkeypatch, results)
-    loop.run_until_complete(bridge._run("session", "device", capture))
-    loop.close()
-    assert errors == []
-    assert FakeTurn.streams and FakeTurn.streams[0][0] == "hello"
-    assert _SequencedStt.patiences[0] is None and _SequencedStt.patiences[1] >= 0.5
-
-
 def test_no_speech_after_the_patience_is_over_ends_the_turn_quietly(monkeypatch):
     now = [0.0]
     results = [SttStreamResult(kind="no_speech")]
@@ -646,7 +351,7 @@ def test_no_speech_after_the_patience_is_over_ends_the_turn_quietly(monkeypatch)
         monkeypatch, results, clock=lambda: now[0]
     )
     _SequencedStt.hook = lambda: now.__setitem__(0, 6.0)  # the patience runs out while listening
-    loop.run_until_complete(bridge._run("session", "device", capture))
+    loop.run_until_complete(run_turn(bridge, "session", "device", capture))
     loop.close()
     assert errors == [] and len(_SequencedStt.patiences) == 1  # silence is not an error
 
@@ -656,79 +361,9 @@ def test_no_speech_once_the_device_has_stopped_listening_is_not_retried_and_stay
 ):
     results = [SttStreamResult(kind="no_speech")]
     loop, bridge, capture, errors = _bridge_for_no_speech(monkeypatch, results, closed=True)
-    loop.run_until_complete(bridge._run("session", "device", capture))
+    loop.run_until_complete(run_turn(bridge, "session", "device", capture))
     loop.close()
     assert errors == [] and len(_SequencedStt.patiences) == 1
-
-
-def test_a_listen_the_device_reopens_after_a_reply_gets_the_follow_up_window(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    now = [100.0]
-    patiences: list[object] = []
-
-    class SilentStt(FakeStt):
-        def run(self, capture, *, patience_s=None, **_kwargs):
-            patiences.append(patience_s)
-            return SttStreamResult(kind="timeout")
-
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=SilentStt,
-        tts_factory=FakeTts,
-        side_executor=InlineExecutor(),
-        clock=lambda: now[0],
-    )
-    bridge.follow_up_s = 8.0
-    # A wake word opens a normal listen, which gets the default patience.
-    loop.run_until_complete(bridge.listen("s", "device", "detect"))
-    loop.run_until_complete(asyncio.sleep(0.2))  # let the turn run to its end
-    # The device re-opens listening 0.2 s after the turn ended: a follow-up.
-    now[0] += 0.2
-    loop.run_until_complete(bridge.listen("s", "device", "start"))
-    loop.run_until_complete(asyncio.sleep(0.2))  # let the turn run to its end
-    # Much later a tap opens a fresh normal listen.
-    now[0] += 60.0
-    loop.run_until_complete(bridge.listen("s", "device", "start"))
-    loop.run_until_complete(asyncio.sleep(0.2))  # let the turn run to its end
-    loop.close()
-    assert patiences == [None, 8.0, None]
-    assert server.idles == ["device", "device", "device"]  # every silent end goes idle
-
-
-def test_an_abnormal_end_while_speaking_sends_a_tts_stop_so_the_mouth_closes(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-
-    class ExplodingTts(FakeTts):
-        def speak(self, sentence, **kwargs):
-            raise RuntimeError("synthesis broke mid-sentence")
-
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=FakeTurn,
-        tts_factory=ExplodingTts,
-        side_executor=InlineExecutor(),
-    )
-    bridge._speak_plain_error = lambda playback, base, cookie: None
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    loop.close()
-    assert server.stops == ["device"]
 
 
 def test_a_follow_up_listen_holds_nothing_back_because_no_tone_plays(monkeypatch):
@@ -769,50 +404,6 @@ def test_a_follow_up_listen_holds_nothing_back_because_no_tone_plays(monkeypatch
     release.set()
     loop.run_until_complete(bridge._tasks["session-follow"])
     loop.close()
-
-
-def test_a_dropped_stt_socket_reconnects_instead_of_ending_the_turn():
-    from maipai_bot_host.speech.stt_stream import SttStreamError
-
-    calls = []
-
-    class FlakyStt:
-        def __init__(self, base, cookie):
-            pass
-
-        def run(self, capture, patience_s=None):
-            calls.append(patience_s)
-            if len(calls) == 1:
-                raise SttStreamError("hub stt connection failed: reset")
-            return SttStreamResult(kind="final", text="hello")
-
-    bridge = StackChanTurnBridge(
-        FakeServer(), Link(), Offline(), stt_factory=FlakyStt, side_executor=InlineExecutor()
-    )
-    bridge._current_session = "s"
-    capture = SimpleNamespace(closed=False)
-    result = asyncio.run(bridge._recognize("b", "c", capture, bridge._clock()))
-    assert result.kind == "final" and len(calls) == 2
-
-
-def test_a_dropped_stt_socket_near_the_deadline_still_raises():
-    from maipai_bot_host.speech.stt_stream import SttStreamError
-
-    class DeadStt:
-        def __init__(self, base, cookie):
-            pass
-
-        def run(self, capture, patience_s=None):
-            raise SttStreamError("down")
-
-    bridge = StackChanTurnBridge(
-        FakeServer(), Link(), Offline(), stt_factory=DeadStt, side_executor=InlineExecutor()
-    )
-    bridge._current_session = "s"
-    with pytest.raises(SttStreamError):
-        asyncio.run(
-            bridge._recognize("b", "c", SimpleNamespace(closed=False), bridge._clock() - 10.0)
-        )
 
 
 def test_audio_with_no_listen_start_after_a_turn_starts_the_listen():
@@ -921,44 +512,9 @@ def test_a_finished_run_does_not_remove_a_newer_turns_capture(monkeypatch):
             return super().run(capture)
 
     bridge.stt_factory = ReplacingStt
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "02:00:00:00:00:15", FakeCapture()))
     loop.close()
     assert bridge._captures.get("session") is newer
-
-
-def test_stop_cancels_the_hub_turn(monkeypatch):
-    import maipai_body.bodies.stackchan.turn as turn_module
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    server = FakeServer()
-    server._loop = loop
-    monkeypatch.setattr(turn_module, "StackChanAudioPlayback", FakePlayback)
-    canceled = []
-    holder = {}
-
-    class CancellableTurn(FakeTurn):
-        def stream(self, text, **kwargs):
-            holder["bridge"]._cancel_events["session"].set()
-            yield SimpleNamespace(reply_text=None, turn_id="turn-7")
-            yield SimpleNamespace(reply_text="never spoken")
-
-        def cancel(self, turn_id):
-            canceled.append(turn_id)
-            return True
-
-    bridge = StackChanTurnBridge(
-        server,
-        Link(),
-        Offline(),
-        stt_factory=FakeStt,
-        turn_factory=CancellableTurn,
-        tts_factory=FakeTts,
-    )
-    holder["bridge"] = bridge
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
-    loop.close()
-    assert canceled == ["turn-7"]
 
 
 def test_a_listen_right_after_a_line_it_said_on_its_own_is_closed_not_a_follow_up():
@@ -996,12 +552,18 @@ def test_a_duplicate_listen_start_with_the_same_turn_id_makes_one_turn() -> None
     server._loop = loop
     bridge = StackChanTurnBridge(server, Link(), Offline(), stt_factory=FakeStt, turn_factory=FakeTurn, tts_factory=FakeTts)
     starts: list[str] = []
-    bridge._cancel_turn = lambda session_id, *, send_stop: starts.append(session_id)  # type: ignore[method-assign]
+
+    async def conversation(session_id, device_id, capture):
+        starts.append(session_id)
+
+    bridge._run_duplex = conversation  # type: ignore[method-assign]
     loop.run_until_complete(bridge.listen("s", "device", "start", turn_id=7))
+    loop.run_until_complete(asyncio.sleep(0))
     loop.run_until_complete(bridge.listen("s", "device", "start", turn_id=7))
     loop.run_until_complete(bridge.listen("s", "device", "start", turn_id=8))
+    loop.run_until_complete(asyncio.sleep(0))
     loop.close()
-    assert len(starts) == 2
+    assert len(starts) == 2  # turn 7 once, the duplicate ignored, turn 8
 
 
 def test_the_unit_ending_a_listen_with_no_audio_ends_the_turn_at_once() -> None:

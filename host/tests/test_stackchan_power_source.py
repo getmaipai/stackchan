@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import maipai_body
 import pytest
 from maipai_body.bodies.stackchan import power_source
 from maipai_body.bodies.stackchan.light_service import StackChanLightService
@@ -53,7 +54,7 @@ def test_an_old_reading_is_unknown():
 
 
 def test_the_bot_declares_what_its_body_does():
-    assert capabilities.declared() == {"camera", "care_mood", "duplex_voice", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}
+    assert capabilities.declared() == maipai_body.DECLARED_CAPABILITIES
 
 
 def test_a_full_battery_that_stops_charging_is_still_on_its_cable():

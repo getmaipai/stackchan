@@ -400,3 +400,157 @@ def test_a_heartbeat_that_idles_out_is_not_a_failure_for_the_supervisor(cued, mo
     finally:
         activity.close()
         service_threads.stop_all(timeout=2.0)
+
+
+# ---- hardening from the independent security read (2026-12-25) ----
+
+
+def _pair_from(backend, label: str, source: str):
+    return _access(backend, "pair", {"label": label, "_source": source}, local=False)
+
+
+def test_pairing_is_capped_and_rate_limited_and_never_buries_a_waiting_request(cued) -> None:
+    backend, _units = cued
+    store = backend.activity.store
+    clock = [1000.0]
+    store._clock = lambda: clock[0]
+    _access(backend, "", {"enabled": True})
+    for i in range(ra.PAIR_PER_MINUTE):  # one address, in one minute (the owner clears each, so only the rate rule applies)
+        made = _pair_from(backend, f"P{i}", "192.0.2.5")
+        assert made[0] == 200
+        _access(backend, "revoke", {"id": made[1]["id"]})
+    status, payload = _pair_from(backend, "Flood", "192.0.2.5")
+    assert status == 400 and "wait" in payload["error"].lower()  # too many in a minute from that address
+    assert _pair_from(backend, "Other device", "192.0.2.6")[0] == 200
+    clock[0] += 61.0
+    first = _pair_from(backend, "First", "192.0.2.5")[1]
+    for i in range(ra.MAX_WAITING * 2):
+        clock[0] += 61.0
+        _pair_from(backend, "More", f"192.0.2.{20 + i // ra.MAX_WAITING_PER_SOURCE}")
+    assert len([c for c in store.controllers() if c["status"] == "waiting"]) == ra.MAX_WAITING
+    assert any(c["id"] == first["id"] for c in store.controllers())  # the oldest waiting request is still there
+    status, payload = _pair_from(backend, "Late", "192.0.2.99")
+    assert status == 400 and "allow or remove" in payload["error"].lower()
+    assert len(json.loads(store._file.path.read_text())["controllers"]) <= ra.MAX_CONTROLLERS
+
+
+def test_the_log_bounds_text_and_note(tmp_path: Path) -> None:
+    log = ra.RemoteLog(tmp_path / "log.jsonl")
+    log.add(controller="Phone", unit="u", action="say", text="x" * 5000, result="refused", note="n" * 5000)
+    row = log.rows()[0]
+    assert len(row["text"]) <= ra.MAX_SAY and len(row["note"]) <= ra.LOG_NOTE_MAX
+
+
+def test_an_unexpected_failure_never_puts_exception_text_in_the_log_or_the_answer(cued) -> None:
+    backend, units = cued
+    _access(backend, "", {"enabled": True})
+    pair = _access(backend, "pair", {"label": "Phone"}, local=False)[1]
+    _access(backend, "allow", {"id": pair["id"]})
+
+    def boom(*_a, **_k):
+        raise RuntimeError("secret path /home/owner/key.pem")
+
+    backend._remote_post = boom
+    status, payload = _access(backend, "act", {"token": pair["token"], "unit": KITCHEN, "do": "beep"}, local=False)
+    assert status == 500 and "secret" not in json.dumps(payload) and "key.pem" not in json.dumps(payload)
+    assert "try again" in payload["error"].lower()
+
+
+def test_a_failed_action_logs_a_generic_note(cued) -> None:
+    backend, units = cued
+    act = backend.activity
+
+    def run():
+        raise RuntimeError("secret path /home/owner/key.pem")
+
+    with pytest.raises(RuntimeError):
+        act.act(KITCHEN, "beep", {}, run, "en", controller=None)
+    rows = act.log.rows()
+    assert rows and "key.pem" not in json.dumps(rows) and rows[0]["result"] == "failed"
+
+
+def test_a_revoked_or_switched_off_controller_stops_before_the_action_runs(cued) -> None:
+    backend, units = cued
+    _access(backend, "", {"enabled": True})
+    pair = _access(backend, "pair", {"label": "Phone"}, local=False)[1]
+    _access(backend, "allow", {"id": pair["id"]})
+    controller = backend.activity.store.find(pair["token"])
+    ran = []
+
+    def run():
+        ran.append(1)
+        _access(backend, "revoke", {"id": pair["id"]})  # the owner revokes while the cue is shown
+        return {"ok": True}
+
+    # revoked while the cue was being shown: the action must not run
+    orig_cue = backend.activity._cue
+
+    def cue_then_revoke(*a, **k):
+        reply = orig_cue(*a, **k)
+        _access(backend, "revoke", {"id": pair["id"]})
+        return reply
+
+    backend.activity._cue = cue_then_revoke
+    with pytest.raises(ra.ExtrasError):
+        backend.activity.act(KITCHEN, "head", {"yaw": 1, "pitch": 20}, run, "en", controller=controller)
+    assert ran == []
+    assert backend.activity.log.rows()[0]["result"] == "refused"
+
+
+def test_a_waiting_request_expires_so_a_flood_cannot_hold_the_slots(cued) -> None:
+    backend, _units = cued
+    store = backend.activity.store
+    clock, wall = [1000.0], [1_700_000_000.0]
+    store._clock, store._wall = (lambda: clock[0]), (lambda: wall[0])
+    _access(backend, "", {"enabled": True})
+    for i in range(ra.MAX_WAITING):
+        clock[0] += 61.0
+        assert _pair_from(backend, f"W{i}", f"192.0.2.{20 + i // ra.MAX_WAITING_PER_SOURCE}")[0] == 200
+    clock[0] += 61.0
+    assert _pair_from(backend, "Blocked", "192.0.2.99")[0] == 400
+    wall[0] += ra.WAITING_EXPIRES_S + 1
+    clock[0] += 61.0
+    status, payload = _pair_from(backend, "Owner", "192.0.2.99")
+    assert status == 200, payload
+    assert [c["label"] for c in store.controllers()] == ["Owner"]  # the stale waiting requests are gone, and a paired controller would stay
+
+
+def test_a_paired_controller_never_expires(cued) -> None:
+    backend, _units = cued
+    store = backend.activity.store
+    clock, wall = [1000.0], [1_700_000_000.0]
+    store._clock, store._wall = (lambda: clock[0]), (lambda: wall[0])
+    _access(backend, "", {"enabled": True})
+    pair = _access(backend, "pair", {"label": "Phone"}, local=False)[1]
+    _access(backend, "allow", {"id": pair["id"]})
+    wall[0] += ra.WAITING_EXPIRES_S * 10
+    clock[0] += 61.0
+    _access(backend, "pair", {"label": "Other"}, local=False)
+    assert any(c["label"] == "Phone" and c["status"] == "paired" for c in store.controllers())
+
+
+def test_a_bad_setting_answer_echoes_at_most_forty_characters(cued) -> None:
+    backend, _units = cued
+    status, payload = _access(backend, "", {"speaking": "x" * 5000})
+    assert status == 400 and len(payload["error"]) < 300
+
+
+def test_a_bad_overlay_name_gets_its_plain_sentence_not_a_server_error(cued) -> None:
+    backend, _units = cued
+    status, payload = _act(backend, {"do": "overlay", "name": "not-an-overlay", "intensity": "normal", "seconds": 5})
+    assert status == 400 and "not-an-overlay" not in payload["error"] and payload["error"].strip()
+
+
+def test_what_a_unit_says_in_a_refusal_is_cut_short(cued) -> None:
+    backend, units = cued
+    unit = units[KITCHEN]
+    original = unit.handle
+
+    def refuse(name, arguments, *a, **k):
+        if name == "self.audio.play_sound":
+            return {"ok": False, "error": "x" * 5000}
+        return original(name, arguments, *a, **k)
+
+    unit.handle = refuse
+    status, payload = _act(backend, {"do": "beep"})
+    assert status == 400 and len(payload["error"]) < 400

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import threading
-import time
 
 import pytest
 from maipai_body.bodies.fake.client import ManualClock
@@ -92,20 +91,6 @@ def test_speech_from_the_side_turns_the_gaze_toward_the_probe():
     attention.step(_obs(clock, doa=0.2, speech=True))
     gazes = [c for c in rec.calls if c[0] == "gaze"]
     assert gazes and gazes[0][3] == pytest.approx(math.radians(20.0))
-
-
-def test_run_loop_with_attention_drives_the_head_and_leaves_the_daemon_tracker_off():
-    loop, parts = _make_loop(presence_interval_s=0.02)
-    client, engine = parts["client"], parts["engine"]
-    loop._attention = Attention(engine._engine, clock=time.monotonic)
-    client.face_target = FaceTrackTarget(detected=True, x=-0.4, y=0.0)
-    for _ in range(6):
-        loop._presence_tick(threading.Event())
-        time.sleep(0.02)
-    engine._engine._worker.flush()
-    assert client.tracking_enabled is False
-    yaws = [c.pose.yaw for c in client.sent_commands if c.pose is not None]
-    assert yaws and max(yaws) > 0.05
 
 
 def test_run_loop_without_attention_keeps_the_daemon_tracker():

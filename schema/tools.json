@@ -1,6 +1,6 @@
 {
  "source": "firmware/patches (AddTool lines)",
- "count": 217,
+ "count": 218,
  "tools": {
   "self.adoption.finish": "SF147-three-setup-screens.patch",
   "self.assets.abort": "SF90-asset-store-on-the-unit.patch",
@@ -34,6 +34,7 @@
   "self.bench.heap_info": "SF34-head-limiter-barge-bench.patch",
   "self.bench.heap_trace": "SF39-limiter-failclosed-peak-heap.patch",
   "self.bench.i2c_scan": "SF50-bench-ir-nfc-probes.patch",
+  "self.bench.idle_stream": "IS01-idle-stream-opus-voiced-bench.patch",
   "self.bench.inject": "L06-bench-latency-trace.patch",
   "self.bench.ir_rx": "SF50-bench-ir-nfc-probes.patch",
   "self.bench.ir_tx": "SF50-bench-ir-nfc-probes.patch",
@@ -332,6 +333,10 @@
   },
   "self.bench.heap_trace": {},
   "self.bench.i2c_scan": {},
+  "self.bench.idle_stream": {
+   "reset": "boolean",
+   "gate_rms": "integer"
+  },
   "self.bench.inject": {
    "q": "integer",
    "wake": "integer",

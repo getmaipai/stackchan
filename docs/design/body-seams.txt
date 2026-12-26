@@ -1,0 +1,50 @@
+# Modules that are pure body seams (hardware glue with no shared definition). One per line: <path>  # <why>.
+# Used by python -m maipai_bot_host.behavior_guard. A module that imports maipai_bot_host needs no line.
+measure/netcapture.py  # bench tooling: packet-capture measurement RM-07
+measure/stand_in_hub.py  # bench stand-in for Home's robot routes; it carries the wire types delta, done, error, heartbeat_ack, lan, overlay, signal and turn_meta
+settings_ui_unit.py  # what only this robot adds to the shared settings page engine
+kit_assets.py  # the face kit as an installable firmware asset (MPK2)
+measure/report.py  # bench tooling: measurement report sections
+dev_ota.py  # lab tool: serve a signed dev image to one robot (docs/design/dev-ota.md)
+virtual_unit.py  # lab only: simulated StackChan client for the browser playground
+installed_set.py  # the unit's installed set of signed assets (decision 17, firmware slots)
+fetch_assets.py  # installer tooling: download the pinned ESP Web Tools files for the install page
+brain_state_push.py  # the brain icon in the unit's top row (firmware patch HS05, self.brain.state)
+improv_scan.py  # Improv serial over the USB cable to the robot's firmware (SF158)
+asset_transport.py  # the unit's signed asset store protocol (firmware SF89, SF90): header, pieces, commit
+measure/bench.py  # bench tooling: voice benchmark helpers
+tailnet_seal.py  # seals a Tailscale key with the pairing key and sends it to the unit (firmware wire v1)
+settings_ui_polish.py  # overlays, listening cues and look effects of the unit's firmware
+install_records.py  # what this computer remembers about robots it flashed, so Rebuild can rewrite them
+wifi_scan.py  # install wizard scan of nearby Wi-Fi on this computer
+settings_ui_pages.py  # swipe pages and control sheet items on the unit's own screen
+hub_host.py  # launcher of the StackChan host sidecar process
+unit_map.py  # dev tool: per-area status of the unit's firmware patches
+assets.py  # the host serving signed, ranged assets to the unit (firmware asset loader)
+unit_look.py  # dev only: see the robot from another room (firmware SF177, FM08)
+dev_link_cli.py  # lab tool: read the bench robot through the lab host
+screen_capture.py  # dev only: screen capture from a paired unit
+measure/run_header.py  # bench tooling: recorded run header
+playground_lease.py  # lab: one playground control lease per robot
+settings_ui_p_usb.py  # USB first: the install wizard step that waits for the robot on the cable
+screen_record.py  # dev only: frame recording from a paired unit (firmware SF247)
+remote_trust.py  # trust boundary between this host and the unit for remote control (firmware FM03)
+live_units.py  # what the running StackChan host knows about each connected unit
+overlay_shapes.py  # the unit's own overlay sizes and colors in the settings preview (firmware patch O01)
+banner_shapes.py  # the unit's own banner geometry drawn in the settings preview (firmware patch N01)
+degraded_banner.py  # the banner on the unit's own screen (firmware patch SF97, self.banner.set)
+measure/wifi_cycle.py  # bench tooling: cycle the unit's radio and time the way back (M-R5)
+pack_auto.py  # which firmware pack each unit holds, from its own settings
+settings_ui_p_system.py  # this robot's own System detail pages (the shared part is commons settings_ui/p_system)
+unit_logs.py  # dev only: the unit's recent log lines over the paired link (firmware FM07)
+picture_faces_page.py  # settings section for the unit's picture faces (firmware H03, H04)
+picture_look_pack.py  # a picture-face set as a firmware look pack (TB02)
+settings_hooks.py  # what only StackChan adds to the shared settings server
+installed_set_legacy.py  # the reconciler's transport over the unit's older pack tools (self.pack.*)
+settings_ui_link.py  # the encrypted-link card for this unit's pairing key
+settings_ui_character.py  # Character pack card on the Look page (this robot's pack install)
+settings_ui_facewait.py  # the Face page waits for the unit's readback after a pick
+character_pack.py  # picture-face pack for this unit's screen: slots, RGB565 frames and the picture-face limits (picture_faces.py); a shared pack manifest comes with the character-packs behavior, not before
+language_packs.py  # the unit firmware's words.txt format (K11, maipai_lang_core.h): ASCII only, the unit's own font range
+spec_pin.py  # the shared spec directory only resolves through this seam: StackChan holds its own spec version and layout (listed in shared-code-allow.txt)
+settings_ui_p_network.py  # the Away from home tab and its setup wizard: adopt by USB, seal the Tailscale key, the unit's travel tool (the check and the robot list are the shared Network page)

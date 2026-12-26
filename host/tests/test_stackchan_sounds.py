@@ -735,3 +735,17 @@ def test_the_spoken_line_uses_the_live_reading():
     assert said == [low_battery_line(9, False)]
     service.battery_status = lambda: (_ for _ in ()).throw(RuntimeError("unit away"))
     assert service._low_battery_text() == LOW_BATTERY_LINE
+
+
+def test_the_low_battery_wording_is_the_shared_one_not_a_copy_here():
+    """battery-lines: every bot with a fuel gauge says the same line (commons presence.battery_lines.percent_line)."""
+    import inspect
+
+    from maipai_body.bodies.stackchan import sounds
+    from maipai_bot_host.presence import battery_lines
+
+    floor = sounds.LOW_BATTERY_DANCE_PERCENT
+    for percent, charging in ((12, False), (12, True), (None, None), (3, False)):
+        assert low_battery_line(percent, charging) == battery_lines.percent_line(percent, charging, dance_floor=floor)
+    assert LOW_BATTERY_LINE == battery_lines.percent_line(None, None, dance_floor=floor)
+    assert "I am not charging" not in inspect.getsource(sounds)  # the words live in commons only

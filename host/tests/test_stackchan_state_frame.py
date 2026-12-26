@@ -13,7 +13,7 @@ from maipai_bot_host import seams
 from maipai_bot_host.link.state import StateReporter
 
 from maipai_body.bodies.stackchan import power_source
-from maipai_body.link.state_frame import activity, build_frame
+from maipai_bot_host.link.state_frame import activity, build_frame
 
 NOW = 1_800_000_000.0
 
@@ -170,3 +170,16 @@ def test_the_service_starts_the_state_reporter_with_the_check_in() -> None:
     source = inspect.getsource(app._start_robot_checkin)
     assert "StateReporter(" in source and "build_frame(" in source
     assert seams.power_source is not None
+
+
+def test_the_frame_the_host_sends_carries_the_declared_capabilities():
+    """Home adds a body block to the companion prompt only when the robot sends its capabilities (RobotState.capabilities)."""
+    from maipai_body.app import _declared_capabilities
+
+    names = _declared_capabilities()
+    assert names == sorted(names) and "motion" in names and "camera" in names
+    frame = build_frame(connected=True, resting=False, in_turn=False, turn_state=None, muted=False, tracking=False, capabilities=names)
+    assert frame["capabilities"] == names
+    source = (Path(__file__).resolve().parent.parent / "maipai_body" / "app.py").read_text()
+    wire = source.split("def state_frame()")[1].split("StateReporter(")[0]
+    assert "capabilities=_declared_capabilities()" in wire

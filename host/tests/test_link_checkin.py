@@ -35,7 +35,6 @@ def test_payload_always_has_every_key_and_nulls_for_unknowns():
     payload = build_payload(
         device_id=None,
         address=None,
-        connected_since=None,
         facts={},
         status=None,
         bot_version=None,
@@ -44,7 +43,7 @@ def test_payload_always_has_every_key_and_nulls_for_unknowns():
     assert payload["online"] is False
     assert payload["last_seen"] == "1970-01-01T00:00:00+00:00"
     assert payload["firmware_version"] is None and payload["ip"] is None
-    assert payload["board"] == "m5stack-stack-chan"
+    assert "board" not in payload  # Home reads none of it
     assert payload["timers_active"] is None  # not asked yet
 
 
@@ -52,7 +51,6 @@ def test_payload_reports_a_connected_unit():
     payload = build_payload(
         device_id="aa:bb:cc:dd:ee:ff",
         address="192.0.2.7",
-        connected_since=60.0,
         facts={"fw_version": "0.2.31", "int_free": 25000, "boot_reason": 3},
         status={
             "network": {"signal": "strong", "ssid": "never sent"},
@@ -100,31 +98,6 @@ def test_the_light_tool_keeps_the_raw_channel_counts_for_the_minute_log():
     assert client.last_light_raw == (12, 4)
 
 
-def test_payload_carries_the_orientation_pose():
-    payload = build_payload(
-        device_id="aa:bb:cc:dd:ee:ff",
-        address=None,
-        connected_since=None,
-        facts={},
-        orientation="upside_down",
-        status=None,
-        bot_version=None,
-        now=0,
-    )
-    assert payload["orientation"] == "upside_down"
-    assert (
-        build_payload(
-            device_id=None,
-            address=None,
-            connected_since=None,
-            facts={},
-            status=None,
-            bot_version=None,
-            now=0,
-        )["orientation"]
-        is None
-    )
-
 
 def test_payload_says_how_often_the_unit_restarted_itself_and_whether_it_holds():
     facts = UnitFacts()
@@ -132,7 +105,6 @@ def test_payload_says_how_often_the_unit_restarted_itself_and_whether_it_holds()
     payload = build_payload(
         device_id="aa:bb:cc:dd:ee:ff",
         address=None,
-        connected_since=None,
         facts=facts.snapshot(),
         status=None,
         bot_version=None,
@@ -143,7 +115,6 @@ def test_payload_says_how_often_the_unit_restarted_itself_and_whether_it_holds()
     empty = build_payload(
         device_id=None,
         address=None,
-        connected_since=None,
         facts={},
         status=None,
         bot_version=None,
@@ -156,7 +127,6 @@ def test_payload_carries_the_number_of_timers_the_unit_holds():
     payload = build_payload(
         device_id="dev",
         address=None,
-        connected_since=None,
         facts={},
         status=None,
         bot_version=None,
@@ -184,7 +154,6 @@ def test_a_unit_that_sends_no_fw_event_reports_the_version_its_own_tool_gives():
     common = dict(
         device_id="aa:bb:cc:dd:ee:ff",
         address="192.0.2.7",
-        connected_since=60.0,
         bot_version="0.3.2",
         now=120.0,
     )

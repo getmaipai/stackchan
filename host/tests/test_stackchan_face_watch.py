@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import logging
 from types import SimpleNamespace
 
@@ -292,7 +293,7 @@ def test_the_bridge_answers_can_you_see_me_without_the_hub(monkeypatch):
         side_executor=InlineExecutor(),
         sight_control=SightAnswers(face_age=lambda: 1.5, camera_on=lambda: True),
     )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "device", FakeCapture()))
     loop.close()
     assert FakeTurn.streams == []  # the hub never saw "can you see me"
     from maipai_body.bodies.stackchan.sight import YES

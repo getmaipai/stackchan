@@ -646,3 +646,5 @@ LW01-host-opens-the-microphone.patch
 AV01-avatar-address-from-the-enrolled-host.patch
 C02-battery-status-names-the-cable.patch
 AC01-notice-card-replaces-and-names-its-kind.patch
+HP01-tool-table-in-psram.patch
+IS01-idle-stream-opus-voiced-bench.patch

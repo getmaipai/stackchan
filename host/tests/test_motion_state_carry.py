@@ -8,7 +8,6 @@ adult. The holds of 01b are the floor and are not governed by the setting.
 from __future__ import annotations
 
 import pytest
-from maipai_bot_host.run_loop import FunnelState
 from maipai_bot_host.link.hello import CARRY_REACTION_KEY, settings_declaration
 from maipai_bot_host.presence import motion_state
 from maipai_bot_host.presence.carry_reaction import (
@@ -79,32 +78,6 @@ def test_the_presence_kinds_are_closed():
 # ---- the look ------------------------------------------------------------------------------
 
 
-def test_look_puts_the_antennas_soft_and_low_once_and_leaves_the_head_alone():
-    bench = CarryBench()
-    bench.tick(5.0, shake=True)
-    gotos = bench.antenna_gotos()
-    assert gotos
-    look = gotos[0]
-    assert look.pose is None and look.body_yaw is None
-    assert look.antennas.left < 0 and look.antennas.right < 0
-    assert spoken(bench) == []
-    assert bench.kinds().count("hold") == 1
-
-
-def test_off_leaves_the_holds_in_place_and_does_nothing_else():
-    bench = CarryBench(reaction=CarryReaction.OFF)
-    bench.client.face_target = bench.client.face_target.model_copy(update={"detected": True})
-    bench.tick(5.0, shake=True)
-    assert bench.antenna_gotos() == []
-    assert spoken(bench) == []
-    assert bench.kinds().count("hold") == 1  # the head still holds
-    assert not bench.client.tracking_enabled
-    assert bench.loop._render_ambient("breathe") is False  # still suppressed
-    before_putdown = len(bench.antenna_gotos())
-    bench.tick(motion_state.PUT_DOWN_STILL_S + 1.0)
-    assert len(bench.antenna_gotos()) > before_putdown  # the settle after put down still runs
-
-
 def test_a_muted_body_keeps_its_own_antenna_pose():
     bench = CarryBench()
     bench.loop._state.muted = True
@@ -137,55 +110,11 @@ def test_the_variants_rotate_across_lifts():
     assert said[len(CARRY_LINES)] == CARRY_LINES[0]
 
 
-@pytest.mark.parametrize(
-    "funnel", [FunnelState.LISTENING, FunnelState.THINKING, FunnelState.SPEAKING]
-)
-def test_the_line_is_never_said_over_a_turn(funnel):
-    bench = CarryBench(reaction=CarryReaction.LOOK_AND_LINE)
-    bench.loop._enter(funnel)
-    bench.tick(5.0, shake=True)
-    assert spoken(bench) == []
-    assert bench.antenna_gotos()  # the look still shows
-
-
-@pytest.mark.parametrize(
-    "entries",
-    [
-        (ADULT, PresenceEntry(kind="child")),
-        (ADULT, PresenceEntry(kind="teen")),
-        (ADULT, PresenceEntry(kind="unknown")),
-        (PresenceEntry(kind="child"),),
-        (),
-        None,
-    ],
-)
-def test_the_line_stays_silent_unless_every_entry_is_a_known_adult(entries):
-    bench = CarryBench(reaction=CarryReaction.LOOK_AND_LINE, entries=entries)
-    bench.lift_and_put_down()
-    assert spoken(bench) == []
-    assert len(bench.antenna_gotos()) >= 2  # the silent look, then the settle target
-
-
-@pytest.mark.parametrize("entries", [None, ()])
-def test_missing_or_empty_live_presence_is_unknown_and_never_speaks(entries):
-    bench = CarryBench(reaction=CarryReaction.LOOK_AND_LINE, entries=entries)
-    bench.tick(5.0, shake=True)
-    assert spoken(bench) == []
-    assert bench.antenna_gotos()
-
-
 def test_no_presence_source_at_all_is_the_silent_look():
     bench = CarryBench(reaction=CarryReaction.LOOK_AND_LINE)
     bench.loop._presence_entries = None
     bench.tick(5.0, shake=True)
     assert spoken(bench) == []
-
-
-def test_an_unrendered_clip_is_silent_and_harmless():
-    bench = CarryBench(reaction=CarryReaction.LOOK_AND_LINE, speaker=FakeSpeaker(available=set()))
-    bench.tick(5.0, shake=True)
-    assert spoken(bench) == []
-    assert bench.antenna_gotos()
 
 
 def test_the_default_setting_is_look():

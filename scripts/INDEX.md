@@ -70,7 +70,7 @@ One line per entry of `scripts/`: name, purpose (from its `# Intent:` header). R
 - `scripts/fuzz/`: folder; core_fuzz.c: Fuzz harness for the unit's own parsers (the firmware's *_core.h headers, compiled on the host with the address and und
 - `scripts/fuzz-cores.sh`: fuzz the unit's own parsers (firmware *_core.h headers) on this computer with the address and undefined behavior sanitizers. Replays the pat
 - `scripts/fw-bench-clips.py`: make the bench speech clips (patch L06) and embed them as firmware/main/hal/maipai_bench_clips.c.
-- `scripts/fw-build.sh`: build one firmware image from a patched tree. Usage: bash scripts/fw-build.sh TREE devgap|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|
+- `scripts/fw-build.sh`: build one firmware image from a patched tree. Usage: bash scripts/fw-build.sh TREE devgap|devidle|plain|bench|gate|talkover|linkpsk|aec|heap
 - `scripts/fw-coredump.py`: Read the flash core dump of a StackChan unit and decode it with the ELF of the build (patch FM02).
 - `scripts/fw-detect-bench.py`: Measurement script for the on-unit face detector experiment (firmware patches FD01 to FD04, bench image only).
 - `scripts/fw-env.sh`: one place that sets up ESP-IDF 6.1 for firmware builds. Usage: `source scripts/fw-env.sh`, then `idf.py ...`.

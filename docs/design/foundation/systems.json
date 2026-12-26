@@ -1907,24 +1907,6 @@
      "safety": "none"
     },
     {
-     "id": "screen.router",
-     "type": "service",
-     "title": "Body-neutral display router",
-     "runs_on": "host",
-     "status": {
-      "stackchan": "built",
-      "reachy": "built",
-      "none": "designed"
-     },
-     "owns": [
-      "display_placement"
-     ],
-     "tests": [
-      "host/tests/test_display_router.py"
-     ],
-     "safety": "none"
-    },
-    {
      "id": "screen.fonts",
      "type": "asset",
      "title": "Fonts, palette and type ladder",
@@ -2372,12 +2354,14 @@
       "self.privacy.set",
       "self.privacy.get",
       "self.privacy.set_policy",
-      "self.media.listen"
+      "self.media.listen",
+      "self.bench.idle_stream"
      ],
      "settings": [
       "robot.muted",
       "robot.mute.local_unmute"
      ],
+     "switch": "CONFIG_MAIPAI_IDLE_STREAM",
      "tests": [],
      "safety": "privacy",
      "events": [
@@ -2900,7 +2884,7 @@
       "self.bench.set_head"
      ],
      "tests": [
-      "host/tests/test_motion_worker.py"
+      "host/tests/test_stackchan_no_motion_kit.py"
      ],
      "safety": "physical"
     },
@@ -3774,9 +3758,8 @@
       "anim_host_cue_state"
      ],
      "tests": [
-      "host/tests/test_expression_engine.py",
       "host/tests/test_expression_cue_mapping.py",
-      "host/tests/test_expression_renderer.py",
+      "host/tests/test_stackchan_no_motion_kit.py",
       "host/tests/test_stackchan_expression.py"
      ],
      "safety": "none"
@@ -5059,11 +5042,6 @@
    "why": "no owner named in the design; needs the owner to decide"
   },
   {
-   "what": "host/maipai_body/presence/auto_dance.py",
-   "path": "policy for starting a dance",
-   "why": "no test file found by name; could join dance.host_music."
-  },
-  {
    "what": "host/maipai_body/presence/night.py, sleep_auto.py, power.py, thermal.py: sleep, night and thermal policy; power or character.behavior.",
    "path": "see note",
    "why": "no owner named in the design; needs the owner to decide"
@@ -5746,7 +5724,8 @@
     "L01R",
     "WM02",
     "SW01",
-    "MT01"
+    "MT01",
+    "IS01"
    ],
    "reads": [
     {
@@ -7703,7 +7682,8 @@
     "SF232",
     "SF234",
     "SF237",
-    "DT01"
+    "DT01",
+    "HP01"
    ],
    "reads": [
     {

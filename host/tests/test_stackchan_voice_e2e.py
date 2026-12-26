@@ -96,123 +96,8 @@ class VoiceEndToEnd(unittest.IsolatedAsyncioTestCase):
         return self.device.uplink_log[-1][0]
 
 
-class AnsweredTurnTests(VoiceEndToEnd):
-    hub_options = {"stt_min_blocks": 2, "tts_seconds": 0.4}
-
-    async def test_tap_phrase_reaches_hub_and_audio_returns_within_2s(self):
-        ended = await self.speak_a_phrase()
-        await self.wait_until(lambda: len(self.device.downlink_log) > 3)
-        self.assertGreaterEqual(self.hub.stt_blocks_received[0], 2)  # real audio reached the hub
-        self.assertLess(self.device.downlink_log[0][0] - ended, 2.0)
-        self.assertTrue(self.hub.tts_requests)  # the reply was synthesized
-
-    async def test_tts_start_precedes_first_frame_and_loop_never_blocks_over_100ms(self):
-        await self.speak_a_phrase()
-        await self.wait_until(lambda: len(self.device.downlink_log) > 3)
-        starts = [t for t, frame in self.device.tts_events if frame.get("state") == "start"]
-        self.assertTrue(starts)
-        self.assertLess(starts[0], self.device.downlink_log[0][0])
-        await self.wait_until(
-            lambda: any(f.get("state") == "stop" for _, f in self.device.tts_events)
-        )
-        self.assertLess(max(self.lag), 0.25, f"the event loop stalled: {max(self.lag):.3f} s")
-
-    async def test_each_turn_logs_the_microphone_level_once(self):
-        with self.assertLogs("maipai_body.bodies.stackchan.turn", level="INFO") as logs:
-            await self.speak_a_phrase()
-            await self.wait_until(lambda: len(self.device.downlink_log) > 3)
-        lines = [m for m in logs.output if "uplink level peak" in m]
-        self.assertEqual(len(lines), 1, lines)
-
-    async def test_face_is_reset_to_neutral_before_the_tts_stop(self):
-        await self.speak_a_phrase()
-        await self.wait_until(
-            lambda: any(f.get("state") == "stop" for _, f in self.device.tts_events)
-        )
-        self.assertTrue(
-            any(f.get("emotion") == "neutral" for f in self.device.llm_frames),
-            "the face must be set neutral in order with the end of the reply",
-        )
-
-    async def test_mcp_calls_answer_during_a_reply_with_slow_tool_replies(self):
-        self.device.tool_latency_s = 0.2
-        client = XiaozhiDeviceClient(self.service)
-        await self.speak_a_phrase()
-        await self.wait_until(lambda: len(self.device.downlink_log) > 1)
-        started = time.monotonic()
-        angles = await asyncio.to_thread(client.get_head_angles)  # during the reply
-        self.assertLess(time.monotonic() - started, 2.0)
-        self.assertIn("yaw", angles)
-
-    async def test_avatar_channel_down_still_speaks_and_sets_emotion_over_voice_socket(self):
-        async def refusing(device_id, frame):
-            raise ConnectionError("StackChan avatar channel is not connected.")
-
-        self.service._avatar_frame_sender = refusing
-        client = XiaozhiDeviceClient(self.service)
-        await asyncio.to_thread(client.send_avatar_frame, control_avatar("doubt"))
-        await self.wait_until(
-            lambda: any(f.get("emotion") == "doubtful" for f in self.device.llm_frames)
-        )
-        await self.speak_a_phrase()
-        await self.wait_until(lambda: len(self.device.downlink_log) > 3)  # and it still speaks
-
-    async def test_uplink_inside_the_tone_hold_is_dropped_and_the_rest_kept(self):
-        await self.device.send_listen("start", "auto")
-        await self.device.stream_opus(3)  # right away: this is the pop-up tone
-        await asyncio.sleep(turn_module.POPUP_HOLD_S + 0.05)
-        await self.device.stream_opus(10)
-        await self.wait_until(lambda: self.hub.stt_blocks_received)
-        self.assertEqual(self.bridge._popup_dropped, 3)
-        self.assertGreaterEqual(self.hub.stt_blocks_received[0], 2)
-
-
 class CueMarkTests(VoiceEndToEnd):
     """Patch LG03: the unit says how long its cue tone still plays (cue_ms); the host drops exactly that, not a fixed first 0.3 s."""
-
-    async def test_a_listen_with_no_cue_drops_nothing_and_a_question_right_after_the_wake_word_keeps_every_frame(self):
-        await self.device.send_listen("detect", "auto", cue_ms=0)
-        await self.device.stream_opus(6)  # a clip that starts right after the wake word
-        await self.wait_until(lambda: self.hub.stt_blocks_received)
-        self.assertEqual(self.bridge._popup_dropped, 0)
-
-    async def test_a_listen_with_a_short_cue_drops_only_the_frames_inside_it(self):
-        await self.device.send_listen("detect", "auto", cue_ms=200)
-        await self.device.stream_opus(2)  # inside the 200 ms tone
-        await asyncio.sleep(0.25)
-        await self.device.stream_opus(8)
-        await self.wait_until(lambda: self.hub.stt_blocks_received)
-        self.assertEqual(self.bridge._popup_dropped, 2)
-
-
-class NoSpeechTests(VoiceEndToEnd):
-    hub_options = {"stt_results": ["no_speech", "what time is it"], "tts_seconds": 0.3}
-
-    async def test_early_no_speech_keeps_listening_and_still_answers(self):
-        await self.device.send_listen("start", "auto")
-        await asyncio.sleep(turn_module.POPUP_HOLD_S + 0.05)
-        await self.device.stream_opus(14, realtime=True)
-        await self.wait_until(lambda: len(self.device.downlink_log) > 3, timeout=8.0)
-        self.assertEqual(len(self.hub.stt_handshakes), 2)  # a fresh stream opened
-        self.assertNotIn(APOLOGY, self.hub.tts_requests)
-
-
-class SilentRoomTests(VoiceEndToEnd):
-    hub_options = {"stt_results": ["no_speech"] * 20}
-
-    async def test_silence_speaks_nothing_and_sends_the_device_to_idle(self):
-        original = turn_module.WAKE_PATIENCE_S
-        turn_module.WAKE_PATIENCE_S = 1.2  # the real patience is 6 s; keep the test short
-        self.addCleanup(setattr, turn_module, "WAKE_PATIENCE_S", original)
-        await self.device.send_listen("start", "auto")
-        await asyncio.sleep(turn_module.POPUP_HOLD_S + 0.05)
-        await self.device.stream_opus(4, realtime=True)
-        await self.wait_until(
-            lambda: any(f.get("command") == "idle" for f in self.device.system_frames),
-            timeout=8.0,
-        )
-        self.assertEqual(self.hub.tts_requests, [])  # not a single spoken line
-        self.assertEqual(self.device.downlink_log, [])
 
 
 if __name__ == "__main__":
@@ -251,23 +136,6 @@ class MultiSentenceReplyTests(VoiceEndToEnd):
         "reply_text": "First sentence is here. Second sentence follows it. Third one ends it.",
     }
 
-    async def test_a_three_sentence_reply_is_one_stream_without_gaps(self):
-        # Review note P1: stop() per sentence made a gap at every full stop.
-        await self.speak_a_phrase()
-        await self.wait_until(
-            lambda: any(f.get("state") == "stop" for _, f in self.device.tts_events), timeout=15
-        )
-        states = [f.get("state") for _, f in self.device.tts_events if f.get("type") == "tts"]
-        self.assertEqual(states.count("start"), 1, states)
-        self.assertEqual(states.count("stop"), 1, states)
-        self.assertGreaterEqual(len(self.hub.tts_requests), 3)
-        times = [t for t, _size in self.device.downlink_log]
-        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
-        self.assertLess(max(gaps[14:]), 0.2, f"a gap inside the reply: {max(gaps[14:]):.3f} s")
-        # The echo guard starts when the unit has finished playing, not when the last frame left.
-        ended = max(self.bridge._speech_ended.values())
-        self.assertGreaterEqual(ended, times[-1])
-
 
 class UnansweredToolCallsTests(VoiceEndToEnd):
     hub_options = {"stt_min_blocks": 2}
@@ -292,7 +160,6 @@ class StartupDoesNotBlockTheLoopTests(VoiceEndToEnd):
     hub_options = {"stt_min_blocks": 2}
 
     async def test_the_avatar_frame_and_notify_calls_fail_at_once_on_the_loop(self):
-        from maipai_body.bodies.stackchan.xiaozhi.server import XiaozhiDeviceClient
 
         client = XiaozhiDeviceClient(self.service)
         before = time.monotonic()
@@ -306,7 +173,6 @@ class StartupDoesNotBlockTheLoopTests(VoiceEndToEnd):
         self.assertLess(time.monotonic() - before, 0.1)
 
     async def test_the_same_calls_work_from_a_worker_thread(self):
-        from maipai_body.bodies.stackchan.xiaozhi.server import XiaozhiDeviceClient
 
         client = XiaozhiDeviceClient(self.service)
         await asyncio.to_thread(client.send_avatar_frame, control_avatar("neutral"))

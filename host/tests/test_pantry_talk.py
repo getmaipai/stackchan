@@ -50,21 +50,20 @@ def test_adult_records_skipped_and_empty_library_says_so(tmp_path):
 
 
 def test_turn_hook_plays_a_riddle_turn_when_the_model_is_out_of_reach(tmp_path):
-    import asyncio
     from types import SimpleNamespace
 
     from maipai_body.bodies.stackchan.talk_games import TalkCommand, TalkGames
     from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
 
     talk, _ = make(tmp_path, [Record("riddle", "en", "kid", "What has keys but opens no doors?", "piano")])
-    games, said, notes = TalkGames(), [], []
+    games = TalkGames()
     games.run(TalkCommand("start", "riddles", "en"), "unit-a")
-    fake = SimpleNamespace(talk_fallback=talk, talk_games=games, _say=lambda p, b, c, line: said.append(line), _breaker=SimpleNamespace(note_speech=lambda: notes.append(1)))
-    play = lambda text: asyncio.run(StackChanTurnBridge._pantry_game_turn(fake, "unit-a", SimpleNamespace(text=text), None, None, None))  # noqa: E731
-    assert play("go") is True and "keys" in said[-1]
-    assert play("piano") is True and said[-1].startswith("Right") and games.state("unit-a").score == 1
+    fake = SimpleNamespace(talk_fallback=talk, talk_games=games)
+    play = lambda text: StackChanTurnBridge._pantry_game_line(fake, "unit-a", text)  # noqa: E731
+    assert "keys" in play("go")
+    assert play("piano").startswith("Right") and games.state("unit-a").score == 1
     games.run(TalkCommand("start", "word_chain", "en"), "unit-a")
-    assert play("a dog") is False  # no library half: the usual offline line follows
+    assert play("a dog") is None  # no library half: the usual plain line follows
 
 
 def test_jokes_one_per_turn_never_twice_and_run_out_politely(tmp_path):

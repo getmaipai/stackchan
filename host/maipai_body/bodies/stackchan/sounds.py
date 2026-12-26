@@ -37,6 +37,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from maipai_body.bodies.stackchan.activity import log_activity
+from maipai_bot_host.presence import battery_lines as _battery_lines
+from maipai_bot_host.speech.earcon_rules import ChimeGate, EarconRules, refusal as _earcon_refusal
 from maipai_bot_host.settings_keys import (
     MUTED_KEY,
     QUIET_KEY,
@@ -108,29 +110,28 @@ CHIME_GAP_BY_CUE = {"shutter": 2.0}  # one click per picture
 CHIME_DAILY_CAP = 20  # chimes of one cue in 24 hours
 CHIME_DAILY_CAP_BY_CUE = {"shutter": 500}
 DAY_S = 24 * 3600.0
-
-LOW_BATTERY_LINE = (
-    "My battery is low. Please plug in my USB power cable. "
-    "Until then I will not dance, and I will move gently."
+RULES = EarconRules(
+    earcons=EARCONS,
+    night_ok=NIGHT_OK,
+    safety=SAFETY,
+    chime_allowed=CHIME_ALLOWED,
+    gap_s=CHIME_GAP_S,
+    gap_by_cue=CHIME_GAP_BY_CUE,
+    daily_cap=CHIME_DAILY_CAP,
+    daily_cap_by_cue=CHIME_DAILY_CAP_BY_CUE,
 )
+
 LOW_BATTERY_DANCE_PERCENT = 20  # a dance on battery needs more than this (dance.py)
 
 
 def low_battery_line(percent: int | None, charging: bool | None) -> str:
-    """What the robot says when the battery runs low: how low, whether it is charging, what to do
-    and what it will not do until then. Without a reading it falls back to ``LOW_BATTERY_LINE``."""
-    if percent is None:
-        return LOW_BATTERY_LINE
-    if charging:
-        return (
-            f"My battery is at {percent} percent and it is charging. "
-            f"I will not dance until it is above {LOW_BATTERY_DANCE_PERCENT} percent."
-        )
-    return (
-        f"My battery is at {percent} percent and I am not charging. "
-        "Please plug in my USB power cable. "
-        "Until then I will not dance, and I will move gently."
-    )
+    """What the robot says when the battery runs low: how low, whether it is charging, what to do and what it will not do
+    until then. The words are the shared ones (commons ``presence.battery_lines.percent_line``), so every bot with a fuel
+    gauge says the same line; this only supplies the percent a dance needs."""
+    return _battery_lines.percent_line(percent, charging, dance_floor=LOW_BATTERY_DANCE_PERCENT)
+
+
+LOW_BATTERY_LINE = low_battery_line(None, None)  # no reading: the generic line
 
 
 SPEAK_FOR_S = 30.0  # keep trying to say the line while a turn is busy, then give up
@@ -275,7 +276,7 @@ class SoundService:
         self._last_shutter = float("-inf")
         self._info_at = float("-inf")
         self._info_last: dict[str, int] | None = None
-        self._chimed: dict[str, list[float]] = {}  # when each cue last sounded (the last 24 hours)
+        self._gate = ChimeGate(RULES, clock)  # when each cue last sounded (the last 24 hours)
         self.dance_active: Callable[[], bool] = lambda: False  # wired to the music session's state
         self._dance_was_active = False
         self._dance_quiet_until = float("-inf")  # the unit's event sounds stay off after it
@@ -410,37 +411,21 @@ class SoundService:
 
     def refusal(self, name: str, *, urgent: bool = False, test: bool = False) -> str | None:
         """The word for why the host will not ask now (the unit judges again), or None."""
-        if name not in EARCONS:
-            return "unknown_sound"
-        if self.muted or self.quiet:
-            return "muted"
-        if test:
-            return None
-        if not self.enabled and name not in SAFETY and not (name == "needs_you" and urgent):
-            return "disabled"
-        if self._night() and not self.night_ok and name not in NIGHT_OK:
-            if not (name == "needs_you" and urgent):
-                return "night"
-        return None
+        return _earcon_refusal(
+            RULES,
+            name,
+            muted=bool(self.muted or self.quiet),
+            enabled=bool(self.enabled),
+            night=bool(self._night()),
+            night_allowed=bool(self.night_ok),
+            urgent=urgent,
+            test=test,
+        )
 
     def _chime_gate(self, name: str) -> str | None:
-        """The one chime gate: the cue is on the allowed list, has not sounded within its minimum
-        gap and is under its daily cap. Records the chime when it passes. The sound test bypasses
-        it."""
-        if name not in CHIME_ALLOWED:
-            return "not_allowed"
-        now = self._clock()
-        with self._lock:
-            times = [t for t in self._chimed.get(name, []) if now - t < DAY_S]
-            if times and now - times[-1] < CHIME_GAP_BY_CUE.get(name, CHIME_GAP_S):
-                self._chimed[name] = times
-                return "rate_limited"
-            if len(times) >= CHIME_DAILY_CAP_BY_CUE.get(name, CHIME_DAILY_CAP):
-                self._chimed[name] = times
-                return "daily_cap"
-            times.append(now)
-            self._chimed[name] = times
-        return None
+        """The one chime gate (the shared rule): on the allowed list, past its minimum gap, under its daily cap. The sound test
+        bypasses it."""
+        return self._gate.check(name)
 
     def play(self, name: str, *, urgent: bool = False, test: bool = False) -> PlayResult:
         """Ask the unit to play one sound now (blocks on the device; use ``play_later`` from an

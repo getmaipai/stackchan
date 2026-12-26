@@ -32,7 +32,7 @@ _DAEMON_URDF = (
 )
 
 FAKE_CLIENT_PROFILE = BodyProfile(
-    id="reachy_mini",
+    id="stand_in",
     capabilities=[
         "head_6dof",
         "roll",

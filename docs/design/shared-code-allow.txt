@@ -23,7 +23,6 @@ settings_ui_p_packs.py  # StackChan's own page of the shared settings engine (ro
 settings_ui_p_personalize.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
 settings_ui_p_remote.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
 settings_ui_p_system.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
-settings_ui_p_time.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
 settings_ui_p_usb.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
 settings_ui_p_voice.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent
 settings_ui_p_wifi.py  # StackChan's own page of the shared settings engine (rows and wording only this robot has: its face, voice, packs, pairing, network or lock); no shared equivalent

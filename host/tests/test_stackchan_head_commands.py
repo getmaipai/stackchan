@@ -221,7 +221,6 @@ def _bridge_says(monkeypatch, text, head_control):
     import maipai_body.bodies.stackchan.turn as turn_module
     from maipai_bot_host.speech.stt_stream import SttStreamResult
     from tests.test_stackchan_turn import (  # type: ignore[import-not-found]
-        FakeCapture,
         FakePlayback,
         FakeServer,
         FakeTts,
@@ -257,7 +256,9 @@ def _bridge_says(monkeypatch, text, head_control):
         side_executor=InlineExecutor(),
         head_control=head_control,
     )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
+    from tests.two_way_driver import drive
+
+    loop.run_until_complete(drive(bridge, text))
     loop.close()
     _bridge_says.bridge = bridge
     return FakeTurn.streams, FakeTts.sentences

@@ -82,6 +82,7 @@ REASONS = {
     "phone-pickup nudge": "dropped on the design list (docs/design/features.md, Dropped or rejected)",
     "native phone app": "dropped on the design list: the settings page and web app are the phone's side",
     "a phone app": "dropped: the settings page and web app are the phone's side",
+    "spoken wait line or tone while home thinks": "owner, 2026-12-07: no spoken fillers; the two-way path shows the thinking cue at 2 s and 8 s and settles at 25 s (the shared turn clock). Reachy has the same cue and no filler either",
     "anything that calls an outside service by itself": "the host calls no address the owner did not configure (decision 12 of the scope list)",
 }
 

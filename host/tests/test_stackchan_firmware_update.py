@@ -129,15 +129,13 @@ def test_diagnostics_and_checkin_fields():
     payload = build_payload(
         device_id="device",
         address="192.0.2.1",
-        connected_since=None,
         facts={},
         status=None,
         bot_version="0.1",
         now=1_800_000_000,
         updating=True,
-        update_progress=42,
     )
-    assert payload["updating"] is True and payload["update_progress"] == 42
+    assert payload["updating"] is True and "update_progress" not in payload  # Home reads no update percent
 
 
 def test_unit_that_comes_back_on_the_old_image_is_a_rollback_and_backs_off(tmp_path):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import pytest
 
 from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
@@ -87,7 +88,7 @@ def test_turn_failures_end_cleanly_without_leaking_credentials(monkeypatch, fail
     import asyncio
 
     async def run():
-        await bridge._run("session", "02:00:00:00:00:32", _Capture())
+        await run_turn(bridge, "session", "02:00:00:00:00:32", _Capture())
 
     asyncio.run(run())
     assert "private-cookie" not in repr(bridge.__dict__)

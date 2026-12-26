@@ -9,7 +9,7 @@ import socket
 from pathlib import Path
 from typing import Any
 
-from maipai_body import host_address as ha
+from maipai_body import robot_address as ha
 from maipai_body.settings_sim import build
 
 MAC_IFCONFIG = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384

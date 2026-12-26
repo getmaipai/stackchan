@@ -8,9 +8,34 @@ audience: user
 
 > Independent project. Not affiliated with or endorsed by M5Stack or the original StackChan creators.
 
+## 0.3.5 (2026-12-26)
+
+This release leaves the robot one way to talk: two-way voice, over one connection. It also brings Home's safety alarm, notice nods and recorded lines to the robot.
+
+### What is new
+
+- **One voice path.** The whole conversation runs over one connection, with MaiPai Home or with your own AI. The older turn-by-turn path is removed, and the `duplex` setting under `[voice]` is gone.
+- **Things the robot does itself still work.** Brightness, alarms, the lock, head moves and the games work on the two-way path. The robot does them and Home says the confirmation.
+- **Captions and mood.** The robot shows each sentence Home says as a caption, and its face shows the mood Home names.
+- **Home's safety alarm plays on the robot.** You hear a chime and Home's alarm line at a volume that cannot be too low, the ring turns amber and the head faces front.
+- **A nod for a notice.** When Home sends a notice, the head nods or perks up.
+- **A plain line when Home goes away.** The robot says a line Home recorded in the companion's voice when it loses Home, and another when Home is back.
+
+### What is fixed
+
+- **Remote access requests expire.** A waiting pairing request ends after 15 minutes and cannot be allowed after that. Pairing attempts are limited per address.
+- **An alarm stops with the program.** The alarm's background work ends when the program ends.
+- **Quieter logs.** A robot that disconnects in the middle of a turn leaves one plain log line.
+
+### Good to know
+
+- The firmware is the same as in 0.3.2 to 0.3.4. A robot already on one of them needs no new firmware.
+- You cannot talk over the robot while it speaks. Say the wake word twice to interrupt it.
+- The single voice path is proven by tests on a computer. It has not been checked on a real robot yet.
+
 ## 0.3.4 (2026-12-25)
 
-This release fixes two things the robot got wrong while standing still.
+This release fixes three things the robot got wrong while standing still.
 
 ### What is fixed
 

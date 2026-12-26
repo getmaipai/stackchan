@@ -28,6 +28,7 @@ from maipai_body.bodies.stackchan.avatar_frames import (
     decode_frame,
     unit_camera_frame,
 )
+from maipai_body.bodies.stackchan.xiaozhi.idle_opus import IdleOpusDecoder
 from maipai_body.bodies.stackchan.xiaozhi.link_exchange import ExchangeError, ExchangeRegistry
 from maipai_body.bodies.stackchan.self_heal import SelfHealState, WakeSelfTest
 from maipai_body.bodies.stackchan.ws_logging import listener_logger
@@ -873,6 +874,7 @@ class XiaozhiServer:
         if stage == "active":
             register(None)
         hello_received = False
+        idle_opus: IdleOpusDecoder | None = None  # firmware patch IS01
         try:
             while True:
                 try:
@@ -957,7 +959,12 @@ class XiaozhiServer:
                     continue
                 if kind == "maipai_media_audio":
                     if registered and self.media_audio_handler is not None:
-                        pcm = media_pcm(data.get("data"))
+                        if data.get("codec") == "opus":  # firmware patch IS01: the idle stream as Opus packets
+                            if idle_opus is None:
+                                idle_opus = IdleOpusDecoder()
+                            pcm = idle_opus.pcm(data.get("data"))
+                        else:
+                            pcm = media_pcm(data.get("data"))
                         if pcm is not None:
                             self.media_audio_handler(device_id, pcm)
                     continue
@@ -1824,6 +1831,10 @@ class XiaozhiServer:
         except concurrent.futures.CancelledError as exc:
             raise EstopEngaged(
                 "head move was canceled by the software stop; release it before moving again"
+            ) from exc
+        except ConnectionClosed as exc:  # the unit left between the lookup and the send: a robot that left, not a program error
+            raise ConnectionError(
+                f"StackChan disconnected before it answered {name}. Wait for it to reconnect and retry."
             ) from exc
         except concurrent.futures.TimeoutError as exc:
             self.watchdog.note_tool(False, socket_open=device_id in self._sessions)

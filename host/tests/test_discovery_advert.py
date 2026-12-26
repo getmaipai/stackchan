@@ -85,18 +85,19 @@ def test_a_host_that_listens_on_one_address_advertises_only_that_address() -> No
 
 def test_a_host_that_listens_on_loopback_only_does_not_advertise_and_says_why(caplog: pytest.LogCaptureFixture) -> None:
     a = advert(host="127.0.0.1")
-    with caplog.at_level(logging.INFO, logger="maipai_body.discovery_advert"):
+    with caplog.at_level(logging.INFO, logger="maipai_bot_host.lan_advert"):  # the shared module logs the line
         assert a.start(block=True) is False
     assert not FakeZeroconf.instances
     lines = [r.getMessage() for r in caplog.records]
-    assert len(lines) == 1 and "MAIPAI_XIAOZHI_HOST" in lines[0]
+    assert len(lines) == 1 and "127.0.0.1 only" in lines[0] and "0.0.0.0" in lines[0]
 
 
 def test_no_lan_address_means_no_advert_and_one_plain_line(caplog: pytest.LogCaptureFixture) -> None:
     a = advert(addresses=["127.0.0.1"])
-    with caplog.at_level(logging.INFO, logger="maipai_body.discovery_advert"):
+    with caplog.at_level(logging.INFO, logger="maipai_bot_host.lan_advert"):
         assert a.start(block=True) is False
     assert not FakeZeroconf.instances and len(caplog.records) == 1
+    assert "no home network address" in caplog.records[0].getMessage()
 
 
 def test_stop_unregisters_and_closes() -> None:
@@ -119,7 +120,7 @@ def test_a_failed_register_is_not_fatal_logs_one_plain_line_and_closes(caplog: p
     with caplog.at_level(logging.WARNING, logger="maipai_body.discovery_advert"):
         assert a.start(block=True) is False
     lines = [r.getMessage() for r in caplog.records]
-    assert len(lines) == 1 and "advertise = false" in lines[0] and "Address already in use" in lines[0]
+    assert len(lines) == 1 and "turn the advertisement off" in lines[0] and "Address already in use" in lines[0]
     assert FakeZeroconf.instances[0].closed
     a.stop()
 
@@ -194,9 +195,10 @@ def test_the_real_zeroconf_accepts_the_service_name_the_robot_asks_for():
     """The name is 16 characters; zeroconf's strict check allows 15. The host registers it with strict=False, or no robot can ever find it by itself."""
     import inspect
 
-    from maipai_body import discovery_advert
 
-    assert "strict=False" in inspect.getsource(discovery_advert)
+    from maipai_bot_host import lan_advert
+
+    assert "strict=False" in inspect.getsource(lan_advert)
     from zeroconf import ServiceInfo, Zeroconf
 
     zc = Zeroconf(interfaces=["127.0.0.1"])
@@ -208,9 +210,8 @@ def test_the_real_zeroconf_accepts_the_service_name_the_robot_asks_for():
 
 
 def test_the_compliant_label_is_advertised_next_to_the_old_one_and_both_are_taken_down():
-    import inspect
 
     from maipai_body import discovery_advert as da
 
     assert da.SERVICE_TYPE_NEW == "_maipai-sc._tcp.local." and len(da.SERVICE_TYPE_NEW.split(".")[0]) - 1 <= 15
-    assert "SERVICE_TYPE_NEW" in inspect.getsource(da.Advertiser._register) and "self._extra" in inspect.getsource(da.Advertiser.stop)
+    assert da.Advertiser(8765)._types == (da.SERVICE_TYPE, da.SERVICE_TYPE_NEW)

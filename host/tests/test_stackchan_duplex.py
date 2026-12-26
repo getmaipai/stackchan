@@ -191,7 +191,7 @@ def test_abort_cancels_reply_clears_frames_stops_once_and_records_latency(monkey
 def test_listen_modes_start_and_stop_a_capture(mode):
     loop = asyncio.new_event_loop()
     bridge = StackChanTurnBridge(Server(loop), Link(), Offline())
-    bridge._run = lambda *args: asyncio.sleep(0)
+    bridge._run_duplex = lambda *args: asyncio.sleep(0)
     loop.run_until_complete(bridge.listen("s", "device", "start", mode=mode))
     assert bridge._states["s"] == "listening"
     capture = bridge._captures["s"]
@@ -204,7 +204,7 @@ def test_listen_modes_start_and_stop_a_capture(mode):
 def test_barge_in_replaces_capture_without_starting_second_turn():
     loop = asyncio.new_event_loop()
     bridge = StackChanTurnBridge(Server(loop), Link(), Offline(), clock=lambda: 1.0)
-    bridge._run = lambda *args: asyncio.sleep(0)
+    bridge._run_duplex = lambda *args: asyncio.sleep(0)
     loop.run_until_complete(bridge.listen("s", "device", "start", mode="auto"))
     old = bridge._captures["s"]
     bridge._states["s"] = "speaking"

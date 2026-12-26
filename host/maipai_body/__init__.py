@@ -3,13 +3,16 @@
 from maipai_bot_host import identity as _identity
 
 # The shared host framework (maipai-bot-host) never writes a bot's name; this package names itself once, here.
+# The capability names this body declares (names: maipai_bot_host.capabilities.KNOWN): the one list; tests read it from here.
+DECLARED_CAPABILITIES = frozenset({"camera", "canned_clips", "care_mood", "child_gate", "duplex_voice", "hand_gestures", "lan_advert", "host_address", "motion", "motion_policy", "network_page", "time_page", "power", "pulse", "reply_mood", "self_voice_guard", "shared_look", "speaker_lease", "state_report", "wake_physical", "wake_stare", "wake_word"})
+
 _identity.configure(
     _identity.BotIdentity(
         command="stackchan",
         api_prefix="/api/stackchan",
         settings_port_env="MAIPAI_STACKCHAN_SETTINGS_PORT",
         settings_port_default=8051,
-        extra_parts={"stackchan-face-heal": ("the face repair check", "face repair"), "stackchan-home-lines": ("the fetch of the lines Home recorded in the companion's voice", "recorded lines")},
+        extra_parts={"stackchan-face-heal": ("the face repair check", "face repair"), "stackchan-home-lines": ("the fetch of the lines Home recorded in the companion's voice", "recorded lines"), "stackchan-clip-watch": ("the watch that says Home is lost and back in the companion's voice", "lost and back lines")},
         product_name="StackChan",
         repo="getmaipai/stackchan",  # releases and the update command come from here
         dist_name="maipai-bot",  # the installed distribution (pyproject.toml), read for the host version
@@ -23,7 +26,7 @@ _identity.configure(
         ),
         # What this body really does (names: maipai_bot_host.capabilities.KNOWN). Every unit has the camera, the head servos, the
         # battery tool, the on-unit wake word, the face tap that starts a turn and a mood from care (head pats).
-        capabilities=frozenset({"camera", "care_mood", "duplex_voice", "hand_gestures", "motion", "power", "pulse", "shared_look", "wake_physical", "wake_stare", "wake_word"}),
+        capabilities=DECLARED_CAPABILITIES,
         persona_text=lambda: "Keep spoken replies concise and use plain words. The robot name is shown in Settings > Personalize > Name. Never say you are Claude, ChatGPT or any other assistant. Never use the maker name as your own name or wake phrase.",
     )
 )
@@ -45,6 +48,12 @@ _seams.set_command_phrases(
     lambda: [phrases[0] for phrases in _importlib.import_module("maipai_bot_host.link.commands").COMMAND_PHRASES.values()]
 )
 _seams.set_setting_keys(lambda: _importlib.import_module("maipai_bot_host.settings_keys"))
+_seams.set_network_facts(lambda: _importlib.import_module("maipai_body.network_facts").read())
+_seams.set_time_facts(
+    lambda unit: _importlib.import_module("maipai_body.time_facts").read(unit),
+    lambda unit, source: _importlib.import_module("maipai_body.time_facts").save_source(unit, source),
+    lambda unit, zone: _importlib.import_module("maipai_body.time_facts").save_zone(unit, zone),
+)
 _seams.set_settings_backend_factory(lambda: _importlib.import_module("maipai_body.settings_hooks").backend())
 _seams.set_settings_body_limit(lambda path: _importlib.import_module("maipai_body.settings_hooks").body_limit(path))
 _seams.set_settings_prepare_body(lambda path, body, ip: _importlib.import_module("maipai_body.settings_hooks").prepare_body(path, body, ip))

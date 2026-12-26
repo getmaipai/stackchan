@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import pytest
 
 from maipai_body.bodies.stackchan.brightness import (
@@ -164,7 +165,7 @@ def test_the_bridge_answers_a_brightness_command_without_asking_the_hub(monkeypa
         side_executor=InlineExecutor(),
         brightness_control=control,
     )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "device", FakeCapture()))
     loop.close()
     assert set_to == [50]
     assert FakeTurn.streams == []

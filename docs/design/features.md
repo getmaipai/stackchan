@@ -107,7 +107,7 @@ The self-hoster status light, a busy light and a smart-home dimmer on the strip 
 
 ## Dropped or rejected
 
-Sound direction. Bluetooth. Phone-pickup nudge. Native phone app. Anything that calls an outside service by itself.
+Sound direction. Bluetooth. Phone-pickup nudge. Native phone app. Anything that calls an outside service by itself. Spoken wait line or tone while Home thinks.
 
 ## Build order
 

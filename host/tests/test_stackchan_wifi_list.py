@@ -82,7 +82,6 @@ def test_checkin_payload_includes_saved_names_and_encryption_flag():
     payload = build_payload(
         device_id="unit",
         address="192.0.2.1",
-        connected_since=None,
         facts={},
         status=None,
         bot_version="1",
@@ -120,7 +119,6 @@ def test_checkin_says_how_the_robot_is_connected():
     payload = build_payload(
         device_id="r1",
         address="100.64.0.9",
-        connected_since=None,
         facts=facts.snapshot(),
         status=None,
         bot_version="0.2.103",
@@ -131,7 +129,6 @@ def test_checkin_says_how_the_robot_is_connected():
     offline = build_payload(
         device_id=None,
         address=None,
-        connected_since=None,
         facts={},
         status=None,
         bot_version=None,
@@ -148,7 +145,6 @@ def _payload(address, facts):
     return build_payload(
         device_id="unit",
         address=address,
-        connected_since=None,
         facts=facts,
         status=None,
         bot_version="1",
@@ -305,49 +301,17 @@ def test_the_units_own_answer_to_a_switch_is_recorded_and_stale_ones_are_ignored
     assert wifi.change_seq == before
 
 
-def test_checkin_carries_when_the_list_was_read_what_the_last_change_did_and_the_current_network():
+def test_checkin_carries_the_saved_networks_and_never_names_the_current_one():
     payload = build_payload(
         device_id="d",
         address="192.0.2.7",
-        connected_since=0.0,
-        facts={},
-        status={"network": {"signal": "strong", "ssid": "home"}},
-        bot_version="0.2.0",
-        now=10.0,
-        wifi_saved=["home", "hotspot"],
-        wifi_saved_at=1_700_000_000.0,
-        wifi_last={"action": "add", "result": "ok", "name": "hotspot", "at": 1_700_000_005.0},
-    )
-    assert payload["wifi_saved"] == ["home", "hotspot"]
-    assert payload["wifi_current"] == "home"
-    assert payload["wifi_saved_at"].startswith("2023-11-14T")
-    assert payload["wifi_last"]["action"] == "add" and payload["wifi_last"]["result"] == "ok"
-    assert payload["wifi_last"]["name"] == "hotspot" and payload["wifi_last"]["at"].startswith(
-        "2023-11-14T"
-    )
-
-
-def test_the_current_network_is_never_named_unless_it_is_a_saved_one():
-    payload = build_payload(
-        device_id="d",
-        address="192.0.2.7",
-        connected_since=0.0,
         facts={},
         status={"network": {"signal": "strong", "ssid": "someone-elses"}},
         bot_version="0.2.0",
         now=10.0,
-        wifi_saved=["home"],
+        wifi_saved=["home", "hotspot"],
     )
-    assert "wifi_current" not in payload and "someone-elses" not in str(payload)
-    bad = build_payload(
-        device_id="d",
-        address=None,
-        connected_since=None,
-        facts={},
-        status=None,
-        bot_version=None,
-        now=0.0,
-        wifi_saved_at=True,
-        wifi_last={"action": "drop-table", "result": "ok", "at": 1.0},
-    )
-    assert "wifi_saved_at" not in bad and "wifi_last" not in bad
+    assert payload["wifi_saved"] == ["home", "hotspot"]
+    for key in ("wifi_current", "wifi_saved_at", "wifi_last"):
+        assert key not in payload  # Home reads none of the three
+    assert "someone-elses" not in str(payload)

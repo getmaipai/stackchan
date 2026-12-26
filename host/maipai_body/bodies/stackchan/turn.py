@@ -14,29 +14,33 @@ import threading
 import time
 import wave
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import av
 import numpy as np
 import numpy.typing as npt
 
-from maipai_bot_host import reply_tags, reply_variants, turn_clock
+from maipai_bot_host import reply_tags, reply_variants
 from maipai_body.bodies.stackchan import barge, captions
 from maipai_body.bodies.stackchan.error_line import ErrorLineBreaker
 from maipai_body.mouth_cues import UNIT_MAX_MS, fit_to_unit
 from maipai_body.mouth_cues import mouth_cues as mouth_cues_for
-from maipai_bot_host.brain.own_llm import _local_datetime, spoken_text
+from maipai_bot_host.brain.own_llm import _local_datetime
 from maipai_bot_host.speaker_evidence import SpeakerEvidenceError, speaker_evidence
 from maipai_bot_host.speech.capture import BLOCK_SAMPLES
 from maipai_bot_host.speech.loudness import louder_speech
 from maipai_bot_host.speech.offline_clips import UNREACHABLE
 from maipai_bot_host.speech.playback import AudioPlayback
-from maipai_bot_host.speech.reply_stream import ReplyTagger
-from maipai_bot_host.speech.stt_stream import WAKE_PATIENCE_S, SttStreamClient, SttStreamError
-from maipai_bot_host.speech.tts_playback import TtsAuthFailed, TtsLinkLost, TtsPlaybackClient
-from maipai_bot_host.speech.turn_client import TurnAuthFailed, TurnClient, TurnLinkLost
+from maipai_body.bodies.stackchan.self_voice_unit import UnitSelfVoice
+from maipai_body.bodies.stackchan.unit_speaker import HOME as HOME_PRIORITY
+from maipai_body.bodies.stackchan.unit_speaker import OTHER as OTHER_PRIORITY
+from maipai_body.bodies.stackchan.unit_speaker import SAFETY as SAFETY_PRIORITY
+from maipai_body.bodies.stackchan.unit_speaker import UnitSpeakers
+from maipai_bot_host.speech.stt_stream import SttStreamClient
+from maipai_bot_host.speech.tts_playback import TtsPlaybackClient
+from maipai_bot_host.speech.turn_client import TurnClient
 
 LOG = logging.getLogger(__name__)
 # Frames sent ahead of playback. The firmware's decode queue holds 40 frames (2.4 s) and silently
@@ -104,7 +108,17 @@ MOUTH_CUE_HOLD_S = 0.25  # the most the first audio waits for its sentence to fi
 # Decode and speaker delay after the last frame's play time, before the stop.
 STOP_TAIL_S = 0.12
 # After Home answers that two-way voice is off, it is not asked again for this long.
-DUPLEX_RETRY_S = 300.0
+
+
+@dataclass(frozen=True)
+class LocalPhrase:
+    """What a phrase the host answers itself did: the line to say (if any), and how the turn ends."""
+
+    line: str | None = None
+    row_chars: int | None = None
+    go_idle: bool = False
+    reaction_ended: bool = False
+    retry: bool = False  # Home answers the same words again (a picture was taken meanwhile)
 
 
 class StackChanAudioCapture:
@@ -120,6 +134,7 @@ class StackChanAudioCapture:
         self._aborted = threading.Event()
         self._decoder = av.CodecContext.create("opus", "r")
         self._resampler = av.AudioResampler(format="flt", layout="mono", rate=16000)
+        self._feed_lock = threading.Lock()  # release() waits for a packet that is being decoded
         self._leftover = np.zeros(0, dtype=np.float32)
         self.peak = 0.0  # loudest sample seen (0..1); a level, never audio
         self.last_loud_at: float | None = None  # when a frame last had speech-level sound
@@ -136,6 +151,18 @@ class StackChanAudioCapture:
         self._follow_up_floor: float | None = None
         self._follow_up_recent: list[float] | None = None
         self._follow_up_loud_run = 0
+        # The robot's own voice (self_voice_unit.py): set by the bridge; None leaves the uplink as it arrives.
+        self.self_voice = None
+
+    def _filter_self_voice(self, samples, now: float):
+        """The decoded 16 kHz samples that ended at ``now``, with the robot's own voice replaced by silence."""
+        if self.self_voice is None:
+            return samples
+        try:
+            return self.self_voice.hear(samples, now)
+        except Exception:
+            LOG.debug("StackChan self-voice check skipped", exc_info=True)
+            return samples
 
     def follow_up_window(self, opened_at: float | None = None) -> None:
         """Track the follow-up onset so recognizers can extend patience only for speech."""
@@ -155,13 +182,26 @@ class StackChanAudioCapture:
     def closed(self) -> bool:
         return self._closed.is_set()
 
+    def release(self) -> None:
+        """The conversation is over for good: free the decoder and resampler now. Their worker threads (about 15 each) otherwise stay until a
+        garbage collection pass finds the capture, which on a quiet host can be many turns away."""
+        self._closed.set()
+        with self._feed_lock:
+            self._decoder = None
+            self._resampler = None
+
     def feed_opus(self, data: bytes) -> None:
-        if self._closed.is_set():
-            return
+        with self._feed_lock:
+            if self._closed.is_set() or self._decoder is None:
+                return
+            self._feed_opus_locked(data)
+
+    def _feed_opus_locked(self, data: bytes) -> None:
         packet = av.Packet(data)
         for frame in self._decoder.decode(packet):
             for converted in self._resampler.resample(frame):
                 samples = converted.to_ndarray().reshape(-1).astype(np.float32)
+                samples = self._filter_self_voice(samples, time.monotonic())
                 if samples.size:
                     frame_peak = min(1.0, float(np.max(np.abs(samples))))
                     self.peak = max(self.peak, frame_peak)
@@ -499,6 +539,13 @@ class StackChanAudioPlayback(AudioPlayback):
         self._cue_first_ok = False
         self._cue_off = False
         self._cue_lock = threading.Lock()
+        # The robot's own voice (self_voice_unit.py): the bridge sets it; each 60 ms frame is handed to it when it is sent.
+        self.self_voice = None
+        self._pcm_frames: list[npt.NDArray[np.float32]] = []
+        # The unit's speaker lease (unit_speaker.py): set by the bridge; the reply holds it as Home's turn, a cue line as OTHER.
+        self.speaker = None
+        self.lease_prio = HOME_PRIORITY
+        self._lease = None
         super().__init__(self)
 
     def get_output_audio_samplerate(self) -> int:
@@ -634,8 +681,41 @@ class StackChanAudioPlayback(AudioPlayback):
                 layout="mono",
             )
             frame.sample_rate = 24000
+            if self.self_voice is not None:
+                self._pcm_frames.append(block.copy())
             self._add_packets_locked(self._encoder.encode(frame))
         self._kick_locked()
+
+    def _hold_speaker(self, count: int) -> None:
+        """Hold the unit's speaker until the audio sent so far has played. A refused claim is only logged: the audio is already on its way."""
+        if self.speaker is None:
+            return
+        ttl = max(self._play_until - self._clock(), 0.0) + count * FRAME_S + 0.5
+        try:
+            if self._lease is None or not self._lease.valid():
+                self._lease = self.speaker.claim(self.lease_prio, ttl, "reply")
+                if self._lease is None:
+                    LOG.debug("StackChan speaker is held by a sound of higher priority")
+            else:
+                self._lease.renew(ttl)
+        except Exception:
+            LOG.debug("StackChan speaker lease skipped", exc_info=True)
+
+    def _note_sent(self, count: int) -> None:
+        """``count`` frames are being sent now: tell the self-voice guard when each plays (the end of what is already queued on the unit)."""
+        if count <= 0:
+            return
+        self._hold_speaker(count)
+        if self.self_voice is None:
+            return
+        with self._lock:
+            blocks, self._pcm_frames = self._pcm_frames[:count], self._pcm_frames[count:]
+        start = max(self._clock(), self._play_until)
+        try:
+            for k, block in enumerate(blocks):
+                self.self_voice.played(block, start + k * FRAME_S)
+        except Exception:
+            LOG.debug("StackChan self-voice reference skipped", exc_info=True)
 
     def _add_packets_locked(self, packets) -> None:
         made = [bytes(packet) for packet in packets]
@@ -779,6 +859,7 @@ class StackChanAudioPlayback(AudioPlayback):
                 return
             return await self._sender()
         began = self._clock()
+        self._note_sent(len(lead))
         self._play_until = max(self._clock(), self._play_until) + len(lead) * FRAME_S
         if not self._announced:
             self._announced = True
@@ -834,6 +915,7 @@ class StackChanAudioPlayback(AudioPlayback):
                 self._was_starved = False
                 self._refills += 1
                 began = self._clock()
+                self._note_sent(len(batch))
                 self._play_until = max(self._clock(), self._play_until) + len(batch) * FRAME_S
                 if batch_caption:
                     self._note_sentence_start()
@@ -895,6 +977,7 @@ class StackChanAudioPlayback(AudioPlayback):
                 )
             total += 1
             sent += 1
+            self._note_sent(1)
             self._play_until = max(self._play_until, self._clock()) + FRAME_S
             self._note_flight(sent, began)
         self._sent_frames += total
@@ -1180,6 +1263,8 @@ class StackChanTurnBridge:
         self.backend = HubBackend(stt_factory, turn_factory, tts_factory)
         self._tts_engine = None
         self._local_speech = self._local_speech_from(units)
+        self._caption_rows: dict[str, int] = {}  # a package reply's caption row length per unit, set while the own brain speaks it
+        self._own_brain = None  # the local two-way server, made on the first conversation when the brain is own-AI
         if self._local_speech is not None:
             self.backend = LocalBackend(stt_factory, turn_factory, tts_factory)
             from maipai_bot_host.speech.local_speech import LocalSttClient, LocalTtsClient
@@ -1233,6 +1318,8 @@ class StackChanTurnBridge:
         self._settled_sessions: set[str] = set()
         self._last_turn_id: dict[str, object] = {}
         self._cue_hold_s: dict[str, float] = {}
+        self._speakers = UnitSpeakers()
+        self._self_voice: dict[str, UnitSelfVoice] = {}  # per unit: what it played, to tell its own voice from a person's
         # Voice diagnostics (counts only, never audio or words): frames and bytes per session.
         self._audio_stats: dict[str, list[int]] = {}
         self._popup_dropped = 0
@@ -1278,9 +1365,7 @@ class StackChanTurnBridge:
         self.remote_active: Callable[[str], bool] = lambda _device_id: False
         # Two-way voice with Home (duplex_voice.py, capability duplex_voice): whether this unit uses it (the app fills it from the
         # setting and the brain choice), the open conversations by session, and the time before which a Home that has it off is not asked.
-        self.duplex_on: Callable[[str], bool] = lambda _device_id: False
         self._duplex: dict[str, Any] = {}
-        self._duplex_off_until = float("-inf")
         # Home's spoken body commands other than volume (look, turn, ...): payload -> None; None leaves them out.
         self.home_command: Callable[[dict], None] | None = None
 
@@ -1371,6 +1456,12 @@ class StackChanTurnBridge:
                     duplex.pump()
             except Exception:
                 LOG.exception("StackChan Opus input could not be decoded")
+
+    def _self_voice_for(self, device_id: str | None) -> UnitSelfVoice | None:
+        """The unit's own-voice guard (one per unit), or None when the unit is not known."""
+        if not device_id:
+            return None
+        return self._self_voice.setdefault(device_id, UnitSelfVoice())
 
     def _device_for_session(self, session_id: str) -> str | None:
         return next(
@@ -1611,16 +1702,14 @@ class StackChanTurnBridge:
                 return
             self._cancel_turn(session_id, send_stop=True)
             capture = StackChanAudioCapture()
+            capture.self_voice = self._self_voice_for(self._device_for_session(session_id))
             self._captures[session_id] = capture
             self._states[session_id] = "listening"
             self._modes[session_id] = mode if mode in {"auto", "manual", "realtime"} else "auto"
             self._capture_started[session_id] = self._clock()
             if self._followup[session_id]:
                 capture.follow_up_window()
-            if self._duplex_wanted(device_id):
-                task = asyncio.create_task(self._run_duplex(session_id, device_id, capture))
-            else:
-                task = asyncio.create_task(self._run(session_id, device_id, capture))
+            task = asyncio.create_task(self._run_duplex(session_id, device_id, capture))
             self._tasks[session_id] = task
         elif state == "stop":
             capture = self._captures.get(session_id)
@@ -1709,101 +1798,6 @@ class StackChanTurnBridge:
 
         return on_hold
 
-    async def _recognize(self, base, cookie, capture, started_at, *, on_early=None, on_early_cancel=None):
-        """Speech to text, listening on while the wake patience lasts.
-
-        The hub answers a short burst with no speech (a pop-up tone, a click) as ``no_speech``. If
-        the person has had less than the wake patience to speak and the device has not stopped,
-        open a fresh stream on the same capture instead of ending the turn with an apology.
-        """
-        followup = self._followup.get(self._current_session, False)
-        window = self.follow_up_s if followup else WAKE_PATIENCE_S
-        deadline = started_at + window
-        first = True
-        retries = 0
-        on_hold = self.nod_on_hold(asyncio.get_running_loop())
-        while True:
-            stt = self.backend.stt(base, cookie)
-            self._set_live(True)
-            try:
-                if first and followup:
-                    result = await asyncio.to_thread(stt.run, capture, patience_s=window, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
-                elif first:
-                    result = await asyncio.to_thread(stt.run, capture, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
-                else:
-                    remaining = max(0.5, deadline - self._clock())
-                    result = await asyncio.to_thread(stt.run, capture, patience_s=remaining, **self._early_kwargs(stt, on_early, on_early_cancel, on_hold))
-            except SttStreamError:
-                # A stalled or dropped socket on this Wi-Fi is not the end of the turn: the capture
-                # still holds the audio, so open a new stream while the window has time left.
-                retries += 1
-                if retries > STT_RECONNECTS or self._clock() >= deadline - 1.0:
-                    raise
-                LOG.warning(
-                    "StackChan voice: the speech-to-text link dropped; reconnecting (%d of %d)",
-                    retries,
-                    STT_RECONNECTS,
-                    exc_info=True,
-                )
-                first = False
-                await asyncio.sleep(0.2)
-                continue
-            finally:
-                self._set_live(False)
-            first = False
-            if followup:
-                follow_up_deadline = getattr(capture, "follow_up_deadline", None)
-                capture_deadline = follow_up_deadline(self._clock()) if callable(follow_up_deadline) else None
-                if capture_deadline is not None:
-                    deadline = capture_deadline
-            if (
-                result.kind != "no_speech"
-                or getattr(capture, "closed", False)
-                or self._clock() >= deadline - (0.0 if followup else 0.5)
-            ):
-                return result
-            LOG.info(
-                "StackChan voice: no speech yet; listening on (%.1f s of patience left)",
-                deadline - self._clock(),
-            )
-
-    @staticmethod
-    def _early_kwargs(stt, on_early, on_early_cancel, on_hold=None) -> dict:
-        import inspect
-        try:
-            parameters = inspect.signature(stt.run).parameters
-        except (TypeError, ValueError):
-            return {}
-        kwargs = {}
-        if on_hold is not None and "on_hold" in parameters:
-            kwargs["on_hold"] = on_hold
-        if (on_early is not None or on_early_cancel is not None) and {"on_early", "on_early_cancel"} <= set(parameters):
-            kwargs.update(on_early=on_early, on_early_cancel=on_early_cancel)
-        return kwargs
-
-    def _log_uplink_level(self, session_id: str, capture) -> None:
-        """One line per turn: how loud the microphone was, to tell "too quiet" from "not heard"."""
-        try:
-            LOG.info(
-                "StackChan voice: uplink level peak %.2f, rms %.3f over the first 2 s",
-                getattr(capture, "peak", 0.0),
-                getattr(capture, "rms", 0.0),
-            )
-            folder = os.environ.get(DEBUG_WAV_ENV)
-            saver = getattr(capture, "save_debug_wav", None)
-            if folder and saver is not None:
-                stamp = time.strftime("%Y%m%d-%H%M%S")
-                path = saver(folder, f"uplink-{stamp}-{session_id[:8]}")
-                if path is not None:
-                    LOG.warning(
-                        "StackChan voice: debug recording of the microphone written to %s "
-                        "(%s is set; unset it to stop)",
-                        path,
-                        DEBUG_WAV_ENV,
-                    )
-        except Exception:
-            LOG.warning("StackChan voice: the uplink level line failed", exc_info=True)
-
     def _record_uplink(self, nbytes: int, peak: float, *, detect: bool = False) -> None:
         if self.uplink_stats is None:
             return
@@ -1851,8 +1845,9 @@ class StackChanTurnBridge:
                 LOG.debug("StackChan listen hint failed", exc_info=True)
         self._side.submit(contextvars.copy_context().run, self._run_expression_sink, state, mood)
 
+
     @staticmethod
-    def _log_wait(wait: turn_clock.Wait) -> None:
+    def _log_wait(wait) -> None:
         LOG.info(
             "StackChan voice: turn clock: waited %.1f s for the reply (first sound %s, %d thinking cues, %s)",
             wait.total_s,
@@ -2017,24 +2012,6 @@ class StackChanTurnBridge:
         dropped.audio = audio
         return dropped
 
-    def _log_utterance(self, result, outcome: str, device_id: str) -> None:
-        """One line per utterance: engine, confidence, route and why. The words themselves are
-        logged only when MAIPAI_STACKCHAN_LOG_UTTERANCES=1 (they are never kept otherwise)."""
-        if result.kind != "final":
-            return
-        text = result.text or ""
-        route, why = self._route_of(text, outcome, device_id)
-        shown = repr(text) if os.environ.get("MAIPAI_STACKCHAN_LOG_UTTERANCES") == "1" else (
-            f"({len(text.split())} words)"
-        )
-        LOG.info(
-            "StackChan utterance: %s engine=%s confidence=%s route=%s (%s)",
-            shown,
-            getattr(result, "engine", "unknown"),
-            getattr(result, "confidence", None),
-            route,
-            why,
-        )
 
     def _route_of(self, text: str, outcome: str, device_id: str = "") -> tuple[str, str]:
         """Where this utterance goes: a local command (and which), or the chat model."""
@@ -2098,43 +2075,6 @@ class StackChanTurnBridge:
                 return False
         return True
 
-    @staticmethod
-    def _normalize_spec_text(text: str | None) -> str:
-        from maipai_body.bodies.stackchan.stop_phrases import normalize
-        return normalize(text)
-
-    async def _cancel_speculation(self, task, cancel_event, playback, reason: str) -> None:
-        cancel_event.set()
-        playback.cancel_hub()
-        if hasattr(playback, "drop"):
-            playback.drop()
-        if hasattr(playback, "release"):
-            playback.release()
-        task.cancel()
-        try:
-            await task
-        except BaseException:
-            pass
-        cancel_event.clear()
-        if hasattr(playback, "_cancel_event"):
-            playback._cancel_event = cancel_event
-        clear = getattr(playback, "caption", None)
-        if clear is not None:
-            try:
-                clear("")
-            except Exception:
-                pass
-        LOG.info("StackChan voice: speculative reply dropped (%s)", reason)
-
-    async def _speculative_reply(self, session_id, device_id, text, playback, cancel_event, base, cookie):
-        from maipai_bot_host.speech.stt_stream import SttStreamResult
-        LOG.info("StackChan voice: speculative reply started")
-        turn = self._turn_for(device_id, base, cookie)
-        await self._stream_reply(
-            session_id, turn, SttStreamResult(kind="final", text=text), playback,
-            cancel_event, base, cookie, device_id=device_id,
-        )
-
     def _coach_command(self, text: str, device_id: str):
         """The language coach's spoken request in ``text``, or None. None while the package is off, and while a talk game runs on this unit
         (then "quiz me" belongs to the game)."""
@@ -2149,6 +2089,7 @@ class StackChanTurnBridge:
         except Exception:
             LOG.debug("StackChan voice: the coach request check failed", exc_info=True)
             return None
+
 
     def _warm_own_model(self, device_id: str) -> None:
         """Heat an own model while the person is still talking; other brains are left alone."""
@@ -2189,50 +2130,93 @@ class StackChanTurnBridge:
         return conversation is not None and conversation.alive
 
     def _duplex_wanted(self, device_id: str) -> bool:
-        return (
-            self._local_speech is None
-            and self._clock() >= self._duplex_off_until
-            and bool(self.duplex_on(device_id))
-        )
+        """Every unit talks over the two-way socket: Home's for a Home brain, the local server's (`own_brain.py`) for its own AI."""
+        return True
 
     def _new_playback(self, device_id: str, cancel_event: threading.Event) -> StackChanAudioPlayback:
-        playback = StackChanAudioPlayback(
-            self.server,
-            device_id,
-            clock=self._clock,
-            pitch_semitones=lambda d=device_id: self._unit_pitch(d),
-            speech_speed=lambda d=device_id: self._unit_speed(d),
-        )
+        try:
+            playback = StackChanAudioPlayback(
+                self.server,
+                device_id,
+                clock=self._clock,
+                pitch_semitones=lambda d=device_id: self._unit_pitch(d),
+                speech_speed=lambda d=device_id: self._unit_speed(d),
+            )
+        except TypeError:  # a stand-in playback that takes only the server and the unit
+            playback = StackChanAudioPlayback(self.server, device_id)
         playback._cancel_event = cancel_event
+        playback.self_voice = self._self_voice_for(device_id)
+        playback.speaker = self._speakers.for_device(device_id)
         return playback
 
     async def _run_duplex(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
-        """One conversation with Home over the two-way voice socket; the turn-by-turn path takes over when Home cannot do it."""
+        """One conversation over the two-way voice socket: Home's, or this host's own local server for an own-AI unit."""
+        with self._inflight_lock:
+            self._inflight += 1
+            busy = self._inflight > self.busy_at
+        try:
+            if busy:
+                self._say_busy(session_id, device_id)
+            await self._run_conversation(session_id, device_id, capture)
+        finally:
+            with self._inflight_lock:
+                self._inflight -= 1
+
+    def _say_busy(self, session_id: str, device_id: str | None = None) -> None:
+        """Many robots are asking at once: this one waits its turn for a worker, and the unit is told so in plain words (its caption and
+        error tone) instead of staying silent."""
+        playback = self._playbacks.get(session_id)
+        if playback is None and device_id is not None:
+            playback = self._new_playback(device_id, threading.Event())
+        LOG.info("StackChan voice: %d conversations at once; this one waits for a free worker", self._inflight)
+        if self.on_error_line is not None:
+            try:
+                self.on_error_line()
+            except Exception:
+                LOG.debug("StackChan busy earcon failed", exc_info=True)
+        if playback is not None:
+            self._caption(playback, BUSY_LINE)
+
+    async def _run_conversation(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
         from maipai_bot_host.speech import duplex as shared
 
         from maipai_body.bodies.stackchan.duplex_voice import ENDPOINT, StackChanDuplex
+        from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT
+
+        ACTIVE_UNIT.set(device_id)  # this conversation is its own task: calls that name no unit go to the talking unit, workers included
         from maipai_body.bodies.stackchan.stop_phrases import is_stop_phrase
 
         hub = self.link.hub_client
         pairing = self.link.pairing_store.load()
-        base = getattr(hub, "active_base_url", None) or (pairing.base_url if pairing else None)
+        own = self._local_speech is not None
+        if own:  # no Home: the two-way socket is the local server's, on this host only
+            from maipai_body.bodies.stackchan.own_brain import OwnBrain
+
+            if self._own_brain is None:
+                self._own_brain = OwnBrain(self)
+            base, own_cookie = await self._own_brain.endpoint()
+            asyncio.get_running_loop().run_in_executor(None, self._warm_own_model, device_id)  # heat the model as the listen opens
+        else:
+            base = getattr(hub, "active_base_url", None) or (pairing.base_url if pairing else None)
         first = [True]
 
         def sign_in() -> str:
             if not first[0]:  # the second call comes after Home refused the cookie: redeem the device token again
                 hub.refresh()
             first[0] = False
+            if own:
+                return own_cookie
             cookie = hub.session_cookie
             if not cookie:
                 raise shared.DuplexFault("this unit has no Home session; pair it with Home, then try again")
             return cookie
 
-        if not base:
-            LOG.info("StackChan voice: no Home address for two-way voice; using turn-by-turn")
-            await self._run(session_id, device_id, capture)
-            return
         cancel_event = threading.Event()
         self._cancel_events[session_id] = cancel_event
+        if not base:
+            LOG.info("StackChan voice: no Home address for two-way voice; saying so")
+            await self._home_unreachable(session_id, device_id, capture, cancel_event)
+            return
         client = shared.DuplexClient(base, sign_in, endpoint=ENDPOINT, device=device_id)
         conversation = StackChanDuplex(
             self,
@@ -2250,23 +2234,24 @@ class StackChanTurnBridge:
         self._settled_sessions.discard(session_id)
         LOG.info("StackChan voice: two-way conversation with Home started for session %s", session_id[:8])
         fallback = False
+        self._set_live(True)  # the live cue is up for as long as the microphone streams to the conversation
         try:
             try:
                 reason = await conversation.run()
                 LOG.info("StackChan voice: two-way conversation ended (%s) after %.1f s", reason, self._clock() - started_at)
             except shared.DuplexOff as exc:
-                self._duplex_off_until = self._clock() + DUPLEX_RETRY_S
-                LOG.warning("StackChan voice: %s; using turn-by-turn for %d minutes", exc, DUPLEX_RETRY_S // 60)
+                LOG.warning("StackChan voice: %s; telling the person Home cannot answer", exc)
                 fallback = True
             except shared.DuplexFault as exc:
-                LOG.warning("StackChan voice: two-way voice failed (%s); using turn-by-turn for this turn", exc)
+                LOG.warning("StackChan voice: two-way voice failed (%s)", exc)
                 fallback = conversation.client.socket is None and not conversation.reason
         finally:
+            self._set_live(False)
             conversation.alive = False
             if self._duplex.get(session_id) is conversation:
                 self._duplex.pop(session_id, None)
         if fallback and not capture.closed:
-            await self._run(session_id, device_id, capture)
+            await self._home_unreachable(session_id, device_id, capture, cancel_event)
             return
         try:
             if conversation.reason != "stop":
@@ -2280,421 +2265,126 @@ class StackChanTurnBridge:
             self._settled_sessions.discard(session_id)
             if self._captures.get(session_id) is capture:
                 self._captures.pop(session_id, None)
+            capture.release()
             if self._tasks.get(session_id) is asyncio.current_task():
                 self._tasks.pop(session_id, None)
             if self._cancel_events.get(session_id) is cancel_event:
                 self._cancel_events.pop(session_id, None)
 
-    async def _run(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
-        from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT
-
-        token = ACTIVE_UNIT.set(device_id)  # calls that name no unit during this turn go to the talking unit
-        with self._inflight_lock:
-            self._inflight += 1
-            busy = self._inflight > self.busy_at
+    async def _home_unreachable(self, session_id: str, device_id: str, capture: StackChanAudioCapture, cancel_event) -> None:
+        """Home cannot take the two-way call: say one plain line (a line Home recorded in the companion's voice first, then the
+        offline clips) and end the turn. Never a second voice path."""
         try:
-            if busy:
-                self._say_busy(session_id)
-            await self._run_inner(session_id, device_id, capture)
+            playback = self._new_playback(device_id, cancel_event)
+            self._emit_expression("thinking")
+            await asyncio.to_thread(self._offline_line, playback)
+        except Exception:
+            LOG.warning("StackChan voice: the line for an unreachable Home could not play", exc_info=True)
         finally:
-            with self._inflight_lock:
-                self._inflight -= 1
-            ACTIVE_UNIT.reset(token)
-
-    def _say_busy(self, session_id: str) -> None:
-        """Many robots are asking at once: this turn waits its turn for a worker, and the unit is told so in plain words (its caption and
-        error tone) instead of staying silent."""
-        playback = self._playbacks.get(session_id)
-        LOG.info("StackChan voice: %d turns at once; this one waits for a free worker", self._inflight)
-        if self.on_error_line is not None:
-            try:
-                self.on_error_line()
-            except Exception:
-                LOG.debug("StackChan busy earcon failed", exc_info=True)
-        if playback is not None:
-            self._caption(playback, BUSY_LINE)
-
-    async def _run_inner(self, session_id: str, device_id: str, capture: StackChanAudioCapture) -> None:
-        try:
-            playback = StackChanAudioPlayback(
-                self.server,
-                device_id,
-                clock=self._clock,
-                pitch_semitones=lambda d=device_id: self._unit_pitch(d),
-                speech_speed=lambda d=device_id: self._unit_speed(d),
-            )
-        except TypeError:
-            playback = StackChanAudioPlayback(self.server, device_id)
-        playback.mouth_cues_on = True
-        playback.on_sentence_start = lambda sid=session_id: self._stop_reset_pending.add(sid)
-        self._playbacks[session_id] = playback
-        cancel_event = threading.Event()
-        self._cancel_events[session_id] = cancel_event
-        playback._cancel_event = cancel_event
-        self._emit_expression("listening")
-        self._settled_sessions.discard(session_id)
-        started_at = self._clock()
-        loop = asyncio.get_running_loop()
-        early_state: dict[str, object] = {"text": None, "task": None, "canceled": False, "reason": None}
-        locals_ctx: dict[str, object] = {}
-
-        def early_cancel_on_loop() -> None:
-            def cancel_on_loop():
-                early_state["canceled"] = True
-            loop.call_soon_threadsafe(cancel_on_loop)
-
-        def early_from_stt(text: str) -> None:
-            loop.call_soon_threadsafe(start_speculation, text)
-
-        def start_speculation(text: str) -> None:
-            if early_state["task"] is not None or early_state["canceled"]:
-                return
-            early_state["text"] = text
-            from maipai_bot_host.speech.stt_stream import SttStreamResult
-            early_result = self._gate_result(SttStreamResult(kind="final", text=text), device_id)
-            if self.speculative_reply and self._classify(early_result) == "speech" and self._is_plain_chat(text, device_id):
-                playback.hold()
-                async def run_early():
-                    while "base" not in locals_ctx or "cookie" not in locals_ctx:
-                        await asyncio.sleep(0)
-                    await self._speculative_reply(session_id, device_id, text, playback, cancel_event,
-                                                  locals_ctx["base"], locals_ctx["cookie"])
-                early_state["task"] = asyncio.create_task(run_early())
-        LOG.info("StackChan voice: turn started for session %s", session_id[:8])
-        self._warm_own_model(device_id)
-        try:
-            cookie = self.link.hub_client.session_cookie
-            pairing = self.link.pairing_store.load()
-            base = getattr(self.link.hub_client, "active_base_url", None) or (
-                pairing.base_url if pairing else None
-            )
-            if self.backend.local:
-                base, cookie = "local", "local"
-                store = getattr(self.units, "store", None)
-                level = store.get(device_id).get("wait_after_talking") if store else None
-                self._wait_level = level if level in ("quick", "normal", "patient") else "normal"
-            locals_ctx.update(base=base, cookie=cookie)
-            if not cookie or not base:
-                LOG.warning(
-                    "StackChan voice: no hub session (cookie %s, address %s); answering with the "
-                    "offline line. Pair the Bot with the hub or check that the hub is reachable.",
-                    "present" if cookie else "missing",
-                    "present" if base else "missing",
-                )
-                self._emit_expression("thinking")
-                await asyncio.to_thread(self._offline_line, playback)
-                return
-            self._current_session = session_id
-            result = await self._recognize(
-                base, cookie, capture, started_at,
-                on_early=early_from_stt if self.speculative_reply else None,
-                on_early_cancel=early_cancel_on_loop if self.speculative_reply else None,
-            )
-            await asyncio.sleep(0)
-            self._active_capture = capture
-            result = self._gate_result(result, device_id)
-            self._log_uplink_level(session_id, capture)
-            capture.close()  # recognition is over: stop buffering the microphone
-            last_loud = getattr(capture, "last_loud_at", None)
-            after = (
-                f", {time.monotonic() - last_loud:.1f} s after the last loud sound"
-                if last_loud is not None
-                else ""
-            )
-            LOG.info(
-                "StackChan voice: speech-to-text ended (%s, %d characters%s)",
-                result.kind,
-                len(result.text or ""),
-                after,
-            )
-            outcome = self._classify(result)
-            spec_task = early_state["task"]
-            if spec_task is not None:
-                if early_state["canceled"]:
-                    await self._cancel_speculation(spec_task, cancel_event, playback, "speech resumed")
-                    early_state["task"] = None
-                    spec_task = None
-            if spec_task is not None:
-                valid_final = (
-                    outcome == "speech"
-                    and self._is_plain_chat(result.text or "", device_id)
-                    and self._normalize_spec_text(result.text) == self._normalize_spec_text(early_state["text"])
-                )
-                if valid_final:
-                    playback.release()
-                    self._emit_expression("thinking")
-                    saved = max(0.0, self._clock() - started_at)
-                    LOG.info("StackChan voice: speculative reply kept (saved %.2f s)", saved)
-                    await spec_task
-                    return
-                await self._cancel_speculation(
-                    spec_task, cancel_event, playback,
-                    "command text" if outcome == "speech" and not self._is_plain_chat(result.text or "", device_id) else "final differs",
-                )
-                early_state["task"] = None
-                cancel_event.clear()
-                playback._cancel_event = cancel_event
-            if outcome == "silence":
-                reason = getattr(result, "no_answer_reason", None) or (
-                    "stt_failed" if result.kind == "error" else "no_speech"
-                )
-                if result.kind == "error" and (result.speech_s or 0.0) >= MIN_SPEECH_S:
-                    reason = "stt_failed"
-                    outcome = "silence"
-                await self._no_answer(session_id, device_id, playback, capture, result, reason)
-            self._log_utterance(result, outcome, device_id)
-            if outcome == "speech":
-                from maipai_body.bodies.stackchan.stop_phrases import is_stop_phrase, normalize
-
-                stop = is_stop_phrase(result.text)
-                heard = normalize(result.text)
-                # The log never holds what a person said: a matched stop phrase comes from a fixed
-                # list and is named, anything else is only counted in words.
-                LOG.info(
-                    "StackChan voice: stop check %s -> %s",
-                    repr(heard) if stop else f"({len(heard.split())} words)",
-                    "yes" if stop else "no",
-                )
-                if stop:
-                    if self.talk_games is not None:
-                        self.talk_games.on_stop_phrase(device_id, result.text)  # "that's enough" also ends a talk game
-                    # "Stop", "never mind", "be quiet": end the turn here, nothing is said.
-                    LOG.info("StackChan voice: stop phrase heard; going idle without the hub")
-                    stop_dance = getattr(self.head_control, "stop_dance", None)
-                    if stop_dance is not None:
-                        try:
-                            if stop_dance():
-                                LOG.info("StackChan voice: the spoken stop ended a dance")
-                        except Exception:
-                            LOG.warning("StackChan voice: the spoken stop could not end the dance", exc_info=True)
-                    self._quiet_streak = 0
-                    await self._go_idle(device_id)
-                    return
-            clock_kind = _clock_question(result.text or "") if outcome == "speech" else None
-            if clock_kind is not None:
-                line = _clock_reply(result.text or "", self._wall_clock, device_id)
-                await asyncio.to_thread(self._say, playback, base, cookie, line)
-                self._breaker.note_speech()
-                LOG.info("StackChan voice: answered from the host clock (%s)", clock_kind)
-                return
-            plain_chat = self._is_plain_chat(result.text or "", device_id) if spec_task is not None and outcome == "speech" else False
-            if outcome == "speech":
-                self._breaker.note_real_final()
-                self._quiet_streak = 0
-                self._notify(self.on_user_words, result.text)
-            if outcome == "silence":
-                # Nobody spoke (or it was not speech): end quietly and let the device go idle.
-                await self._end_quietly(session_id, device_id)
-                return
-            if spec_task is None:
-                self._emit_expression("thinking")
-            if outcome == "failed":
-                await asyncio.to_thread(self._speak_plain_error, playback, base, cookie)
-                return
-            if not plain_chat and self.repeat_control is not None and await self._answer_repeat(
-                result, session_id, playback, base, cookie
-            ):
-                return
-            if not plain_chat and self.lock_control is not None:
-                lock_command = self.lock_control.parse(result.text or "")
-                if lock_command is not None:
-                    # Only the word "lock". A spoken code is never taken (lock_voice.py); the words are not logged.
-                    line = await asyncio.to_thread(self.lock_control.run, lock_command, device_id)
-                    LOG.info("StackChan voice: lock command")
-                    if line:
-                        await asyncio.to_thread(self._say, playback, base, cookie, line)
-                        self._breaker.note_speech()
-                    self._quiet_idle.add(session_id)
-                    await self._go_idle(device_id)
-                    return
-            if not plain_chat and self.alarm_control is not None:
-                alarm_command = self.alarm_control.parse(result.text or "")
-                if alarm_command is not None:
-                    line = await asyncio.to_thread(self.alarm_control.run, alarm_command)
-                    LOG.info("StackChan voice: alarm command %s (%r)", alarm_command.kind, line)
-                    await asyncio.to_thread(self._say, playback, base, cookie, line)
-                    self._breaker.note_speech()
-                    return
-            if not plain_chat and self.brightness_control is not None:
-                from maipai_body.bodies.stackchan import brightness as bright
-
-                bright_command = bright.parse_brightness_command(result.text or "")
-                if bright_command is not None:
-                    before, after = await asyncio.to_thread(
-                        self.brightness_control.apply, bright_command
-                    )
-                    LOG.info(
-                        "StackChan voice: brightness command %s (%d -> %d)",
-                        bright_command.kind,
-                        before,
-                        after,
-                    )
-                    line = bright.confirmation(bright_command, before, after)
-                    await asyncio.to_thread(self._say, playback, base, cookie, line)
-                    self._breaker.note_speech()
-                    return
-            if not plain_chat and self.volume_control is not None:
-                from maipai_body.bodies.stackchan.volume import confirmation, parse_volume_command
-
-                command = parse_volume_command(result.text or "")
-                if command is not None:
-                    cap = self._volume_cap(device_id)
-                    capped = (cap,) if cap is not None else ()
-                    before, after = await asyncio.to_thread(
-                        self.volume_control.apply, command, *capped
-                    )
-                    LOG.info(
-                        "StackChan voice: volume command %s (%d -> %d)", command.kind, before, after
-                    )
-                    line = confirmation(command, before, after)
-                    if line:
-                        await asyncio.to_thread(self._say, playback, base, cookie, line)
-                        self._breaker.note_speech()
-                    return
-            coach_command = self._coach_command(result.text or "", device_id) if not plain_chat else None
-            if coach_command is not None:
-                reply = await asyncio.to_thread(self.coach_voice.run, coach_command)
-                LOG.info("StackChan voice: language coach %s", coach_command.kind)
-                if reply:
-                    await asyncio.to_thread(self._say, playback, base, cookie, reply, getattr(reply, "row_chars", captions.ROW_CHARS))
-                    self._breaker.note_speech()
-                return
-            if not plain_chat and self.talk_games is not None:
-                talk_command = self.talk_games.parse(result.text or "", device_id)
-                if talk_command is not None:
-                    line = await asyncio.to_thread(self.talk_games.run, talk_command, device_id)
-                    LOG.info("StackChan voice: talk game %s %s", talk_command.kind, talk_command.game or "")
-                    if line:
-                        await asyncio.to_thread(self._say, playback, base, cookie, line)
-                        self._breaker.note_speech()
-                    return
-            if not plain_chat and self.head_control is not None:
-                from maipai_body.bodies.stackchan.head_commands import parse_head_command
-
-                head_command = parse_head_command(result.text or "")
-                if head_command is not None:
-                    line = await asyncio.to_thread(self.head_control.run, head_command)
-                    LOG.info("StackChan voice: head command %s (%r)", head_command.kind, line)
-                    if line:
-                        await asyncio.to_thread(self._say, playback, base, cookie, line)
-                        self._breaker.note_speech()
-                    if head_command.kind == "dance":
-                        # The unit opens a follow-up listen after a spoken line; a listen would hold
-                        # the dance back (no motion while listening), so refuse that one.
-                        self._reaction_ended_at = self._clock()
-                    if head_command.kind in ("face", "dance", "game"):
-                        # "Dance" ends the turn the same way: the dance starts once the turn is
-                        # over (never during one). "Turn to me": end the follow-up listening now.
-                        # The camera sends no frames
-                        # while the unit listens or speaks, so the look for the face can only start
-                        # (and see) once the unit is idle; it begins on the next presence tick.
-                        LOG.info("StackChan voice: face request answered; going idle for the look")
-                        self._quiet_idle.add(session_id)
-                        await self._go_idle(device_id)
-                    return
-            if not plain_chat and self.gaze_control is not None:
-                gaze_line = self.gaze_control.answer(result.text or "")
-                if gaze_line:
-                    LOG.info("StackChan voice: gaze question answered (%r)", gaze_line)
-                    await asyncio.to_thread(self._say, playback, base, cookie, gaze_line)
-                    self._breaker.note_speech()
-                    return
-            if not plain_chat and self.sight_control is not None:
-                sight_kind = self.sight_control.kind(result.text or "")
-                described = False
-                quick = None
-                if sight_kind == "picture":
-                    # The robot's own fast pass answers at once ("I see a person and a laptop");
-                    # Home's detailed sentence follows through the normal turn. The words are
-                    # never logged, only that there were some.
-                    quick_look = getattr(self.sight_control, "quick_look", None)
-                    quick = quick_look() if callable(quick_look) else None
-                    if quick:
-                        LOG.info("StackChan voice: quick look answered from the robot's own pass")
-                        await asyncio.to_thread(self._say, playback, base, cookie, quick)
-                        self._breaker.note_speech()
-                if sight_kind in {"see_me", "picture"} and self.vision_ask is not None:
-                    # Ask Home to describe one picture now; the hub then answers the question
-                    # itself with that description in the turn's context (nothing here keeps it).
-                    # Light questions never cost a model call: the host reads the brightness.
-                    described = bool(await asyncio.to_thread(self.vision_ask, sight_kind))
-                    LOG.info(
-                        "StackChan voice: sight question (%s): %s",
-                        sight_kind,
-                        "Home described a picture" if described else "no description, host answer",
-                    )
-                if quick and not described:
-                    return  # the quick look was the answer; nothing more to add
-                sight_line = None if described else self.sight_control.answer(result.text or "")
-                if sight_line:
-                    LOG.info("StackChan voice: sight question answered (%r)", sight_line)
-                    await asyncio.to_thread(self._say, playback, base, cookie, sight_line)
-                    self._breaker.note_speech()
-                    return
-            turn = self._turn_for(device_id, base, cookie)
-            if self.talk_games is not None:
-                rules = self.talk_games.begin_turn(device_id)
-                if rules:
-                    from maipai_body.bodies.stackchan.talk_games import GameTurn
-
-                    own = self.units is not None and self.units.has_own_llm(device_id)
-                    turn = GameTurn(turn, rules, persona_path=own)
-            await self._stream_reply(
-                session_id, turn, result, playback, cancel_event, base, cookie, device_id=device_id
-            )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            LOG.warning("StackChan voice turn failed: %s: %s", type(exc).__name__, str(exc)[:160])
-            LOG.debug("StackChan voice turn failure detail", exc_info=True)
-            if isinstance(exc, (TurnAuthFailed, TurnLinkLost)) and await self._pantry_game_turn(device_id, result, playback, base, cookie):
-                pass  # a riddle or trivia game went on from the pantry library
-            elif isinstance(exc, SttStreamError):
-                LOG.warning("StackChan voice: the speech engine did not answer; saying the canned line. Run scripts/speech-health.sh --fix")
-                await asyncio.to_thread(self._fallback_line, playback)
-            elif isinstance(exc, (TurnAuthFailed, TurnLinkLost, TtsAuthFailed)):
-                await asyncio.to_thread(self._offline_line, playback)
-            else:
-                if isinstance(exc, TtsLinkLost):
-                    await self._no_answer(session_id, device_id, playback, capture, None, "tts_failed")
-                await asyncio.to_thread(self._speak_plain_error, playback, base, cookie)
-        finally:
-            if self._states.get(session_id) == "speaking":
-                # A reply that ended abnormally must not leave the mouth open.
-                try:
-                    await self.server.stop_audio(device_id)
-                except Exception:
-                    LOG.debug(
-                        "StackChan voice: tts stop after an abnormal end failed", exc_info=True
-                    )
+            await self._go_idle(device_id)
             self._last_turn_end[session_id] = self._clock()
-            if session_id not in self._settled_sessions:
-                self._emit_expression("settle")
             self._states[session_id] = "idle"
-            self._stop_summary(session_id)
-            self._stop_audio.pop(session_id, None)
-            self._stop_unavailable.discard(session_id)
-            self._stop_reset_pending.discard(session_id)
-            self._no_answer_feedback_sessions.discard(session_id)
+            self._emit_expression("settle")
             self._notify(self.on_turn_end, None)
-            self._settled_sessions.discard(session_id)
-            # A newer listen start replaces these entries before this task's cleanup runs; only
-            # remove what is still this run's own, or the new turn loses its capture.
             if self._captures.get(session_id) is capture:
                 self._captures.pop(session_id, None)
             if self._tasks.get(session_id) is asyncio.current_task():
                 self._tasks.pop(session_id, None)
-            if self._playbacks.get(session_id) is playback:
-                self._playbacks.pop(session_id, None)
             if self._cancel_events.get(session_id) is cancel_event:
                 self._cancel_events.pop(session_id, None)
-            frames, size = self._audio_stats.pop(session_id, [0, 0])
-            LOG.info(
-                "StackChan voice: turn ended after %.1f s (%d audio frames, %d bytes)",
-                self._clock() - started_at,
-                frames,
-                size,
-            )
+
+
+
+
+    async def _local_phrase(self, text: str, device_id: str) -> "LocalPhrase | None":
+        """A phrase this host answers itself (lock, alarm, brightness, volume, language coach, talk game, head, gaze), run once, in the
+        order the turn has always tried them. None when the words are not one of them. Both the old turn and the two-way conversation
+        call this, so a phrase has one definition. Words are never logged."""
+        if self.lock_control is not None:
+            command = self.lock_control.parse(text)
+            if command is not None:
+                # Only the word "lock". A spoken code is never taken (lock_voice.py).
+                line = await asyncio.to_thread(self.lock_control.run, command, device_id)
+                LOG.info("StackChan voice: lock command")
+                return LocalPhrase(line or None, go_idle=True)
+        if self.alarm_control is not None:
+            command = self.alarm_control.parse(text)
+            if command is not None:
+                line = await asyncio.to_thread(self.alarm_control.run, command)
+                LOG.info("StackChan voice: alarm command %s (%r)", command.kind, line)
+                return LocalPhrase(line or None)
+        if self.brightness_control is not None:
+            from maipai_body.bodies.stackchan import brightness as bright
+
+            command = bright.parse_brightness_command(text)
+            if command is not None:
+                before, after = await asyncio.to_thread(self.brightness_control.apply, command)
+                LOG.info("StackChan voice: brightness command %s (%d -> %d)", command.kind, before, after)
+                return LocalPhrase(bright.confirmation(command, before, after) or None)
+        if self.volume_control is not None:
+            from maipai_body.bodies.stackchan.volume import confirmation, parse_volume_command
+
+            command = parse_volume_command(text)
+            if command is not None:
+                cap = self._volume_cap(device_id)
+                capped = (cap,) if cap is not None else ()
+                before, after = await asyncio.to_thread(self.volume_control.apply, command, *capped)
+                LOG.info("StackChan voice: volume command %s (%d -> %d)", command.kind, before, after)
+                return LocalPhrase(confirmation(command, before, after) or None)
+        coach_command = self._coach_command(text, device_id)
+        if coach_command is not None:
+            reply = await asyncio.to_thread(self.coach_voice.run, coach_command)
+            LOG.info("StackChan voice: language coach %s", coach_command.kind)
+            return LocalPhrase(reply or None, row_chars=getattr(reply, "row_chars", captions.ROW_CHARS) if reply else None)
+        if self.talk_games is not None:
+            command = self.talk_games.parse(text, device_id)
+            if command is not None:
+                line = await asyncio.to_thread(self.talk_games.run, command, device_id)
+                LOG.info("StackChan voice: talk game %s %s", command.kind, command.game or "")
+                return LocalPhrase(line or None)
+        if self.head_control is not None:
+            from maipai_body.bodies.stackchan.head_commands import parse_head_command
+
+            command = parse_head_command(text)
+            if command is not None:
+                line = await asyncio.to_thread(self.head_control.run, command)
+                LOG.info("StackChan voice: head command %s (%r)", command.kind, line)
+                # "Dance": the unit opens a follow-up listen after a spoken line, and a listen would hold the dance back, so refuse that
+                # one. "Dance", "turn to me" and a game end the turn: the move starts once the turn is over, never during one.
+                if command.kind in ("face", "dance", "game"):
+                    LOG.info("StackChan voice: face request answered; going idle for the look")
+                return LocalPhrase(line or None, go_idle=command.kind in ("face", "dance", "game"), reaction_ended=command.kind == "dance")
+        if self.gaze_control is not None:
+            gaze_line = self.gaze_control.answer(text)
+            if gaze_line:
+                LOG.info("StackChan voice: gaze question answered (%r)", gaze_line)
+                return LocalPhrase(gaze_line)
+        return None
+
+    async def _sight_phrase(self, text: str) -> "LocalPhrase | None":
+        """A question about what the unit sees, for the two-way conversation: the robot's own quick look or its host answer is the line
+        (the unit knows its camera and its light sensor). When neither answers, Home is asked for one picture and keeps its own reply. Words
+        are never logged."""
+        control = self.sight_control
+        if control is None:
+            return None
+        kind = control.kind(text)
+        if kind == "picture":
+            quick_look = getattr(control, "quick_look", None)
+            quick = quick_look() if callable(quick_look) else None
+            if quick:
+                LOG.info("StackChan voice: quick look answered from the robot's own pass")
+                return LocalPhrase(quick)
+        line = control.answer(text)
+        if line:
+            LOG.info("StackChan voice: sight question answered (%r)", line)
+            return LocalPhrase(line)
+        if kind in {"see_me", "picture"} and self.vision_ask is not None:
+            described = bool(await asyncio.to_thread(self.vision_ask, kind))
+            LOG.info("StackChan voice: sight question (%s): %s", kind, "Home described a picture" if described else "no description")
+            if described:
+                return LocalPhrase(None, retry=True)  # Home's first reply began without the picture: have it answer again with it
+        return None
 
     def _unit_prefs(self, device_id: str) -> dict:
         try:
@@ -2766,437 +2456,6 @@ class StackChanTurnBridge:
             self._side.submit(run)
         return result.mood if command.cmd == "scene.set" else None
 
-    async def _stream_reply(
-        self,
-        session_id: str,
-        turn,
-        result,
-        playback,
-        cancel_event,
-        base: str,
-        cookie: str,
-        device_id: str = "",
-    ) -> None:
-        """Ask for the reply and speak it sentence by sentence while it is still being written.
-
-        A reader thread turns the brain's events into whole, tag-free sentences on a queue; this
-        coroutine speaks them in order. A brain that sends no pieces (one final reply) is spoken
-        from that reply the same way, just later.
-        """
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-        chat_started = self._clock()
-        marks: dict[str, float] = {}
-        info: dict = {"turn_id": None}
-
-        # The shared turn clock (every bot the same): a thinking cue at 2 s and 8 s with no first sound, a quiet end at 25 s,
-        # and one log line per wait. This body's part is the cue itself: the thinking face and the small head move.
-        def wait_think(_n: int) -> None:
-            if not getattr(playback, "_held", False):
-                self._emit_expression("thinking")
-
-        def wait_give_up() -> None:
-            if not getattr(playback, "_held", False):
-                self._emit_expression("settle")  # relax; an answer that comes later still plays
-
-        wait_clock = turn_clock.TurnClock(
-            wait_think, wait_give_up, self._log_wait, clock=self._clock, give_up_s=turn_clock.GIVE_UP_S
-        )
-        wait_clock.start()
-
-        def put(item) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, item)
-
-        def cancel_hub_turn() -> None:
-            tid = info["turn_id"]
-            if tid:
-                try:
-                    turn.cancel(tid)
-                except Exception:
-                    LOG.debug("StackChan voice: hub turn cancel failed", exc_info=True)
-
-        playback._spec_cancel_hub = cancel_hub_turn
-
-        prefs = self._unit_prefs(device_id)
-        emotion_on = prefs.get("emotion_faces", True) is not False
-        overlays_on = prefs.get("overlays_enabled", True) is not False
-        filler_mode = prefs.get("filler_mode", "none")
-        filler_wait = float(prefs.get("filler_wait_s", 0.4))
-
-        playback._spec_cancel_hub = cancel_hub_turn
-
-        def put_items(items) -> None:
-            for item in items:
-                if item.cues:
-                    put(("cues", item.cues))
-                text = spoken_text(item.text) if item.text else ""
-                if text:
-                    put(("sentence", text))
-
-        def _drain() -> None:
-            styled_sent = False
-            events: list = []
-            tagger = ReplyTagger(moods=emotion_on, overlays=overlays_on)
-            error: BaseException | None = None
-            try:
-                evidence = self._speaker_evidence(result)
-                for event in turn.stream(result.text, speaker_evidence=evidence):
-                    events.append(event)
-                    tid = getattr(event, "turn_id", None)
-                    if tid:
-                        info["turn_id"] = tid
-                    if cancel_event.is_set():
-                        # A stop must end the hub's generation too, not only our playback.
-                        cancel_hub_turn()
-                        break
-                    cue_from_home = getattr(event, "body_cue", None)
-                    if cue_from_home is not None and self.body_cue is not None:
-                        try:
-                            self.body_cue(cue_from_home)
-                        except Exception:  # a cue is decoration: it never costs the reply
-                            LOG.debug("Home's body cue could not be played", exc_info=True)
-                        continue
-                    if emotion_on and getattr(getattr(event, "cue", None), "expressed_emotion", None):
-                        put(("mood", event))
-                    delta = getattr(event, "delta_text", None)
-                    if not delta:
-                        continue
-                    if isinstance(delta, captions.Styled) and not styled_sent:
-                        styled_sent = True  # a package's reply says how it is shown (caption row length, spoken or not)
-                        put(("style", delta))
-                    marks.setdefault("first_token", self._clock())
-                    put_items(tagger.feed(delta, whole=bool(getattr(event, "delta_whole", False))))
-                if not cancel_event.is_set():
-                    put_items(tagger.flush())
-            except BaseException as exc:  # reported to the speaking side, never lost
-                error = exc
-            finally:
-                put(("end", events, error, tagger.tags))
-
-        reader = loop.run_in_executor(None, _drain)
-        spoken: list[str] = []
-        ack_spoken = False
-        events: list = []
-        error: BaseException | None = None
-        tags: list[str] = []
-        mood_event = None
-        mood_sent = None
-        filler_sent = False
-        filler_played = False
-        tts = None
-        finished = False
-        style: captions.Styled | None = None  # set when a package's reply names its caption rows or asks for no speech
-        rows: list[str] = []  # the caption rows of a reply that is shown and not spoken
-
-        def apply_mood() -> None:
-            nonlocal mood_sent
-            cue = getattr(mood_event, "cue", None)
-            mood = getattr(cue, "expressed_emotion", None)
-            if not mood or mood == mood_sent:
-                return
-            mood_sent = mood
-            excitement = bool(
-                getattr(cue, "excitement", False) or getattr(cue, "expressed_excitement", False)
-            )
-            if not getattr(playback, "_held", False):
-                self._emit_expression(
-                    "reply_mood", mood="joy" if mood == "happiness" and excitement else mood
-                )
-                self._notify(self.on_reply_mood, mood)
-
-        reply_budget = self.command_bus.new_reply() if self.command_bus is not None else None
-        named_mood = False  # the reply named a mood itself: a scene's mood never replaces it
-
-        def run_cues(cues) -> None:
-            nonlocal mood_event, named_mood
-            for cue in cues:
-                if getattr(playback, "_held", False):
-                    continue
-                scene_mood = None
-                if cue.kind == "mood":
-                    named_mood = True
-                    mood = cue.name
-                elif self.command_bus is not None:
-                    scene_mood = self._bus_cue(device_id, cue, reply_budget)
-                    mood = scene_mood if scene_mood and not named_mood else None
-                elif cue.kind in ("overlay", "overlay_end"):
-                    self._overlay_cue(device_id, cue)
-                    continue
-                else:
-                    continue
-                if mood:
-                    mood_event = SimpleNamespace(
-                        cue=SimpleNamespace(expressed_emotion=reply_tags.MOOD_CUE[mood])
-                    )
-                    if spoken:
-                        apply_mood()
-
-        async def speak(sentence: str) -> bool:
-            nonlocal tts
-            index = len(spoken)
-            if style is not None and not style.speak:
-                # Shown, not spoken: the rows go to the unit when the reply is complete (no audio, no text-to-speech).
-                if index == 0:
-                    marks["first_sentence"] = self._clock()
-                    apply_mood()
-                rows.extend(captions.pieces(sentence, style.row_chars))
-                spoken.append(sentence)
-                return True
-            if tts is None:
-                tts = self.backend.tts(base, cookie, playback)
-            if index == 0:
-                now = self._clock()
-                marks["first_sentence"] = now
-                LOG.info(
-                    "StackChan voice: first sentence ready %.2f s after the request "
-                    "(first token %s)",
-                    now - chat_started,
-                    f"{marks['first_token'] - chat_started:.2f} s"
-                    if "first_token" in marks
-                    else "not streamed",
-                )
-                apply_mood()
-
-                def first_audio() -> None:
-                    marks["first_audio"] = self._clock()
-                    loop.call_soon_threadsafe(wait_clock.first_sound, marks["first_audio"])
-                    LOG.info(
-                        "StackChan voice: first audio %.2f s after the request",
-                        marks["first_audio"] - chat_started,
-                    )
-                    if not getattr(playback, "_held", False):
-                        self._emit_expression("speaking")
-
-                # The face talks as the first frames reach the unit, not at synthesis.
-                playback.on_first_audio = first_audio
-            if not getattr(playback, "_held", False):
-                self._states[session_id] = "speaking"
-                self._note_speaking(session_id)
-            spoke_at = self._clock()
-            LOG.info(
-                "StackChan voice: text-to-speech sentence %d started (%d characters)",
-                index + 1,
-                len(sentence),
-            )
-            self._caption(playback, sentence, style.row_chars if style is not None else None)
-            await asyncio.to_thread(tts.speak, sentence, stop_event=cancel_event)
-            synthesized_at = self._clock()
-            if cancel_event.is_set():
-                return False
-            if index == 0 and hasattr(playback, "decide_cues"):
-                # One list per reply: only a reply that ends with this sentence gets host cues.
-                waiting = list(getattr(queue, "_queue", ()))
-                playback.decide_cues(
-                    bool(waiting) and all(item[0] == "end" for item in waiting)
-                )
-            spoken.append(sentence)
-            # The reply is one paced stream: this sentence's tail is flushed and the sender
-            # carries on while the next sentence is synthesized (no stop() per sentence).
-            end_sentence = getattr(playback, "end_sentence", None)
-            if end_sentence is not None:
-                await asyncio.to_thread(end_sentence)
-            else:
-                await asyncio.to_thread(playback.stop)
-            LOG.info(
-                "StackChan voice: sentence %d synthesized in %.1f s",
-                index + 1,
-                synthesized_at - spoke_at,
-            )
-            return True
-
-        async def speak_ack() -> bool:
-            """Speak one pooled line when the model has not produced a token in time."""
-            nonlocal tts, ack_spoken
-            line = reply_variants.pick("thinking")  # a slow turn says it is thinking, never "Done."
-            ack_spoken = True  # one attempt per turn, even when the speech engine is down
-            self._states[session_id] = "speaking"
-            self._note_speaking(session_id)
-
-            def first_ack_audio() -> None:
-                marks.setdefault("first_audio", self._clock())
-                loop.call_soon_threadsafe(wait_clock.first_sound, marks["first_audio"])
-                self._emit_expression("speaking")
-
-            try:
-                if tts is None:
-                    tts = self.backend.tts(base, cookie, playback)
-                playback.on_first_audio = first_ack_audio
-                self._caption(playback, line)
-                await asyncio.to_thread(tts.speak, line, stop_event=cancel_event)
-                if cancel_event.is_set():
-                    return False
-                end_sentence = getattr(playback, "end_sentence", None)
-                if end_sentence is not None:
-                    await asyncio.to_thread(end_sentence)
-                else:
-                    await asyncio.to_thread(playback.stop)
-            except Exception as exc:
-                LOG.info("StackChan voice: acknowledgement unavailable (%s); continuing", type(exc).__name__)
-                return True
-            LOG.info(
-                "StackChan voice: acknowledgement spoken after %.2f s",
-                self._clock() - chat_started,
-            )
-            return True
-
-        try:
-            while not finished:
-                want_filler = (
-                    self.filler_player is not None
-                    and filler_mode in ("tone", "phrase")
-                    and not filler_played
-                    and not spoken
-                )
-                try:
-                    item = await asyncio.wait_for(
-                        queue.get(), timeout=0.05 if want_filler else 0.2
-                    )
-                except TimeoutError:
-                    if cancel_event.is_set():
-                        cancel_hub_turn()
-                        return
-                    wait_clock.tick()
-                    if (
-                        not ack_spoken
-                        and SPOKEN_ACK  # owner, 2026-12-07: no spoken fillers
-                        and not spoken
-                        and "first_token" not in marks
-                        and self._clock() - chat_started >= ACK_AFTER_S
-                        and self.muted_reason() is None
-                        and not getattr(playback, "_held", False)
-                        and (style is None or style.speak)
-                    ):
-                        if not await speak_ack():
-                            return
-                    if (
-                        want_filler
-                        and "first_audio" not in marks
-                        and self._clock() - chat_started >= filler_wait
-                        and self.muted_reason() is None
-                    ):
-                        # No first audio yet: one short non-word sound or tone, once per turn.
-                        filler_played = True
-                        try:
-                            await asyncio.to_thread(
-                                self.filler_player.play,
-                                playback,
-                                device_id,
-                                filler_mode,
-                                self.language,
-                            )
-                        except Exception:  # a failed filler never fails the answer
-                            LOG.debug("StackChan voice: filler sound failed", exc_info=True)
-                    if (
-                        not filler_sent
-                        and not spoken
-                        and self._clock() - chat_started >= self.filler_after_s
-                    ):
-                        # No first sentence yet: show the thinking cue once more, and call the
-                        # filler-sound hook if one is wired (none ships yet).
-                        filler_sent = True
-                        LOG.info(
-                            "StackChan voice: no sentence after %.1f s; thinking cue",
-                            self.filler_after_s,
-                        )
-                        if not getattr(playback, "_held", False):
-                            self._emit_expression("thinking")
-                            self._notify(self.on_slow_reply, None)
-                    continue
-                kind = item[0]
-                if kind == "mood":
-                    mood_event = item[1]
-                    if spoken:
-                        apply_mood()
-                elif kind == "cues":
-                    run_cues(item[1])
-                elif kind == "style":
-                    style = item[1]
-                elif kind == "sentence":
-                    if asyncio.current_task().cancelling() or cancel_event.is_set():
-                        return
-                    if not await speak(item[1]):
-                        return
-                else:
-                    _, events, error, tags = item
-                    finished = True
-            await reader
-        finally:
-            wait_clock.end()
-            if not finished:
-                cancel_event.set()  # this turn was canceled: let the reader thread stop too
-        if cancel_event.is_set():
-            return
-        reply = next((e.reply_text for e in reversed(events) if e.reply_text), None)
-        LOG.info(
-            "StackChan voice: chat ended in %.1f s (%d events, %d sentences spoken, "
-            "%d tags dropped%s)",
-            self._clock() - chat_started,
-            len(events),
-            len(spoken),
-            len(tags),
-            "" if error is None else f", ended with {type(error).__name__}",
-        )
-        if error is not None and not spoken:
-            raise error
-        if not spoken and error is None:
-            # Not streamed (or a built-in answer): the final reply is split and spoken here.
-            if reply:
-                if isinstance(reply, captions.Styled):
-                    style = reply
-                tagger = ReplyTagger(moods=emotion_on, overlays=overlays_on)
-                parsed = [*tagger.feed(reply), *tagger.flush()]
-                mood_event = next(
-                    (
-                        e
-                        for e in reversed(events)
-                        if getattr(getattr(e, "cue", None), "expressed_emotion", None)
-                    ),
-                    mood_event,
-                )
-                for part in parsed:
-                    run_cues(part.cues)
-                    if part.text and (
-                        asyncio.current_task().cancelling() or not await speak(part.text)
-                    ):
-                        return
-        if not spoken:
-            await asyncio.to_thread(self._speak_plain_error, playback, base, cookie)
-            return
-        apply_mood()
-        if rows:
-            if not getattr(playback, "_held", False):
-                self._states[session_id] = "speaking"
-                self._note_speaking(session_id)
-            await self._show_rows(device_id, rows, cancel_event)
-            if cancel_event.is_set():
-                return
-        if error is not None:
-            LOG.warning(
-                "StackChan voice: the reply stopped early (%s); spoke %d sentences, then the "
-                "plain failure line",
-                type(error).__name__,
-                len(spoken),
-            )
-            await asyncio.to_thread(self._speak_plain_error, playback, base, cookie)
-            self._states[session_id] = "listening"
-            return
-        if getattr(playback, "end_sentence", None) is not None and not rows:
-            # stop() sends what is left and waits on this event loop's own coroutine, so it
-            # must run off the loop: inline it deadlocked until its 30 s timeout.
-            finish_started = self._clock()
-            await asyncio.to_thread(playback.stop)
-            LOG.info(
-                "StackChan voice: reply sent to the device %.1f s after the last "
-                "sentence was synthesized",
-                self._clock() - finish_started,
-            )
-        if not rows:  # a reply that was only shown has no audio to say again
-            self._keep_for_repeat(session_id, " ".join(spoken), playback, result)
-        await asyncio.to_thread(playback.end)
-        self._states[session_id] = "listening"
-        self._speech_ended[session_id] = self._clock()
-        self._breaker.note_speech()
-        LOG.info("StackChan voice: reply finished playing")
 
     def _speaker_person(self, result) -> str | None:
         evidence = self._speaker_evidence(result)
@@ -3216,28 +2475,19 @@ class StackChanTurnBridge:
         except Exception:
             LOG.warning("StackChan voice: could not keep the reply for repeat", exc_info=True)
 
-    async def _answer_repeat(self, result, session_id: str, playback, base, cookie) -> bool:
-        """True when "say that again" or "what did I miss" was answered here, without the hub."""
+
+    def _repeat_answer(self, text: str, session_id: str, person: str | None = None):
+        """What "say that again" or "what did I miss" asks for, answered from the unit's own memory: a RepeatAnswer, or None when the words
+        are not a repeat request. A "what did I miss" summary clears the missed list once it is handed out."""
         control = self.repeat_control
-        command = control.parse(result.text or "")
-        if command is None:
-            return False
-        answer = control.answer(command, session_id, self._speaker_person(result))
+        command = control.parse(text) if control is not None else None
+        answer = control.answer(command, session_id, person) if command is not None else None
         if answer is None:
-            return False
-        LOG.info(
-            "StackChan voice: repeat command %s answered on the robot (%s)",
-            command.kind,
-            answer.kind,
-        )
-        if answer.kind == "say":
-            await asyncio.to_thread(self._say, playback, base, cookie, answer.line)
-            if answer.clear_missed:
-                control.missed.clear()
-            self._breaker.note_speech()
-        elif answer.kind == "replay":
-            await self._replay(session_id, playback, answer)
-        return True
+            return None
+        LOG.info("StackChan voice: repeat command %s answered on the robot (%s)", command.kind, answer.kind)
+        if answer.kind == "say" and answer.clear_missed:
+            control.missed.clear()
+        return answer
 
     async def _replay(self, session_id: str, playback, answer) -> None:
         from maipai_body.bodies.stackchan.volume import VolumeCommand
@@ -3381,6 +2631,11 @@ class StackChanTurnBridge:
         except Exception:
             LOG.warning("StackChan reaction line could not start", exc_info=True)
             return False
+        playback.self_voice = self._self_voice_for(device_id)
+        playback.speaker = self._speakers.for_device(device_id)
+        playback.lease_prio = OTHER_PRIORITY
+        if not self._speakers.cue_allowed(device_id):
+            return False  # a reply or a safety line holds this unit's speaker: the cue line is dropped, never queued
         if voice is not None:
             playback._voice_override = voice  # this one line only (the Voice page's test); replies keep the unit's saved voice
         with self._reaction_lock:
@@ -3441,35 +2696,37 @@ class StackChanTurnBridge:
             self._reaction_ended_at = self._clock()
             self._notify(self.on_turn_end, None)
 
-    async def _pantry_game_turn(self, device_id, result, playback, base, cookie) -> bool:
-        """The model is out of reach in the middle of a riddle or trivia game: play the turn from the pantry library (docs/design/model-games.md, S1). False when it cannot."""
+    def _pantry_game_line(self, device_id: str, text: str) -> str | None:
+        """The model is out of reach in the middle of a riddle or trivia game: the next line from the pantry library (docs/design/model-games.md, S1),
+        scoring and ending the game as it goes. None when no such game runs or it cannot."""
         try:
             if self.talk_fallback is None or self.talk_games is None:
-                return False
+                return None
             state = self.talk_games.state(device_id)
             if state is None or not self.talk_fallback.supports(state.game):
-                return False
-            out = await asyncio.to_thread(self.talk_fallback.line, device_id, state.game, state.lang, getattr(result, "text", "") or "", state.started)
+                return None
+            out = self.talk_fallback.line(device_id, state.game, state.lang, text or "", state.started)
             if out is None:
-                return False
+                return None
             line, scored = out
             if scored:
                 self.talk_games.add_point(device_id)
             if self.talk_fallback.done(device_id):
                 self.talk_games.end(device_id, "finished")
-            await asyncio.to_thread(self._say, playback, base, cookie, line)
-            self._breaker.note_speech()
-            return True
+            return line
         except Exception as exc:  # the usual offline line follows
             LOG.warning("StackChan pantry game turn failed: %s", type(exc).__name__)
-            return False
+            return None
+
 
     def _fallback_line(self, playback, *, gated: bool = True) -> bool:
         """The speech engines are down: say one pre-rendered line with a sad face. False when none is loaded or it could not play."""
-        if not self.fallback_lines:
-            return False
         if gated and not self._breaker.allow():  # the same loop breaker as the other canned lines
             return True
+        if self._home_line(playback, "unreachable"):  # a line Home recorded in the companion's voice beats the built-in voice
+            return True
+        if not self.fallback_lines:
+            return False
         try:
             self._emit_expression("reply_mood", mood="sad")
             stem = self.fallback_lines.choose()
@@ -3507,6 +2764,73 @@ class StackChanTurnBridge:
             LOG.warning("StackChan could not play a line recorded by Home; it says its built-in line instead", exc_info=True)
             return False
 
+    def say_clips(self, device_id: str, clip_ids: list[str], priority: float = SAFETY_PRIORITY) -> bool:
+        """Play hub bundle clips on one unit from outside the voice path (the safety alarm). Blocks until they are said: call it from a worker
+        thread. It takes the unit's speaker lease at ``priority`` like any other sound and uses the same self-voice guard, so a lower sound
+        (a reply, a cue) is cut at the unit and a higher one wins and drops this. Not muted by the person's mute: a safety line is the
+        exception. False when a higher sound holds the speaker, the bundle cannot say these clips, or the unit is not connected."""
+        from pathlib import Path
+
+        from maipai_bot_host.speech.offline_clips import OfflineSpeaker, ensure_clip_bundle
+
+        if not clip_ids:
+            return False
+
+        def speak(playback) -> bool:
+            cache = self.cache_dir or (Path.home() / ".cache" / "maipai-body")
+            try:
+                return bool(OfflineSpeaker(ensure_clip_bundle(cache), playback).say(list(clip_ids)))
+            except Exception:
+                LOG.warning("StackChan could not play the clips %s; install the verified clip bundle", ",".join(clip_ids), exc_info=True)
+                return False
+
+        return self._play_on_unit(device_id, priority, "clips", speak)
+
+    def say_home_line(self, cls: str, device_id: str | None = None, priority: float = OTHER_PRIORITY) -> bool:
+        """Say one line of Home's recorded set (class ``unreachable``, ``reconnect``) on a unit outside a turn, through the same lease and
+        self-voice guard as ``say_clips``. At the quiet priority: a reply, a cue or a safety line that holds the speaker wins and this is
+        dropped, and so is a line while the person's mute or a speech of the unit is on. Blocks until said: call it from a worker thread.
+        False when nothing was played (no unit, no set installed, muted, busy)."""
+        sessions = list(getattr(self.server, "_sessions", None) or {})
+        device_id = device_id or (sessions[0] if sessions else None)
+        if device_id is None or self.muted_reason() is not None or self._speaking_since:
+            return False
+        return self._play_on_unit(device_id, priority, "home-line", lambda playback: self._home_line(playback, cls))
+
+    def _play_on_unit(self, device_id: str, priority: float, label: str, speak: Callable[[Any], bool]) -> bool:
+        """The one way to play a sound on a unit from outside the voice path: take the unit's speaker lease at ``priority``, play through a
+        playback with the self-voice guard, free the lease. ``speak(playback)`` says it and answers whether it did."""
+        from maipai_bot_host.speech.speaker_lease import CUT_IN
+
+        if device_id not in (getattr(self.server, "_sessions", None) or {}):
+            return False
+        speaker = self._speakers.for_device(device_id)
+        playback = self._new_playback(device_id, threading.Event())
+        playback.speaker = None  # the lease below is the hold; the playback must not claim a second one
+        playback.lease_prio = priority
+        played: list[bool] = []
+
+        def play() -> None:
+            said = speak(playback)
+            playback.stop()
+            playback.end()
+            played.append(bool(said))
+
+        held = speaker.holder_prio()
+        if priority >= CUT_IN and held is not None and held < priority:
+            self._cut_reply(device_id)  # a reply of Home's or the own model stops at the unit, which lets the speaker go
+        ok = speaker.play(priority, label, play, ttl=30)
+        return bool(ok and played and played[0])
+
+    def _cut_reply(self, device_id: str) -> None:
+        """Stop what the unit is saying now: the conversation on this unit drops its reply and tells the unit to stop."""
+        session_id = (getattr(self.server, "_session_ids", {}) or {}).get(device_id)
+        conversation = self._duplex.get(session_id) if session_id else None
+        loop = getattr(self.server, "_loop", None)
+        if conversation is None or loop is None:
+            return
+        loop.call_soon_threadsafe(conversation.flush, 0)
+
     def _offline_line(self, playback) -> None:
         if not self._breaker.allow():  # a canned error line: same loop breaker as the apology
             return
@@ -3530,26 +2854,7 @@ class StackChanTurnBridge:
             LOG.warning("StackChan offline line is unavailable; install the verified clip bundle")
             self._fallback_line(playback, gated=False)
 
-    def _classify(self, result) -> str:
-        """``silence`` (end quietly), ``failed`` (apologize once) or ``speech`` (go on)."""
-        text = (result.text or "").strip()
-        if result.kind in {"no_speech", "timeout"}:
-            return "silence"
-        if result.kind == "final":
-            return "speech" if text else "silence"
-        # kind == "error": only an apology if the hub really heard someone speak.
-        return "failed" if (result.speech_s or 0.0) >= MIN_SPEECH_S else "silence"
 
-    async def _end_quietly(self, session_id: str, device_id: str) -> None:
-        self._quiet_streak += 1
-        LOG.info(
-            "StackChan voice: no speech to answer (%d quiet turn%s in a row); going idle%s",
-            self._quiet_streak,
-            "" if self._quiet_streak == 1 else "s",
-            " and waiting for the wake word" if self._quiet_streak >= 2 else "",
-        )
-        self._quiet_idle.add(session_id)
-        await self._go_idle(device_id)
 
     async def _no_answer(self, session_id, device_id, playback, capture, result, reason: str) -> None:
         if session_id in self._no_answer_feedback_sessions:

@@ -23,6 +23,7 @@ from typing import Any
 
 import av
 import numpy as np
+from maipai_bot_host import turn_clock
 from maipai_bot_host.speech import duplex
 
 LOG = logging.getLogger(__name__)
@@ -80,6 +81,19 @@ class StackChanDuplex(duplex.DuplexHandler):
         self._left = b""
         self._resampler: Any = None
         self._muted_generation: int | None = None
+        # The shared turn clock (every bot the same): a thinking cue at 2 s and 8 s with no first sound, a quiet end at 25 s.
+        self._wait = turn_clock.TurnClock(
+            lambda _n: self.bridge._emit_expression("thinking"),
+            lambda: self.bridge._emit_expression("settle"),  # relax; an answer that comes later still plays
+            self.bridge._log_wait,
+            clock=self.clock,
+            give_up_s=turn_clock.GIVE_UP_S,
+        )
+        self._end_after_reply = False  # a local phrase (lock, face, dance, game) ends the conversation once Home has said its line
+        self._local_task: asyncio.Task | None = None
+        self.local_text = ""  # the last words handed to the local phrases, and whether one of them answered (the own brain waits for this before it asks its model)
+        self.local_answered = False
+        self._reply_text: list[str] = []  # what Home said this reply, kept with its audio for "say that again"
         self._finishing: threading.Thread | None = None
         self._last = clock()
         self._on_command: Callable[[dict[str, Any]], None] | None = getattr(bridge, "home_command", None)
@@ -126,10 +140,12 @@ class StackChanDuplex(duplex.DuplexHandler):
                 task.cancel()
             await asyncio.gather(runner, idler, return_exceptions=True)
             self._drop_reply(send_stop=True)
+            self._resampler = None  # its worker threads go now, not at the next garbage collection pass
 
     async def _idle(self) -> None:
         while True:
             await asyncio.sleep(0.25)
+            self._wait.tick()
             speaking = self.bridge._states.get(self.session_id) == "speaking"
             if not speaking and self.clock() - self._last > self.idle_s:
                 return
@@ -156,6 +172,7 @@ class StackChanDuplex(duplex.DuplexHandler):
         playback = self.player.playback
         if playback is None or self._muted_generation == self.player.generation or len(pcm) < 2:
             return
+        self._wait.first_sound()
         samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], "<i2")
         frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
         frame.sample_rate = duplex.RATE
@@ -174,12 +191,30 @@ class StackChanDuplex(duplex.DuplexHandler):
         if value == "speaking":
             self.bridge._states[self.session_id] = "speaking"
         elif value in ("listening", "thinking"):
-            self._finish_reply()
+            # Home (and the local server) say "thinking" right after "audio", before the first frame: that reply has not started
+            # and must not be finished. Only a reply that already played (or "listening") ends it.
+            if value == "listening":
+                self._wait.end()
+            if value == "listening" or self.player.pushed_ms > 0:
+                self._finish_reply()
             self.bridge._states[self.session_id] = "listening"
             self.bridge._emit_expression(value)
+            if value == "listening" and self._end_after_reply:
+                self._end_after_reply = False
+                self.bridge._quiet_idle.add(self.session_id)
+                self.alive = False
+                self.reason = "stop"
+                asyncio.get_running_loop().create_task(self.bridge._go_idle(self.device_id))
+                raise StopConversation
 
     def transcript(self, role: str, text: str) -> None:
         self.touch()
+        if role == "assistant":
+            self._reply_text.append(text)
+            playback = self.player.playback
+            if playback is not None and self._muted_generation != self.player.generation:
+                self.bridge._caption(playback, text, self.bridge._caption_rows.get(self.device_id))  # the unit shows exactly these words when this sentence's audio starts
+            return
         if role != "user":
             return
         stop = self.is_stop_phrase(text)
@@ -196,6 +231,43 @@ class StackChanDuplex(duplex.DuplexHandler):
             asyncio.get_running_loop().create_task(self.bridge._go_idle(self.device_id))
             raise StopConversation
         self.bridge._notify(self.bridge.on_user_words, text)
+        self._wait.start()
+        self.bridge._breaker.note_real_final()  # a person is talking: the apology breaker resets
+        # A phrase the host answers itself (brightness, alarm, head, games, lock, coach, gaze) runs here; Home is told with `handled` so it
+        # drops its own reply and says the host's line in the companion's voice.
+        self.local_text, self.local_answered = text, False
+        self._local_task = asyncio.get_running_loop().create_task(self._local(text))
+
+    async def _local(self, text: str) -> None:
+        try:
+            if await self._repeat(text):
+                return
+            answer = await self.bridge._local_phrase(text, self.device_id)
+            if answer is None:
+                answer = await self.bridge._sight_phrase(text)
+        except Exception:
+            LOG.warning("StackChan duplex: a local phrase failed", exc_info=True)
+            return
+        if answer is None:
+            return
+        self.local_answered = True
+        await self.client.send_json({"type": "handled", "say": answer.line or "", **({"retry": True} if answer.retry else {})})
+        if answer.reaction_ended:
+            self.bridge._reaction_ended_at = self.clock()
+        if answer.go_idle:
+            self._end_after_reply = True
+
+    async def _repeat(self, text: str) -> bool:
+        """"Say that again" and "what did I miss": the unit answers from its own memory; Home drops its reply and says the line, if any."""
+        answer = self.bridge._repeat_answer(text, self.session_id)
+        if answer is None:
+            return False
+        self.local_answered = True
+        line = answer.line if answer.kind == "say" else ""
+        await self.client.send_json({"type": "handled", "say": line or ""})
+        if answer.kind == "replay":
+            await self.bridge._replay(self.session_id, self.make_playback(), answer)
+        return True
 
     def command(self, payload: dict[str, Any]) -> None:
         self.touch()
@@ -220,6 +292,17 @@ class StackChanDuplex(duplex.DuplexHandler):
             except Exception:
                 LOG.debug("StackChan duplex: body cue failed", exc_info=True)
 
+    def mood(self, mood: str) -> None:
+        """Home names the mood of the sentence that follows (the shared `cue:"mood"` message): the face shows it, as for a tag the own
+        model wrote."""
+        from maipai_bot_host import reply_tags
+
+        cue = reply_tags.MOOD_CUE.get(mood)
+        if cue is None:
+            return
+        self.bridge._emit_expression("reply_mood", mood=cue)
+        self.bridge._notify(self.bridge.on_reply_mood, cue)
+
     def drained(self) -> bool:
         return self._finishing is None or not self._finishing.is_alive()
 
@@ -232,6 +315,9 @@ class StackChanDuplex(duplex.DuplexHandler):
             return
         self.player.playback = None
         self.bridge._playbacks.pop(self.session_id, None)
+        said, self._reply_text = " ".join(self._reply_text).strip(), []
+        if said:  # every frame is in already; kept before the unit finishes playing so "say that again" right after finds it
+            self.bridge._keep_for_repeat(self.session_id, said, playback, None)
 
         def finish() -> None:
             try:
@@ -250,6 +336,7 @@ class StackChanDuplex(duplex.DuplexHandler):
         if playback is None:
             return
         self.player.playback = None
+        self._reply_text = []  # a cut reply is not kept for repeat
         self.bridge._playbacks.pop(self.session_id, None)
         try:
             playback.flush(send_stop=send_stop)

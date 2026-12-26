@@ -1,0 +1,2 @@
+# Idle streaming for the name wake (patch IS01): Opus voiced segments over the host's idle microphone lease, and the bench counters. Bench kind devidle only; never released.
+CONFIG_MAIPAI_IDLE_STREAM=y

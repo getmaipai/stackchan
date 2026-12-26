@@ -25,16 +25,20 @@ def _script(code: str) -> str:
 def _view(key: str) -> str:
     if key == "away":  # the Away steps are a tab of the Wi-Fi page (awayTab); the old page address redirects to it (ROUTES in settings_ui_shell.py)
         return JS[JS.index("async function awayTab(") : JS.index("NETTAB.away=awayTab")]
-    start = JS.index(f"DETAIL['{key}']")
-    nxt = JS.find("DETAIL['", start + 10)
-    return JS[start : nxt if nxt > 0 else len(JS)]
+    from maipai_bot_host.settings_ui import p_network as shared  # the check and the robots are the shared Network page of commons
+
+    source = JS if f"DETAIL['{key}']" in JS else shared.JS
+    marker = f"DETAIL['{key}']" if f"DETAIL['{key}']" in source else "DETAIL[NETP+'/" + key.split("/")[1] + "']"
+    start = source.index(marker)
+    nxt = source.find("DETAIL[", start + 10)
+    return source[start : nxt if nxt > 0 else len(source)]
 
 
 @pytest.mark.parametrize("code", list(i18n.SUPPORTED))
 def test_the_page_script_has_the_network_views_and_parses(code: str) -> None:
     script = _script(code)
     for key in KEYS:
-        assert f"DETAIL['{key}']" in script
+        assert f"DETAIL['{key}']" in script or "DETAIL[NETP+'/" + key.split("/")[1] + "']" in script  # the shared page keys its views by NETP
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")

@@ -45,13 +45,13 @@ Unit tools (0): none.
 
 Build switches its patches add (2): `CONFIG_MAIPAI_PARTITION_EXTRA_ASSETS`, `CONFIG_MAIPAI_PARTITION_TEXT_FONT`.
 
-Build kinds (16, one `firmware/configs/sdkconfig.<kind>.defaults` each): `aec`, `avatar`, `bench`, `cam640`, `cloudtest`, `cloudtest.late`, `devdebug`, `full`, `gate`, `heaptrace`, `irnfc`, `lean`, `linkpsk`, `nofont`, `scantest`, `talkover`.
+Build kinds (17, one `firmware/configs/sdkconfig.<kind>.defaults` each): `aec`, `avatar`, `bench`, `cam640`, `cloudtest`, `cloudtest.late`, `devdebug`, `full`, `gate`, `heaptrace`, `idlestream`, `irnfc`, `lean`, `linkpsk`, `nofont`, `scantest`, `talkover`.
 
 Firmware files its patches touch (23; the number is how many patches): `firmware/main/CMakeLists.txt` (7), `firmware/main/Kconfig.projbuild` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/sdkconfig.core.defaults` (2), `firmware/CMakeLists.txt` (1), `firmware/main/apps/apps.h` (1), `firmware/main/hal/hal_imu.cpp` (1), `firmware/main/hal/hal_ws_avatar.cpp` (1), `firmware/main/hal/maipai_bt_disabled.cpp` (1), `firmware/main/hal/utils/motion_detector/motion_detector.h` (1), `firmware/partitions.csv` (1), `firmware/sdkconfig.defaults` (1), `firmware/xiaozhi-esp32/main/application.cc` (1), `firmware/xiaozhi-esp32/main/application.h` (1), `firmware/xiaozhi-esp32/main/boards/common/esp_video.cc` (1), `firmware/xiaozhi-esp32/main/boards/common/esp_video.h` (1), `firmware/xiaozhi-esp32/main/boards/common/i2c_device.cc` (1), `firmware/xiaozhi-esp32/main/boards/common/i2c_device.h` (1), `firmware/xiaozhi-esp32/main/boards/common/wifi_board.h` (1), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc` (1) and 3 more.
 
 ## Patches
 
-11 of 648 patches in apply order.
+11 of 650 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|

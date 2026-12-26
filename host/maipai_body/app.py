@@ -24,7 +24,7 @@ from typing import Any
 
 from maipai_bot_host import service_threads
 from maipai_bot_host.expression.engine import ExpressionEngine
-from maipai_bot_host.expression.suppression import SuppressionContext
+from maipai_bot_host.expression.suppression import SuppressionContext, suppression_reason
 from maipai_bot_host.hal.errors import BodyLost, NotPermitted
 from maipai_bot_host.hal.seam import (
     AntennaPositions,
@@ -437,11 +437,23 @@ class StackChanBehavior:
         """Keep the post-turn settle from undoing a head pose the person just asked for."""
         self._hold_until = time.monotonic() + seconds
 
+    def suppression_context(self) -> SuppressionContext:
+        """What withholds an expression right now, for the shared suppression rule: a live safety alarm holds every cue, a
+        carried, held or fallen unit commands no motion, and a muted unit shows no listening cue."""
+        alarm = getattr(self, "safety_alarm", None)
+        return SuppressionContext(
+            alarm=bool(alarm is not None and alarm.active),
+            held=bool(self.speech_tucked()),
+            muted=bool(getattr(getattr(self, "privacy", None), "muted", False)),
+        )
+
     def render_primitive(self, primitive: str) -> bool:
         if self.night_active() or self.pose_held() or self._rest.stage != "awake":
             return False
         if self.dance_active():
             return False
+        if suppression_reason(primitive, self.suppression_context()) is not None:
+            return False  # withheld by the shared rule (alarm, held, muted): no gate count, no move noted
         # Ambient moves (the idle settle, face following) go through the one head-motion gate.
         if not self.head_gate.allow(f"ambient:{primitive}", response=self._active.is_set()):
             return False
@@ -449,7 +461,7 @@ class StackChanBehavior:
         self._head_deg = None  # where it points is not known until a caller notes it
         self._note_own_move()
         return self._with_lease(
-            lambda: self._expression.render_ambient(primitive, SuppressionContext())
+            lambda: self._expression.render_ambient(primitive, self.suppression_context())
         )
 
     def _unit_firmware_version(self) -> str | None:
@@ -488,7 +500,7 @@ class StackChanBehavior:
         # the turn is listening (it logged a wake pose allowed at listen start before this).
         # "listening" leaves room for a pet's face; thinking and speaking own the face and voice.
         self._phase = {"listening": "listening", "settle": "idle"}.get(state, "busy")
-        self.turn_state = state  # for the state frame Home reads (link/state_frame.py)
+        self.turn_state = state  # for the state frame Home reads (maipai_bot_host.link.state_frame)
         was_resting = self._rest.stage != "awake"  # the turn wakes it just below; a wake from sleep does not look around
         if state != "listening":
             self.stop_wake_look()  # the reply began, the turn ended or a stop word came: the pan ends where it is
@@ -527,7 +539,7 @@ class StackChanBehavior:
                     self._head_off_center = True
                     self._head_deg = None  # where it points is not known until a caller notes it
                     self._with_lease(
-                        lambda: self._expression.render_ambient("attend", SuppressionContext())
+                        lambda: self._expression.render_ambient("attend", self.suppression_context())
                     )
             if state == "settle":
                 self._night_turned = False
@@ -553,7 +565,7 @@ class StackChanBehavior:
                     # Already within 5 degrees of home (a known pose): nothing to bring back, and the head stays quiet for the next listen.
                     if known is None or abs(known[0] - home_yaw) >= 5.0 or abs(known[1] - home_up) >= 5.0:
                         self._head_deg = (home_yaw, home_up)
-                        self._expression.render_ambient("settle", SuppressionContext())
+                        self._expression.render_ambient("settle", self.suppression_context())
                         if self.home_pose.source() == "speaker":
                             self._rest_at_home(home_yaw, home_up)
                 return
@@ -583,7 +595,7 @@ class StackChanBehavior:
             if primitive is not None and may_move and not self._turn_face_held and not glanced:
                 self._head_off_center = True
                 self._head_deg = None  # where it points is not known until a caller notes it
-                self._expression.render_ambient(primitive, SuppressionContext())
+                self._expression.render_ambient(primitive, self.suppression_context())
             elif state == "reply_mood":
                 self._expression.render_turn_state("reply_mood", mood=mood)
 
@@ -1902,6 +1914,20 @@ class StackChanBehavior:
         """True while the robot is thinking or speaking: a touch reaction is not shown then."""
         return self._active.is_set() and self._phase != "listening"
 
+    def notify_gesture_command(self, payload: dict) -> dict:
+        """Home's wordless gesture (a nod for an arrival, a perk for something worth a glance): the shared rule decides,
+        with this unit's own facts, and the head plays the cue through the one head-motion gate."""
+        from maipai_body.bodies.stackchan import notify_gesture
+
+        return notify_gesture.handle(
+            payload,
+            render=self.render_primitive,
+            asleep=self._rest.stage != "awake",
+            handled=bool(self.hand_holding()),
+            faulted=bool(self.fallen_reason()) or bool(getattr(self.robot, "estop_engaged", False)),
+            quiet_hours=bool(self.night_active()),
+        )
+
     def fallen_reason(self) -> str:
         """Why the unit lies or hangs wrong (fallen, upside down, on its side, not upright), else "".
 
@@ -2044,6 +2070,9 @@ class StackChanBehavior:
                         self._warn_limited("unit-event", "StackChan self-heal event hook failed")
                 if event.kind == "stop_word" and "cmd" in extra:
                     verdict = "accepted" if extra.get("accepted") else "rejected"
+                    alarm = getattr(self, "safety_alarm", None)
+                    if alarm is not None and extra.get("accepted"):
+                        alarm.on_spoken("stop")  # during an alarm this tells Home somebody heard it; only Home ends the alarm
                     logger.info(
                         "unit stop word: heard %r, score %s, second %s (%s)",
                         extra.get("cmd"),
@@ -2461,6 +2490,7 @@ def _start_stackchan_night(
             settings_handler=apply_settings,
             handlers={
                 "dance": lambda payload: behavior.dance_command(payload),
+                "notify_gesture": lambda payload: behavior.notify_gesture_command(payload),
                 "child_present": lambda payload: _note_child(voice, payload),
                 **(hub_handlers or {}),
                 "music_test": lambda payload: behavior.music_command(payload),
@@ -2473,6 +2503,7 @@ def _start_stackchan_night(
             },
             on_drop=link.channel_lost,
         )
+        behavior.hub_send = channel.send_frame  # the safety alarm's one acknowledgement goes up this channel
         threading.Thread(
             target=channel.run, args=(stop_event,), name="stackchan-command-channel", daemon=True
         ).start()
@@ -2900,7 +2931,6 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
         ),
     )
     bridge.vision_ask = behavior.vision_ask
-    bridge.duplex_on = lambda _device_id: bool(units.base.voice.duplex)  # [voice] duplex: two-way voice with Home
     # Home's silent body cues (notice, offer, relax) arrive on the turn stream; the body makes two small head moves of them.
     from maipai_body.bodies.stackchan.home_cue_moves import HomeCueMoves
 
@@ -2914,6 +2944,7 @@ def _wire_hub_services(voice, behavior, avatar, faces, light, night, power, soun
     from maipai_body.bodies.stackchan import home_lines as home_lines_mod
 
     bridge.home_lines = RecordedSet(_data_dir() / home_lines_mod.FOLDER)
+    voice.turn_bridge = bridge  # the clip watch plays Home's recorded lines through it
     bridge.listen_hint = behavior.note_listen_start
     from maipai_body.bodies.stackchan.talk_games import TalkGames
 
@@ -3460,6 +3491,75 @@ def _wire_timers_and_announcements(
         "announce": announcer.handle_and_wait,
         **mute_handlers,
     }
+
+
+def _wire_safety_alarm(voice, behavior: StackChanBehavior, sounds, stop_event: threading.Event) -> dict[str, Callable[[dict], Any]]:
+    """Home's safety alarm (bodies/stackchan/safety_alarm.py): the hub's ``alarm`` command, its settings and its local repeat.
+
+    The turn bridge, the command channel and the ring light are made after this runs, so all three are read when the alarm plays, not here."""
+    from pathlib import Path
+
+    from maipai_bot_host.hal.seam import HeadPose
+    from maipai_bot_host.speech.offline_clips import ensure_clip_bundle
+
+    from maipai_body.bodies.stackchan import safety_alarm
+    from maipai_body.bodies.stackchan.volume import VolumeControl
+
+    def bridge():
+        return getattr(voice, "gate_bridge", None)
+
+    def bundle():
+        found = bridge()
+        return ensure_clip_bundle(getattr(found, "cache_dir", None) or (Path.home() / ".cache" / "maipai-body"))
+
+    def say_clips(device_id: str, clip_ids: list[str]) -> bool:
+        found = bridge()
+        return bool(found is not None and found.say_clips(device_id, clip_ids))
+
+    def send(frame: dict) -> bool:
+        hub_send = getattr(behavior, "hub_send", None)
+        return bool(hub_send is not None and hub_send(frame))
+
+    def face_front() -> None:
+        if voice.robot.robot.estop_engaged or behavior.fallen_reason() or behavior.privacy.head_blocked() is not None:
+            return  # a head that may not move keeps the ring and the sound
+        if not behavior.head_gate.allow("safety:alarm-pose", essential=True):
+            return  # the one head gate said no (the shared motion policy): the ring and the sound still play
+        behavior._with_lease(lambda: voice.robot.robot.head.set(pose=HeadPose(yaw=0.0, pitch=0.0), duration_s=0.5, speed=TURN_SPEED))
+
+    def ring(**facts: bool) -> None:
+        light = getattr(behavior, "privacy_light", None)
+        if light is not None:
+            light.update(**facts)
+
+    level = VolumeControl(voice.robot.client._call, voice.robot.client.set_volume)
+    chime = lambda: sounds.play(safety_alarm.CHIME, urgent=True)  # noqa: E731
+    devices = lambda: list(voice.connected_devices())  # noqa: E731
+    player = safety_alarm.Player(devices, say_clips, chime)
+    controller = safety_alarm.build(
+        bundle=bundle,
+        devices=devices,
+        say_clips=say_clips,
+        chime=chime,
+        player=player,
+        send=send,
+        get_volume=level.current,
+        set_volume=voice.robot.client.set_volume,
+        present=safety_alarm.presenter(ring, face_front),
+    )
+    behavior.safety_alarm = controller
+    behavior.settings_listeners.append(controller.apply_settings)
+
+    def ticks() -> None:
+        while not stop_event.wait(1.0):
+            try:
+                controller.tick()
+            except Exception:
+                logger.warning("the safety alarm's repeat failed; Home's next alarm command plays it again", exc_info=True)
+        player.close()  # the service is stopping: the alarm's worker thread ends with it
+
+    threading.Thread(target=ticks, name="stackchan-safety-alarm-ticks", daemon=True).start()
+    return {"alarm": safety_alarm.handler(controller)}
 
 
 def _wire_sounds(voice, behavior: StackChanBehavior, stop_event: threading.Event):
@@ -4070,8 +4170,9 @@ async def _serve_stackchan_channels(
         _start_robot_checkin(voice, behavior, link, stop_event)
     timers = _wire_timers_and_announcements(voice, behavior, stop_event, privacy)
     sounds = _wire_sounds(voice, behavior, stop_event)
+    alarm = _wire_safety_alarm(voice, behavior, sounds, stop_event)
     night = _start_stackchan_night(
-        voice, behavior, link, stop_event, {**timers, **sounds.handlers()}
+        voice, behavior, link, stop_event, {**timers, **sounds.handlers(), **alarm}
     )
     if link is not None:
         _wire_firmware_update(voice, behavior, link, stop_event, lambda: runner)
@@ -4688,6 +4789,13 @@ def _run_stackchan_service(
 # print synced from the hub is refused by FaceGallery.add() unless
 # this body's own model_id matches what the hub stamped it with).
 _FACE_MODEL_ID = "sface-2021dec"
+
+def _declared_capabilities() -> list[str]:
+    """The capability names this body declares, sorted: sent in every state frame so Home adds the body block to the prompt."""
+    from maipai_bot_host import identity
+
+    return sorted(identity.declared_capabilities())
+
 
 def _app_version() -> str | None:
     """The installed `maipai-bot` version, or None when the package is not
@@ -5359,8 +5467,6 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
                 if version_cache[0] == (device_id, since):
                     status["version"] = version_cache[1]
         wifi_saved = None
-        wifi_saved_at = None
-        wifi_last = None
         wifi_list = getattr(behavior, "wifi_list", None)
         if wifi_list is not None:
             with wifi_lock:
@@ -5377,8 +5483,6 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
                         wifi_cache[:] = [now_mono, None]
                     wifi_cache_seq[0] = wifi_list.change_seq
                 wifi_saved = wifi_cache[1]
-                wifi_saved_at = wifi_list.saved_at
-                wifi_last = wifi_list.last
         mood = None
         # Only when the unit just answered its status: a session that does not answer (a broken or hostile peer) must not
         # get a second tool call per check-in, each waiting out its own timeout.
@@ -5391,19 +5495,14 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
         payload = build_payload(
             device_id=device_id,
             address=address,
-            connected_since=since,
             facts=facts.snapshot(),
-            orientation=getattr(behavior.orientation, "pose", None),
             status=status,
             bot_version=_app_version(),
             now=time.time(),
             timers_active=behavior.timers.active_count() if behavior.timers is not None else None,
             updating=getattr(voice, "firmware_update_status", (None, None))[0],
-            update_progress=getattr(voice, "firmware_update_status", (None, None))[1],
             wifi_saved=wifi_saved,
             link_encrypted=UNIT_LINK_ENCRYPTED,
-            wifi_saved_at=wifi_saved_at,
-            wifi_last=wifi_last,
             mood=mood,
         )
         # Log how the link looks to Home when it changes (a class, never an address).
@@ -5444,7 +5543,7 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
     service_threads.start(reporter.run, name="robot-checkin", stop=stop_event)
     # The shared robot state frame (activity, power, health, mood) next to the check-in, so Home answers a battery or mood
     # question the same way for every bot. Sent every 15 s by the shared reporter.
-    from maipai_body.link.state_frame import build_frame
+    from maipai_bot_host.link.state_frame import build_frame
 
     def state_frame() -> dict[str, Any]:
         mood = None
@@ -5462,6 +5561,7 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
             watch_level=behavior.watch_level(),
             mood=mood,
             app_version=_app_version(),
+            capabilities=_declared_capabilities(),
         )
 
     # The room survey for Home's place memory: after a set down, a few slow looks with one picture each.
@@ -5481,7 +5581,11 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
 
     lines_sync = HomeLinesSync(_data_dir() / FOLDER, _hub_credentials_reader(link, ""))
     service_threads.start(lambda: lines_sync.run(stop_event), name="stackchan-home-lines", stop=stop_event)
-    state_reporter = StateReporter(_hub_credentials_reader(link, ""), stop_event, state_frame, threading.Event())
+    from maipai_body.bodies.stackchan.clip_watch import HomeLinkProbe
+
+    home_link = HomeLinkProbe()
+    state_reporter = StateReporter(_hub_credentials_reader(link, ""), stop_event, state_frame, threading.Event(), session=home_link)
+    _start_clip_watch(getattr(voice, "turn_bridge", None), home_link, stop_event)
     service_threads.start(state_reporter.run, name="robot-state-reporter", stop=stop_event)
     # The shared pulse (maipai_bot_host.pulse): one small record, full on a change and a keepalive otherwise, so Home can
     # say when this robot was last seen and why it went quiet. This robot only fills the seams.
@@ -5522,6 +5626,19 @@ def _start_robot_checkin(voice: Any, behavior: Any, link: LinkLifecycle, stop_ev
         pulse_sender = shared_pulse.PulseSender(robot_pulse, shared_pulse.poster(_hub_credentials_reader(link, "")), stop_event)
         voice.session_listeners.append(lambda _device_id: robot_pulse.reconnected())
         service_threads.start(pulse_sender.run, name="robot-pulse", stop=stop_event)
+
+
+def _start_clip_watch(bridge: Any, home_link: Any, stop_event: Any) -> Any:
+    """Say the recorded "I lost Home" and "I am back" lines by the shared rules (needs the turn bridge and the state reporter's session)."""
+    if bridge is None:
+        return None
+    import time
+
+    from maipai_body.bodies.stackchan import clip_watch
+
+    watch = clip_watch.for_bridge(bridge, home_link, bridge._clock or time.monotonic)
+    service_threads.start(lambda: watch.run(stop_event), name="stackchan-clip-watch", stop=stop_event)
+    return watch
 
 
 def _hub_credentials_reader(link: LinkLifecycle, base_url: str) -> Callable[[], tuple[str, str]]:

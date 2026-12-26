@@ -25,7 +25,7 @@ Never:
 | Wake word engine (`hear.wake`) | service | built | none | `wake_seen`, `wake_selftest` | none yet |
 | Wake word model (`hear.wake_model`) | asset | built | none | none | none yet |
 | Listening window and pre-roll (`hear.window`) | service | designed | none | `listen_ended` | none yet |
-| Mute (`hear.mute`) | service | built | `self.privacy.set`, `self.privacy.get`, `self.privacy.set_policy`, `self.media.listen` | `mute` | none yet |
+| Mute (`hear.mute`) | service | built | `self.privacy.set`, `self.privacy.get`, `self.privacy.set_policy`, `self.media.listen`, `self.bench.idle_stream` | `mute` | none yet |
 
 Design notes: `docs/design/foundation/70-voice-wake-and-listening.md`.
 

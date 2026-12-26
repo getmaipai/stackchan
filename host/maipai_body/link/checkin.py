@@ -171,19 +171,14 @@ def build_payload(
     *,
     device_id: str | None,
     address: str | None,
-    connected_since: float | None,
     facts: Mapping[str, Any],
-    orientation: str | None = None,
     status: Mapping[str, Any] | None,
     bot_version: str | None,
     now: float,
     timers_active: int | None = None,
     updating: bool | None = None,
-    update_progress: int | None = None,
     wifi_saved: list[str] | None = None,
     link_encrypted: bool = False,
-    wifi_saved_at: float | None = None,
-    wifi_last: Mapping[str, Any] | None = None,
     mood: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The check-in body. Every key is always present; unknown values are null."""
@@ -193,47 +188,27 @@ def build_payload(
     network = network if isinstance(network, Mapping) else {}
     signal = network.get("signal")
     payload = {
-        "device_id": device_id,
-        "board": BOARD,
         "online": device_id is not None,
         "last_seen": datetime.fromtimestamp(now, UTC).isoformat(timespec="seconds"),
-        "connected_since": (
-            datetime.fromtimestamp(connected_since, UTC).isoformat(timespec="seconds")
-            if connected_since is not None
-            else None
-        ),
         "ip": address,
         "firmware_version": facts.get("fw_version")
         or unit_version_text((status or {}).get("version")),
         "bot_version": bot_version,
-        "rssi": facts.get("fw_rssi"),
         "signal": signal if isinstance(signal, str) else None,
-        "free_heap_internal": facts.get("int_free"),
         "free_heap_min": facts.get("int_min"),
-        "psram_free": facts.get("psram_free"),
         "boot_reason": facts.get("boot_reason"),
         "crash_resets": facts.get("boot_crash_resets"),
         "self_restarts": facts.get("heal_n"),
         "heal_hold": bool(facts["heal_hold"]) if "heal_hold" in facts else None,
         "mic_level": facts.get("mic_rms_max"),
         "battery_level": battery.get("level") if isinstance(battery.get("level"), int) else None,
-        "orientation": orientation,
         "charging": battery.get("charging") if isinstance(battery.get("charging"), bool) else None,
         # Timers and alarms the unit is holding (null until it has been asked).
         "timers_active": timers_active if isinstance(timers_active, int) else None,
         "updating": updating if isinstance(updating, bool) else None,
-        "update_progress": update_progress
-        if isinstance(update_progress, int) and not isinstance(update_progress, bool)
-        else None,
         # Mute, vision off and full quiet as the unit last reported them (null until it has).
         # Home shows "Muted" only when muted is true and mic_off_verified is true.
         "muted": _unit_flag(facts, "muted"),
-        "vision_off": _unit_flag(facts, "vision_off"),
-        "quiet": _unit_flag(facts, "quiet"),
-        "mic_off_verified": _unit_flag(facts, "mic_off_verified"),
-        "mute_source": facts.get("mute_source")
-        if isinstance(facts.get("mute_source"), str)
-        else None,
         "link_encrypted": bool(link_encrypted) or tailnet_channel(address, facts),
         # How the robot is connected (home, away through the laptop relay, other)
         # and what the unit says about its hub link.
@@ -250,30 +225,6 @@ def build_payload(
     if isinstance(wifi_saved, list):
         names = [name[:32] for name in wifi_saved if isinstance(name, str) and name]
         payload["wifi_saved"] = names[:10]
-        # The network the unit is on is named only when it is one of the saved names Home already
-        # shows, so the card can mark it "Connected now" without telling Home anything new.
-        ssid = network.get("ssid")
-        if isinstance(ssid, str) and ssid[:32] in names:
-            payload["wifi_current"] = ssid[:32]
-    if isinstance(wifi_saved_at, (int, float)) and not isinstance(wifi_saved_at, bool):
-        payload["wifi_saved_at"] = datetime.fromtimestamp(wifi_saved_at, UTC).isoformat(
-            timespec="seconds"
-        )
-    if isinstance(wifi_last, Mapping):
-        action, result, at = wifi_last.get("action"), wifi_last.get("result"), wifi_last.get("at")
-        if (
-            action in ("add", "forget", "use")
-            and isinstance(result, str)
-            and isinstance(at, (int, float))
-            and not isinstance(at, bool)
-        ):
-            name = wifi_last.get("name")
-            payload["wifi_last"] = {
-                "action": action,
-                "result": result[:16],
-                "name": name[:32] if isinstance(name, str) else "",
-                "at": datetime.fromtimestamp(at, UTC).isoformat(timespec="seconds"),
-            }
     return payload
 
 

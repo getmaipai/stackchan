@@ -324,13 +324,13 @@ class SettingsBackend(SettingsBackendBase):
         return sorted(out.values(), key=lambda f: f["device_id"])
 
     def host_lan(self) -> dict[str, str]:
-        """``host_lan_address`` and ``host_name``: what a robot types in its Home address field (host_address.py). Empty strings when this computer has no network
+        """``host_lan_address`` and ``host_name``: what a robot types in its Home address field (robot_address.py). Empty strings when this computer has no network
         address. Read again after 10 seconds, so a Wi-Fi change shows without a restart and the page does not run ``ifconfig`` on every call. Never raises."""
         now = time.monotonic()
         if self._host_seen is not None and now - self._host_seen[0] < 10:
             return self._host_seen[1]
         try:
-            from maipai_body import host_address
+            from maipai_body import robot_address as host_address
 
             found = (self.host_lookup or host_address.describe)()
             value = {"host_lan_address": str(found.get("host_lan_address") or ""), "host_name": str(found.get("host_name") or "")}
@@ -721,7 +721,7 @@ class SettingsBackend(SettingsBackendBase):
             if rest == "pair":
                 if not activity.store.settings()["enabled"]:
                     raise extras_mod.ExtrasError(activity_mod._w(lang, "off"))
-                return 200, {"ok": True, **activity.store.pair(values.get("label"), lang)}
+                return 200, {"ok": True, **activity.store.pair(values.get("label"), lang, values.get("_source"))}
             if rest == "act":
                 controller = activity.store.find(values.get("token"))
                 if controller is None:
@@ -741,6 +741,9 @@ class SettingsBackend(SettingsBackendBase):
                 return 200, {"ok": True, "controllers": activity.store.controllers()}
         except (extras_mod.ExtrasError, SettingsError) as error:
             return 400, {"error": str(error)}
+        except Exception:  # nothing from inside reaches the page or the log: a plain sentence, the detail goes to the host log
+            logging.getLogger(__name__).warning("remote access request failed", exc_info=True)
+            return 500, {"error": activity_mod._w(lang, "failed")}
         return 404, {"error": "not found"}
 
     def _people_view(self) -> dict[str, Any]:
@@ -991,8 +994,6 @@ class SettingsBackend(SettingsBackendBase):
                 return 200, self.extras.save_zone(device_id, values.get("zone"), lang)
             if action == "time":
                 return 200, self.extras.save_time_source(device_id, values.get("source"), lang)
-            if action == "time-test":
-                return 200, self.extras.time_test(device_id, values.get("source"), lang)
             if action == "network-test":
                 result = self.extras.network_test(device_id, lang)
                 return 200, {**result, "message": result.get("summary", "")}

@@ -613,6 +613,12 @@ def test_chrome_cancel_during_the_install_stops_the_job_and_offers_start_again(t
         assert page.eval("document.querySelector('dialog.full[open] .upbar').getAttribute('aria-valuenow')") == "40"
         page.click("dialog.full[open] .iwcancel")
         page.wait_for("document.querySelector('dialog.full[open] .iwmsg')&&document.querySelector('dialog.full[open] .iwmsg').textContent.includes('Start to try again')")  # the message is the answer to the cancel, so wait for its words, not only for the node
+        # The button sets the message and sends the cancel in the same click (settings_ui_p_installwiz.py, the iwcancel handler), but the request
+        # reaches the simulated server a moment after the message is painted: wait for the call instead of reading it at the instant of the paint.
+        for _ in range(100):
+            if ("POST", "flash/demo/cancel") in sim.calls:
+                break
+            page.eval("new Promise(r=>setTimeout(r,40))")
         assert ("POST", "flash/demo/cancel") in sim.calls and "Start to try again" in page.text("dialog.full[open] .iwmsg")
         assert page.eval("document.querySelector('dialog.full[open] [data-primary]').textContent") == "Start"
     finally:

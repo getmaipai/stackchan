@@ -257,6 +257,9 @@ class VuFirmware(StackChanFirmware):
             return self.vu.count(*box)["lit"]
 
 
+MOUTH_BOX = (0, 140, 320, 180)   # the rows of the kit face where the mouth is drawn: about 300 lit pixels closed, about 570 open (measured on the bigeyes kit face)
+
+
 class Rig:
     """The host in a fresh venv, the fake models, the simulated unit on the virtual unit. One rig per scenario run."""
 
@@ -277,6 +280,7 @@ class Rig:
         self.avatar_frames: list[tuple[int, bytes]] = []
         self._avatar_task: asyncio.Task | None = None
         self.token = ""
+        self.mouth_trace: list[int] = []
         self.settings_port = 0  # 0 keeps the settings page off; a scenario that needs it sets a free port before the host starts
 
     # ---- the host process --------------------------------------------------------------------------
@@ -415,6 +419,15 @@ class Rig:
         self.models.stt_texts[:] = [words]   # only this ask: the queue pops only while it holds two lines, so an old line left behind would make every later ask hear the one before it
         mark = len(self.log)
         packets = canned_opus([(0.6, 0.0), (speech_s, 0.5), (tail_s, 0.0)])
+        self.mouth_trace = []
+        stop_trace = asyncio.Event()
+
+        async def trace_mouth() -> None:
+            while not stop_trace.is_set():
+                self.mouth_trace.append(self.fw.frame_lit(MOUTH_BOX))
+                await asyncio.sleep(0.1)
+
+        tracer = asyncio.create_task(trace_mouth())
         await self.fw.send_listen("start", "auto")
         for packet in packets:
             await self.fw._send_binary(packet)
@@ -424,7 +437,9 @@ class Rig:
         done = re.compile(r"reply finished playing|no speech to answer|voice turn failed")
         while time.time() < end and not any(done.search(line) for line in self.log[mark:]):
             await asyncio.sleep(0.1)
-        await self.settle()  # let the last frames and tool calls land
+        await self.settle()
+        stop_trace.set()
+        await tracer  # let the last frames and tool calls land
 
     async def until(self, condition, seconds: float = 30.0, step: float = 0.1) -> bool:
         """Wait for `condition()` to be true (a loaded machine answers late), instead of sleeping a guessed time. Returns whether it came true."""
@@ -473,9 +488,18 @@ async def spoken_turn(rig: Rig, check) -> None:
     check("the model got the words", any("how tall is a giraffe" in json.dumps(r["messages"]) for r in rig.models.llm_requests))
     check("the voice server spoke the reply", any("meters" in t for t in rig.models.tts_requests))
     check("the unit received speech frames and a stop", len(rig.fw.audio_downlink) > 0 and "tts:stop" in rig.fw.events_seen)
-    cue_calls = [args for name, args in rig.fw.tool_calls if name == "self.face.mouth_cues"]
-    check("the one-sentence reply sent its mouth cues before the speech, ending closed", len(cue_calls) == 1 and json.loads(cue_calls[0]["cues"])[-1][1] == 0, str(cue_calls)[:200])
-    check("the unit shows its face again after the reply (eyes drawn, resting)", rig.fw.frame_lit() > 1500 and rig.vu.emotion in ("neutral", "content"), f"lit {rig.fw.frame_lit()}, emotion {rig.vu.emotion}")
+    # The kit face takes no mouth cue list (docs/user/face-and-look.md): the mouth follows the speech state the host sends (this rig draws it from tts start / sentence_start / stop in VuFirmware._on_tts_event, not from the audio's own loudness).
+    trace = rig.mouth_trace
+    rest = trace[0] if trace else 0
+    opened = max(trace) if trace else 0
+    check("the mouth opened during the reply", rest > 0 and opened > rest * 1.4, f"rest {rest}, widest {opened}, trace {trace[:40]}")
+    check("no mouth cue list was sent to the unit", not any(name == "self.face.mouth_cues" for name, _ in rig.fw.tool_calls))
+    closed = await rig.until(lambda: rig.fw.frame_lit(MOUTH_BOX) <= rest * 1.15, 8.0)
+    check("the mouth is closed after the reply", closed, f"rest {rest}, now {rig.fw.frame_lit(MOUTH_BOX)}")
+    # The listening nod (nod_on_hold, HUM-35: "happy") is rendered by a worker and can land after the reply's own neutral frame on a loaded machine; the face is back at rest within
+    # a few seconds (4.4 s in the slowest of five runs), not held until the conversation ends (12 s of quiet). 8 s: a face stuck on a mood still fails.
+    resting = await rig.until(lambda: rig.fw.frame_lit() > 1500 and rig.vu.emotion in ("neutral", "content"), 8.0)
+    check("the unit shows its face again after the reply (eyes drawn, resting)", resting, f"lit {rig.fw.frame_lit()}, emotion {rig.vu.emotion}")
     check("the host did not log an error line", not rig.host_said(r"\bERROR\b|Traceback"), " | ".join(l[:200] for i, l in enumerate(rig.log) if any(re.search(r"\bERROR\b|Traceback", x) for x in rig.log[max(0, i - 8):i + 1]))[:1500])
 
 

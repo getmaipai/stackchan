@@ -1,6 +1,6 @@
 # ruff: noqa: E501
-"""The Network pages in the new dashboard look (api38): the network check, the guided steps for using the robot away from home,
-and the paired robots (the Network front page is in settings_ui_table.py). The Away steps are the second tab of the Wi-Fi page (DETAIL['network/wifi'] in the shell calls ``NETTAB.away``). The calls are the ones the old builder (``BUILDERS.network`` and ``tsCard`` in settings_ui.py) makes."""
+"""The Network pages in the new dashboard look (api38): the guided steps for using the robot away from home (the check and the paired robots are the shared Network page of commons,
+rows netcheck and netrobots, with this robot's own steps from network_facts.py; the Network front page is in settings_ui_table.py). The Away steps are the second tab of the Wi-Fi page (DETAIL['network/wifi'] in the shell calls ``NETTAB.away``). The calls are the ones the old builder (``BUILDERS.network`` and ``tsCard`` in settings_ui.py) makes."""
 
 from __future__ import annotations
 
@@ -9,26 +9,6 @@ JS = r"""
 (()=>{
 const TS_LINK='https://login.tailscale.com/admin/settings/keys';
 const GUIDE='https://github.com/getmaipai/stackchan/blob/main/docs/user/use-it-anywhere.md';
-const MARK={ok:['M5 12l5 5 9-10','var(--ok)'],warn:['M12 4l9 16H3zM12 10v4M12 17h.01','var(--warn)'],fail:['M6 6l12 12M18 6L6 18','var(--bad)']};
-const mark=s=>MARK[s==='ok'?'ok':s==='warn'?'warn':'fail'];
-function stepRow(s){const m=mark(s.state);return h('div',{class:'r'},h('span',{class:'ri',style:'background:'+m[1]},SVG(m[0])),h('span',{class:'rl'},s.line||''))}
-function plainRow(label,value,help){return rowEl({label,value,help})}
-let busy=false;
-async function runCheck(out){if(busy)return;const id=UNIT.device_id;busy=true;out.replaceChildren(h('p',{class:'empty2'},T('Checking')+'...'));
- const r=await api(unitPath(id,'network-test'),{});busy=false;const d=r.d||{};
- if(!r.ok){out.replaceChildren(h('div',{class:'ok2',style:'background:color-mix(in srgb,var(--bad) 14%,var(--grp))'},d.error||T('net_error')));toast(d.error||T('net_error'),'bad');return}
- const steps=Array.isArray(d.steps)?d.steps:[];
- out.replaceChildren(...[steps.length?grp(T('Each step'),...steps.map(stepRow)):null,d.summary?h('p',{class:'sub'},d.summary):null,d.fix?h('p',{class:'sub'},d.fix):null].filter(Boolean));
- toast(d.summary||T('Check finished'),steps.some(s=>s.state!=='ok'&&s.state!=='warn')?'bad':null)}
-/* Run a check: the row on the Network page opens this view, which runs the check at once and lists each step */
-DETAIL['network/check']=async v=>{add(v,...detailHead(T('Run a check'),'network'));
- if(!UNIT){add(v,need());return}
- const out=h('div',{});add(v,out);await runCheck(out)};
-DETAIL['network/robots']=async v=>{add(v,...detailHead(T('Paired robots'),'network'));
- const list=(typeof UNITS!=='undefined'&&UNITS)||[];
- add(v,list.length?grp(null,...list.map(u=>rowEl({label:u.name||u.device_id,value:u.online?T('Online'):T('Offline'),icon:'face'}))):h('p',{class:'empty2'},T('Add your first robot to begin.')),
-  grp(T('This computer'),plainRow(T('Address'),HOST||''),plainRow(T('Robot ID'),UNIT?UNIT.device_id:'')),
-  h('p',{class:'sub'},T('net.pair_help')))};
 const prose=t=>h('div',{class:'r'},h('span',{class:'rl',style:'white-space:normal;line-height:1.4'},t));
 /* A small drawing of the robot's setup page: two labeled fields and a Save button (inline SVG, no file). */
 function setupPic(label){const NS='http://www.w3.org/2000/svg';

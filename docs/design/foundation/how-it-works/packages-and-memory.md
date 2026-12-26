@@ -47,11 +47,11 @@ Unit tools (20): `self.assets.abort`, `self.assets.commit`, `self.assets.data`, 
 
 Build switches its patches add (7): `CONFIG_MAIPAI_ASSET_STORE`, `CONFIG_MAIPAI_ASSET_STORE_START`, `CONFIG_MAIPAI_FX`, `CONFIG_MAIPAI_MEMORY_LINE`, `CONFIG_MAIPAI_OPUS_STACK_PSRAM`, `CONFIG_MAIPAI_REST`, `CONFIG_MAIPAI_TOOLS_IN_PSRAM`.
 
-Firmware files its patches touch (50; the number is how many patches): `firmware/main/Kconfig.projbuild` (7), `firmware/main/hal/maipai_assets.cc` (6), `firmware/main/hal/maipai_assets_core.h` (4), `firmware/main/hal/hal.cpp` (3), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_packs.cc` (3), `firmware/main/hal/maipai_pantry.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (3), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_assets.h` (2), `firmware/main/hal/maipai_heapmark.cc` (2), `firmware/main/hal/maipai_mood.cc` (2), `firmware/main/hal/maipai_pack_core.h` (2), `firmware/main/hal/maipai_packcache_core.h` (2), `firmware/main/hal/maipai_packs.h` (2), `firmware/main/hal/maipai_pantry_core.h` (2), `firmware/sdkconfig.core.defaults` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/CMakeLists.txt` (1), `firmware/main/CMakeLists.txt` (1) and 30 more.
+Firmware files its patches touch (50; the number is how many patches): `firmware/main/Kconfig.projbuild` (7), `firmware/main/hal/maipai_assets.cc` (6), `firmware/main/hal/hal_mcp.cpp` (4), `firmware/main/hal/maipai_assets_core.h` (4), `firmware/main/hal/hal.cpp` (3), `firmware/main/hal/maipai_packs.cc` (3), `firmware/main/hal/maipai_pantry.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (3), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_assets.h` (2), `firmware/main/hal/maipai_heapmark.cc` (2), `firmware/main/hal/maipai_mood.cc` (2), `firmware/main/hal/maipai_pack_core.h` (2), `firmware/main/hal/maipai_packcache_core.h` (2), `firmware/main/hal/maipai_packs.h` (2), `firmware/main/hal/maipai_pantry_core.h` (2), `firmware/sdkconfig.core.defaults` (2), `firmware/xiaozhi-esp32/main/protocols/websocket_protocol.cc` (2), `firmware/CMakeLists.txt` (1), `firmware/main/CMakeLists.txt` (1) and 30 more.
 
 ## Patches
 
-29 of 648 patches in apply order.
+30 of 650 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -84,3 +84,4 @@ Firmware files its patches touch (50; the number is how many patches): `firmware
 | patch `DT01` | DT01-keep-c-streams-and-locale-out-of-the-image | CMakeLists.txt, app_avatar.cpp, afe_audio_engine.cc |
 | patch `M02` | M02-mood-rule-from-hub | maipai_mood.cc, maipai_mood.h, maipai_mood_core.h |
 | patch `SL01` | SL01-sleep-face-on-the-unit | Kconfig.projbuild, hal_bridge.h, stackchan.cc, stackchan_display.cc and 6 more |
+| patch `HP01` | HP01-tool-table-in-psram | hal_mcp.cpp |

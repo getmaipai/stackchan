@@ -22,8 +22,8 @@ def body_limit(path: str) -> int | None:
 
 
 def prepare_body(path: str, body: dict, client_ip: str) -> None:
-    """Set the pairing route's ``_source`` here, never taken from the client; only that route reads it."""
-    if path.endswith("/pairings/code-entry"):
+    """Set the ``_source`` of the pairing routes here, never taken from the client; only those routes read it."""
+    if path.endswith("/pairings/code-entry") or path.endswith("/remote-access/pair"):
         body["_source"] = client_ip
 
 

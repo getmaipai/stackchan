@@ -5,6 +5,7 @@ waits for, polling steps and fixed waits. Run `python -m pytest host/tests/test_
 Budgets are generous for a busy computer; the point is that a fix that brings back a fixed wait of half a second fails.
 """
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 import time
 
@@ -169,7 +170,7 @@ def test_turn_by_turn_host_time_from_the_final_transcript_to_the_first_packet():
 
         unit.send_audio = first
         began = time.monotonic()
-        await asyncio.wait_for(bridge._run(SESSION, DEVICE, FakeCapture()), 20)
+        await asyncio.wait_for(run_turn(bridge, SESSION, DEVICE, FakeCapture()), 20)
         return (stamp["at"] - began) * 1000
 
     ms = asyncio.run(go())

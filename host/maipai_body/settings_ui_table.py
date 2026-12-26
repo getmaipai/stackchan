@@ -57,7 +57,7 @@ FRONT: dict[str, dict] = {
     "network": {
         "title": "Network",
         "help": "",
-        "rows": ["wifi", "away", "pair", "robots", "check"],
+        "rows": ["wifi", "away", "pair", "netrobots", "netcheck"],
         "controls": ["Wi-Fi", "Away from home", "Pair a robot", "Paired robots", "Run a check"],
         "text": [],
     },
@@ -219,12 +219,11 @@ OWN_MODULES = (
     "settings_ui_p_personalize",
     "settings_ui_p_remote",
     "settings_ui_p_system",
-    "settings_ui_p_time",
     "settings_ui_p_usb",
     "settings_ui_p_voice",
     "settings_ui_p_wifi",
 )
-SHARED_MODULES = ("qr", "system", "dashlang", "web_search", "interpreter", "language_coach", "brainwiz", "aipaths")
+SHARED_MODULES = ("qr", "system", "dashlang", "web_search", "interpreter", "language_coach", "brainwiz", "aipaths", "network", "time", "voice", "minichip")
 
 
 @functools.cache

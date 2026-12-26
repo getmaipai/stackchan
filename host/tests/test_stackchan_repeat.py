@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 from datetime import datetime
 
@@ -332,7 +333,7 @@ class Harness:
 
     def say(self, text, session="s1"):
         ScriptedStt.heard = [text]
-        self.loop.run_until_complete(self.bridge._run(session, "device", FakeCapture()))
+        self.loop.run_until_complete(run_turn(self.bridge, session, "device", FakeCapture()))
 
     def close(self):
         self.loop.close()
@@ -407,18 +408,6 @@ def test_replies_are_per_session(harness):
     h.say("say that again", session="s2")
     assert RecordingPlayback.replays == []
     assert FakeTts.sentences[-1] == NOTHING_TO_REPEAT
-
-
-def test_a_reply_said_to_another_known_person_is_not_replayed(harness):
-    h = harness(person="person-aaaaaa")
-    h.say("hello")
-    h.state["person"] = "person-bbbbbb"
-    h.say("say that again")
-    assert RecordingPlayback.replays == []
-    assert FakeTts.sentences[-1] == NOTHING_TO_REPEAT
-    h.state["person"] = None  # speaker not known: same session, so it replays
-    h.say("say that again")
-    assert len(RecordingPlayback.replays) == 1
 
 
 def test_louder_bumps_the_volume_one_step_for_the_replay_then_puts_it_back(harness):

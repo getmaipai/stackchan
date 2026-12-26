@@ -45,17 +45,17 @@ Two microphone slots feed one audio front end on the unit. Slot 0 is the microph
 
 Everything below is read from the code on each run.
 
-Unit tools (10): `self.audio.listen`, `self.bench.firstrun`, `self.bench.firstrun_loop`, `self.bench.mic3_check`, `self.bench.servo_rate`, `self.listen.test`, `self.media.listen`, `self.privacy.get`, `self.privacy.set`, `self.privacy.set_policy`.
+Unit tools (11): `self.audio.listen`, `self.bench.firstrun`, `self.bench.firstrun_loop`, `self.bench.idle_stream`, `self.bench.mic3_check`, `self.bench.servo_rate`, `self.listen.test`, `self.media.listen`, `self.privacy.get`, `self.privacy.set`, `self.privacy.set_policy`.
 
-Build switches its patches add (5): `CONFIG_MAIPAI_GAP_TRACE`, `CONFIG_MAIPAI_PLAY_BUFFER`, `CONFIG_MAIPAI_REPLY_PAUSE`, `CONFIG_MAIPAI_TALK_OVER`, `CONFIG_MAIPAI_WIFIDIAG`.
+Build switches its patches add (6): `CONFIG_MAIPAI_GAP_TRACE`, `CONFIG_MAIPAI_IDLE_STREAM`, `CONFIG_MAIPAI_PLAY_BUFFER`, `CONFIG_MAIPAI_REPLY_PAUSE`, `CONFIG_MAIPAI_TALK_OVER`, `CONFIG_MAIPAI_WIFIDIAG`.
 
 Settings keys (4): `robot.muted`, `robot.quiet`, `robot.vision_off`, `robot.mute.local_unmute`.
 
-Firmware files its patches touch (60; the number is how many patches): `firmware/xiaozhi-esp32/main/application.cc` (14), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (10), `firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc` (8), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc` (6), `firmware/main/Kconfig.projbuild` (5), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.h` (4), `firmware/main/hal/hal_mcp.cpp` (3), `firmware/main/hal/maipai_listen.cc` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.h` (3), `firmware/xiaozhi-esp32/main/protocols/protocol.cc` (3), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_camera.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_bench.cc` (2), `firmware/main/hal/maipai_listen.h` (2), `firmware/main/hal/maipai_mic3.cc` (2), `firmware/main/hal/maipai_privacy.cpp` (2), `firmware/main/hal/maipai_wake.cc` (2), `firmware/main/stackchan/motion/servo.cpp` (2), `firmware/xiaozhi-esp32/main/application.h` (2) and 40 more.
+Firmware files its patches touch (63; the number is how many patches): `firmware/xiaozhi-esp32/main/application.cc` (15), `firmware/xiaozhi-esp32/main/audio/audio_service.cc` (10), `firmware/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc` (8), `firmware/main/Kconfig.projbuild` (6), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.cc` (6), `firmware/main/hal/hal_mcp.cpp` (4), `firmware/xiaozhi-esp32/main/boards/m5stack/core-s3/cores3_audio_codec.h` (4), `firmware/xiaozhi-esp32/main/protocols/protocol.cc` (4), `firmware/main/hal/maipai_listen.cc` (3), `firmware/xiaozhi-esp32/main/application.h` (3), `firmware/xiaozhi-esp32/main/audio/audio_service.h` (3), `firmware/main/hal/board/hal_bridge.h` (2), `firmware/main/hal/board/stackchan_camera.cc` (2), `firmware/main/hal/board/stackchan_display.cc` (2), `firmware/main/hal/maipai_bench.cc` (2), `firmware/main/hal/maipai_listen.h` (2), `firmware/main/hal/maipai_media_tap.cc` (2), `firmware/main/hal/maipai_mic3.cc` (2), `firmware/main/hal/maipai_privacy.cpp` (2), `firmware/main/hal/maipai_wake.cc` (2) and 43 more.
 
 ## Patches
 
-34 of 648 patches in apply order.
+35 of 650 patches in apply order.
 
 | Patch | File name | Touches |
 |---|---|---|
@@ -93,3 +93,4 @@ Firmware files its patches touch (60; the number is how many patches): `firmware
 | patch `SW01` | SW01-stream-mic-while-speaking | application.cc, application.h |
 | patch `MT01` | MT01-idle-mic-lease | hal_mcp.cpp, maipai_banner.cc, maipai_hearspeak.cc, maipai_media_tap.cc and 7 more |
 | patch `LW01` | LW01-host-opens-the-microphone | maipai_listen.cc, maipai_listen_open_core.h |
+| patch `IS01` | IS01-idle-stream-opus-voiced-bench | Kconfig.projbuild, hal_mcp.cpp, maipai_idle_stream.cc, maipai_idle_stream.h and 6 more |

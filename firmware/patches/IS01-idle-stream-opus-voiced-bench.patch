@@ -1,0 +1,571 @@
+# Intent: the unit can stream idle microphone audio to the hub as Opus, only the voiced parts, so the hub can listen for the robot's name (owner decision 2026-12-24: yes unless wake word or hub performance is unacceptable). It reuses the host's idle microphone lease (patch MT01) and its gates, and adds the encoder, the voice gate and the bench counters. Bench kind only: CONFIG_MAIPAI_IDLE_STREAM is off in every other kind.
+# Placement: unit (the microphone, its gates and the encoder live here; the host leases, decodes and spots the name)
+# Upstream: firmware/main/hal/maipai_media_tap.cc (ours, MT01); xiaozhi-esp32/main/{application,protocols/protocol} (MIT); esp_opus_enc from esp_audio_codec (Espressif, Apache-2.0)
+# Behavior: while a lease runs, 240 ms chunks (four 60 ms frames) are tested against a voice gate (rms 200 by default, settable). A voiced chunk is sent with the chunk before it (so the start of a name is not cut) and the three after it; quiet chunks are dropped. The frame is {"type":"maipai_media_audio","rate":16000,"codec":"opus","frame_ms":60,"data":base64 of [length byte][packet]...}; frames without a codec stay raw 16 kHz samples. 24 kbps, VBR, complexity 0.
+# Never: while muted, in full quiet, locked, at night, dancing, during a conversation or the unit's own sound (the MT01 gates, unchanged), and never without a lease (the host must renew it at least every 20 s; a host that goes away ends it). The green hearing icon shows while it streams (MT01).
+# Memory: the encoder (opened at the first chunk, closed when the lease ends) and a 7.7 KB held chunk are over 256 bytes, so they are in PSRAM; no task, no timer, no internal heap beyond the stats record. Without the option: no code.
+# Bench tool: self.bench.idle_stream {reset, gate_rms} answers chunks, sent, gated, uplink bytes, encoder time (average, worst, share of one core in tenths of a percent), lowest internal free and largest block seen while streaming, both cores' idle share, and wake detections (all, while streaming, accepted while streaming). Steps: docs/dev/idle-stream-bench.md.
+# Check after a flash (devidle image): self.media.listen {seconds 15}, then self.bench.idle_stream shows sent and gated growing; a muted unit answers reason muted and the counters stay still.
+# Kconfig: MAIPAI_IDLE_STREAM (default n).
+
+diff --git a/firmware/main/hal/maipai_idle_stream_core.h b/firmware/main/hal/maipai_idle_stream_core.h
+new file mode 100644
+index 0000000..1817118
+--- /dev/null
++++ b/firmware/main/hal/maipai_idle_stream_core.h
+@@ -0,0 +1,94 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Idle streaming for the name wake (patch IS01), pure logic: the voiced-segment gate, the 1-byte-length packet pack and the counters.
++ * Host test: host/tests/firmware/idle_stream_core_test.c.
++ */
++#ifndef MAIPAI_IDLE_STREAM_CORE_H
++#define MAIPAI_IDLE_STREAM_CORE_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define ISC_FRAME_SAMPLES 960   /* one Opus frame: 60 ms of 16 kHz mono */
++#define ISC_FRAMES_PER_CHUNK 4
++#define ISC_CHUNK_SAMPLES (ISC_FRAME_SAMPLES * ISC_FRAMES_PER_CHUNK) /* 240 ms */
++#define ISC_DEFAULT_GATE_RMS 200
++#define ISC_HANG_CHUNKS 3       /* chunks still sent after the last voiced one (720 ms) */
++#define ISC_OPUS_BITRATE 24000
++
++typedef struct {
++    uint32_t gate_rms; /* 0: the gate is off and every chunk is sent */
++    int hang_left;
++    int held;          /* the previous chunk was skipped and is still kept: a voiced chunk sends it first, so a name's onset is not cut */
++} isc_gate_t;
++
++typedef struct {
++    uint32_t chunks, sent, gated;
++    uint32_t bytes;               /* packet payload bytes sent */
++    uint64_t enc_us, wall_us;     /* encoder time; time since the stream started */
++    uint32_t enc_us_max;
++    uint32_t frames;
++    uint32_t wake_total, wake_streaming, wake_accepted_streaming;
++    uint32_t block_min, free_min; /* internal heap, lowest seen while streaming */
++} isc_stats_t;
++
++static inline uint32_t isc_isqrt(uint64_t v)
++{
++    uint64_t r = 0, bit = (uint64_t)1 << 62;
++    while (bit > v) bit >>= 2;
++    while (bit) {
++        if (v >= r + bit) {
++            v -= r + bit;
++            r = (r >> 1) + bit;
++        } else {
++            r >>= 1;
++        }
++        bit >>= 2;
++    }
++    return (uint32_t)r;
++}
++
++static inline uint32_t isc_rms(const int16_t* pcm, size_t n)
++{
++    if (n == 0) return 0;
++    uint64_t sum = 0;
++    for (size_t i = 0; i < n; i++) sum += (uint64_t)((int32_t)pcm[i] * (int32_t)pcm[i]);
++    return isc_isqrt(sum / n);
++}
++
++/* 0: skip this chunk (keep it), 1: send it, 2: send the kept previous chunk, then this one. */
++static inline int isc_gate_step(isc_gate_t* g, uint32_t rms)
++{
++    if (g->gate_rms == 0) return 1;
++    if (rms >= g->gate_rms) {
++        const int out = g->held ? 2 : 1;
++        g->held = 0;
++        g->hang_left = ISC_HANG_CHUNKS;
++        return out;
++    }
++    if (g->hang_left > 0) {
++        g->hang_left--;
++        g->held = 0;
++        return 1;
++    }
++    g->held = 1;
++    return 0;
++}
++
++/* Appends one packet as [length][bytes]. Returns the new length, or `used` when it does not fit or is over 255 bytes. */
++static inline size_t isc_pack(uint8_t* out, size_t cap, size_t used, const uint8_t* pkt, size_t len)
++{
++    if (len == 0 || len > 255 || used + 1 + len > cap) return used;
++    out[used] = (uint8_t)len;
++    for (size_t i = 0; i < len; i++) out[used + 1 + i] = pkt[i];
++    return used + 1 + len;
++}
++
++/* Encoder share of one core, in tenths of a percent. */
++static inline uint32_t isc_cpu_tenths(const isc_stats_t* s)
++{
++    return s->wall_us == 0 ? 0 : (uint32_t)((s->enc_us * 1000u) / s->wall_us);
++}
++
++#endif /* MAIPAI_IDLE_STREAM_CORE_H */
+diff --git a/firmware/main/hal/maipai_idle_stream.h b/firmware/main/hal/maipai_idle_stream.h
+new file mode 100644
+index 0000000..eaf1fe4
+--- /dev/null
++++ b/firmware/main/hal/maipai_idle_stream.h
+@@ -0,0 +1,26 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Idle streaming for the name wake (patch IS01, bench kind only: CONFIG_MAIPAI_IDLE_STREAM). The host's idle microphone lease (patch MT01) carries
++ * Opus instead of raw samples, gated to voiced segments; a bench tool reports memory, encoder time and wake counts while it runs.
++ */
++#pragma once
++
++#include <sdkconfig.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string>
++
++#if CONFIG_MAIPAI_IDLE_STREAM
++/* Main task. Encodes one chunk of ISC_CHUNK_SAMPLES samples. Returns false when the gate skips it (nothing to send); true with `out` set to the base64 payload. */
++bool maipai_idle_stream_chunk(const int16_t* pcm, std::string* out);
++/* Any task. The lease ended: the encoder is closed and the held chunk dropped. */
++void maipai_idle_stream_close();
++/* Main task: one wake detection, accepted or not. */
++void maipai_idle_stream_note_wake(bool accepted);
++void maipai_idle_stream_register_tools();
++#else
++static inline void maipai_idle_stream_close() {}
++static inline void maipai_idle_stream_note_wake(bool) {}
++static inline void maipai_idle_stream_register_tools() {}
++#endif
+diff --git a/firmware/main/hal/maipai_idle_stream.cc b/firmware/main/hal/maipai_idle_stream.cc
+new file mode 100644
+index 0000000..a38e8e1
+--- /dev/null
++++ b/firmware/main/hal/maipai_idle_stream.cc
+@@ -0,0 +1,241 @@
++/*
++ * SPDX-License-Identifier: MIT
++ *
++ * Idle streaming for the name wake (patch IS01). See maipai_idle_stream.h. Bench kind only.
++ * Memory: the encoder state and the held chunk are allocated when the first chunk of a lease arrives and freed when the lease ends. Every block
++ * here is over 256 bytes, so it lands in PSRAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256); the small stats record is static.
++ */
++#include <sdkconfig.h>
++#if CONFIG_MAIPAI_IDLE_STREAM
++
++#include "maipai_idle_stream.h"
++#include "maipai_idle_stream_core.h"
++#include "maipai_media_tap.h"
++#include <application.h>
++#include <esp_heap_caps.h>
++#include <esp_log.h>
++#include <esp_timer.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
++#include <mbedtls/base64.h>
++#include <mcp_server.h>
++#include <cstdio>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++namespace {
++const char* TAG = "IDLE-STREAM";
++std::mutex s_mu;               // the encoder, the gate, the held chunk and the stats
++void* s_enc = nullptr;
++size_t s_in_bytes = 0, s_out_bytes = 0;
++int16_t* s_held = nullptr;     // the previous chunk, kept while the gate skips (PSRAM)
++isc_gate_t s_gate = {ISC_DEFAULT_GATE_RMS, 0, 0};
++isc_stats_t s_st;
++int64_t s_start_us = 0;
++// FreeRTOS run-time counters at the last reset, to turn the two idle tasks into idle percent.
++uint32_t s_idle0_at = 0, s_idle1_at = 0, s_total_at = 0;
++
++struct CoreIdle {
++    uint32_t idle0, idle1, total;
++};
++
++CoreIdle read_idle()
++{
++    CoreIdle r{0, 0, 0};
++    const UBaseType_t n = uxTaskGetNumberOfTasks();
++    auto* arr = static_cast<TaskStatus_t*>(heap_caps_malloc((n + 4) * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (arr == nullptr) {
++        return r;
++    }
++    uint32_t total = 0;
++    const UBaseType_t got = uxTaskGetSystemState(arr, n + 4, &total);
++    for (UBaseType_t i = 0; i < got; i++) {
++        if (strcmp(arr[i].pcTaskName, "IDLE0") == 0) r.idle0 = arr[i].ulRunTimeCounter;
++        if (strcmp(arr[i].pcTaskName, "IDLE1") == 0) r.idle1 = arr[i].ulRunTimeCounter;
++    }
++    r.total = total;
++    heap_caps_free(arr);
++    return r;
++}
++
++void note_heap()
++{
++    const uint32_t big  = static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++    const uint32_t free = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
++    if (s_st.block_min == 0 || big < s_st.block_min) s_st.block_min = big;
++    if (s_st.free_min == 0 || free < s_st.free_min) s_st.free_min = free;
++}
++
++void reset_locked()
++{
++    s_st = isc_stats_t{};
++    s_start_us = 0;
++    const CoreIdle c = read_idle();
++    s_idle0_at = c.idle0;
++    s_idle1_at = c.idle1;
++    s_total_at = c.total;
++}
++
++bool open_locked()
++{
++    if (s_enc != nullptr) return true;
++    esp_opus_enc_config_t cfg = AS_OPUS_ENC_CONFIG();
++    cfg.bitrate = ISC_OPUS_BITRATE;
++    cfg.enable_dtx = false;  // the gate decides what is sent
++    esp_opus_enc_open(&cfg, sizeof(cfg), &s_enc);
++    if (s_enc == nullptr) {
++        ESP_LOGW(TAG, "encoder did not open");
++        return false;
++    }
++    int in = 0, out = 0;
++    esp_opus_enc_get_frame_size(s_enc, &in, &out);
++    s_in_bytes  = static_cast<size_t>(in);
++    s_out_bytes = static_cast<size_t>(out);
++    if (s_in_bytes != ISC_FRAME_SAMPLES * sizeof(int16_t)) {
++        ESP_LOGW(TAG, "unexpected frame size %d", in);
++        esp_opus_enc_close(s_enc);
++        s_enc = nullptr;
++        return false;
++    }
++    s_held = static_cast<int16_t*>(heap_caps_malloc(ISC_CHUNK_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++    if (s_held == nullptr) {
++        esp_opus_enc_close(s_enc);
++        s_enc = nullptr;
++        return false;
++    }
++    s_gate.hang_left = 0;
++    s_gate.held      = 0;
++    s_start_us       = esp_timer_get_time();
++    ESP_LOGW(TAG, "stream opened, gate rms %u", static_cast<unsigned>(s_gate.gate_rms));
++    return true;
++}
++
++// Encodes one chunk into `pack`; returns the new length.
++size_t encode_chunk_locked(const int16_t* pcm, uint8_t* pack, size_t cap, size_t used)
++{
++    std::string scratch(s_out_bytes, '\0');
++    for (int f = 0; f < ISC_FRAMES_PER_CHUNK; f++) {
++        esp_audio_enc_in_frame_t in = {
++            .buffer = reinterpret_cast<uint8_t*>(const_cast<int16_t*>(pcm + f * ISC_FRAME_SAMPLES)),
++            .len    = static_cast<uint32_t>(s_in_bytes),
++        };
++        esp_audio_enc_out_frame_t out = {
++            .buffer        = reinterpret_cast<uint8_t*>(&scratch[0]),
++            .len           = static_cast<uint32_t>(s_out_bytes),
++            .encoded_bytes = 0,
++        };
++        const int64_t t0 = esp_timer_get_time();
++        const auto ret   = esp_opus_enc_process(s_enc, &in, &out);
++        const uint32_t dt = static_cast<uint32_t>(esp_timer_get_time() - t0);
++        s_st.enc_us += dt;
++        if (dt > s_st.enc_us_max) s_st.enc_us_max = dt;
++        if (ret == ESP_AUDIO_ERR_OK) {
++            s_st.frames++;
++            const size_t before = used;
++            used = isc_pack(pack, cap, used, reinterpret_cast<const uint8_t*>(scratch.data()), out.encoded_bytes);
++            s_st.bytes += static_cast<uint32_t>(used - before);
++        }
++    }
++    return used;
++}
++}  // namespace
++
++bool maipai_idle_stream_chunk(const int16_t* pcm, std::string* out)
++{
++    std::lock_guard<std::mutex> lock(s_mu);
++    if (!maipai_media_tap_live() || !open_locked()) {  // a lease that just ended must not reopen the encoder
++        return false;
++    }
++    s_st.chunks++;
++    s_st.wall_us = static_cast<uint64_t>(esp_timer_get_time() - s_start_us);
++    note_heap();
++    const int act = isc_gate_step(&s_gate, isc_rms(pcm, ISC_CHUNK_SAMPLES));
++    if (act == 0) {
++        s_st.gated++;
++        memcpy(s_held, pcm, ISC_CHUNK_SAMPLES * sizeof(int16_t));
++        return false;
++    }
++    std::string packbuf(2 * ISC_FRAMES_PER_CHUNK * 256, '\0');  // over 256 bytes: PSRAM
++    auto* pack = reinterpret_cast<uint8_t*>(&packbuf[0]);
++    size_t used = 0;
++    if (act == 2) {
++        used = encode_chunk_locked(s_held, pack, packbuf.size(), used);
++    }
++    used = encode_chunk_locked(pcm, pack, packbuf.size(), used);
++    s_st.sent++;
++    if (used == 0) {
++        return false;
++    }
++    std::string b64(4 * ((used + 2) / 3) + 1, '\0');
++    size_t len = 0;
++    if (mbedtls_base64_encode(reinterpret_cast<unsigned char*>(&b64[0]), b64.size(), &len, pack, used) != 0) {
++        return false;
++    }
++    b64.resize(len);
++    *out = std::move(b64);
++    return true;
++}
++
++void maipai_idle_stream_close()
++{
++    std::lock_guard<std::mutex> lock(s_mu);
++    if (s_enc != nullptr) {
++        esp_opus_enc_close(s_enc);
++        s_enc = nullptr;
++        ESP_LOGW(TAG, "stream closed: %u chunks, %u sent, %u gated", static_cast<unsigned>(s_st.chunks), static_cast<unsigned>(s_st.sent),
++                 static_cast<unsigned>(s_st.gated));
++    }
++    heap_caps_free(s_held);
++    s_held = nullptr;
++}
++
++void maipai_idle_stream_note_wake(bool accepted)
++{
++    std::lock_guard<std::mutex> lock(s_mu);
++    s_st.wake_total++;
++    if (maipai_media_tap_live()) {
++        s_st.wake_streaming++;
++        if (accepted) s_st.wake_accepted_streaming++;
++    }
++}
++
++void maipai_idle_stream_register_tools()
++{
++    auto& mcp = McpServer::GetInstance();
++    mcp.AddTool("self.bench.idle_stream",
++                "Bench only. Idle streaming counters while the host holds a microphone lease: chunks, sent and gated, uplink bytes, encoder time (average, worst, "
++                "share of one core in tenths of a percent), lowest internal free and largest block seen while streaming, idle percent of both cores since the "
++                "last reset, and wake detections (all, while streaming, accepted while streaming). reset true clears the counters; gate_rms sets the voice "
++                "gate (0 sends everything, -1 keeps it).",
++                PropertyList({Property("reset", kPropertyTypeBoolean, false), Property("gate_rms", kPropertyTypeInteger, -1, -1, 5000)}),
++                [](const PropertyList& properties) -> ReturnValue {
++                    std::lock_guard<std::mutex> lock(s_mu);
++                    const int gate = properties["gate_rms"].value<int>();
++                    if (gate >= 0) s_gate.gate_rms = static_cast<uint32_t>(gate);
++                    if (properties["reset"].value<bool>()) reset_locked();
++                    const CoreIdle now = read_idle();
++                    const uint32_t span = now.total - s_total_at;
++                    // An idle task's run-time counter is that core's idle time in microseconds; the total is wall time in microseconds, so the ratio is one core's idle share.
++                    const unsigned idle0 = span ? static_cast<unsigned>((uint64_t)(now.idle0 - s_idle0_at) * 1000u / span) : 0;
++                    const unsigned idle1 = span ? static_cast<unsigned>((uint64_t)(now.idle1 - s_idle1_at) * 1000u / span) : 0;
++                    s_st.wall_us = s_start_us ? static_cast<uint64_t>(esp_timer_get_time() - s_start_us) : s_st.wall_us;
++                    char buf[640];
++                    snprintf(buf, sizeof(buf),
++                             "{\"ok\":true,\"streaming\":%s,\"gate_rms\":%u,\"chunks\":%u,\"sent\":%u,\"gated\":%u,\"frames\":%u,\"bytes\":%u,"
++                             "\"enc_avg_us\":%u,\"enc_max_us\":%u,\"enc_cpu_tenths\":%u,\"block_min\":%u,\"free_min\":%u,\"block_now\":%u,\"free_now\":%u,"
++                             "\"idle0_tenths\":%u,\"idle1_tenths\":%u,\"stream_s\":%u,\"wake_total\":%u,\"wake_streaming\":%u,\"wake_accepted_streaming\":%u}",
++                             maipai_media_tap_live() ? "true" : "false", static_cast<unsigned>(s_gate.gate_rms), static_cast<unsigned>(s_st.chunks),
++                             static_cast<unsigned>(s_st.sent), static_cast<unsigned>(s_st.gated), static_cast<unsigned>(s_st.frames),
++                             static_cast<unsigned>(s_st.bytes), s_st.frames ? static_cast<unsigned>(s_st.enc_us / s_st.frames) : 0u,
++                             static_cast<unsigned>(s_st.enc_us_max), static_cast<unsigned>(isc_cpu_tenths(&s_st)),
++                             static_cast<unsigned>(s_st.block_min), static_cast<unsigned>(s_st.free_min),
++                             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
++                             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), idle0, idle1,
++                             static_cast<unsigned>(s_st.wall_us / 1000000u), static_cast<unsigned>(s_st.wake_total),
++                             static_cast<unsigned>(s_st.wake_streaming), static_cast<unsigned>(s_st.wake_accepted_streaming));
++                    return std::string(buf);
++                });
++}
++
++#endif  // CONFIG_MAIPAI_IDLE_STREAM
+diff --git a/firmware/main/hal/maipai_media_tap.cc b/firmware/main/hal/maipai_media_tap.cc
+index 8fb588b..2084416 100644
+--- a/firmware/main/hal/maipai_media_tap.cc
++++ b/firmware/main/hal/maipai_media_tap.cc
+@@ -5,6 +5,7 @@
+  */
+ #include "maipai_media_tap.h"
+ #include "maipai_media_tap_core.h"
++#include "maipai_idle_stream.h"
+ #include "maipai_dance_session.h"
+ #include "maipai_lock.h"
+ #include "maipai_privacy.h"
+@@ -19,7 +20,11 @@
+ #include <string>
+ 
+ namespace {
++#if CONFIG_MAIPAI_IDLE_STREAM
++constexpr size_t kChunk = 3840;  // patch IS01: 240 ms, four Opus frames of 60 ms
++#else
+ constexpr size_t kChunk = 3200;  // 200 ms of 16 kHz mono
++#endif
+ std::mutex s_mu;
+ mt_lease_t s_lease;       // guarded by s_mu
+ int16_t* s_buf = nullptr;  // PSRAM, only while a lease runs
+@@ -63,6 +68,13 @@ void send_chunk(int16_t* chunk)
+         live = mt_live(&s_lease, now_ms());
+     }
+     if (live && mt_block(&g) == nullptr && Application::GetInstance().MaipaiSessionId() == s_session) {
++#if CONFIG_MAIPAI_IDLE_STREAM
++        // Patch IS01: Opus packets of voiced chunks only, "codec":"opus" on the frame.
++        std::string opus;
++        if (maipai_idle_stream_chunk(chunk, &opus)) {
++            Application::GetInstance().MaipaiSendMediaAudio(opus, "opus");
++        }
++#else
+         const size_t bytes = kChunk * sizeof(int16_t);
+         std::string b64(4 * ((bytes + 2) / 3) + 1, '\0');
+         size_t len = 0;
+@@ -71,6 +83,7 @@ void send_chunk(int16_t* chunk)
+             b64.resize(len);
+             Application::GetInstance().MaipaiSendMediaAudio(b64);
+         }
++#endif
+     } else if (g.muted || g.quiet || g.locked || g.night) {
+         maipai_media_tap_stop();  // the host asks again when it may
+     }
+@@ -111,12 +124,15 @@ const char* maipai_media_tap_lease(int seconds)
+ 
+ void maipai_media_tap_stop()
+ {
+-    std::lock_guard<std::mutex> lock(s_mu);
+-    s_on.store(false);
+-    mt_stop(&s_lease);
+-    heap_caps_free(s_buf);
+-    s_buf  = nullptr;
+-    s_fill = 0;
++    {
++        std::lock_guard<std::mutex> lock(s_mu);
++        s_on.store(false);
++        mt_stop(&s_lease);
++        heap_caps_free(s_buf);
++        s_buf  = nullptr;
++        s_fill = 0;
++    }
++    maipai_idle_stream_close();  // patch IS01: the encoder lives only as long as the lease (nothing without CONFIG_MAIPAI_IDLE_STREAM)
+ }
+ 
+ bool maipai_media_tap_live()
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 9bcd0e9..82d5b2f 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -9,6 +9,7 @@ extern "C" void maipai_adoption_register_tools(void);  // patch SF147 (maipai_se
+ extern int g_maipai_card_id;  // the card on screen, kept by hal.cpp (patch AC01)
+ #include "device_events.h"
+ #include "maipai_media_tap.h"
++#include "maipai_idle_stream.h"
+ #include "maipai_privacy.h"
+ #include "board/hal_bridge.h"
+ #include "maipai_timers.h"
+@@ -979,6 +980,7 @@ void Hal::xiaozhi_mcp_init()
+     maipai_kit_register_tools();
+     log_mcp_heap("kit tools");
+     maipai_capture_register_tools();
++    maipai_idle_stream_register_tools();  // patch IS01: bench tool, only with CONFIG_MAIPAI_IDLE_STREAM
+     log_mcp_heap("capture tools");
+ 
+     mclog::tagInfo(_tag, "add robot.dance tool");
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index 09c18f0..c9c6fa0 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -464,6 +464,15 @@ config MAIPAI_BENCH_IR_TX
+         self.bench.ir_tx drives the infrared LED pin. The pin comes from the maker's pages (docs/plan/ir-and-nfc.md); the LED's drive circuit is not
+         known. Off in every kind; turn it on only after the owner agrees and the pin is confirmed on the bench with the receive probe.
+ 
++config MAIPAI_IDLE_STREAM
++    bool "Idle streaming for the name wake: Opus, voiced segments only, bench counters (bench kind)"
++    default n
++    help
++        Patch IS01. While the host holds its idle microphone lease (patch MT01), the unit sends 60 ms Opus packets at 24 kbps of voiced segments
++        only, instead of raw samples, and the bench tool self.bench.idle_stream reports memory, encoder time and wake counts. The lease
++        gates stay as they were: nothing streams while muted, in full quiet, locked, at night, dancing or in a conversation. The green hearing
++        icon shows while it streams. Off in every shipped kind: no code, no memory.
++
+ config MAIPAI_TALK_OVER
+     bool "Talk over the robot: read the speaker loopback microphone (MIC3)"
+     default n
+diff --git a/firmware/xiaozhi-esp32/main/application.cc b/firmware/xiaozhi-esp32/main/application.cc
+index 8ab2be1..ddfa532 100644
+--- a/firmware/xiaozhi-esp32/main/application.cc
++++ b/firmware/xiaozhi-esp32/main/application.cc
+@@ -19,6 +19,7 @@
+ #include <hal/maipai_screen.h>
+ #include <hal/maipai_privacy.h>
+ #include <hal/maipai_media_tap.h>
++#include <hal/maipai_idle_stream.h>   // patch IS01
+ #include <hal/maipai_lock.h>
+ #include <hal/maipai_listen_guard.h>
+ #include <hal/maipai_sounds.h>
+@@ -1141,6 +1142,7 @@ static void wake_seen_push(DeviceState state, const std::string& word, bool acce
+              "\"state\":%d,\"state_name\":\"%s\",\"word\":\"%s\",\"accepted\":%d,\"why\":\"%s\",\"since_ms\":%ld,\"fed\":%u,\"fetched\":%u",
+              static_cast<int>(state), DeviceStateMachine::GetStateName(state), clean, accepted ? 1 : 0, why, since_ms, fed, fetched);
+     device_events_push("wake_seen", extra);
++    maipai_idle_stream_note_wake(accepted);  // patch IS01: wake detections counted while the idle stream runs (nothing without the bench option)
+ }
+ 
+ void Application::HandleWakeWordDetectedEvent() {
+@@ -1633,9 +1635,9 @@ std::string Application::MaipaiSessionId() const {
+     return protocol_ ? protocol_->session_id() : std::string();
+ }
+ 
+-void Application::MaipaiSendMediaAudio(const std::string& b64) {
++void Application::MaipaiSendMediaAudio(const std::string& b64, const char* codec) {
+     if (protocol_) {
+-        protocol_->SendMaipaiMediaAudio(b64);
++        protocol_->SendMaipaiMediaAudio(b64, codec);
+     }
+ }
+ 
+diff --git a/firmware/xiaozhi-esp32/main/application.h b/firmware/xiaozhi-esp32/main/application.h
+index d50bc27..334f5e1 100644
+--- a/firmware/xiaozhi-esp32/main/application.h
++++ b/firmware/xiaozhi-esp32/main/application.h
+@@ -120,7 +120,7 @@ public:
+     void SendMcpMessage(const std::string& payload);
+     // Patch MT01 (main task only): the link's session id, empty with no link, and one chunk of idle audio.
+     std::string MaipaiSessionId() const;
+-    void MaipaiSendMediaAudio(const std::string& b64);
++    void MaipaiSendMediaAudio(const std::string& b64, const char* codec = nullptr);
+     void RegisterMcpBroadcastCallback(std::function<void(const std::string&)> callback);
+     void SetAecMode(AecMode mode);
+     AecMode GetAecMode() const { return aec_mode_; }
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.cc b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+index c5a6fd1..0a1d07c 100644
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.cc
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.cc
+@@ -110,8 +110,9 @@ void Protocol::SendMcpMessage(const std::string& payload) {
+ }
+ 
+ // Patch MT01: idle audio as a text frame of its own type, never a conversation's binary frame.
+-void Protocol::SendMaipaiMediaAudio(const std::string& b64) {
+-    SendText("{\"session_id\":\"" + session_id_ + "\",\"type\":\"maipai_media_audio\",\"rate\":16000,\"data\":\"" + b64 + "\"}");
++void Protocol::SendMaipaiMediaAudio(const std::string& b64, const char* codec) {
++    const std::string extra = codec != nullptr ? std::string("\"codec\":\"") + codec + "\",\"frame_ms\":60," : std::string();
++    SendText("{\"session_id\":\"" + session_id_ + "\",\"type\":\"maipai_media_audio\",\"rate\":16000," + extra + "\"data\":\"" + b64 + "\"}");
+ }
+ 
+ bool Protocol::IsTimeout() const {
+diff --git a/firmware/xiaozhi-esp32/main/protocols/protocol.h b/firmware/xiaozhi-esp32/main/protocols/protocol.h
+index 91e14fc..0dee8ab 100644
+--- a/firmware/xiaozhi-esp32/main/protocols/protocol.h
++++ b/firmware/xiaozhi-esp32/main/protocols/protocol.h
+@@ -67,7 +67,7 @@ public:
+     virtual void SendStopListening();
+     virtual void SendAbortSpeaking(AbortReason reason);
+     virtual void SendMcpMessage(const std::string& message);
+-    void SendMaipaiMediaAudio(const std::string& b64);  // patch MT01
++    void SendMaipaiMediaAudio(const std::string& b64, const char* codec = nullptr);  // patches MT01, IS01 (codec "opus": 60 ms packets, each led by a length byte)
+ 
+ protected:
+     std::function<void(const cJSON* root)> on_incoming_json_;

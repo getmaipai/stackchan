@@ -432,9 +432,7 @@ def test_start_works_without_a_link_object():
     assert service is not None
 
 
-def test_the_turn_bridge_raises_the_live_cue_around_the_hub_stream_only():
-    import asyncio
-
+def test_the_turn_bridge_raises_the_live_cue_and_a_failing_light_never_breaks_the_voice_path():
     from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
 
     events: list[bool] = []
@@ -454,7 +452,6 @@ def test_the_turn_bridge_raises_the_live_cue_around_the_hub_stream_only():
     bridge._set_live(True)  # a failing light never breaks the voice path
     bridge.live_sink = None
     bridge._set_live(True)
-    assert asyncio.iscoroutinefunction(StackChanTurnBridge._run)
 
 
 def test_the_camera_adapter_tells_the_light_service_when_the_cue_goes_up_and_down():

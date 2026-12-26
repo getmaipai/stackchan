@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from collections import deque
 from collections.abc import Callable, Iterator
 
+from maipai_bot_host.motion_policy import Facts, decide
+
 logger = logging.getLogger("maipai_body.bodies.stackchan.head_gate")
 
 # A fast back-and-forth is about four head moves a turn and up to six turns a minute (24); the cap
@@ -102,43 +104,29 @@ class HeadMotionGate:
     def _decide(
         self, source: str, *, response: bool, essential: bool, check_moving: bool
     ) -> tuple[bool, str]:
-        down = self._never_move()
-        if down:
-            # A unit that lies wrong stays as it lies: a return to center would swing it too.
-            return False, f"not upright ({down})"
-        listening = self._listening()
-        if essential:
-            # A return to center passes even while the unit is held (a refused settle left the head looking up).
-            # Servo noise reaches the microphone: no move at all while listening; the settle runs after the turn.
-            if listening:
-                return False, "not while listening (the settle waits for the turn to end)"
-            return True, "return to center or hold"
-        held = self._motion_hold()
-        if held:
-            return False, f"movement limited ({held})"  # the unit would refuse it: do not ask
-        if listening:
-            return False, "not while listening"
-        if check_moving and self._moving():
-            return False, "a head move is already running"
-        if response:
-            verdict, reason = True, "answering a person"
-        elif self._must_be_still():
-            why = self._still_reason() or "power unknown or charging, night, or level"
-            return False, f"must be still ({why})"
-        elif self._busy():
-            return False, f"not while {self._busy()}"
-        elif self._resting():
-            return False, "resting"
-        else:
-            verdict, reason = True, "free to move"
-        # Last-resort servo protection: even answers to a person are capped per minute.
-        now = self._clock()
-        while self._recent and now - self._recent[0] >= 60.0:
-            self._recent.popleft()
-        if len(self._recent) >= self._max_moves:
-            return False, f"more than {self._max_moves} head moves in a minute"
-        self._recent.append(now)
-        return verdict, reason
+        """The reasons and their order are the shared ``motion_policy.decide``; this only reads the unit's facts."""
+        still = self._must_be_still()
+        busy = self._busy()
+        facts = Facts(
+            fallen_reason=self._never_move(),
+            held_reason=self._motion_hold(),
+            listening=self._listening(),
+            moving=self._moving(),
+            in_turn=self._in_turn(),
+            must_be_still_reason=(self._still_reason() or "power unknown or charging, night, or level") if still else "",
+            busy_reason=busy or "",
+            resting=self._resting(),
+        )
+        return decide(
+            facts,
+            source,
+            response=response,
+            essential=essential,
+            check_moving=check_moving,
+            now=self._clock(),
+            recent=self._recent,
+            max_moves_per_min=self._max_moves,
+        )
 
     @contextmanager
     def manual(self) -> Iterator[None]:

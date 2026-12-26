@@ -1,11 +1,11 @@
 """Voice evidence is per-turn, optional, and never derived from raw audio locally."""
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 import logging
 from types import SimpleNamespace
 
 import pytest
-from stackchan_sim import FakeHubVoiceReply
 
 from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
 from maipai_bot_host.speech.stt_stream import SttStreamResult
@@ -104,19 +104,9 @@ def _run(monkeypatch, attribution):
     )
     bridge._offline_line = lambda _playback: None
     bridge._speak_plain_error = lambda *_args: None
-    loop.run_until_complete(bridge._run("session", "device", _Capture()))
+    loop.run_until_complete(run_turn(bridge, "session", "device", _Capture()))
     loop.close()
     return _Turn.calls
-
-
-def test_confirmed_fake_hub_voice_match_attaches_per_turn_evidence(monkeypatch):
-    result = SttStreamResult(kind="final", text="hello")
-    result.speaker_evidence = FakeHubVoiceReply().speaker_evidence
-    _Stt.response = result
-
-    calls = _run(monkeypatch, lambda stt_result: stt_result.speaker_evidence)
-
-    assert calls == [("hello", {"person": "person-7abc12", "basis": "voice", "level": "confirmed"})]
 
 
 @pytest.mark.parametrize(

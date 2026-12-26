@@ -48,6 +48,13 @@ PHOTO_COUNTDOWN_S = 3.0  # the unit counts down on screen before the camera is u
 ASK_TIMEOUT_S = 20.0  # how long the person at the robot has to tap "allow" on a remote message
 SPEAKING = ("off", "ask", "on")
 LOG_READ_MAX = 500
+LOG_NOTE_MAX = 300  # a log row never holds more than this much note, or MAX_SAY of text
+PAIR_PER_MINUTE = 5  # pairing requests the host accepts in a minute from one address (a global ceiling of five times this)
+MAX_WAITING = 10  # waiting requests kept; a new one is refused, the oldest is never pushed out
+MAX_WAITING_PER_SOURCE = 3  # of those, the most one address may hold, so one device cannot use up the room
+MAX_SOURCES = 200  # addresses the rate limit remembers at once
+WAITING_EXPIRES_S = 900.0  # a request nobody allowed in 15 minutes is dropped, so a flood cannot hold the waiting slots
+MAX_CONTROLLERS = 50  # waiting and paired together, so the file stays small
 
 SESSION_TOOL = "self.remote.session"
 ACTION_TOOL = "self.remote.action"
@@ -84,6 +91,12 @@ _WORDS = {
         "bad_setting": "{what} is not a choice this setting has. Pick one from the list.",
         "bad_label": "Give the controller a name of 1 to 40 characters.",
         "no_such": "That controller is not in the list. Reload the page.",
+        "pair_rate": "Too many pairing requests in a minute. Wait a minute, then ask again.",
+        "pair_full": "Ten controllers are already waiting. Allow or remove one in the Remote activity settings, then ask again.",
+        "pair_source": "This device already has requests waiting. Ask the owner to allow or remove one, then ask again.",
+        "pair_max": "The list of controllers is full. Remove one in the Remote activity settings, then ask again.",
+        "failed": "That did not work. Try again; if it keeps failing, check that the robot is on and near the router.",
+        "revoked": "That controller was removed or Remote access was turned off, so the action was stopped.",
         "no_cue_note": "this unit shows no remote cue yet",
         "no_unmute": "A remote controller can mute the microphone but not unmute it. Unmute on the robot, or from the settings page on the host computer.",
         "not_for_controllers": "A remote controller cannot do {action}. Use one of the Remote page buttons.",
@@ -102,6 +115,12 @@ _WORDS = {
         "bad_setting": "{what} no es una opcion de este ajuste. Elige una de la lista.",
         "bad_label": "Dale al control un nombre de 1 a 40 caracteres.",
         "no_such": "Ese control no esta en la lista. Recarga la pagina.",
+        "pair_rate": "Demasiadas peticiones de emparejamiento en un minuto. Espera un minuto y vuelve a pedirlo.",
+        "pair_full": "Ya hay diez controles esperando. Permite o quita uno en los ajustes de Actividad remota y vuelve a pedirlo.",
+        "pair_source": "Este dispositivo ya tiene peticiones esperando. Pide al dueno que permita o quite una y vuelve a pedirlo.",
+        "pair_max": "La lista de controles esta llena. Quita uno en los ajustes de Actividad remota y vuelve a pedirlo.",
+        "failed": "Eso no funciono. Vuelve a intentarlo; si sigue fallando, comprueba que el robot este encendido y cerca del router.",
+        "revoked": "Ese control se quito o el acceso remoto se apago, asi que se detuvo la accion.",
         "no_cue_note": "esta unidad aun no muestra aviso remoto",
         "no_unmute": "Un control remoto puede silenciar el microfono, pero no activarlo. Activalo en el robot o desde la pagina de ajustes del anfitrion.",
         "not_for_controllers": "Un control remoto no puede hacer {action}. Usa uno de los botones de la pagina Remoto.",
@@ -133,9 +152,12 @@ def _hash(token: str) -> str:
 class RemoteStore:
     """The remote settings and the pairing list, in one small file. Tokens are stored as hashes."""
 
-    def __init__(self, path: Path, forced_off: Callable[[], bool] | None = None) -> None:
+    def __init__(self, path: Path, forced_off: Callable[[], bool] | None = None, clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> None:
         self._file = _JsonFile(path)
         self._lock = threading.Lock()
+        self._clock = clock
+        self._wall = wall
+        self._pairs: dict[str, deque[float]] = {}  # per address: when its recent pairing requests arrived
         self._forced_off = forced_off  # robot.toml [remote] enabled = false
 
     def _read(self) -> dict[str, Any]:
@@ -143,8 +165,19 @@ class RemoteStore:
         merged = {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
         if merged["speaking"] not in SPEAKING:
             merged["speaking"] = "ask"
-        merged["controllers"] = [c for c in merged["controllers"] if isinstance(c, dict) and c.get("id")]
+        merged["controllers"] = [c for c in merged["controllers"] if isinstance(c, dict) and c.get("id") and self._live(c)]
         return merged
+
+    def _live(self, entry: Mapping[str, Any]) -> bool:
+        """A paired controller always; a waiting request only for WAITING_EXPIRES_S after it was made. A missing, invalid or future stamp (the
+        clock jumped) counts as expired, so a bad entry can only go away, never stay for good. Every read goes through this."""
+        if entry.get("status") == "paired":
+            return True
+        stamp = entry.get("asked_ts")
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or stamp != stamp:
+            return False
+        age = self._wall() - stamp
+        return -1.0 <= age <= WAITING_EXPIRES_S
 
     def settings(self) -> dict[str, Any]:
         data = self._read()
@@ -156,32 +189,50 @@ class RemoteStore:
         }
 
     def controllers(self) -> list[dict[str, Any]]:
-        return [{k: v for k, v in c.items() if k != "token_hash"} for c in self._read()["controllers"]]
+        return [{k: v for k, v in c.items() if k not in ("token_hash", "src")} for c in self._read()["controllers"]]
 
     def update(self, values: Mapping[str, Any], lang: str | None = None) -> dict[str, Any]:
         with self._lock:
             data = self._read()
             if "speaking" in values:
                 if values["speaking"] not in SPEAKING:
-                    raise ExtrasError(_w(lang, "bad_setting", what=str(values["speaking"])))
+                    raise ExtrasError(_w(lang, "bad_setting", what=str(values["speaking"])[:40]))
                 data["speaking"] = values["speaking"]
             for key in ("enabled", "allow_without_cue"):
                 if key in values:
                     if not isinstance(values[key], bool):
-                        raise ExtrasError(_w(lang, "bad_setting", what=str(values[key])))
+                        raise ExtrasError(_w(lang, "bad_setting", what=str(values[key])[:40]))
                     data[key] = values[key]
             self._file.write(data)
         return self.settings()
 
-    def pair(self, label: object, lang: str | None = None) -> dict[str, Any]:
-        """A new controller asks to pair: it is listed as waiting, and gets its token once."""
-        text = label.strip() if isinstance(label, str) else ""
+    def pair(self, label: object, lang: str | None = None, source: object = None) -> dict[str, Any]:
+        """A controller asks to pair. ``source`` is the address the host saw the request come from (set by the server, never by the client);
+        it limits how fast and how many waiting requests one device can make, and only a hash of it is kept."""
+        text = str(label or "").strip()
         if not 1 <= len(text) <= 40:
             raise ExtrasError(_w(lang, "bad_label"))
+        src = hashlib.sha256(str(source or "unknown").encode()).hexdigest()[:12]
         token = secrets.token_urlsafe(24)
         with self._lock:
-            data = self._read()
-            entry = {"id": secrets.token_hex(4), "label": text, "token_hash": _hash(token), "status": "waiting", "asked": _stamp()}
+            now = self._clock()
+            for key in [k for k, q in self._pairs.items() if not q or now - q[-1] > 60.0]:
+                del self._pairs[key]
+            mine = self._pairs.setdefault(src, deque())
+            while mine and now - mine[0] > 60.0:
+                mine.popleft()
+            if len(mine) >= PAIR_PER_MINUTE or sum(len(q) for q in self._pairs.values()) >= PAIR_PER_MINUTE * 5 or len(self._pairs) > MAX_SOURCES:
+                raise ExtrasError(_w(lang, "pair_rate"))
+            data = self._read()  # expired requests are already gone from it
+            if len(data["controllers"]) >= MAX_CONTROLLERS:
+                raise ExtrasError(_w(lang, "pair_max"))
+            waiting = [c for c in data["controllers"] if c.get("status") != "paired"]
+            if len(waiting) >= MAX_WAITING:
+                raise ExtrasError(_w(lang, "pair_full"))
+            if sum(1 for c in waiting if c.get("src") == src) >= MAX_WAITING_PER_SOURCE:
+                raise ExtrasError(_w(lang, "pair_source"))
+            mine.append(now)
+            entry = {"id": secrets.token_hex(4), "label": text, "token_hash": _hash(token), "status": "waiting", "asked": _stamp(), "asked_ts": self._wall(), "src": src}
             data["controllers"].append(entry)
             self._file.write(data)
         return {"id": entry["id"], "label": text, "token": token, "status": "waiting"}
@@ -211,7 +262,7 @@ class RemoteStore:
         digest = _hash(token)
         for entry in self._read()["controllers"]:
             if secrets.compare_digest(entry.get("token_hash", ""), digest):
-                return {k: v for k, v in entry.items() if k != "token_hash"}
+                return {k: v for k, v in entry.items() if k not in ("token_hash", "src")}
         return None
 
 
@@ -234,7 +285,7 @@ class RemoteLog:
         self._lock = threading.Lock()
 
     def add(self, *, controller: str, unit: str, action: str, text: str = "", result: str = "done", note: str = "", now: float | None = None) -> None:
-        row = {"time": _stamp(now), "controller": controller, "unit": unit, "action": action, "text": text, "result": result, "note": note}
+        row = {"time": _stamp(now), "controller": controller[:60], "unit": unit[:60], "action": action[:40], "text": text[:MAX_SAY], "result": result, "note": note[:LOG_NOTE_MAX]}
         line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -283,6 +334,7 @@ class RemoteCue:
         self.token = token if isinstance(token, int) and not isinstance(token, bool) and token > 0 else 0
         self.gated = self.token > 0  # a unit whose cue answer has no token has no gate
         self._renew, self._clock = renew, clock
+        self.stopped = False  # set when a renewal fails: no further call of this action reaches the unit
         self._at = clock()
 
     def marker(self, name: str, arguments: Mapping[str, Any]) -> dict[str, object]:
@@ -291,6 +343,8 @@ class RemoteCue:
         kind = gated_kind(name, arguments)
         if kind is None or (kind != self.kind and not (kind == "move" and self.kind == "find")):
             return {}
+        if self.stopped:
+            raise ExtrasError(_w(None, "revoked"))
         token = self.token
         self.token = 0
         if self.kind == "find" and self._renew is not None and self._clock() - self._at > FIND_RENEW_S:
@@ -300,6 +354,9 @@ class RemoteCue:
                 fresh = 0
             if isinstance(fresh, int) and not isinstance(fresh, bool) and fresh > 0:
                 token, self._at = fresh, self._clock()
+            else:
+                self.stopped = True  # a renewal that gives no token (the controller was removed, or the unit refused): the action stops here
+                raise ExtrasError(_w(None, "revoked"))
         out: dict[str, object] = {"source": "remote", "token": token}
         if kind == "move" and self.kind == "find":
             out["cue_kind"] = "find"
@@ -416,25 +473,36 @@ class RemoteActivity:
         try:
             reply = self._cue(unit_id, do, kind, shown, label, lang)
             if controller is not None and reply is not None and self.bind_marker is not None:
-                cue = RemoteCue(kind, reply.get("token"), lambda: self._renew(unit_id, kind, label), self._clock)
+                cue = RemoteCue(kind, reply.get("token"), lambda: 0 if self._revoked(controller) else self._renew(unit_id, kind, label), self._clock)
                 self.bind_marker(cue.marker)
             if do == "say":
                 self._wait_for_say(reply, lang)
             lead = {"say": SAY_NOTICE_S, "photo": PHOTO_COUNTDOWN_S}.get(do, 0.0)
             if reply is not None and lead:
                 self._sleep(lead)
+            if self._revoked(controller):  # removed, or Remote access turned off, while the cue was shown: do nothing
+                raise ExtrasError(_w(lang, "revoked"))
             result = run()
         except ExtrasError as error:
             self.log.add(controller=label, unit=unit_id, action=kind, text=text, result="refused", note=str(error))
             raise
-        except Exception as error:
-            self.log.add(controller=label, unit=unit_id, action=kind, text=text, result="failed", note=str(error))
+        except Exception:
+            logger.warning("remote action %s failed", kind, exc_info=True)
+            self.log.add(controller=label, unit=unit_id, action=kind, text=text, result="failed", note="the action failed")
             raise
         finally:
             if self.bind_marker is not None:
                 self.bind_marker(None)
         self.log.add(controller=label, unit=unit_id, action=kind, text=text, result="done")
         return result
+
+    def _revoked(self, controller: Mapping[str, Any] | None) -> bool:
+        """True when a paired controller was removed, or Remote access was turned off, since its request was accepted."""
+        if controller is None:
+            return False
+        if not self.store.settings()["enabled"]:
+            return True
+        return not any(c.get("id") == controller.get("id") and c.get("status") == "paired" for c in self.store.controllers())
 
     def _allowed(self, unit_id: str, do: str, kind: str, text: str, label: str, local: bool, lang: str | None) -> None:
         settings = self.store.settings()

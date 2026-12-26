@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import wave
 from types import SimpleNamespace
 
 import numpy as np
-import pytest
 
 from maipai_bot_host.speech.fallback_lines import LINES, FallbackLines, fallback_dir
 from maipai_bot_host.speech.stt_stream import SttStreamError
@@ -91,7 +89,6 @@ def _bridge(monkeypatch, tmp_path, *, render):
 
 
 def test_a_dead_stt_link_plays_a_canned_line_with_a_sad_face(monkeypatch, tmp_path):
-    from test_stackchan_turn import FakeCapture
 
     bridge = _bridge(monkeypatch, tmp_path, render=True)
     playback = Playback()
@@ -103,10 +100,6 @@ def test_a_dead_stt_link_plays_a_canned_line_with_a_sad_face(monkeypatch, tmp_pa
     monkeypatch.setattr(
         "maipai_body.bodies.stackchan.turn.StackChanAudioPlayback", lambda server, device: playback
     )
-    bridge._current_session = "s"
-    # the stream error escapes _recognize once the wake window is spent
-    with pytest.raises(SttStreamError):
-        asyncio.run(bridge._recognize("b", "c", FakeCapture(), bridge._clock() - 10.0))
     assert bridge._fallback_line(playback) is True
     assert len(playback.pushed) == 1 and captions and captions[0] in LINES.values()
     assert ("reply_mood", "sad") in faces

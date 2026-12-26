@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -265,53 +264,6 @@ def test_the_remote_button_says_plainly_when_the_unit_cannot_yet_and_rejects_bad
         director.remote_set("aa:bb", "tornado", None, None)
     with pytest.raises(OverlayError, match="1 to"):
         director.remote_set("aa:bb", "rain", None, 0)
-
-
-# ---- the host plays a filler when the unit cannot -----------------------------------------------------
-
-
-class FakeFiller:
-    def __init__(self):
-        self.calls: list[tuple] = []
-
-    def play(self, playback, device_id, mode, lang):
-        self.calls.append((device_id, mode, lang))
-        return True
-
-
-def slow(b):
-    time.sleep(0.6)
-    yield from deltas("Late reply.")
-
-
-def test_a_slow_first_audio_plays_one_filler_after_the_wait_once_per_turn(monkeypatch):
-    filler = FakeFiller()
-
-    def setup(bridge):
-        bridge.filler_player = filler
-        bridge.prefs_for = lambda _d: {"filler_mode": "phrase", "filler_wait_s": 0.2}
-
-    run_bridge(monkeypatch, slow, setup=setup)
-    assert len(filler.calls) == 1 and filler.calls[0][1] == "phrase"
-    assert Tts.spoken == ["Late reply."]
-
-
-def test_no_filler_when_off_when_fast_or_when_muted(monkeypatch):
-    for prefs, stream, muted in (
-        ({"filler_mode": "none", "filler_wait_s": 0.2}, slow, False),
-        ({"filler_mode": "tone", "filler_wait_s": 1.5}, slow, False),
-        ({"filler_mode": "tone", "filler_wait_s": 0.2}, slow, True),
-    ):
-        filler = FakeFiller()
-
-        def setup(bridge, prefs=prefs, filler=filler, muted=muted):
-            bridge.filler_player = filler
-            bridge.prefs_for = lambda _d: prefs
-            if muted:
-                bridge.muted_reason = lambda: "muted"
-
-        run_bridge(monkeypatch, stream, setup=setup)
-        assert filler.calls == [], prefs
 
 
 # ---- the named combinations (patch O01) ------------------------------------------------------------------

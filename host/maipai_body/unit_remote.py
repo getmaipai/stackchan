@@ -114,7 +114,7 @@ class UnitRemote:
         except BodyLost:
             raise ExtrasError(say(lang, "unreachable")) from None
         if reply.get("ok") is False:
-            why = str(reply.get("error", "no reason given"))
+            why = str(reply.get("error", "no reason given"))[:120]  # the unit's own words, kept short
             if "nknown tool" in why:
                 raise ExtrasError(say(lang, "old_firmware", what=what))
             raise ExtrasError(say(lang, "refused", why=why))
@@ -352,7 +352,7 @@ class UnitRemote:
         except BodyLost:
             raise ExtrasError(say(lang, "unreachable")) from None
         if result.get("ok") is not True:
-            raise ExtrasError(str(result.get("error") or _w(lang, "bad_game")))
+            raise ExtrasError(str(result.get("error") or _w(lang, "bad_game"))[:120])
         return {"ok": True}
 
     def photo(self, unit_id: str, lang: str | None = None) -> dict[str, Any]:

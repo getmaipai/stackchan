@@ -406,22 +406,31 @@ async def fleet_orientation(rig, check) -> None:
     await close_fleet(rig)
 
 
+async def conversation_over(rig, mark: int, timeout: float = 40.0) -> bool:
+    """The two-way conversation a turn opened stays open for its follow-up time and ends with a quiet end (a ring write, the household 'in a turn' flag); wait for that end, not a guessed time."""
+    return await wait_for(lambda: any("two-way conversation ended" in line for line in rig.log[mark:]), timeout)
+
+
 async def fleet_light(rig, check) -> None:
     """A turn on unit 1 lights unit 1's own ring and no other unit's ring (the green "your voice is being sent" cue belongs to the unit that listens;
     docs/plan/per-unit-behavior.md step 5, light). Before this a turn on any unit lit the first unit's ring."""
     units = await make_fleet(rig, 3)
+    mark = len(rig.log)
     await calibrate(rig, units)
+    await conversation_over(rig, mark)
 
     def ring_calls(u) -> int:
         return len([1 for n_, _a in u.fw.tool_calls if n_ in ("self.robot.set_led_colors", "self.robot.set_led_color")])
 
     await asyncio.sleep(20.0)   # the calibration turns' own cues (held for a while after they are raised) have ended
     base = {u.index: ring_calls(u) for u in units}
+    asked_at = len(rig.log)
     await ask(rig, units[1], wait=30.0)
     await asyncio.sleep(1.0)
     after = {u.index: ring_calls(u) for u in units}
     check("the unit that listened lit its own ring", after[1] > base[1], str((base, after)))
     check("no other unit's ring was written", after[0] == base[0] and after[2] == base[2], str((base, after)))
+    await conversation_over(rig, asked_at)   # the unit's conversation ends in its quiet end, which darkens its ring
     await asyncio.sleep(4.0)   # the listening unit's own ring settles after its turn (the dark look follows the reply by a moment); count from here
     after = {u.index: ring_calls(u) for u in units}
     # Self-heal per unit: unit 2 reports that its restart guard holds (three self-restarts this hour): its own ring shows the fault look, nobody else's.
@@ -438,7 +447,9 @@ async def fleet_music(rig, check) -> None:
     """Dance to music is per unit (docs/plan/per-unit-behavior.md, step 5): with the household switch on, four seconds of music numbers from unit 1 make unit 1 dance
     (the host asks it for the steps of the dance ladder, `self.music.stage`) and unit 0 and unit 2 do nothing; then unit 2 hears music and unit 2 nods."""
     units = await make_fleet(rig, 3)
+    mark = len(rig.log)
     await calibrate(rig, units)
+    await conversation_over(rig, mark)   # a conversation still open counts as a turn in progress, which holds the dance off
     body = json.dumps({"dance_to_music": True}).encode()
     request = urllib.request.Request(f"http://127.0.0.1:{rig.settings_port}/api/stackchan/unit/{urllib.parse.quote(units[0].device_id, safe='')}/device", data=body, headers={"Content-Type": "application/json"})
     reply = await asyncio.to_thread(lambda: urllib.request.urlopen(request, timeout=10).status)

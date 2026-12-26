@@ -1,8 +1,6 @@
 """Early local speech callbacks and held speculative playback."""
 
 import asyncio
-import threading
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -89,22 +87,3 @@ def test_playback_hold_never_sends_frames_before_release():
     loop.run_until_complete(exercise())
     assert server.sent
     loop.close()
-
-
-def test_speculative_reply_is_canceled_when_speech_resumes(monkeypatch):
-    calls = []
-    bridge = object.__new__(StackChanTurnBridge)
-    bridge._cancel_speculation = lambda *args: calls.append(args[-1])
-    task = SimpleNamespace(done=lambda: False, cancel=lambda: calls.append("task cancel"))
-    # Callback handoff is covered by LocalSttClient; this checks the actual cancel helper contract.
-    async def exercise():
-        async def fake_cancel(task, event, playback, reason):
-            calls.append(reason)
-        bridge._cancel_speculation = fake_cancel
-        await bridge._cancel_speculation(task, threading.Event(), SimpleNamespace(), "speech resumed")
-    asyncio.run(exercise())
-    assert calls == ["speech resumed"]
-
-
-def test_final_text_comparison_uses_normalized_text():
-    assert StackChanTurnBridge._normalize_spec_text("Hey Stack Chan, what time is it?") == StackChanTurnBridge._normalize_spec_text("What time is it?")

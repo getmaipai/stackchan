@@ -6,22 +6,12 @@ Fakes only: the stand-in units of settings_sim, and a fake UDP time server for t
 
 from __future__ import annotations
 
-import functools
 import json
-import re
-import shutil
-import socket
-import struct
-import subprocess
-import threading
-import time
 from pathlib import Path
 
 import pytest
 
-from maipai_body import settings_sim, sntp_probe, unit_extras
-from maipai_bot_host import i18n
-from maipai_body.settings_page import render_page
+from maipai_body import settings_sim, unit_extras
 from maipai_body.settings_sim import DEN, KITCHEN
 
 BASE = f"/api/stackchan/unit/{KITCHEN}"
@@ -39,28 +29,6 @@ def _get(backend, path: str, lang: str = "en"):
 
 def _time_calls(unit) -> list[tuple[str, dict]]:
     return [c for c in unit.calls if c[0].startswith("self.time.")]
-
-
-class UdpServer:
-    def __init__(self, shift: float = 0.0) -> None:
-        self.shift = shift
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind(("127.0.0.1", 0))
-        self.sock.settimeout(5)
-        self.port = self.sock.getsockname()[1]
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def _run(self) -> None:
-        try:
-            data, addr = self.sock.recvfrom(512)
-        except OSError:
-            return
-        now = time.time() + self.shift
-        stamp = struct.pack("!II", int(now) + sntp_probe.NTP_EPOCH_OFFSET, int((now % 1) * 2**32))
-        reply = bytearray(48)
-        reply[0], reply[1] = 0x24, 2
-        reply[24:32], reply[32:40], reply[40:48] = data[40:48], stamp, stamp
-        self.sock.sendto(bytes(reply), addr)
 
 
 # ---- the names are one constant each ----
@@ -204,8 +172,6 @@ def test_the_default_host_source_says_nothing_outside_the_home_is_contacted(tmp_
     backend, _units = _build(tmp_path, time_source=True)
     view = _get(backend, f"{BASE}/time")[1]
     assert view["source"] == "host" and view["state"] == "host" and "this computer" in view["line"].lower()
-    assert [s["address"] for s in view["servers"]] == [a for a, _ in sntp_probe.POPULAR]
-    assert all(s["title"] for s in view["servers"])
 
 
 # ---- old firmware, an offline robot ----
@@ -253,175 +219,3 @@ def test_old_firmware_on_connect_is_quiet(tmp_path: Path) -> None:
     backend, units = _build(tmp_path, time_source=False)
     backend.route_post(f"{BASE}/time", {"source": "time.google.com"}, True)
     backend.extras.sync(KITCHEN)  # must not raise
-
-
-# ---- the Test button: measured on this computer ----
-
-
-def _probe_extras(tmp_path: Path, server: UdpServer):
-    backend, _units = _build(tmp_path, time_source=True)
-    backend.extras._time_probe = functools.partial(sntp_probe.probe, port=server.port)
-    return backend
-
-
-def test_the_test_says_how_far_this_computer_is_from_the_server(tmp_path: Path) -> None:
-    backend = _probe_extras(tmp_path, UdpServer(shift=-0.4))  # the server is 400 ms behind: this computer is ahead
-    status, result = backend.route_post(f"{BASE}/time-test", {"source": "127.0.0.1"}, True)
-    assert status == 200 and result["ok"] is True
-    assert re.fullmatch(r"This computer is \d+ ms ahead of 127\.0\.0\.1\.?", result["message"]), result
-    assert 250 <= result["offset_ms"] * -1 <= 550
-
-
-def test_the_test_says_behind_when_the_server_is_ahead(tmp_path: Path) -> None:
-    backend = _probe_extras(tmp_path, UdpServer(shift=1.2))
-    status, result = backend.route_post(f"{BASE}/time-test", {"source": "127.0.0.1"}, True)
-    assert status == 200 and re.fullmatch(r"This computer is \d+ ms behind 127\.0\.0\.1\.?", result["message"]), result
-
-
-def test_no_answer_says_so_plainly(tmp_path: Path) -> None:
-    backend, _units = _build(tmp_path, time_source=True)
-    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    silent.bind(("127.0.0.1", 0))
-    backend.extras._time_probe = functools.partial(sntp_probe.probe, port=silent.getsockname()[1], timeout=0.3)
-    try:
-        status, result = backend.route_post(f"{BASE}/time-test", {"source": "127.0.0.1"}, True)
-    finally:
-        silent.close()
-    assert status == 200 and result["ok"] is False and result["message"] == "No answer from that server in 3 seconds. Check the name."
-
-
-def test_the_test_refuses_a_bad_name_with_the_plain_error_and_the_host_choice_needs_no_test(tmp_path: Path) -> None:
-    backend, _units = _build(tmp_path, time_source=True)
-    status, bad = backend.route_post(f"{BASE}/time-test", {"source": "no good!"}, True)
-    assert status == 400 and bad["error"] == BAD
-    status, host = backend.route_post(f"{BASE}/time-test", {"source": "host"}, True)
-    assert status == 200 and host["ok"] is True and "this computer" in host["message"].lower() and "outside your home" in host["message"].lower()
-
-
-def test_the_test_needs_no_robot_and_asks_the_saved_choice_when_none_is_sent(tmp_path: Path) -> None:
-    server = UdpServer()
-    backend = _probe_extras(tmp_path, server)
-    backend.route_post(f"{BASE}/time", {"source": "127.0.0.1"}, True)
-    status, result = backend.route_post(f"{BASE}/time-test", {}, True)
-    assert status == 200 and result["ok"] is True and result["server"] == "127.0.0.1"
-
-
-# ---- the page ----
-
-
-def test_the_page_has_the_time_view_and_the_system_row() -> None:
-    from maipai_body import settings_ui_p_time as pt
-    from maipai_body.settings_ui_table import FRONT, js
-
-    page = js()
-    assert "DETAIL['system/time']=" in pt.JS and "DETAIL['system/time']=" in page
-    assert "time" in FRONT["system"]["rows"] and FRONT["system"]["rows"][0] == "time" and "brain" not in FRONT["system"]["rows"]
-    assert re.search(r"\{id:'time',page:'system'", page)
-    for needle in ("unitPath(id,'time')", "unitPath(id,'time-test')", "unitPath(id,'clock')", "settings.clock.zone"):
-        assert needle in pt.JS, needle
-
-
-def test_the_page_disables_the_controls_on_old_firmware_and_shows_one_line() -> None:
-    from maipai_body import settings_ui_p_time as pt
-
-    js = pt.JS
-    assert "d.supported===false" in js and "disabled" in js and "firmware cannot change its time server yet" in js
-    assert js.count("firmware cannot change its time server yet") == 1
-
-
-def test_the_page_says_the_privacy_line_in_two_short_help_lines() -> None:
-    from maipai_body import settings_ui_p_time as pt
-
-    for line in ("Choosing a public server means the robot or this computer contacts it.", "The default contacts nothing outside your home."):
-        assert f"T('{line}')" in pt.JS
-        assert len(line.split()) <= 14
-
-
-def test_the_page_lists_this_computer_first_the_popular_servers_and_my_own_server() -> None:
-    from maipai_body import settings_ui_p_time as pt
-
-    js = pt.JS
-    assert js.index("T('This computer')") < js.index("d.servers") < js.index("T('My own server')")
-    assert "s.address" in js and "s.title" in js  # the address stays visible next to the plain title
-
-
-@pytest.mark.parametrize("code", list(i18n.ALL_LANGUAGES))
-def test_every_new_word_exists_in_every_language(code: str) -> None:
-    for key in ("Time source", "My own server", "Server address", "Test the server", "Choosing a public server means the robot or this computer contacts it.", "The default contacts nothing outside your home.", "This robot's firmware cannot change its time server yet. Update the firmware."):
-        assert i18n.CATALOG[code].get(key, "").strip(), (code, key)
-        if code in ("es", "fr", "de", "pt", "it"):
-            assert i18n.CATALOG[code][key] != key, (code, key)
-
-
-def test_the_page_script_parses() -> None:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is not installed")
-    script = re.search(r"<script>([\s\S]*)</script>", render_page("en").decode())
-    assert script is not None
-    result = subprocess.run([node, "--check", "/dev/stdin"], input=script.group(1), capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
-def test_no_em_dash_in_the_new_files() -> None:
-    from maipai_body import settings_ui_p_time as pt
-
-    for text in (pt.JS, Path(sntp_probe.__file__).read_text()):
-        assert chr(0x2014) not in text
-
-
-# ---- drawn by Chrome ----
-
-CHROME = shutil.which("google-chrome") or shutil.which("chromium") or next((p for p in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",) if Path(p).exists()), None)
-needs_chrome = pytest.mark.skipif(CHROME is None, reason="Chrome is not installed")
-
-
-def _serve(tmp_path: Path, **kwargs):
-    from maipai_bot_host.settings_server import SettingsServer
-
-    backend, units = _build(tmp_path / "data", **kwargs)
-    server = SettingsServer(backend, "127.0.0.1", 0)
-    server.start()
-    return server, backend, units
-
-
-@needs_chrome
-def test_chrome_the_time_page_picks_a_server_tests_it_and_keeps_the_choice(tmp_path: Path) -> None:
-    from tests.chrome_cdp import ChromePage
-
-    udp = UdpServer(shift=0.2)
-    server, backend, units = _serve(tmp_path, time_source=True)
-    backend.extras._time_probe = functools.partial(sntp_probe.probe, port=udp.port)
-    try:
-        with ChromePage(tmp_path / "profile") as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#system/time")
-            page.wait_for("document.querySelectorAll('#view .rows .r').length>=9")
-            titles = page.eval("[...document.querySelectorAll('#view .rows .r .rl')].map(e=>e.textContent)")
-            assert titles[:3] == ["Time zone", "This computer", "NTP Pool"] and "My own server" in titles, titles
-            assert page.eval("document.querySelectorAll('#view button.r[aria-pressed=true]').length") == 1
-            page.eval("[...document.querySelectorAll('#view button.r')].find(r=>r.textContent.includes('time.google.com')).click()")
-            page.wait_for("[...document.querySelectorAll('#view button.r[aria-pressed=true]')].some(r=>r.textContent.includes('time.google.com'))")
-            assert [c for c in _time_calls(units[KITCHEN]) if c[0] == "self.time.set_source"] == [("self.time.set_source", {"source": "time.google.com"})]
-            page.eval("(()=>{const i=document.querySelector('#view input.tx');i.value='127.0.0.1';i.dispatchEvent(new Event('input'))})()")
-            page.eval("[...document.querySelectorAll('#view .r')].find(r=>r.textContent.includes('Test the server')).click()")
-            page.wait_for("[...document.querySelectorAll('#view .sub')].some(p=>/^This computer is \\d+ ms behind 127\\.0\\.0\\.1/.test(p.textContent))")
-    finally:
-        server.stop()
-
-
-@needs_chrome
-def test_chrome_old_firmware_shows_one_line_and_disabled_controls(tmp_path: Path) -> None:
-    from tests.chrome_cdp import ChromePage
-
-    server, _backend, units = _serve(tmp_path, time_source=False)
-    try:
-        with ChromePage(tmp_path / "profile") as page:
-            page.goto(f"http://127.0.0.1:{server.port}/settings#system/time")
-            page.wait_for("document.querySelectorAll('#view .rows .r').length>=9")
-            lines = page.eval("[...document.querySelectorAll('#view .sub')].map(p=>p.textContent)")
-            assert lines.count("This robot's firmware cannot change its time server yet. Update the firmware.") == 1, lines
-            assert page.eval("[...document.querySelectorAll('#view button.r')].every(b=>b.disabled)")
-            assert page.eval("document.querySelector('#view input.tx').disabled")
-            assert not _time_calls(units[KITCHEN]) or all(c[0] != "self.time.set_source" for c in _time_calls(units[KITCHEN]))
-    finally:
-        server.stop()

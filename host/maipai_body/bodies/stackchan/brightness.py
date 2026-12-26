@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from maipai_body.bodies.stackchan.volume import _FILLERS, _level_in
+from maipai_body.bodies.stackchan.volume import FILLERS, level_in
 
 logger = logging.getLogger("maipai_body.bodies.stackchan.brightness")
 
@@ -59,7 +59,7 @@ class BrightnessCommand:
 def parse_brightness_command(text: str) -> BrightnessCommand | None:
     """The brightness command in what the person said, or None (then it goes on to the hub)."""
     spoken = re.sub(r"[^\w%' ]+", " ", text.lower())
-    spoken = re.sub(r"\s+", " ", _FILLERS.sub(" ", spoken)).strip()
+    spoken = re.sub(r"\s+", " ", FILLERS.sub(" ", spoken)).strip()
     if not spoken:
         return None
     if spoken in _BARE:
@@ -74,7 +74,7 @@ def parse_brightness_command(text: str) -> BrightnessCommand | None:
     if mentions or (("%" in spoken or "percent" in spoken) and "screen" in spoken):
         level = None
         if _LEVEL_CONTEXT.search(spoken) and not re.search(r"\bby\b", spoken):
-            level = _level_in(spoken)
+            level = level_in(spoken)
         if level is not None and not _UP.search(spoken.replace("up to", "")):
             return BrightnessCommand("set", max(0, min(100, level)))
         if level is not None and re.search(r"\b(to|at) ", spoken):

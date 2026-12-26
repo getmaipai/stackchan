@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# Intent: build one firmware image from a patched tree. Usage: bash scripts/fw-build.sh TREE devgap|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|cam640|full|irnfc|nofont|nofontbench|lean|leanbench|cloudtest [JOBS]
+# Intent: build one firmware image from a patched tree. Usage: bash scripts/fw-build.sh TREE devgap|devidle|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|cam640|full|irnfc|nofont|nofontbench|lean|leanbench|cloudtest [JOBS]
 #   plain = the shipped image; bench = serial tools and face bench plus the memory line; gate = the plain image plus the memory line;
 #   talkover = bench plus the MIC3 reading (patch SF15); linkpsk = bench plus the link key calls (patch SF21); aec = bench plus the echo canceller and wake-word interruption (patch SF29).
 # The compiler cache (ccache) is on when installed: object files are reused across trees under the same parent folder. MAIPAI_FW_CCACHE=off turns it off.
 # TREE is the folder scripts/fw-rebuild.sh made (it holds firmware/). Output: TREE/firmware/build-<kind>/ and a line "BUILD OK" or a failure.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TREE=${1:?Usage: fw-build.sh TREE devgap|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|cam640|full|irnfc|nofont|nofontbench|lean|leanbench|cloudtest [JOBS]}
+TREE=${1:?Usage: fw-build.sh TREE devgap|devidle|plain|bench|gate|talkover|linkpsk|aec|heap|avatar|cam640|full|irnfc|nofont|nofontbench|lean|leanbench|cloudtest [JOBS]}
 KIND=${2:-nofont}   # decision 37: the shipped image is the nofont kind (asset store on); plain (no store) is a bench and development kind
 NCPU=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 JOBS=${3:-$(( NCPU * 2 / 3 < 2 ? 2 : NCPU * 2 / 3 ))}   # two thirds of the cores (the build runs at nice 15, so other work stays usable); pass a number to override
 FW="$TREE/firmware"
 [ -d "$FW" ] || { echo "$FW is missing. Run scripts/fw-rebuild.sh first." >&2; exit 1; }
 # The committed overlay files are copied in so the tree always builds from what the repo holds.
-cp "$ROOT/firmware/configs/sdkconfig.bench.defaults" "$ROOT/firmware/configs/sdkconfig.gate.defaults" "$ROOT/firmware/configs/sdkconfig.talkover.defaults" "$ROOT/firmware/configs/sdkconfig.linkpsk.defaults" "$ROOT/firmware/configs/sdkconfig.aec.defaults" "$ROOT/firmware/configs/sdkconfig.heaptrace.defaults" "$ROOT/firmware/configs/sdkconfig.devdebug.defaults" "$ROOT/firmware/configs/sdkconfig.avatar.defaults" "$ROOT/firmware/configs/sdkconfig.cam640.defaults" "$ROOT/firmware/configs/sdkconfig.full.defaults" "$ROOT/firmware/configs/sdkconfig.irnfc.defaults" "$ROOT/firmware/configs/sdkconfig.nofont.defaults" "$ROOT/firmware/configs/sdkconfig.scantest.defaults" "$ROOT/firmware/configs/sdkconfig.lean.defaults" "$ROOT/firmware/configs/sdkconfig.cloudtest.defaults" "$ROOT/firmware/configs/sdkconfig.cloudtest.late.defaults" "$FW/"
+cp "$ROOT/firmware/configs/sdkconfig.bench.defaults" "$ROOT/firmware/configs/sdkconfig.gate.defaults" "$ROOT/firmware/configs/sdkconfig.talkover.defaults" "$ROOT/firmware/configs/sdkconfig.linkpsk.defaults" "$ROOT/firmware/configs/sdkconfig.aec.defaults" "$ROOT/firmware/configs/sdkconfig.heaptrace.defaults" "$ROOT/firmware/configs/sdkconfig.devdebug.defaults" "$ROOT/firmware/configs/sdkconfig.avatar.defaults" "$ROOT/firmware/configs/sdkconfig.cam640.defaults" "$ROOT/firmware/configs/sdkconfig.full.defaults" "$ROOT/firmware/configs/sdkconfig.irnfc.defaults" "$ROOT/firmware/configs/sdkconfig.nofont.defaults" "$ROOT/firmware/configs/sdkconfig.scantest.defaults" "$ROOT/firmware/configs/sdkconfig.lean.defaults" "$ROOT/firmware/configs/sdkconfig.cloudtest.defaults" "$ROOT/firmware/configs/sdkconfig.cloudtest.late.defaults" "$ROOT/firmware/configs/sdkconfig.idlestream.defaults" "$FW/"
 case "$KIND" in
     plain) OVERLAYS="" ;;
     nofont) OVERLAYS="sdkconfig.nofont.defaults" ;;
     devcapture) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.devcapture.defaults" ;;  # patch SF177: the shipped kind plus the development screen capture (a bench image, never released; the overlay file comes with the patch)
     devaec) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.devcapture.defaults;sdkconfig.talkover.defaults;sdkconfig.aec.defaults" ;;  # the dev capture image plus the echo reference (MIC3) and the echo canceller, so the unit hears itself less while it speaks
+    devidle) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.devcapture.defaults;sdkconfig.idlestream.defaults" ;;  # patch IS01: the dev capture image plus idle streaming of voiced Opus over the microphone lease and its bench counters (a bench image, never released)
     devgap) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.devcapture.defaults;sdkconfig.gaptrace.defaults" ;;  # patch SF290: the dev capture image plus one GAP line per reply and a GAPWHO line per gap (a bench image, never released)
     devdebug) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.devcapture.defaults;sdkconfig.devdebug.defaults" ;;  # the dev capture image plus comprehensive heap poisoning (foundation 60): soaks only, never released
     scantest) OVERLAYS="sdkconfig.nofont.defaults;sdkconfig.scantest.defaults" ;;  # patch SF158: the shipped kind with the cable Wi-Fi scan on, for the bench only
@@ -93,7 +94,7 @@ fi
 nice -n 15 ninja -j"$JOBS" -C "$B"
 if [ -n "${IDF_CCACHE_ENABLE:-}" ]; then echo "ccache: $(ccache --show-stats 2>/dev/null | grep -i -E 'hits|hit rate' | head -2 | tr -s ' ' | tr '\n' ';')"; fi
 python3 "$ROOT/scripts/efuse-check.py" --build "$FW/$B" || { echo "BUILD REFUSED: this image or its config could burn an eFuse (owner decision 14). Remove it and build again." >&2; exit 1; }
-if [ -n "${FW_DEV_PUBKEY:-}" ] || [ "$KIND" = devcapture ] || [ "$KIND" = devgap ] || [ "$KIND" = devaec ]; then echo "development build (developer key or screen capture): refused by scripts/release.sh" > "$FW/$B/DEV-KEY-BUILD"; fi
+if [ -n "${FW_DEV_PUBKEY:-}" ] || [ "$KIND" = devcapture ] || [ "$KIND" = devgap ] || [ "$KIND" = devaec ] || [ "$KIND" = devidle ]; then echo "development build (developer key or screen capture): refused by scripts/release.sh" > "$FW/$B/DEV-KEY-BUILD"; fi
 # Size gate for over-the-air updates: a running unit takes an update image of at most slot - slot/5 (UpdateFitsSlot). The slot is 0x4f0000 = 5,177,344 B, so 4,141,876 B.
 APP_BYTES=$(stat -f%z "$FW/$B/maipai-stackchan.bin" 2>/dev/null || stat -c%s "$FW/$B/maipai-stackchan.bin" 2>/dev/null || echo 0)
 if [ "$KIND" != bench ] && [ "$APP_BYTES" -gt 4141876 ]; then echo "BUILD REFUSED: the app image is $APP_BYTES bytes, over the 4,141,876 bytes a unit accepts over the air (80 percent of its 5,177,344 byte update slot). Remove code or tools and build again." >&2; exit 1; fi

@@ -1,0 +1,33 @@
+# count: 31
+# Known behavior offenders (python -m maipai_bot_host.behavior_guard). Only shrinks; see that module.
+module asset_signing.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module expression/rest.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module first_run_name.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module game_scores.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module kit_faces.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module link/checkin.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module mouth_cues.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module phrase_packs.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_family.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_lock.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_addrobot.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_ai.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_behavior.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_characters.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_games.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_home.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_installwiz.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_leftcol.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_lock.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_packs.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_personalize.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_remote.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_voice.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_p_wifi.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module settings_ui_wakemaker.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module speech_health_push.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module unit_behaviors.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module unit_lock.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module vision/jpeg.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue
+module wake_look.py  # found 2026-12-24 by the first run: move its definition to commons bot-host and keep only the body seam, or list it in body-seams.txt as hardware glue

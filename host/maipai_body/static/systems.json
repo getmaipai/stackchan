@@ -804,8 +804,8 @@
    "load": "always",
    "budget": "internal 13 KB, dma 4 KB, psram 160 KB, flash 60 KB, cpu 15% (cap)",
    "coverage": {
-    "tested": 9,
-    "built": 9
+    "tested": 8,
+    "built": 8
    },
    "components": [
     {
@@ -870,16 +870,6 @@
      "events": [],
      "tests": [
       "host/tests/test_degraded_banner.py"
-     ]
-    },
-    {
-     "id": "screen.router",
-     "title": "Body-neutral display router",
-     "state": "built",
-     "tools": [],
-     "events": [],
-     "tests": [
-      "host/tests/test_display_router.py"
      ]
     },
     {
@@ -1086,7 +1076,8 @@
       "self.privacy.set",
       "self.privacy.get",
       "self.privacy.set_policy",
-      "self.media.listen"
+      "self.media.listen",
+      "self.bench.idle_stream"
      ],
      "events": [
       "mute"
@@ -1337,7 +1328,7 @@
      ],
      "events": [],
      "tests": [
-      "host/tests/test_motion_worker.py"
+      "host/tests/test_stackchan_no_motion_kit.py"
      ]
     },
     {
@@ -1779,9 +1770,8 @@
      "tools": [],
      "events": [],
      "tests": [
-      "host/tests/test_expression_engine.py",
       "host/tests/test_expression_cue_mapping.py",
-      "host/tests/test_expression_renderer.py",
+      "host/tests/test_stackchan_no_motion_kit.py",
       "host/tests/test_stackchan_expression.py"
      ]
     },
@@ -2326,7 +2316,7 @@
    "id": "wake-and-audio",
    "title": "Wake word and audio front end",
    "status": "partial",
-   "patches": 33,
+   "patches": 34,
    "unproven": 5,
    "reads": [
     {
@@ -2587,7 +2577,7 @@
    "id": "packages-and-memory",
    "title": "Packages and the memory gate",
    "status": "partial",
-   "patches": 28,
+   "patches": 29,
    "unproven": 3,
    "reads": [
     {

@@ -8,6 +8,13 @@ import numpy as np
 import pytest
 
 from maipai_body import settings_ui_p_voice
+
+
+def _shared_voice_js() -> str:
+    """The shared Voice frame (commons settings_ui/p_voice.py) as this robot's page draws it: the list and the wake word maker."""
+    from maipai_bot_host import settings_ui
+
+    return settings_ui.shared("voice")[0].JS.replace("__API__", "/api/stackchan")
 from maipai_bot_host.speech import voice_list
 from maipai_bot_host.speech.engines import SpokenSegment, apply_character_voice
 from maipai_bot_host.speech.local_speech import LocalTtsClient
@@ -148,7 +155,7 @@ def test_piper_offers_one_voice_per_speaker_and_selects_by_speaker_id(monkeypatc
 
 
 def test_the_voice_page_is_a_pick_list_with_a_preview_and_no_typed_name():
-    js = settings_ui_p_voice.JS
+    js = settings_ui_p_voice.JS + _shared_voice_js()
     assert "T('Voice name')" not in js and "speech_voice" in js and "T('Test voice')" in js
     from maipai_body import settings_ui_p_characters as ch
 
@@ -196,7 +203,7 @@ def test_no_raw_underscore_reaches_the_select_text():
 
 
 def test_the_page_shows_name_dash_description_and_saves_the_id():
-    js = settings_ui_p_voice.JS
+    js = settings_ui_p_voice.JS + _shared_voice_js()
     assert "function voiceLabel(v)" in js and "v.name+' - '+v.description" in js
     assert "h('b',{}" in js and "h('span',{class:'vpd'},x.description)" in js and "value:x.id" in js  # the list rows show name and description apart and save the id
     from maipai_body import settings_ui_p_characters as ch

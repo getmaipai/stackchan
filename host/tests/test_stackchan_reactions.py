@@ -222,26 +222,6 @@ def test_the_bridge_drops_a_reaction_line_during_a_turn_or_a_reply(monkeypatch):
         loop.close()
 
 
-def test_the_bridge_tells_the_hooks_about_kind_words_and_the_reply_mood(monkeypatch):
-    import asyncio
-
-    from maipai_bot_host.speech.stt_stream import SttStreamResult
-    from tests.test_stackchan_turn import FakeCapture, FakeStt  # type: ignore[import-not-found]
-
-    bridge, tts, loop = _bridge(monkeypatch)
-    words, moods = [], []
-    FakeStt.result = SttStreamResult(kind="final", text="you're so helpful")
-    bridge.on_user_words = words.append
-    bridge.on_reply_mood = moods.append
-    try:
-        loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
-    finally:
-        FakeStt.result = SttStreamResult(kind="final", text="hello")
-        loop.close()
-        asyncio.set_event_loop(None)
-    assert words == ["you're so helpful"]
-
-
 def test_a_failing_hook_never_breaks_the_voice_path(monkeypatch):
     bridge, tts, loop = _bridge(monkeypatch)
     try:

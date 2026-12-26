@@ -14,6 +14,13 @@ from maipai_bot_host import i18n
 from maipai_body.settings_page import render_page
 
 
+def _shared_voice_js() -> str:
+    """The shared Voice frame (commons settings_ui/p_voice.py) as this robot's page draws it: the list and the wake word maker."""
+    from maipai_bot_host import settings_ui
+
+    return settings_ui.shared("voice")[0].JS.replace("__API__", "/api/stackchan")
+
+
 def _block(js: str, key: str) -> str:
     start = js.index(f"DETAIL['{key}']=")
     nxt = js.find("\nDETAIL[", start + 1)
@@ -39,7 +46,8 @@ def test_the_script_parses_in_every_language() -> None:
 
 
 def test_at_most_six_rows_before_the_fold_and_one_fold() -> None:
-    for key in ("personalize/voice", "personalize/wakeword"):
+    assert "DETAIL['personalize/wakeword']=wakeMakerView('personalize')" in settings_ui_p_voice.JS  # the maker is the shared one (its rows are tested in commons)
+    for key in ("personalize/voice",):
         block = _block(settings_ui_p_voice.JS, key)
         assert block.count("moreFold(") == 1
         main = block[block.index("add(v,grp(null,") : block.index("moreFold(")]
@@ -65,8 +73,8 @@ def test_the_voice_page_leads_with_speed_pitch_and_the_voice_name_and_keeps_the_
     block = _block(settings_ui_p_voice.JS, "personalize/voice")
     main = block[block.index("add(v,grp(null,") : block.index("moreFold(")]
     assert main.index("T('Speaking speed')") < main.index("T('Voice pitch')") < main.index("picker,")
-    assert "T('Test voice')" in block
-    assert "Your speech engine has one voice. Voices appear here when it offers more." in block   # the plain note, as on the character editor
+    assert "voiceList(" in block and "T('Test voice')" in _shared_voice_js()
+    assert "Your speech engine has one voice. Voices appear here when it offers more." in _shared_voice_js()   # the plain note, as on the character editor
     fold = block[block.index("moreFold(") :]
     for word in ("Wait after you stop", "Ignore noise", "Language", "Volume limit", "All voice settings"):
         assert f"T('{word}')" in fold, word

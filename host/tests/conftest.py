@@ -10,6 +10,29 @@ import pytest
 from maipai_body import expression as _expression  # noqa: F401  (registers the renderers and expression hooks the shared engine reads)
 from maipai_body.bodies.fake.client import FakeBodyClient
 from maipai_body.bodies.fake.client_profile import FAKE_CLIENT_PROFILE
+from maipai_bot_host import seams as _seams
+from maipai_bot_host.expression.hooks import ExpressionHooks as _ExpressionHooks
+from maipai_bot_host.expression.renderers import register_renderer as _register_renderer
+from maipai_bot_host.hal.seam import HeadPose
+
+
+# The stand-in body is nobody's robot: a neutral id and one plain renderer that answers every primitive with a head target, so the
+# host machinery (dashboard, engine, run loop) is tested without any bot's motion code.
+def _stand_in_render(primitive, client, profile, *, doa_angle_rad=0.0, real_time=False):
+    del real_time
+    sign = 1.0 if (doa_angle_rad or 1.0) >= 0 else -1.0
+    client.set_target(pose=HeadPose(yaw=sign * 0.2 if primitive in {"glance", "attend", "listen"} else 0.0))
+
+
+_register_renderer(FAKE_CLIENT_PROFILE.id, _stand_in_render)
+_seams.set_expression_hooks(
+    FAKE_CLIENT_PROFILE.id,
+    _ExpressionHooks(
+        renders_on_device=True,
+        render_turn_state=lambda cue, client, **kw: None,
+        breathes_asleep=False,
+    ),
+)
 
 
 @pytest.fixture(autouse=True)

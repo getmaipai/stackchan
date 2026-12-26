@@ -21,29 +21,15 @@ building an ``ExpressionEngine`` or a ``DashboardServer``.
 
 from maipai_bot_host import seams as _seams
 from maipai_bot_host.expression.hooks import ExpressionHooks as _ExpressionHooks
-from maipai_bot_host.expression.hooks import MotionKit as _MotionKit
 
 from maipai_body.bodies.stackchan import renderer as _stackchan_renderer  # registers "stackchan"
-
-from . import reachy_mini_renderer as _reachy_mini_renderer  # noqa: F401  (registers "reachy_mini")
-from .motion_worker import MotionLayer, MotionTarget, MotionWorker, entry_blend_seconds
-
-_MOTION = _MotionKit(
-    worker_factory=MotionWorker,
-    layer=MotionLayer,
-    target=MotionTarget,
-    entry_blend_seconds=entry_blend_seconds,
-    build_steps=_reachy_mini_renderer.build_steps,  # StackChan's own path never calls it
-)
 
 _seams.set_expression_hooks(
     "stackchan",
     _ExpressionHooks(
-        motion=_MOTION,
         renders_on_device=True,
         expression_device=lambda client: getattr(client, "expression_device", None),
         render_turn_state=_stackchan_renderer.render_cue,
         breathes_asleep=False,
     ),
 )
-_seams.set_expression_hooks("reachy_mini", _ExpressionHooks(motion=_MOTION))  # the generic path: the Reachy Mini profile the dashboard launcher and the tests build

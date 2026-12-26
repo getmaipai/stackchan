@@ -13,7 +13,7 @@ from tools.pages_filler_mood import rest_activity, rest_quiet  # noqa: E402
 from vunit import VirtualUnit  # noqa: E402
 
 from maipai_body.bodies.stackchan.unit_notes import UnitNotes  # noqa: E402
-from maipai_body.link.state_frame import build_frame  # noqa: E402
+from maipai_bot_host.link.state_frame import build_frame  # noqa: E402
 
 
 class Clock:

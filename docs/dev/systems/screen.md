@@ -26,7 +26,6 @@ Never:
 | Covers: boot, adoption, update, notice (`screen.covers`) | service | built | `self.system.show_cover` | none | `host/tests/test_boot_ui.py` |
 | Banner row (`screen.banner`) | service | built | none | none | `host/tests/test_banner_preview_parity.py`, `host/tests/test_vu_tools_banner_screen.py` |
 | Degraded part line on the robot screen (`screen.degraded_notice`) | adapter | built | none | none | `host/tests/test_degraded_banner.py` |
-| Body-neutral display router (`screen.router`) | service | built | none | none | `host/tests/test_display_router.py` |
 | Fonts, palette and type ladder (`screen.fonts`) | asset | built | none | none | `host/tests/test_text_font_glyph_coverage.py` |
 | Dev screen capture (`screen.capture`) | service | built | `self.screen.capture_begin`, `self.screen.capture_piece`, `self.screen.capture_end` | none | `host/tests/test_screen_capture.py`, `host/tests/test_dev_capture_off_in_release.py` |
 | Dev frame recorder (`screen.record`) | service | built | `self.screen.record_begin`, `self.screen.record_piece`, `self.screen.record_end`, `self.screen.record_status` | none | `host/tests/test_screen_record.py` |

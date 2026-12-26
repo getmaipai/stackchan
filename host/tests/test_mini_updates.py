@@ -368,9 +368,10 @@ def test_the_home_hero_script_has_the_chip_and_its_four_dots() -> None:
     aipaths = engine_js.module("aipaths")
     from maipai_body import settings_ui_p_home as home
 
-    assert "miniChip(c.x.b)" in home.JS and "AIP.focus='updates'" in home.JS and "/api/stackchan/brain/mini-ai" in home.JS
+    chip = engine_js.module("minichip")  # the chip is the shared module now
+    assert "miniChip(c.x.b)" in home.JS and "AIP.focus='updates'" in chip.JS and "/api/stackchan/brain/mini-ai" in chip.JS.replace("__API__", "/api/stackchan")
     for state in ("update_available", "downloading", "failed"):
-        assert f".mchip.{state} .dotl" in home.CSS
+        assert f".mchip.{state} .dotl" in chip.CSS
     assert "id:'aipupdates'" in aipaths.JS and "'/api/stackchan/brain/update'" in aipaths.JS and "'/api/stackchan/brain/check-updates'" in aipaths.JS
     assert "Update all" in aipaths.JS and "Check for updates" in aipaths.JS
 

@@ -198,18 +198,3 @@ def test_unit_choice_follows_the_route(tmp_path, monkeypatch):
     own = registry(HOME_BRAIN)
     own.store.update("AA:BB:CC:DD:EE:01", {"llm": {"url": "https://model.example", "model": "chosen"}})
     assert own.has_own_llm("AA:BB:CC:DD:EE:01") is True  # a unit that chose its own model leaves Home
-
-
-@pytest.mark.parametrize("failure", ["TurnLinkLost", "TurnAuthFailed"])
-def test_home_unreachable_or_refusing_says_the_offline_line_and_never_falls_to_the_mini_model(monkeypatch, failure):
-    """A paired Home that cannot be reached (or refuses the session) gets the canned unreachable line; the
-    built-in model is a choice the owner makes in settings, never a silent fallback."""
-    from maipai_bot_host.speech import turn_client
-    from test_reply_streaming import run_bridge
-
-    def broken(_bridge):
-        raise getattr(turn_client, failure)("Home did not answer")
-        yield  # pragma: no cover - makes this a generator like the real stream
-
-    run = run_bridge(monkeypatch, broken)
-    assert run.plain == ["offline"]  # the offline line, not the plain apology and not a second brain

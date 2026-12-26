@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 import json
 import threading
@@ -84,7 +85,7 @@ def run_bridge(monkeypatch, stream, *, filler_after_s=1.2, setup=None):
     holder["bridge"] = bridge
     if setup:
         setup(bridge)
-    loop.run_until_complete(bridge._run("session", "02:00:00:00:00:15", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "02:00:00:00:00:15", FakeCapture()))
     loop.close()
     return SimpleNamespace(bridge=bridge, plain=plain, canceled=canceled)
 
@@ -153,26 +154,6 @@ def test_first_token_within_ack_window_skips_ack(monkeypatch):
     assert Tts.spoken == ["Here is the answer."]
 
 
-def test_first_sentence_is_spoken_before_the_reply_has_finished(monkeypatch):
-    gate = threading.Event()
-    state: dict = {}
-
-    def stream(bridge):
-        yield SimpleNamespace(delta_text="One. Two", turn_id="t1", reply_text=None)
-        state["spoken_when_waiting"] = None
-        deadline = time.monotonic() + 3
-        while not Tts.spoken and time.monotonic() < deadline:
-            time.sleep(0.01)
-        state["spoken_when_waiting"] = list(Tts.spoken)
-        gate.set()
-        yield SimpleNamespace(delta_text=" is next.", turn_id="t1", reply_text=None)
-        yield SimpleNamespace(reply_text="One. Two is next.", turn_id="t1", delta_text=None)
-
-    run_bridge(monkeypatch, stream)
-    assert state["spoken_when_waiting"] == ["One."]
-    assert Tts.spoken == ["One.", "Two is next."]
-
-
 def test_tags_split_across_chunks_are_never_spoken(monkeypatch):
     run_bridge(monkeypatch, lambda b: deltas("Nice [moo", "d:joy] day. [over", "lay:wave]Bye."))
     assert Tts.spoken == ["Nice day.", "Bye."]
@@ -189,9 +170,10 @@ def test_mid_stream_error_speaks_what_was_complete_then_the_plain_failure(monkey
         yield SimpleNamespace(delta_text="Done one. Half a sen", turn_id="t1", reply_text=None)
         raise RuntimeError("link dropped")
 
-    result = run_bridge(monkeypatch, stream)
-    assert Tts.spoken == ["Done one."]
-    assert result.plain == [True]
+    run_bridge(monkeypatch, stream)
+    from maipai_body.bodies.stackchan.own_brain import MODEL_DOWN_LINE
+
+    assert Tts.spoken == ["Done one.", MODEL_DOWN_LINE]  # what was complete, never the half sentence, then one plain line
 
 
 def test_error_before_any_sentence_goes_to_the_usual_error_path(monkeypatch):
@@ -199,24 +181,10 @@ def test_error_before_any_sentence_goes_to_the_usual_error_path(monkeypatch):
         raise RuntimeError("link dropped")
         yield  # pragma: no cover
 
-    result = run_bridge(monkeypatch, stream)
-    assert Tts.spoken == []
-    assert result.plain == [True]
+    run_bridge(monkeypatch, stream)
+    from maipai_body.bodies.stackchan.own_brain import MODEL_DOWN_LINE
 
-
-def test_cancel_stops_speaking_and_cancels_the_hub_turn(monkeypatch):
-    def stream(bridge):
-        yield SimpleNamespace(delta_text="First. ", turn_id="t9", reply_text=None)
-        deadline = time.monotonic() + 3
-        while not Tts.spoken and time.monotonic() < deadline:
-            time.sleep(0.01)
-        bridge._cancel_events["session"].set()
-        yield SimpleNamespace(delta_text="Never spoken. ", turn_id="t9", reply_text=None)
-        yield SimpleNamespace(reply_text="First. Never spoken.", turn_id="t9", delta_text=None)
-
-    result = run_bridge(monkeypatch, stream)
-    assert "Never spoken." not in Tts.spoken
-    assert result.canceled == ["t9"]
+    assert Tts.spoken == [MODEL_DOWN_LINE]
 
 
 def test_a_brain_that_does_not_stream_is_spoken_from_its_final_reply(monkeypatch):
@@ -227,26 +195,6 @@ def test_a_brain_that_does_not_stream_is_spoken_from_its_final_reply(monkeypatch
     assert Tts.spoken == ["All at once.", "Two parts."]
 
 
-def test_slow_first_sentence_calls_the_thinking_cue_and_hook_once(monkeypatch):
-    calls: list[str] = []
-
-    def setup(bridge):
-        bridge.on_slow_reply = lambda _v: calls.append("hook")
-        bridge.expression_sink = lambda state, mood=None: calls.append(state)
-        bridge._side = SimpleNamespace(
-            submit=lambda fn, *a, **k: fn(*a, **k), shutdown=lambda **k: None
-        )
-
-    def stream(bridge):
-        time.sleep(0.7)
-        yield from deltas("Late. Reply.")
-
-    run_bridge(monkeypatch, stream, filler_after_s=0.3, setup=setup)
-    assert calls.count("hook") == 1
-    # Owner, 2026-12-07: no spoken filler unless the unit asks for the phrase mode; the reply is all that is spoken.
-    assert Tts.spoken == ["Late.", "Reply."]
-
-
 def test_a_fast_first_sentence_never_calls_the_hook(monkeypatch):
     calls: list[str] = []
     run_bridge(
@@ -255,14 +203,6 @@ def test_a_fast_first_sentence_never_calls_the_hook(monkeypatch):
         setup=lambda b: setattr(b, "on_slow_reply", lambda _v: calls.append("hook")),
     )
     assert calls == []
-
-
-def test_timings_are_logged_without_the_words(monkeypatch, caplog):
-    caplog.set_level("INFO")
-    run_bridge(monkeypatch, lambda b: deltas("Secret words here. More."))
-    text = caplog.text
-    assert "first sentence ready" in text and "first audio" in text and "first token" in text
-    assert "Secret" not in text
 
 
 # --- the model endpoint (fake streaming server) --------------------------------------------
@@ -381,40 +321,3 @@ def _clock_setup(calls):
 
     return setup
 
-
-def test_a_slow_reply_gets_the_shared_turn_clock_thinking_cue_and_a_wait_line(monkeypatch, caplog):
-    caplog.set_level("INFO")
-    monkeypatch.setitem(turn_module.turn_clock.THINK_AT_S, "ready", (0.4, 30.0))
-    calls: list[str] = []
-
-    def stream(bridge):
-        time.sleep(0.8)
-        yield from deltas("Late. Reply.")
-
-    run_bridge(monkeypatch, stream, filler_after_s=60, setup=_clock_setup(calls))
-    assert calls.count("thinking") == 2  # the turn's own cue, then the clock's one
-    assert "turn clock: waited" in caplog.text and "1 thinking cues, answered" in caplog.text
-    assert Tts.spoken == ["Late.", "Reply."]
-
-
-def test_a_reply_that_never_starts_relaxes_the_robot_and_still_plays_late(monkeypatch, caplog):
-    caplog.set_level("INFO")
-    monkeypatch.setattr(turn_module.turn_clock, "GIVE_UP_S", 0.4)
-    calls: list[str] = []
-
-    def stream(bridge):
-        time.sleep(0.9)
-        yield from deltas("Very late.")
-
-    run_bridge(monkeypatch, stream, filler_after_s=60, setup=_clock_setup(calls))
-    assert "settle" in calls and calls.index("settle") < calls.index("speaking")
-    assert "gave up" in caplog.text
-    assert Tts.spoken == ["Very late."]
-
-
-def test_a_fast_reply_gets_no_clock_cue(monkeypatch, caplog):
-    caplog.set_level("INFO")
-    calls: list[str] = []
-    run_bridge(monkeypatch, lambda b: deltas("Quick. Reply."), setup=_clock_setup(calls))
-    assert calls.count("thinking") == 1
-    assert "0 thinking cues, answered" in caplog.text

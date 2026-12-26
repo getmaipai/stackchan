@@ -8,7 +8,8 @@ What is proven on a real robot and what is proven only on a computer is on [the 
 
 ### Added
 
-- Two-way voice with Home (on by default, `[voice] duplex = false` turns it off): the whole conversation runs over one socket, a spoken stop still cuts the reply at once, and the unit falls back to turn by turn when Home has it off.
+- Removed the old turn-by-turn voice path. One two-way voice path is left, for a unit whose brain is Home and for one with its own AI (a local two-way server on the host).
+- Two-way voice with Home is the one voice path for a unit whose brain is Home: the whole conversation runs over one socket and a spoken stop still cuts the reply at once. When Home cannot take the call, the unit says one plain line (a line Home recorded in the companion's voice first) instead of using a second path. Phrases the unit answers itself (brightness, alarm, lock, head, language coach, talk games, gaze) also work on this path: the unit does them and Home says the confirmation. `[voice] duplex` is gone; Home's `voice.duplex` switch off means take-turns on the same socket.
 - Follow what I react to (paired with MaiPai Home, off by default): while a television plays and nobody is talking to the robot, it can send short speech clips to Home. It stops when muted, in full quiet, locked or at night.
 - Voice: a wake word, follow-up questions, a persona text, speech speed and pitch, spoken stop, mute and volume commands, and offline phrases.
 - Characters: six ready-made characters (face, way of talking and voice together) that you can copy and change. Fourteen face styles, eleven of them installed on demand.

@@ -39,6 +39,7 @@ bash scripts/hygiene-check.sh $(git ls-files -co --exclude-standard)
 
 bash scripts/boundary-check.sh
 (cd host && uv run python -m maipai_bot_host.drift_guard maipai_body --allow ../docs/design/shared-code-allow.txt) || exit 1  # no copy of a shared dashboard or settings module (commons docs/dev/shared-dashboard-code.md)
+(cd host && uv run python -m maipai_bot_host.behavior_guard maipai_body --debt ../docs/design/behavior-debt.txt --seams ../docs/design/body-seams.txt) || exit 1  # commons defines every behavior and Home message type, the bot implements it (needs bot-host 0.76.0 or later); the debt list only shrinks
 bash scripts/cloud-label-check.sh
 python3 scripts/gen-systems.py --check || exit 1
 python3 scripts/gen-how-it-works.py --check || exit 1  # the how-it-works map is a fresh run of its generator; every patch, tool and settings key has one owning area; no area names a file that is gone

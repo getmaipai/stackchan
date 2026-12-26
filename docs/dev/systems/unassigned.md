@@ -57,7 +57,6 @@ Generated from `docs/design/foundation/systems.json` by `scripts/gen-systems.py`
 | self.power.keep_awake, self.battery.*: power. | `see note` | no owner named in the design; needs the owner to decide |
 | maipai_bot_host/presence/touch.py | `antenna touch, Reachy` | could be sense.head_touch for reachy; left out because it is a presence module with no test named for it. |
 | maipai_bot_host/presence/carry_reaction.py, bodies/stackchan/reactions.py, bodies/stackchan/orientation.py, unit_behaviors.py: reactions to touch, shake, lift. Character.behavior, not sense. | `see note` | no owner named in the design; needs the owner to decide |
-| host/maipai_body/presence/auto_dance.py | `policy for starting a dance` | no test file found by name; could join dance.host_music. |
 | host/maipai_body/presence/night.py, sleep_auto.py, power.py, thermal.py: sleep, night and thermal policy; power or character.behavior. | `see note` | no owner named in the design; needs the owner to decide |
 | maipai_bot_host/initiative/alarm.py: the hub safety alarm | `not a timer` | ; initiative or speech. |
 | maipai_bot_host/indicator/looks.py: LED ring looks; lights. | `see note` | no owner named in the design; needs the owner to decide |

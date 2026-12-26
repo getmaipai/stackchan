@@ -29,6 +29,8 @@ EXPECTED = [
     "stackchan-night",
     "stackchan-power-idle",
     "stackchan-privacy-ticks",
+    "stackchan-safety-alarm",  # plays Home's alarm chime and lines off the command thread (safety_alarm.py)
+    "stackchan-safety-alarm-ticks",  # repeats a live alarm once a second until Home clears it
     "stackchan-sound-ticks",
     "stackchan-sounds",
     "stackchan-timer-ticks",

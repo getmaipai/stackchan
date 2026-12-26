@@ -204,20 +204,27 @@ def test_the_routes_list_download_and_test(tmp_path, monkeypatch) -> None:
     assert backend.route_post("/api/stackchan/voices/stop", {}, True) == (200, {"ok": True})
 
 
+def _shared_voice_js() -> str:
+    """The shared Voice frame (commons settings_ui/p_voice.py) as this robot's page draws it: the list and the wake word maker."""
+    from maipai_bot_host import settings_ui
+
+    return settings_ui.shared("voice")[0].JS.replace("__API__", "/api/stackchan")
+
+
 # ---- the page ------------------------------------------------------------------------------------------------------------
 def _asked() -> list[str]:
     import re
 
-    from maipai_body import settings_ui_p_voice
 
-    block = settings_ui_p_voice.JS[settings_ui_p_voice.JS.index("const voiceBlock") : settings_ui_p_voice.JS.index("const picker=")]
+    shared = _shared_voice_js()
+    block = shared[shared.index("async function voiceList") : shared.index("function wakeMakerView")]
     return sorted(set(re.findall(r"\bT\('((?:[^'\\]|\\.)+)'\)", block)) - {"net_error"})
 
 
 def test_the_page_lists_radio_rows_with_test_play_and_download_buttons() -> None:
     from maipai_body import settings_ui_p_voice
 
-    js = settings_ui_p_voice.JS
+    js = settings_ui_p_voice.JS + _shared_voice_js()
     for needle in ("type:'radio'", "/api/stackchan/voices", "/api/stackchan/voices/download", "/api/stackchan/voices/stop", "/api/stackchan/voice/test", "T('Test voice')", "T('Play')", "T('In use')", "T('Download {size}')", "vpplay", "vptest", "'audio'"):
         assert needle in js, needle
     assert "Short built-in phrases such as connection messages keep the original voice." in js

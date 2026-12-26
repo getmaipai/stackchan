@@ -41,10 +41,8 @@ from maipai_bot_host.tailnet_address import host_tailnet_address
 
 from maipai_body import tailnet_seal
 from maipai_body.faces import CAPTION_SIZES, FaceError, valid_color
-from maipai_body.sntp_probe import HOST as TIME_HOST
-from maipai_body.sntp_probe import POPULAR as TIME_POPULAR
-from maipai_body.sntp_probe import SourceError, check_source
-from maipai_body.sntp_probe import probe as time_probe
+from maipai_bot_host.sntp_probe import HOST as TIME_HOST
+from maipai_bot_host.sntp_probe import SourceError, check_source
 
 logger = logging.getLogger("maipai_body.unit_extras")
 
@@ -179,13 +177,6 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "time_ago_hours": "{n} hours ago",
         "time_ago_day": "1 day ago",
         "time_ago_days": "{n} days ago",
-        "time_test_host": "This computer sets the time, so there is nothing to test. Nothing outside your home is contacted.",
-        "time_test_ahead": "This computer is {ms} ms ahead of {server}.",
-        "time_test_behind": "This computer is {ms} ms behind {server}.",
-        "time_test_same": "This computer matches {server} to the millisecond.",
-        "time_test_no_answer": "No answer from that server in 3 seconds. Check the name.",
-        "time_test_not_found": "That name was not found. Check the spelling, or try an address.",
-        "time_test_bad_reply": "That server answered with something that is not the time. Pick another server.",
     },
     "es": {
         "no_unit": "No hay ninguna unidad elegida. Elige una unidad y vuelve a intentarlo.",
@@ -297,9 +288,6 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "time_too_long": "Ese nombre de servidor es demasiado largo. Usa 63 caracteres o menos, o elige un nombre mas corto.",
         "time_old_firmware": "El firmware de este robot aun no puede cambiar su servidor de hora. Actualiza el firmware.",
         "time_host": "Este ordenador pone la hora. No se contacta nada fuera de tu casa.",
-        "time_test_ahead": "Este ordenador va {ms} ms adelantado respecto a {server}.",
-        "time_test_behind": "Este ordenador va {ms} ms atrasado respecto a {server}.",
-        "time_test_no_answer": "Ese servidor no contesto en 3 segundos. Revisa el nombre.",
     },
 }
 
@@ -888,7 +876,6 @@ class UnitExtras:
 
     # ---- time source (System > Time) ----
 
-    _time_probe: Callable[[str], dict[str, Any]] = staticmethod(time_probe)  # the SNTP test of a server, measured from this computer (a test swaps it)
 
     def _time_check(self, value: object, lang: str | None) -> str:
         """The source as it will be saved and sent, or the plain sentence for what is wrong with it (the unit never has to refuse)."""
@@ -944,7 +931,6 @@ class UnitExtras:
             "line": line,
             "age_s": (status or {}).get("last_sync_age_s"),
             "offset_ms": (status or {}).get("offset_ms"),
-            "servers": [{"address": address, "title": title} for address, title in TIME_POPULAR],
         }
 
     def _time_line(self, source: str, status: Mapping[str, Any], lang: str | None) -> tuple[str, str]:
@@ -983,20 +969,6 @@ class UnitExtras:
             raise ExtrasError(say(lang, known[error]) if error in known else say(lang, "refused", why=error or "no reason given"))
         self.clock.set_source(unit_id, name)
         return {"ok": True, "pushed": True, "source": name, "message": ""}
-
-    def time_test(self, unit_id: str, source: object, lang: str | None = None) -> dict[str, Any]:
-        """The Test button: one SNTP question from this computer to the server (the saved one when none is sent) and a plain answer. Needs no robot."""
-        chosen = source if isinstance(source, str) and source.strip() else (self.clock.get_source(unit_id) if unit_id else None) or TIME_HOST
-        name = self._time_check(chosen, lang)
-        if name == TIME_HOST:
-            return {"ok": True, "server": name, "message": say(lang, "time_test_host")}
-        result = self._time_probe(name)
-        if result.get("ok") is True:
-            offset = int(result["offset_ms"])  # the server's time minus this computer's: below zero means this computer is ahead
-            key = "time_test_same" if offset == 0 else "time_test_ahead" if offset < 0 else "time_test_behind"
-            return {"ok": True, "server": name, "offset_ms": offset, "message": say(lang, key, ms=abs(offset), server=name)}
-        key = {"not_found": "time_test_not_found", "bad_reply": "time_test_bad_reply"}.get(str(result.get("error")), "time_test_no_answer")
-        return {"ok": False, "server": name, "message": say(lang, key)}
 
     def _sync_time_source(self, unit_id: str) -> None:
         """On connect: a saved choice the robot does not report yet goes to it. No saved choice, old firmware or a robot that already has it: nothing is sent."""

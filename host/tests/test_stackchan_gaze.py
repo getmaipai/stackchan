@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import random
 
 import pytest
@@ -186,7 +187,7 @@ def test_the_bridge_answers_a_gaze_question_without_asking_the_hub(monkeypatch):
         side_executor=InlineExecutor(),
         gaze_control=gaze,
     )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "device", FakeCapture()))
     loop.close()
     assert FakeTurn.streams == []
     assert FakeTts.sentences == ["You asked me to look left!"]

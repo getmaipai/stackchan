@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 import logging
 
@@ -165,7 +166,7 @@ def _bridge(monkeypatch, said, control):
     )
     bridge.lock_control = control
     try:
-        loop.run_until_complete(bridge._run("session", "device-7", FakeCapture()))
+        loop.run_until_complete(run_turn(bridge, "session", "device-7", FakeCapture()))
     finally:
         loop.close()
     return bridge, FakeTurn, FakeTts

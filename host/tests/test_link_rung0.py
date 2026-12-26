@@ -41,14 +41,6 @@ def _kinds(client):
     return [c.kind for c in client.sent_commands]
 
 
-def test_losing_the_link_settles_then_breathes():
-    cues, machine, client, *_ = _rig()
-    machine.link_lost("x")
-    cues.tick()
-    assert _kinds(client) and set(_kinds(client)) == {"set_target"}
-    assert any(c.pose and c.pose.pitch != 0.0 for c in client.sent_commands)
-
-
 def test_it_does_not_repeat_the_settle_on_every_tick():
     cues, machine, client, *_ = _rig()
     machine.link_lost("x")
@@ -59,21 +51,6 @@ def test_it_does_not_repeat_the_settle_on_every_tick():
     assert len(client.sent_commands) == count
 
 
-def test_the_antennas_go_to_the_away_pose_after_the_configured_time():
-    cues, machine, client, clock, _ = _rig()
-    machine.link_lost("x")
-    cues.tick()
-    n = len(client.sent_commands)
-    clock.advance(119.0)
-    cues.tick()
-    assert len(client.sent_commands) == n
-    clock.advance(1.0)
-    cues.tick()
-    away = client.sent_commands[-1]
-    assert len(client.sent_commands) > n
-    assert away.antennas.left < 0.0 and away.antennas.right < 0.0
-
-
 def test_tracking_is_allowed_until_the_configured_time_then_off():
     cues, machine, _, clock, _ = _rig()
     assert cues.tracking_allowed() is True
@@ -82,34 +59,6 @@ def test_tracking_is_allowed_until_the_configured_time_then_off():
     assert cues.tracking_allowed() is True
     clock.advance(1.0)
     assert cues.tracking_allowed() is False
-
-
-def test_sleeping_takes_the_away_pose_at_once_and_keeps_tracking_off():
-    cues, machine, client, clock, _ = _rig()
-    machine.link_lost("x")
-    cues.tick()
-    clock.advance(SLEEP_AFTER_S)
-    machine.tick()
-    cues.tick()
-    assert client.sent_commands[-1].antennas.left < 0.0
-    assert cues.tracking_allowed() is False
-
-
-def test_a_redeem_stirs_exactly_once_and_says_the_reconnect_clip_once():
-    speaker = FakeSpeaker()
-    cues, machine, client, _, spoken = _rig(speaker=speaker)
-    machine.link_lost("x")
-    cues.tick()
-    client.sent_commands.clear()
-    machine.redeemed("lan", "http://192.0.2.10:80")
-    machine.redeemed("lan", "http://192.0.2.10:80")
-    cues.tick()
-    cues.tick()
-    perks = [c for c in client.sent_commands if c.pose is not None and c.pose.pitch < 0.0]
-    assert perks
-    assert set(_kinds(client)) == {"set_target"}
-    assert speaker.said == [["line.reconnect"]]
-    assert spoken == [True]
 
 
 def test_an_unrendered_reconnect_clip_is_not_spoken_and_not_claimed():

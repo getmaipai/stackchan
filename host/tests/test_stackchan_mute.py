@@ -325,27 +325,25 @@ def test_the_checkin_carries_the_three_states_and_the_microphone_proof():
     payload = build_payload(
         device_id="x",
         address=None,
-        connected_since=None,
         facts=facts.snapshot(),
         status=None,
         bot_version=None,
         now=0,
     )
-    assert payload["muted"] is True and payload["vision_off"] is False and payload["quiet"] is False
-    assert payload["mic_off_verified"] is True and payload["mute_source"] == "face"
+    assert payload["muted"] is True and "vision_off" not in payload
+    assert "quiet" not in payload and "mic_off_verified" not in payload and "mute_source" not in payload  # Home reads none of the three
 
 
 def test_the_checkin_says_null_until_the_unit_has_reported():
     payload = build_payload(
         device_id=None,
         address=None,
-        connected_since=None,
         facts={},
         status=None,
         bot_version=None,
         now=0,
     )
-    for key in ("muted", "vision_off", "quiet", "mic_off_verified", "mute_source"):
+    for key in ("muted",):
         assert payload[key] is None
 
 

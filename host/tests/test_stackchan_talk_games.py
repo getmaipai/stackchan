@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import re
 
 import pytest
@@ -466,7 +467,7 @@ def _say_all(monkeypatch, utterances, games):
     for _ in utterances:
         before = len(FakeTurn.streams)
         said_before = len(FakeTts.sentences)
-        loop.run_until_complete(bridge._run("session", DEVICE, FakeCapture()))
+        loop.run_until_complete(run_turn(bridge, "session", DEVICE, FakeCapture()))
         per_turn.append((FakeTurn.streams[before:], FakeTts.sentences[said_before:]))
     loop.close()
     return per_turn

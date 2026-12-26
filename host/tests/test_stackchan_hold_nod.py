@@ -35,15 +35,3 @@ def test_one_nod_then_a_gap():
 def test_at_most_three_per_utterance():
     assert holds(Bridge(), [10.0, 15.0, 20.0, 25.0]) == 3
 
-
-def test_on_hold_is_passed_only_to_a_client_that_takes_it():
-    class Old:
-        def run(self, capture):
-            pass
-
-    class New:
-        def run(self, capture, on_hold=None):
-            pass
-
-    assert StackChanTurnBridge._early_kwargs(Old(), None, None, print) == {}
-    assert StackChanTurnBridge._early_kwargs(New(), None, None, print) == {"on_hold": print}

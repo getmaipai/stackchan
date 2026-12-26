@@ -66,7 +66,9 @@ Every pan or tilt writes one line to the activity log. A remote head move follow
 
 The robot shows every remote action. One solid violet row at the top of the screen shows while anything is controlling it, and says where it came from: "Remote: Settings", "Remote: Phone", "Remote: Home hub" or "Remote". It is always on and never blinks, because blinking is reserved for the camera cue. The robot also plays a short tone before it speaks a remote message.
 
-Every remote action writes one line to the robot's activity log, which anyone in the household can read.
+Every remote action writes one line to the robot's activity log, which anyone in the household can read. A line that carries a spoken message keeps the first 200 characters of it.
+
+Removing a controller, or turning Remote access off, stops its next action at once. An action already running, such as a search for the robot, ends within 30 seconds. Up to 10 controllers can wait to be allowed, and one phone or computer can have at most 3 of them waiting or ask more than 5 times a minute. A request nobody allows within 15 minutes is dropped for good and can no longer be allowed; a new one is turned away until you allow or remove one or the 15 minutes pass.
 Remote lights do not use the colors that carry a meaning, such as green for listening, so they never look like a warning.
 You cannot turn these cues off, and remote control needs your token, so only you can use it.
 

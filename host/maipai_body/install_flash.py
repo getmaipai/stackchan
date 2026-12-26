@@ -47,7 +47,8 @@ from typing import Any
 
 from maipai_bot_host import tailnet_devices
 
-from maipai_body import host_address, improv_scan, kit_faces, wifi_scan
+from maipai_body import improv_scan, kit_faces, wifi_scan
+from maipai_body import robot_address as host_address
 from maipai_body.bodies.stackchan import updater
 from maipai_body.install_records import InstallRecords, valid_id
 

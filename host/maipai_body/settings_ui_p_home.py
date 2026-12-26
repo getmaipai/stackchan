@@ -32,10 +32,6 @@ CSS = """
 .hero .hs{display:flex;align-items:center;flex-wrap:wrap;gap:6px;color:var(--mut);font-size:15px;line-height:1.5}
 .hero .hs .dotl,.rc .rs .dotl{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}.hero .hs .dotl.on,.rc .rs .dotl.on{background:var(--ok)}
 .hero .hm{margin-top:8px}
-.mchip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px 0 12px;border:0;border-radius:99px;background:var(--hover);color:var(--fg);font:500 14px/1 var(--font);cursor:pointer;transition:background .15s;max-width:100%}
-.mchip:hover{background:color-mix(in srgb,var(--hover) 70%,var(--ac))}.mchip:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
-.mchip .dotl{width:10px;height:10px;border-radius:50%;flex:none;background:var(--ok)}.mchip.update_available .dotl{background:var(--warn)}.mchip.downloading .dotl{background:var(--ac)}.mchip.failed .dotl{background:var(--bad)}
-.mchip .mct{color:var(--mut)}
 .hero .ring{width:60px;height:60px;flex:none}
 .hero .qas{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .qa{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px 0 8px;border:0;border-radius:12px;background:var(--hover);color:var(--fg);font:500 15px/1 var(--font);cursor:pointer;transition:background .15s}
@@ -104,11 +100,6 @@ function faceThumb(u,v,w,live,look){v=v||{};const cv=h('canvas',{width:w,height:
   const f=new Face(cv,{recipe:(look&&look.recipe)||'bigeyes',captions:false,lang:v.lang||LANG,live:!!live});
   if(!live)f.drawOnce();return cv}
 /* the Mini AI chip (maipai_bot_host/settings_ui/p_aipaths.py has the Updates block it opens): the tier name and one dot; green is current, amber an update, blue with the percent while it downloads, red a failed update. It shows only while MaiPai Mini AI is installed on this computer. */
-function miniChipEl(k){const txt=k.state==='downloading'?T('Updating')+' '+(k.percent||0)+'%':T(k.text);
-  const el=h('button',{type:'button',class:'mchip '+k.state,'data-state':k.state,'aria-label':T('Mini AI')+': '+T(k.label)+', '+txt,onclick:()=>{AIP.sel='setup';AIP.focus='updates';nav('ai','')}},h('span',{class:'dotl'}),h('span',{class:'mcl'},T('Mini AI')+' \u00b7 '+T(k.label)),h('span',{class:'mct'},txt));
-  if(k.state==='downloading')setTimeout(async()=>{if(!el.isConnected)return;const r=await api('/api/stackchan/brain/mini-ai'),n=r.ok&&r.d&&r.d.chip;if(n&&n.show&&el.isConnected)el.replaceWith(miniChipEl(n))},2000);
-  return el}
-function miniChip(b){const k=b&&b.chip;return k&&k.show?h('div',{class:'hm'},miniChipEl(k)):null}
 function statusLine(u,bat,ch){const on=!!u.online;return h('div',{class:'hs'},h('span',{class:'dotl'+(on?' on':'')}),on?T('Online'):T('Offline'),bat!=null?' \u00b7 '+T('Battery')+' '+bat+'%'+(ch?' \u26a1':''):'')}
 /* the selected robot: face, name, status, battery, version, the Get started ring while it is incomplete, and the quick actions */
 function heroCard(c,st){const u=UNIT,o=c.o,fw=c.x.fw,bat=o.battery?o.battery.percent:null;

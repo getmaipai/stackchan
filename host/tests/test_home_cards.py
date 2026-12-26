@@ -91,8 +91,8 @@ def test_an_offline_robot_gets_a_static_face_and_the_hero_face_is_live_only_when
 
 
 def test_home_adds_one_read_the_found_units_and_otherwise_the_overview_and_face_data_the_page_already_has() -> None:
-    # the one extra read is the Mini AI chip's percent while an update downloads (settings_ui_p_home.miniChipEl); it never runs otherwise
-    assert "fetch(" not in home.JS and re.findall(r"""['"](/api/[^'"]*)""", home.JS) == ["/api/stackchan/brain/mini-ai", "/api/stackchan/pairings/found"]  # tests/test_home_rules.py covers it
+    # the Mini AI chip's percent read while an update downloads is the shared chip's now (commons settings_ui/p_minichip.py); this page makes one read, the found units
+    assert "fetch(" not in home.JS and re.findall(r"""['"](/api/[^'"]*)""", home.JS) == ["/api/stackchan/pairings/found"]  # tests/test_home_rules.py covers it
     assert "unitPath(u.device_id,'overview')" in home.JS and "faceView(u.device_id)" in home.JS
 
 

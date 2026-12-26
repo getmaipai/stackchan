@@ -1029,6 +1029,8 @@ def sync_on_connect(service: FaceService, unit_id: str) -> None:
     threading.Thread(target=restore_face_on_connect, args=(service, unit_id), name="face-restore", daemon=True).start()  # an install can take a while: never hold the connect
     try:
         service.sync(unit_id)
+    except (BodyLost, ConnectionError) as exc:  # the unit left again while its settings were going out: not a program error
+        logger.info("the face settings for unit %s wait for it to reconnect: %s", unit_id[-5:], str(exc)[:120])
     except Exception:
         logger.warning(
             "could not send the face settings to unit %s; they go out when it reconnects",

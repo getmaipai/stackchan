@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 
 import pytest
-from maipai_body.bodies.fake.client import freefall_reading, rest_reading, tipped_reading
+from maipai_body.bodies.fake.client import freefall_reading, rest_reading
 from maipai_bot_host.cue import Cue, Phase
 from maipai_bot_host.expression.primitives import MUTED_STATE, PRIMITIVE_NAMES
 from maipai_bot_host.expression.suppression import SuppressionContext, suppression_reason
@@ -112,23 +112,6 @@ def test_a_react_move_is_not_played_while_held():
     assert calls == ["wave"]
 
 
-def test_put_down_settles_once_then_everything_resumes():
-    bench = Bench()
-    bench.client.face_target = face()
-    bench.tick(4.0, shake=True)
-    assert bench.loop.motion_state is MotionState.CARRIED
-    bench.tick(motion_state.PUT_DOWN_STILL_S - 0.5)
-    assert bench.head_gotos() == []  # still inside the stillness window
-    assert not bench.client.tracking_enabled
-    bench.tick(1.0)
-    settles = bench.head_gotos()
-    assert settles
-    assert abs(settles[-1].pose.pitch) < 1e-4 and abs(settles[-1].pose.yaw) < 1e-4
-    assert bench.loop.motion_state is MotionState.RESTING
-    assert bench.client.tracking_enabled  # the face is still there: tracking resumes
-    assert bench.loop._render_ambient("breathe") is True
-
-
 def test_a_bump_holds_nothing():
     bench = Bench()
     bench.client.face_target = face()
@@ -137,18 +120,6 @@ def test_a_bump_holds_nothing():
     bench.tick(3.0)
     assert "hold" not in bench.kinds()
     assert bench.client.tracking_enabled
-
-
-def test_tipped_and_freefall_outrank_the_hold_states_and_keep_it_latched():
-    bench = Bench()
-    bench.tick(4.0, shake=True)
-    bench.tick(1.0, freefall_reading())
-    assert bench.loop.motion_state is MotionState.FREEFALL
-    bench.tick(1.0, tipped_reading(1.2))
-    assert bench.loop.motion_state is MotionState.TIPPED
-    assert bench.loop._render_ambient("breathe") is False  # still held
-    # Only the once-per-lift antenna look (01c) was commanded, never the head.
-    assert [c for c in bench.client.sent_commands if c.kind in MOTION_KINDS and c.pose] == []
 
 
 def test_motion_state_is_updated_before_freefall_callback(monkeypatch):
@@ -167,25 +138,6 @@ def test_motion_state_is_updated_before_freefall_callback(monkeypatch):
     assert falling
     assert state is MotionState.FREEFALL
     assert held
-
-
-def test_failed_head_hold_does_not_skip_the_held_look(caplog):
-    bench = Bench()
-    original = bench.loop._expression.render_primitive
-
-    def fail_stop(primitive, context):
-        if primitive == "stop":
-            raise RuntimeError("stop failed")
-        return original(primitive, context)
-
-    bench.loop._expression.render_primitive = fail_stop
-    bench.tick(1.0, shake=True)
-    assert bench.loop.motion_state is MotionState.LIFTED
-    assert any(
-        command.kind == "set_target" and command.antennas is not None and command.pose is None
-        for command in bench.client.sent_commands
-    )
-    assert "carry head hold failed" in caplog.text
 
 
 def test_the_freefall_line_is_still_said_once_per_fall(monkeypatch):

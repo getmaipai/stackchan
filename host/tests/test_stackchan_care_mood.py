@@ -166,7 +166,7 @@ def test_a_unit_that_does_not_answer_gives_no_record():
 
 
 def test_the_check_in_carries_the_mood_only_when_there_is_one():
-    base = dict(device_id="unit-1", address="192.0.2.7", connected_since=None, facts={}, status=None, bot_version="1", now=0.0)
+    base = dict(device_id="unit-1", address="192.0.2.7", facts={}, status=None, bot_version="1", now=0.0)
     assert "mood" not in build_payload(**base)
     sad = care_mood.state(care_mood.Rule(), 8)
     assert build_payload(**base, mood=sad)["mood"] == {

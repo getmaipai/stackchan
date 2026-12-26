@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.two_way_driver import run_turn  # noqa: E402
 import asyncio
 import json
 
@@ -134,7 +135,7 @@ def test_the_bridge_answers_a_volume_command_without_asking_the_hub(monkeypatch)
         side_executor=InlineExecutor(),
         volume_control=control,
     )
-    loop.run_until_complete(bridge._run("session", "device", FakeCapture()))
+    loop.run_until_complete(run_turn(bridge, "session", "device", FakeCapture()))
     loop.close()
     assert set_to == [50 + STEP]
     assert FakeTurn.streams == []  # the hub was never asked

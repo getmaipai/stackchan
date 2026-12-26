@@ -149,13 +149,13 @@ The bridge exposes `latency_counters` with `abort_to_silence_ms` and `first_audi
 
 ## Two-way voice with Home
 
-With `[voice] duplex = true` (off by default until local phrases such as brightness, alarms and games work on this path) a conversation runs over Home's two-way voice socket instead of turn by turn. The shared client in `maipai_bot_host.speech.duplex` (capability `duplex_voice`) owns the socket; `bodies/stackchan/duplex_voice.py` is the unit's half. The unit's Opus uplink is decoded to 16 kHz PCM and streamed to Home; Home's reply PCM is encoded for the unit by the same playback class as before. One socket lasts for the whole conversation: a follow-up listen reuses it, and it closes after 12 s of silence, on Home's sleep command, or on a stop phrase.
+A unit whose brain is Home runs every conversation over Home's two-way voice socket; an own-AI unit uses the same socket on its own host (next section) ([decision](https://github.com/getmaipai/home/blob/main/docs/design/one-voice-wire-duplex-2026-12-24.md)). The shared client in `maipai_bot_host.speech.duplex` (capability `duplex_voice`) owns the socket; `bodies/stackchan/duplex_voice.py` is the unit's half. The unit's Opus uplink is decoded to 16 kHz PCM and streamed to Home; Home's reply PCM is encoded for the unit by the same playback class as before. One socket lasts for the whole conversation: a follow-up listen reuses it, and it closes after 12 s of silence, on Home's sleep command, or on a stop phrase.
 
 - A spoken stop phrase ("stop", "never mind") cuts the reply at the unit at once and ends the conversation, without waiting for Home.
 - Home's `flush` cuts the reply and the conversation stays open. The unit's wake word during a reply (detect) cuts it too.
 - Half duplex: while the unit speaks its uplink goes only to the stop-word spotter, never to Home, and after a reply the host ignores the microphone for 0.9 s even when the unit says it cancels echo, because the echo reference was empty on the live build ([hardware fit](hardware-fit.md)). Talking over a reply is not possible until the unit's reference path is fixed.
-- Home answering 404 (duplex off) or an unreachable socket sends that turn back to the turn-by-turn path; a 404 is not asked again for five minutes.
-- Spoken volume commands from Home are applied; its other body commands (look, turn) go to the optional `bridge.home_command` hook. Brightness, alarm, head, game and repeat phrases are parsed only on the turn-by-turn path today.
+- When Home answers 404 or cannot be reached, the unit says one plain line (a line Home recorded in the companion's voice, else the offline clips) and ends the turn. It never falls back to a second path. Home's `voice.duplex` switch off means take-turns on the same socket.
+- Spoken volume commands from Home are applied; its other body commands (look, turn) go to the optional `bridge.home_command` hook. Phrases the host answers itself (lock, alarm, brightness, volume, language coach, talk game, head, gaze) run in `_local_phrase` on the user's transcript; the unit then sends Home a `handled` message with the line to say, and Home drops its own reply and says that line in the companion's voice. "Say that again" and "what did I miss" are answered from the unit's own memory (the reply is kept as it plays; Home says nothing, or the one line). Each sentence Home says arrives first as an assistant transcript; the unit shows those exact words as the caption of that audio and keeps them for repeat. Mood faces come from Home's cues only; Home does not name a mood on this path yet. Sight questions use the unit's quick look or host answer as the line. When a picture question has no quick look, the unit asks Home for one picture, then sends `handled` with `retry` so Home answers the same words again with the picture in its context (needs a Home with the `retry` field; an older Home keeps its first reply).
 
 Proven by `host/tests/test_stackchan_duplex_voice.py` against a stand-in Home (real websocket, real bridge). Not run on a real unit: the played-position report to Home is an estimate from the host's send queue.
 
@@ -171,3 +171,17 @@ faces, volume and speech, from `http://127.0.0.1:8790`. Speech uses the same
 - Update: in the runtime checkout `git fetch origin`, `git checkout --detach origin/main`, `uv sync --frozen --extra kws` in `host/`, then `launchctl kickstart -k gui/$(id -u)/<label>`, then open the settings page and look.
 - Roll back: `git checkout --detach <previous commit>` in the runtime checkout, the same `uv sync`, the same `kickstart`.
 - The lab host (`scripts/run-host-lab.sh`) stops the service for a test run on a copy of the data; `scripts/restore-live-host.sh` stops it and proves the data folder is unchanged before starting the service again.
+
+## Own AI uses the same two-way socket
+
+A unit whose brain is its own AI has no Home. It starts the local two-way voice server from `maipai_bot_host.speech.duplex_server` on this host (loopback, a random secret per start, in `own_brain.py`) and talks to it with the same `DuplexClient` as with Home. The server's three seams are the unit's own speech-to-text, its own model turn (persona and talk-game rules) and its own text-to-speech. Phrases the unit answers itself send `handled` as with Home. The old turn-by-turn path (`_run` and the Home turn stream) is deleted: there is one voice path.
+
+What the own-AI seams carry over from the old path, each with a test in `host/tests/test_stackchan_duplex_voice.py`:
+
+- A package reply that is shown and not spoken (`captions.Styled`, `speak=False`) goes to the screen in rows and never to the voice; a spoken one keeps its row length.
+- The model warms up while the person is still talking (on speech start), so the first sentence comes sooner.
+- A model that fails says one plain line, and a riddle or trivia game goes on from the pantry library.
+- The robot nods once when a person pauses for 0.36 s inside what they say (at most three per utterance, 4 s apart); the local server's energy gate in `own_brain.py` finds the pause.
+- The shared turn clock (thinking face at 2 s and 8 s, a quiet end at 25 s) runs for both brains, as does the one-apology-in-a-row breaker and the live light cue while the microphone streams.
+
+Known gaps, stated so nobody thinks they work: the unit has no speaker evidence of its own (`LocalSttClient` never produced any, so an own-AI unit never sent it); Home computes it. "Say that again" is per conversation, not per person, for the same reason. Home sends no mood on the two-way path yet (a proposed `cue` message waits for a ruling, see `docs/design/two-way-reply-mood-2026-12-25.md` in Home).

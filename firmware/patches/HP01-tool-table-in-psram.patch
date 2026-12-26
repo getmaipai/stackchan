@@ -1,0 +1,32 @@
+# Intent: the tool table (206 tools: names, descriptions, property lists, handlers) is built into PSRAM, not the small internal heap, so the unit keeps about 20 KB or more of internal RAM for tasks and buffers
+# Placement: unit (memory)
+# Upstream: main/hal/hal_mcp.cpp of the tool patches in this tree (MIT); uses heap_caps_malloc_extmem_enable from ESP-IDF (esp_heap_caps.h)
+# Why: with CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=256 every block of 256 bytes or less goes to internal RAM. The tool descriptions alone are 17,129 bytes in 120 blocks, the names 3,895 bytes, plus an object, a property list and a handler closure per tool. The table is only read when the host lists or calls a tool, never from an interrupt.
+# Check after a flash: the MCP-HEAP "all tools" line shows more internal free than the same image without this patch (docs/dev/firmware-bench-checklist.md); the tool list still has 206 tools; a tool call answers as before.
+# Kconfig: none (the guard compiles to nothing without CONFIG_SPIRAM_USE_MALLOC).
+
+diff --git a/firmware/main/hal/hal_mcp.cpp b/firmware/main/hal/hal_mcp.cpp
+index 0c0dd46..9bcd0e9 100644
+--- a/firmware/main/hal/hal_mcp.cpp
++++ b/firmware/main/hal/hal_mcp.cpp
+@@ -350,9 +350,20 @@ static void log_mcp_heap(const char* after)
+     ESP_LOGW("MCP-HEAP", "after %s: internal free %u, lowest %u, largest block %u", after, free, min, big);
+ }
+ 
++// Patch HP01: the 206 tools registered below hold about 21 KB of name and description text and as many small blocks (objects, property lists, closures).
++// The table is read only while the host lists or calls a tool, so it lives in PSRAM: while this guard exists, a plain allocation of any size tries PSRAM first.
++// The limit comes back to the build's own value when registration ends, on every path.
++struct ToolTableInPsram {
++#if CONFIG_SPIRAM_USE_MALLOC
++    ToolTableInPsram() { heap_caps_malloc_extmem_enable(0); }
++    ~ToolTableInPsram() { heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL); }
++#endif
++};
++
+ void Hal::xiaozhi_mcp_init()
+ {
+     log_mcp_heap("start");
++    ToolTableInPsram tool_table_in_psram;
+     mclog::tagInfo(_tag, "init");
+ 
+     static bool events_connected = false;

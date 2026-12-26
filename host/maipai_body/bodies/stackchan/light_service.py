@@ -65,6 +65,7 @@ class LightFacts:
     face_seen: bool = False  # a face is in view (``cue_face_seen``, raised by the vision bridge)
     asleep: bool = False
     dark_room: bool = False
+    alarm: bool = False  # Home's safety alarm is on (safety_alarm.py): it raises the one amber row, like a fault
     funnel: FunnelState = FunnelState.IDLE
 
 
@@ -240,7 +241,7 @@ class StackChanLightService:
             presence=self._presence(),
             live=facts.live,
             camera=facts.camera,
-            fault=facts.fault,
+            fault=facts.fault or facts.alarm,
             offline=facts.offline,
             pairing=facts.pairing,
             battery_low=facts.battery_low,

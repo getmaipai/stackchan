@@ -86,7 +86,7 @@ def test_the_components_are_one_definition_each_and_load_before_the_pages() -> N
     src = shell_js()
     for name in ("function wizard(", "function sheet(", "function confirmBox(", "function lockedRow("):
         assert src.count(name) == 1, name
-    assert src.index("function wizard(") < src.index("DETAIL['network/check']")
+    assert src.index("function wizard(") < src.index("DETAIL[NETP+'/check']")  # the shared Network page keys its views by NETP
     page = render_page("en").decode()
     assert page.count("function ask(") == 1 and "ask=function" in wz.JS  # the base helper stays; it now draws through confirmBox
     assert ".wzd" in shell_css() and "\u2014" not in wz.JS + wz.CSS

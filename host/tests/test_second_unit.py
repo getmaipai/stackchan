@@ -45,19 +45,27 @@ def test_a_call_made_during_a_unit_turn_goes_to_that_unit(tmp_path):
     assert server._resolve_unit(None)[0] == "aa:bb:cc:dd:ee:01"
 
 
-def test_the_turn_bridge_marks_the_talking_unit_for_the_whole_turn():
+def test_the_own_model_turn_runs_with_the_talking_unit_marked_in_its_worker_thread():
     import asyncio
 
+    from maipai_body.bodies.stackchan.own_brain import OwnBrain
     from maipai_body.bodies.stackchan.turn import StackChanTurnBridge
     from maipai_body.bodies.stackchan.xiaozhi.server import ACTIVE_UNIT
 
     seen = []
     bridge = StackChanTurnBridge.__new__(StackChanTurnBridge)
+    bridge._caption_rows = {}
+    bridge._duplex = {}  # no conversation holds these words, so the reply goes to the model
+    brain = OwnBrain(bridge)
 
-    async def inner(session_id, device_id, capture):
+    def sentences(text, device, cancel, loop=None):
         seen.append(ACTIVE_UNIT.get())
-        await asyncio.to_thread(lambda: seen.append(ACTIVE_UNIT.get()))  # worker threads see it too
+        yield "Fine."
 
-    bridge._run_inner = inner
-    asyncio.run(bridge._run("s", "aa:bb:cc:dd:ee:02", None))
-    assert seen == ["aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:02"] and ACTIVE_UNIT.get() is None
+    brain._sentences = sentences
+
+    async def go():
+        return [piece async for piece in brain._reply("hi", [], {"device": "aa:bb:cc:dd:ee:02"})]
+
+    asyncio.run(go())
+    assert seen == ["aa:bb:cc:dd:ee:02"] and ACTIVE_UNIT.get() is None

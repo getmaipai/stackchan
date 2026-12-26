@@ -25,7 +25,8 @@ SOURCE = shell.js()
 
 
 def _registered() -> set[str]:
-    keys = set(re.findall(r"DETAIL\['([^']+)'\]\s*=", SOURCE)) | set(re.findall(r"^\s*'([a-z]+/[a-z0-9-]+)'\s*:", SOURCE, re.M))
+    # the shared Network page keys its views by NETP, which is "network" on this bot's own Network page
+    keys = set(re.findall(r"DETAIL\['([^']+)'\]\s*=", SOURCE)) | {"network" + k for k in re.findall(r"DETAIL\[NETP\+'(/[a-z]+)'\]\s*=", SOURCE)} | set(re.findall(r"^\s*'([a-z]+/[a-z0-9-]+)'\s*:", SOURCE, re.M))
     return keys
 
 
@@ -175,7 +176,9 @@ def test_each_front_page_names_rows_that_exist_and_holds_at_most_seven() -> None
         assert len(spec["controls"]) == len(spec["rows"]), page
         assert set(spec["rows"]) <= ids, (page, set(spec["rows"]) - ids)
         for row in spec["rows"]:
-            assert re.search(r"\{id:'%s',page:'%s'" % (row, page), SOURCE), f"the row {row} must belong to the page {page}"
+            shared_net = row.startswith("net") and page == "network"  # the shared Network page's rows say page:NETP, "network" here
+            pattern = r"\{id:'%s',page:NETP\b" % row if shared_net else r"\{id:'%s',page:'%s'" % (row, page)
+            assert re.search(pattern, SOURCE), f"the row {row} must belong to the page {page}"
 
 
 def test_the_first_group_of_control_is_privacy_and_safety_and_system_holds_the_advanced_row() -> None:

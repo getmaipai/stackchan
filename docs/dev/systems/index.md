@@ -13,7 +13,7 @@ Generated from `docs/design/foundation/systems.json` by `scripts/gen-systems.py`
 | 7 | [Identity and pairing](ident.md) | 1 | built | 4 | 4 of 4 | 11 |
 | 8 | [Updater](update.md) | 1 | built | 8 | 6 of 8 | 14 |
 | 9 | [Diagnostics](diag.md) | 1 | built | 3 | 3 of 3 | 4 |
-| 10 | [Display and touch](screen.md) | 1 | built | 9 | 9 of 9 | 14 |
+| 10 | [Display and touch](screen.md) | 1 | built | 8 | 8 of 8 | 13 |
 | 11 | [Lights](lights.md) | 1 | designed | 4 | 3 of 3 | 7 |
 | 12 | [Base link](baselink.md) | 1 | reserved | 2 | none built | 0 |
 | 13 | [Hearing](hear.md) | 2 | designed | 5 | 1 of 4 | 1 |
@@ -22,7 +22,7 @@ Generated from `docs/design/foundation/systems.json` by `scripts/gen-systems.py`
 | 16 | [Motion](motion.md) | 3 | reserved | 4 | 2 of 2 | 5 |
 | 17 | [Body sense](sense.md) | 3 | reserved | 6 | 4 of 4 | 7 |
 | 18 | [Timers](timers.md) | 3 | built | 3 | 3 of 3 | 4 |
-| 19 | [Animation](anim.md) | 4 | designed | 21 | 18 of 18 | 57 |
+| 19 | [Animation](anim.md) | 4 | designed | 21 | 18 of 18 | 56 |
 | 20 | [Character](character.md) | 4 | idea | 5 | 3 of 3 | 6 |
 | 21 | [Vision](vision.md) | 5 | built | 7 | 7 of 7 | 22 |
 | 22 | [Games](games.md) | 5 | built | 12 | 12 of 12 | 23 |

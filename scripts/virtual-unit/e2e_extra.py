@@ -137,7 +137,7 @@ async def listen_ended(rig, check) -> None:
     mark = len(rig.log)
     asked_before = len(_asked_turns(rig))   # earlier scenarios on this rig did ask the model
     await rig.quiet(float(ends_at))
-    check("the host ended the quiet turn with no answer", await _host_saw(rig, r"no speech to answer|voice turn", mark, 40.0), "; ".join(l[-100:] for l in rig.log[mark:])[-300:])
+    check("the host ended the quiet turn with no answer", await _host_saw(rig, r"two-way conversation ended \(quiet\)", mark, 40.0), "; ".join(l[-100:] for l in rig.log[mark:])[-300:])
     check("no model request was made for silence", len(_asked_turns(rig)) == asked_before)
     with rig.fw.vu_lock:
         rig.vu.call("self.robot.set_idle_motion", {"enabled": False})   # makes the motion state exist
